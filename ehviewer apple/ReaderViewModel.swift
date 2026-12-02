@@ -616,15 +616,10 @@ class ReaderViewModel {
         let hi = min(max(0, totalPages - 1), page + radius)
         let keepRange = lo...hi
 
-        // 先只挑出要删的 key —— 不整份拷贝字典。
-        // 大画廊里 cachedImages 可能有几十项，每次翻页都拷一遍是白花的开销。
-        let doomed = cachedImages.keys.filter { !keepRange.contains($0) }
-        guard !doomed.isEmpty else { return }
-
-        // 图片本体仍在 NSCache 里，这里只是把它移出 Observable 层，
-        // 回头翻回来由 restoreCachedImages 直接取回，不需要重新下载。
-        for p in doomed {
-            cachedImages.removeValue(forKey: p)
+        // Publish one observation for the whole eviction. A large jump can
+        // retire many decoded pages at once, and each write invalidates the reader.
+        if cachedImages.keys.contains(where: { !keepRange.contains($0) }) {
+            cachedImages = cachedImages.filter { keepRange.contains($0.key) }
         }
 
         // 真正离得远的页，把还在跑的下载停掉。
@@ -1005,7 +1000,7 @@ class ReaderViewModel {
         downloadProgress.removeValue(forKey: index)
     }
 
-    struct ImageDownloadOwner {
+    struct ImageDownloadOwner: Sendable {
         let gallery: Int64
         let session: UInt64
         let retry: Int
@@ -1091,38 +1086,11 @@ class ReaderViewModel {
                 #else
                 let imageSession = Self.session
                 #endif
-                let (asyncBytes, response) = try await imageSession.bytes(for: request)
-                guard ownsDownload(index, owner) else { return }
-                let expectedLength = response.expectedContentLength > 0
-                    ? response.expectedContentLength
-                    : Int64(2_000_000) // 估算 ~2MB
-                var data = Data(capacity: Int(min(expectedLength, 10_000_000)))
-                var received: Int64 = 0
-                var lastReportedProgress: Double = 0.0
-                let chunkSize = 16_384 // 16KB — 每累计一个 chunk 检查是否需要更新进度
-                var buffer = [UInt8]()
-                buffer.reserveCapacity(chunkSize)
-
-                for try await byte in asyncBytes {
-                    buffer.append(byte)
-                    if buffer.count >= chunkSize {
-                        guard ownsDownload(index, owner) else { return }
-                        data.append(contentsOf: buffer)
-                        received += Int64(buffer.count)
-                        buffer.removeAll(keepingCapacity: true)
-                        // 每 5% 进度变化更新一次 UI
-                        let progress = min(0.95, Double(received) / Double(expectedLength))
-                        if progress - lastReportedProgress >= 0.05 {
-                            lastReportedProgress = progress
-                            downloadProgress[index] = progress
-                        }
-                    }
+                let data = try await Self.receivePageBytes(from: imageSession, request: request) { [weak self] progress in
+                    guard let self, self.ownsDownload(index, owner) else { return false }
+                    self.downloadProgress[index] = progress
+                    return true
                 }
-                // 处理剩余不足一个 chunk 的数据
-                if !buffer.isEmpty {
-                    data.append(contentsOf: buffer)
-                }
-
                 guard ownsDownload(index, owner) else { return }
 
                 // 下载完成 → 标记 100%，让用户看到从进度到解码的过渡
@@ -1206,6 +1174,40 @@ class ReaderViewModel {
                 downloadProgress.removeValue(forKey: index)
             }
         }
+    }
+
+    /// URLSession yields individual bytes. Keep their iteration and buffering
+    /// off the UI executor; only progress changes return to the main actor.
+    @concurrent
+    private static func receivePageBytes(
+        from session: URLSession, request: URLRequest,
+        reportProgress: @MainActor @Sendable (Double) -> Bool
+    ) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
+        try Task.checkCancellation()
+        let expected = response.expectedContentLength > 0
+            ? response.expectedContentLength : 2_000_000
+        let chunkSize = 16_384
+        var data = Data(capacity: Int(min(expected, 10_000_000)))
+        var buffer: [UInt8] = []
+        buffer.reserveCapacity(chunkSize)
+        var lastReported = 0.0
+
+        for try await byte in bytes {
+            buffer.append(byte)
+            guard buffer.count == chunkSize else { continue }
+            try Task.checkCancellation()
+            data.append(contentsOf: buffer)
+            buffer.removeAll(keepingCapacity: true)
+            let progress = min(0.95, Double(data.count) / Double(expected))
+            if progress - lastReported >= 0.05 {
+                guard await reportProgress(progress) else { throw CancellationError() }
+                lastReported = progress
+            }
+        }
+        try Task.checkCancellation()
+        data.append(contentsOf: buffer)
+        return data
     }
 
     private func fetchFallbackImage(_ url: URL) async -> Data? {
