@@ -2916,39 +2916,54 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     @State private var edgeDragProgress: CGFloat = 0
 
     func body(content: Content) -> some View {
-        content
-            #if os(iOS)
-            // Attach to the list's ancestor, not a transparent hit-testing
-            // strip. A vertical drag at the trailing edge still belongs to List.
-            .gesture(RightDrawerEdgePan(enabled: !isOpen) { recognizer in
-                guard let view = recognizer.view else { return }
-                let width = ResponsiveLayout.quickSearchDrawerWidth(in: view.bounds.width)
-                let distance = max(0, -recognizer.translation(in: view).x)
-                switch recognizer.state {
-                case .began, .changed:
-                    edgeDragProgress = min(1, distance / max(1, width))
-                case .ended:
-                    let projected = distance - recognizer.velocity(in: view).x * 0.2
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        if distance > width * 0.3 || projected > 200 { isOpen = true }
-                        edgeDragProgress = 0
-                    }
-                case .cancelled, .failed:
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
-                        edgeDragProgress = 0
-                    }
-                default: break
-                }
-            })
-            #endif
+        drawerGesture(on: content)
             .overlay {
                 RightDrawerOverlay(isOpen: $isOpen, edgeDragProgress: $edgeDragProgress,
                                    drawerContent: drawerContent)
             }
     }
+
+    @ViewBuilder private func drawerGesture(on content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 18, *) {
+            content.gesture(RightDrawerEdgePan(enabled: !isOpen, onChange: updateDrag))
+        } else {
+            content.background {
+                ReaderLegacyEdgePan(leading: false, edgeWidth: 30, enabled: !isOpen, onChange: updateDrag)
+                    .allowsHitTesting(false)
+            }
+        }
+        #else
+        content
+        #endif
+    }
+
+    #if os(iOS)
+    private func updateDrag(_ recognizer: UIPanGestureRecognizer) {
+        guard let view = recognizer.view else { return }
+        let width = ResponsiveLayout.quickSearchDrawerWidth(in: view.bounds.width)
+        let distance = max(0, -recognizer.translation(in: view).x)
+        switch recognizer.state {
+        case .began, .changed:
+            edgeDragProgress = min(1, distance / max(1, width))
+        case .ended:
+            let projected = distance - recognizer.velocity(in: view).x * 0.2
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                if distance > width * 0.3 || projected > 200 { isOpen = true }
+                edgeDragProgress = 0
+            }
+        case .cancelled, .failed:
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
+                edgeDragProgress = 0
+            }
+        default: break
+        }
+    }
+    #endif
 }
 
 #if os(iOS)
+@available(iOS 18, *)
 private struct RightDrawerEdgePan: UIGestureRecognizerRepresentable {
     var enabled: Bool
     let onChange: (UIPanGestureRecognizer) -> Void

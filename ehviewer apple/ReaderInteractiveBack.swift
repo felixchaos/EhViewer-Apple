@@ -13,10 +13,31 @@ struct ReaderInteractiveBack: ViewModifier {
     @State private var finishing = false
 
     func body(content: Content) -> some View {
-        content
-            .offset(x: offset)
-            .allowsHitTesting(!finishing)
-            .gesture(ReaderBackEdgePan(onProgress: updateOffset, onFinish: finish))
+        activeGesture(on: content.offset(x: offset).allowsHitTesting(!finishing))
+    }
+
+    @ViewBuilder private func activeGesture(on content: some View) -> some View {
+        if #available(iOS 18, *) {
+            content.gesture(ReaderBackEdgePan(onProgress: updateOffset, onFinish: finish))
+        } else {
+            content.background {
+                ReaderLegacyEdgePan(leading: true, edgeWidth: 24, enabled: !finishing) { pan in
+                    guard let view = pan.view else { return }
+                    let distance = max(0, pan.translation(in: view).x)
+                    switch pan.state {
+                    case .began, .changed:
+                        updateOffset(min(distance, view.bounds.width))
+                    case .ended:
+                        finish(distance > 80 || pan.velocity(in: view).x > 500, width: view.bounds.width)
+                    case .cancelled, .failed:
+                        finish(false, width: view.bounds.width)
+                    default:
+                        break
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     private func updateOffset(_ distance: CGFloat) {
@@ -57,6 +78,7 @@ struct ReaderInteractiveBack: ViewModifier {
     }
 }
 
+@available(iOS 18, *)
 private struct ReaderBackEdgePan: UIGestureRecognizerRepresentable {
     let onProgress: (CGFloat) -> Void
     let onFinish: (Bool, CGFloat) -> Void

@@ -782,6 +782,17 @@ struct ImageReaderView: View {
                         }
                     }
                     .scrollTargetLayout()
+                    #if os(iOS)
+                    .background(alignment: .topLeading) {
+                        if #unavailable(iOS 18) {
+                            ReaderLegacyScroll(onMovement: {
+                                spreadPaging.begin(from: vm.currentPage)
+                            }, onRest: settleSpreadPaging)
+                                .frame(width: 0, height: 0)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    #endif
                 }
                 .scrollTargetBehavior(.paging)
                 #if os(iOS)
@@ -795,27 +806,9 @@ struct ImageReaderView: View {
                         nativeSpreadAnchor = newIndex
                     }
                 }
-                .onScrollPhaseChange { _, phase in
-                    switch phase {
-                    case .tracking, .interacting, .decelerating, .animating:
-                        spreadPaging.begin(from: vm.currentPage)
-                    case .idle:
-                        let candidate = vm.pageTurnTarget(forSpreadID: nativeSpreadAnchor)
-                        switch spreadPaging.settle(
-                            logicalPage: vm.currentPage, candidate: candidate, totalPages: vm.totalPages
-                        ) {
-                        case .move(let page):
-                            vm.currentSpreadIndex = nativeSpreadAnchor
-                            commitSettledHorizontalPage(page)
-                        case .restoreExplicitAnchor:
-                            nativeSpreadAnchor = vm.currentSpreadIndex
-                        case .unchanged:
-                            break
-                        }
-                    @unknown default:
-                        break
-                    }
-                }
+                .modifier(ReaderNativePhase(onMovement: {
+                    spreadPaging.begin(from: vm.currentPage)
+                }, onRest: settleSpreadPaging))
                 #else
                 .scrollPosition(id: $vm.currentSpreadIndex)
                 #endif
@@ -830,6 +823,17 @@ struct ImageReaderView: View {
                         }
                     }
                     .scrollTargetLayout()
+                    #if os(iOS)
+                    .background(alignment: .topLeading) {
+                        if #unavailable(iOS 18) {
+                            ReaderLegacyScroll(onMovement: {
+                                singlePagePaging.begin(from: vm.currentPage)
+                            }, onRest: settleSinglePagePaging)
+                                .frame(width: 0, height: 0)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    #endif
                 }
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $vm.lazyCurrentPage)
@@ -847,25 +851,9 @@ struct ImageReaderView: View {
                         vm.lazyCurrentPage = newPage
                     }
                 }
-                .onScrollPhaseChange { _, phase in
-                    switch phase {
-                    case .tracking, .interacting, .decelerating, .animating:
-                        singlePagePaging.begin(from: vm.currentPage)
-                    case .idle:
-                        switch singlePagePaging.settle(
-                            logicalPage: vm.currentPage, candidate: vm.lazyCurrentPage, totalPages: vm.totalPages
-                        ) {
-                        case .move(let page):
-                            commitSettledHorizontalPage(page)
-                        case .restoreExplicitAnchor:
-                            vm.lazyCurrentPage = vm.currentPage
-                        case .unchanged:
-                            break
-                        }
-                    @unknown default:
-                        break
-                    }
-                }
+                .modifier(ReaderNativePhase(onMovement: {
+                    singlePagePaging.begin(from: vm.currentPage)
+                }, onRest: settleSinglePagePaging))
                 #else
                 .scrollDisabled(isZoomed)
                 #endif
@@ -874,6 +862,34 @@ struct ImageReaderView: View {
     }
 
     #if os(iOS)
+    private func settleSpreadPaging() {
+            let candidate = vm.pageTurnTarget(forSpreadID: nativeSpreadAnchor)
+            switch spreadPaging.settle(
+                logicalPage: vm.currentPage, candidate: candidate, totalPages: vm.totalPages
+            ) {
+            case .move(let page):
+                vm.currentSpreadIndex = nativeSpreadAnchor
+                commitSettledHorizontalPage(page)
+            case .restoreExplicitAnchor:
+                nativeSpreadAnchor = vm.currentSpreadIndex
+            case .unchanged:
+                break
+            }
+    }
+
+    private func settleSinglePagePaging() {
+            switch singlePagePaging.settle(
+                logicalPage: vm.currentPage, candidate: vm.lazyCurrentPage, totalPages: vm.totalPages
+            ) {
+            case .move(let page):
+                commitSettledHorizontalPage(page)
+            case .restoreExplicitAnchor:
+                vm.lazyCurrentPage = vm.currentPage
+            case .unchanged:
+                break
+            }
+    }
+
     private func commitSettledHorizontalPage(_ page: Int) {
         vm.currentPage = page
         pageChangeTask?.cancel()
@@ -1108,10 +1124,9 @@ struct ImageReaderView: View {
             #endif
             .contentShape(Rectangle())
             #if os(iOS)
-            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.width }) { _, _ in
-                // Wait until the scroll backing view sees the new lazy layout.
+            .modifier(ReaderNativeWidthChange {
                 Task { @MainActor in verticalMediaScroll.applyZoomAfterLayout() }
-            }
+            })
             .simultaneousGesture(
                 SpatialTapGesture(count: 2).onEnded { value in
                     guard !verticalPinchActive, viewportWidth > 0, geometry.size.height > 0 else { return }
@@ -2354,3 +2369,39 @@ struct ReaderPageGrid: View {
         #endif
     }
 }
+
+
+#if os(iOS)
+private struct ReaderNativePhase: ViewModifier {
+    let onMovement: () -> Void
+    let onRest: () -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollPhaseChange { _, phase in
+                switch phase {
+                case .tracking, .interacting, .decelerating, .animating: onMovement()
+                case .idle: onRest()
+                @unknown default: break
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct ReaderNativeWidthChange: ViewModifier {
+    let action: () -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.width }) { _, _ in
+                action()
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif

@@ -104,6 +104,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
         var onPinch: ((UIGestureRecognizer.State, CGFloat, UnitPoint) -> Void)?
         private weak var scroll: UIScrollView?
         private weak var pinch: UIPinchGestureRecognizer?
+        private var contentSizeObservation: NSKeyValueObservation?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -127,9 +128,15 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
             next.addGestureRecognizer(recognizer)
             scroll = next
             pinch = recognizer
+            if #unavailable(iOS 18) {
+                contentSizeObservation = next.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor [weak self] in self?.target?.applyZoomAfterLayout() }
+                }
+            }
         }
 
         func detach() {
+            contentSizeObservation = nil
             if let pinch { scroll?.removeGestureRecognizer(pinch) }
             scroll = nil
             pinch = nil
