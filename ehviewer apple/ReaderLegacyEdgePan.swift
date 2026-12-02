@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import OSLog
 
 /// Simulator-only way to run the iOS 17 interaction implementations on a modern runtime.
 enum ReaderLegacyGesturePath {
@@ -50,7 +51,14 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         private weak var gestureHost: UIView?
         var onChange: (UIPanGestureRecognizer) -> Void = { _ in }
         lazy var pan: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
+            let recognizer: UIPanGestureRecognizer
+            if leading {
+                let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(changed(_:)))
+                edge.edges = .left
+                recognizer = edge
+            } else {
+                recognizer = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
+            }
             recognizer.maximumNumberOfTouches = 1
             recognizer.delegate = self
             return recognizer
@@ -71,10 +79,15 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
             let viewport = convert(bounds, to: window)
             let target = leading ? readerGestureHost(in: window) : nearestGestureHost(in: window, viewport: viewport)
             guard let target, target !== window else { detach(); return }
-            guard pan.view !== target else { return }
+            // On a fullscreen presentation, landscape system insets can
+            // place the first edge touch outside the hosting view. Observe it
+            // in this scene's window, but only while this reader owns the hit.
+            let attachment = leading ? window : target
+            guard pan.view !== attachment || gestureHost !== target else { return }
             detach()
             gestureHost = target
-            target.addGestureRecognizer(pan)
+            attachment.addGestureRecognizer(pan)
+            fixtureTrace("attach viewport=\(viewport) host=\(target.convert(target.bounds, to: window))")
         }
 
         private func nearestGestureHost(in window: UIWindow, viewport: CGRect) -> UIView? {
@@ -116,11 +129,19 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard window != nil, let gestureHost, let hit = touch.view,
-                  hit === gestureHost || hit.isDescendant(of: gestureHost) else { return false }
+            guard let window, let gestureHost, let hit = touch.view else { return false }
+            if leading {
+                let point = touch.location(in: window)
+                let viewport = convert(bounds, to: window)
+                let nearLeft = point.x >= window.bounds.minX && point.x < window.bounds.minX + edgeWidth
+                let inHeight = point.y >= viewport.minY && point.y <= viewport.maxY
+                let owned = hit === gestureHost || hit.isDescendant(of: gestureHost)
+                    || (point.x < viewport.minX && gestureHost.isDescendant(of: hit))
+                fixtureTrace("touch x=\(point.x) y=\(point.y) owned=\(owned) edge=\(nearLeft) height=\(inHeight)")
+                return nearLeft && inHeight && owned
+            }
             let point = touch.location(in: self)
-            return bounds.contains(point)
-                && (leading ? point.x < bounds.minX + edgeWidth : point.x >= bounds.maxX - edgeWidth)
+            return bounds.contains(point) && point.x >= bounds.maxX - edgeWidth
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -130,7 +151,7 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard leading, let target = pan.view, let scroll = other.view as? UIScrollView,
+            guard leading, let target = gestureHost, let scroll = other.view as? UIScrollView,
                   other === scroll.panGestureRecognizer else { return false }
             return scroll.isDescendant(of: target)
         }
@@ -140,7 +161,19 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
             !leading
         }
 
-        @objc private func changed(_ pan: UIPanGestureRecognizer) { onChange(pan) }
+        private func fixtureTrace(_ message: @autoclosure () -> String) {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if leading && ReaderLegacyGesturePath.forceForFixture {
+                Logger(subsystem: "Stellatrix.ehviewer-apple", category: "ReaderLegacyEdgeFixture")
+                    .notice("\(message(), privacy: .public)")
+            }
+            #endif
+        }
+
+        @objc private func changed(_ pan: UIPanGestureRecognizer) {
+            fixtureTrace("state=\(pan.state.rawValue) dx=\(pan.translation(in: pan.view).x)")
+            onChange(pan)
+        }
     }
 }
 #endif
