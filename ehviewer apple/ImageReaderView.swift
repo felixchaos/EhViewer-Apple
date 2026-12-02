@@ -463,6 +463,7 @@ struct ImageReaderView: View {
             }
         }
         #if os(iOS)
+        .accessibilityAction(.escape, closeReader)
         .modifier(ReaderInteractiveBack(onDismiss: closeReader))
         #endif
     }
@@ -1135,9 +1136,15 @@ struct ImageReaderView: View {
                 .background(alignment: .topLeading) {
                     ReaderVerticalMediaScrollAnchor(target: verticalMediaScroll) { phase, scale, location in
                         handleVerticalPinch(phase, magnification: scale, at: location, viewportWidth: viewportWidth)
+                    } onLegacyTap: { count, location, size in
+                        if count == 2 {
+                            handleVerticalDoubleTap(at: location, size: size, viewportWidth: viewportWidth)
+                        } else if !verticalPinchActive {
+                            handleSettledVerticalTap(at: location, size: size)
+                        }
                     }
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
                 }
                 #endif
             }
@@ -1160,16 +1167,12 @@ struct ImageReaderView: View {
             })
             .simultaneousGesture(
                 SpatialTapGesture(count: 2).onEnded { value in
-                    guard !verticalPinchActive, viewportWidth > 0, geometry.size.height > 0 else { return }
-                    let point = UnitPoint(x: value.location.x / viewportWidth,
-                                          y: value.location.y / geometry.size.height)
-                    guard let anchor = verticalMediaScroll.zoomAnchor(at: point, scale: verticalZoom) else { return }
-                    setVerticalZoom(verticalZoom > 1.01 ? 1 : 2, anchor: anchor, viewportWidth: viewportWidth)
+                    handleVerticalDoubleTap(at: value.location, size: geometry.size, viewportWidth: viewportWidth)
                 }
                 .exclusively(before: SpatialTapGesture().onEnded { value in
                     guard !verticalPinchActive else { return }
                     handleSettledVerticalTap(at: value.location, size: geometry.size)
-                })
+                }), including: ReaderLegacyGesturePath.enabled ? .subviews : .all
             )
             #else
             .simultaneousGesture(SpatialTapGesture().onEnded { value in
@@ -1232,6 +1235,13 @@ struct ImageReaderView: View {
     }
 
     #if os(iOS)
+    private func handleVerticalDoubleTap(at location: CGPoint, size: CGSize, viewportWidth: CGFloat) {
+        guard !verticalPinchActive, size.width > 0, size.height > 0 else { return }
+        let point = UnitPoint(x: location.x / size.width, y: location.y / size.height)
+        guard let anchor = verticalMediaScroll.zoomAnchor(at: point, scale: verticalZoom) else { return }
+        setVerticalZoom(verticalZoom > 1.01 ? 1 : 2, anchor: anchor, viewportWidth: viewportWidth)
+    }
+
     private func handleVerticalPinch(_ phase: UIGestureRecognizer.State, magnification: CGFloat,
                                      at location: UnitPoint, viewportWidth: CGFloat) {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)

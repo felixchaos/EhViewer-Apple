@@ -75,19 +75,21 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = try launch(legacy: true)
-        openReader(app, read: enterDetail(app))
+        enterDetail(app).tap()
+        let artwork = app.descendants(matching: .any)["reader-drawn-page-1"].firstMatch
+        XCTAssertTrue(artwork.waitForExistence(timeout: 8))
         let close = app.buttons["reader-close"]
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
         center.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6), "An artwork tap must hide the iOS 17 toolbar.")
         edgeDrag(in: app, to: 0.065, velocity: .slow, hold: 0.4)
-        XCTAssertTrue(readerArtwork(in: app).exists)
+        XCTAssertTrue(artwork.exists)
         center.tap()
         XCTAssertTrue(waitForHit(close), "A center tap must still restore Back.")
         center.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
         edgeDrag(in: app, to: 0.78, velocity: .fast, hold: 0)
-        XCTAssertTrue(readerArtwork(in: app).waitForNonExistence(timeout: 6),
+        XCTAssertTrue(artwork.waitForNonExistence(timeout: 6),
                       "The legacy left edge must exit independently of toolbar state.")
         XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
     }

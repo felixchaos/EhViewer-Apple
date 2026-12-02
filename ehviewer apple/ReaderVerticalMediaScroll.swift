@@ -78,6 +78,7 @@ final class ReaderVerticalMediaScroll {
 struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
     let target: ReaderVerticalMediaScroll
     let onPinch: (UIGestureRecognizer.State, CGFloat, UnitPoint) -> Void
+    let onLegacyTap: (Int, CGPoint, CGSize) -> Void
 
     func makeUIView(context: Context) -> AnchorView {
         let anchor = AnchorView()
@@ -85,12 +86,14 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
         anchor.isAccessibilityElement = false
         anchor.target = target
         anchor.onPinch = onPinch
+        anchor.onLegacyTap = onLegacyTap
         target.anchor = anchor
         return anchor
     }
 
     func updateUIView(_ anchor: AnchorView, context: Context) {
         anchor.onPinch = onPinch
+        anchor.onLegacyTap = onLegacyTap
         anchor.attachToCurrentScrollView()
     }
 
@@ -102,6 +105,8 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
     final class AnchorView: UIView, UIGestureRecognizerDelegate {
         weak var target: ReaderVerticalMediaScroll?
         var onPinch: ((UIGestureRecognizer.State, CGFloat, UnitPoint) -> Void)?
+        var onLegacyTap: ((Int, CGPoint, CGSize) -> Void)?
+        private var tapRecognizers: [UITapGestureRecognizer] = []
         private weak var scroll: UIScrollView?
         private weak var pinch: UIPinchGestureRecognizer?
         private var contentSizeObservation: NSKeyValueObservation?
@@ -128,9 +133,12 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
             next.addGestureRecognizer(recognizer)
             scroll = next
             pinch = recognizer
-            if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
-                contentSizeObservation = nil
-            } else {
+            if ReaderLegacyGesturePath.enabled {
+                let doubleTap = makeTap(2)
+                let singleTap = makeTap(1)
+                singleTap.require(toFail: doubleTap)
+                tapRecognizers = [doubleTap, singleTap]
+                for tap in tapRecognizers { next.addGestureRecognizer(tap) }
                 contentSizeObservation = next.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                     Task { @MainActor [weak self] in self?.target?.applyZoomAfterLayout() }
                 }
@@ -139,7 +147,12 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
 
         func detach() {
             contentSizeObservation = nil
-            if let pinch { scroll?.removeGestureRecognizer(pinch) }
+            if let pinch {
+                if pinch.state == .began || pinch.state == .changed { onPinch?(.cancelled, 1, .center) }
+                scroll?.removeGestureRecognizer(pinch)
+            }
+            for tap in tapRecognizers { scroll?.removeGestureRecognizer(tap) }
+            tapRecognizers.removeAll()
             scroll = nil
             pinch = nil
         }
@@ -149,6 +162,21 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
             // Existing UIKit scrolling retains inertia. A two-finger gesture
             // must still be recognized when its translation starts as a pan.
             other === scroll?.panGestureRecognizer
+        }
+
+        private func makeTap(_ count: Int) -> UITapGestureRecognizer {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTap(_:)))
+            tap.numberOfTapsRequired = count
+            tap.cancelsTouchesInView = false
+            return tap
+        }
+
+        @objc private func didTap(_ tap: UITapGestureRecognizer) {
+            guard tap.state == .ended, let scroll else { return }
+            let point = tap.location(in: scroll)
+            onLegacyTap?(tap.numberOfTapsRequired,
+                         CGPoint(x: point.x - scroll.bounds.minX, y: point.y - scroll.bounds.minY),
+                         scroll.bounds.size)
         }
 
         @objc private func didPinch(_ gesture: UIPinchGestureRecognizer) {

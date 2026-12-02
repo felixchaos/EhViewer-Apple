@@ -35,6 +35,8 @@ struct ReaderInteractiveBack: ViewModifier {
                         break
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container)
                 .allowsHitTesting(false)
             }
         }
