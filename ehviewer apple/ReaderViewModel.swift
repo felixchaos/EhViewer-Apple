@@ -276,16 +276,20 @@ class ReaderViewModel {
     /// 一张 15000×20000 JPEG 全量解码 = 1.2GB; 降采样到 4096px 宽 ≈ 40MB
     /// 对于 GIF 动画: 直接使用 PlatformImage(data:) 保留所有帧，不做降采样
     nonisolated private static func downsampledImage(data: Data) -> PlatformImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceShouldCache: false  // 不缓存原始数据
-        ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else { return nil }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else { return nil }
+        return downsampledImage(source: source) { PlatformImage(data: data) }
+    }
 
+    nonisolated private static func downsampledImage(
+        source: CGImageSource, fallback: () -> PlatformImage?
+    ) -> PlatformImage? {
         // GIF 动画检测: 多帧图片直接解码，保留动画帧
         // CGImageSourceCreateThumbnailAtIndex 只提取第一帧, 会丢失动画
         let frameCount = CGImageSourceGetCount(source)
         if frameCount > 1 {
-            return PlatformImage(data: data)
+            return fallback()
         }
 
         // 获取原图尺寸
@@ -293,7 +297,7 @@ class ReaderViewModel {
               let pixelWidth = properties[kCGImagePropertyPixelWidth] as? CGFloat,
               let pixelHeight = properties[kCGImagePropertyPixelHeight] as? CGFloat else {
             // 无法读取尺寸，退回普通解码但仍有 NSCache 保护
-            return PlatformImage(data: data)
+            return fallback()
         }
 
         let maxDimension = max(pixelWidth, pixelHeight)
@@ -307,7 +311,7 @@ class ReaderViewModel {
                 kCGImageSourceShouldCacheImmediately: true
             ]
             guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
-                return PlatformImage(data: data)
+                return fallback()
             }
             #if os(iOS)
             return UIImage(cgImage: cgImage)
@@ -324,7 +328,7 @@ class ReaderViewModel {
             kCGImageSourceShouldCacheImmediately: true
         ]
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
-            return PlatformImage(data: data)
+            return fallback()
         }
         #if os(iOS)
         return UIImage(cgImage: cgImage)
@@ -1466,8 +1470,16 @@ class ReaderViewModel {
     }
 
     nonisolated private static func readAndDecodeDownloadedPage(_ url: URL) -> PlatformImage? {
-        guard let data = try? Data(contentsOf: url), !Task.isCancelled else { return nil }
-        return downsampledImage(data: data)
+        // Let ImageIO read the file directly for ordinary pages. Do not
+        // allocate a second full encoded copy before constructing its image source.
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(url as CFURL, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else { return nil }
+        return downsampledImage(source: source) {
+            // Keep the existing multi-frame and unsupported-metadata path.
+            guard !Task.isCancelled, let data = try? Data(contentsOf: url) else { return nil }
+            return PlatformImage(data: data)
+        }
     }
 
     /// Only network responses reach here. DownloadManager checks the individual page
