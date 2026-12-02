@@ -51,7 +51,9 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         private weak var gestureHost: UIView?
         var onChange: (UIPanGestureRecognizer) -> Void = { _ in }
         lazy var pan: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
+            let recognizer: UIPanGestureRecognizer = leading
+                ? ReaderEdgePriorityPan(target: self, action: #selector(changed(_:)))
+                : UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
             recognizer.maximumNumberOfTouches = 1
             recognizer.delegate = self
             return recognizer
@@ -171,6 +173,15 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
             fixtureTrace("state=\(pan.state.rawValue) dx=\(pan.translation(in: pan.view).x)")
             onChange(pan)
         }
+    }
+}
+
+/// Only receives touches already accepted by the reader's physical edge
+/// bounds. Let that detector decide direction before descendant gestures
+/// can make it fail. A vertical drag is still rejected by its delegate.
+private final class ReaderEdgePriorityPan: UIPanGestureRecognizer {
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
     }
 }
 #endif
