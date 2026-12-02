@@ -128,7 +128,9 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
             next.addGestureRecognizer(recognizer)
             scroll = next
             pinch = recognizer
-            if #unavailable(iOS 18) {
+            if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
+                contentSizeObservation = nil
+            } else {
                 contentSizeObservation = next.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                     Task { @MainActor [weak self] in self?.target?.applyZoomAfterLayout() }
                 }

@@ -791,7 +791,9 @@ struct ImageReaderView: View {
                     .scrollTargetLayout()
                     #if os(iOS)
                     .background(alignment: .topLeading) {
-                        if #unavailable(iOS 18) {
+                        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
+                            EmptyView()
+                        } else {
                             ReaderLegacyScroll(onMovement: {
                                 beginSpreadPaging()
                             }, onRest: settleSpreadPaging)
@@ -839,7 +841,9 @@ struct ImageReaderView: View {
                     .scrollTargetLayout()
                     #if os(iOS)
                     .background(alignment: .topLeading) {
-                        if #unavailable(iOS 18) {
+                        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
+                            EmptyView()
+                        } else {
                             ReaderLegacyScroll(onMovement: {
                                 singlePagePaging.begin(from: vm.currentPage)
                             }, onRest: settleSinglePagePaging)
@@ -2372,7 +2376,7 @@ private struct ReaderNativePhase: ViewModifier {
     let onRest: () -> Void
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
             content.onScrollPhaseChange { _, phase in
                 switch phase {
                 case .tracking, .interacting, .decelerating, .animating: onMovement()
@@ -2390,7 +2394,7 @@ private struct ReaderNativeWidthChange: ViewModifier {
     let action: () -> Void
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
             content.onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.width }) { _, _ in
                 action()
             }

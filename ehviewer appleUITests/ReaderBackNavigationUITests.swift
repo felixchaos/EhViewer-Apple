@@ -71,6 +71,27 @@ final class ReaderBackNavigationUITests: XCTestCase {
         assertDetailCanReturnToList(app)
     }
 
+    @MainActor func testLegacyReaderExitsWithEdgeSwipeAfterShortDragAndCenterTap() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try launch(legacy: true)
+        openReader(app, read: enterDetail(app))
+        let close = app.buttons["reader-close"]
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
+        center.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "An artwork tap must hide the iOS 17 toolbar.")
+        edgeDrag(in: app, to: 0.065, velocity: .slow, hold: 0.4)
+        XCTAssertTrue(readerArtwork(in: app).exists)
+        center.tap()
+        XCTAssertTrue(waitForHit(close), "A center tap must still restore Back.")
+        center.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        edgeDrag(in: app, to: 0.78, velocity: .fast, hold: 0)
+        XCTAssertTrue(readerArtwork(in: app).waitForNonExistence(timeout: 6),
+                      "The legacy left edge must exit independently of toolbar state.")
+        XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
+    }
+
     @MainActor func testLeftEdgeStillScrollsVerticallyWithControlsVisible() throws {
         let app = try launch(vertical: true)
         enterDetail(app).tap()
@@ -185,7 +206,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(waitForHit(app.buttons["我的"].firstMatch))
     }
 
-    @MainActor private func launch(scrolled: Bool = false, vertical: Bool = false) throws -> XCUIApplication {
+    @MainActor private func launch(scrolled: Bool = false, vertical: Bool = false, legacy: Bool = false) throws -> XCUIApplication {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_GESTURES"] == "1")
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -196,6 +217,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
             app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         }
         if vertical { app.launchEnvironment["EH_FIXTURE_VERTICAL_GESTURES"] = "1" }
+        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launch()
         return app
     }

@@ -17,7 +17,7 @@ struct ReaderInteractiveBack: ViewModifier {
     }
 
     @ViewBuilder private func activeGesture(on content: some View) -> some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
             content.gesture(ReaderBackEdgePan(onProgress: updateOffset, onFinish: finish))
         } else {
             content.background {

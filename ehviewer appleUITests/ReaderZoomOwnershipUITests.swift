@@ -58,6 +58,28 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         XCTAssertNotNil(waitForMetrics(app) { abs($0.width - fit.width) <= 2 && abs($0.x) <= 2 })
     }
 
+    @MainActor func testLegacyVerticalZoomCanScrollAndRestoreToolbar() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openVerticalReader(legacy: true)
+        let fit = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.43))
+        center.doubleTap()
+        let zoomed = try XCTUnwrap(waitForMetrics(app) { $0.width > fit.width * 3 / 2 })
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.77))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.24))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let first = try XCTUnwrap(waitForMetrics(app) { $0.y > zoomed.y + 120 && $0.width == zoomed.width })
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertNotNil(waitForMetrics(app) { $0.y > first.y + 120 && $0.width == zoomed.width })
+        let close = app.buttons["reader-close"]
+        if close.exists { center.tap(); XCTAssertTrue(close.waitForNonExistence(timeout: 5)) }
+        center.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+    }
+
     @MainActor func testVerticalReaderSupportsTwoFingerPinch() throws {
         let app = try openVerticalReader()
         let fit = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })
@@ -79,7 +101,7 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
                         "Pinching out must enlarge images without switching to horizontal paging.")
     }
 
-    @MainActor private func openVerticalReader() throws -> XCUIApplication {
+    @MainActor private func openVerticalReader(legacy: Bool = false) throws -> XCUIApplication {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_GESTURES"] == "1")
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -87,6 +109,7 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launchEnvironment["EH_FIXTURE_VERTICAL_GESTURES"] = "1"
+        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
