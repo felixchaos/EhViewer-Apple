@@ -33,10 +33,13 @@ final class TabletSidebarUITests: XCTestCase {
         detailBack.tap()
         XCTAssertTrue(gallery.waitForExistence(timeout: 5))
 
-        let settings = sidebar.descendants(matching: .button)["设置"].firstMatch
-        XCTAssertTrue(settings.isHittable)
-        settings.tap()
-        XCTAssertTrue(settings.isSelected)
+        let subscription = app.buttons["adaptive-tab-sidebar-item-subscription"]
+        XCTAssertTrue(subscription.waitForExistence(timeout: 5))
+        XCTAssertTrue(subscription.isHittable)
+        subscription.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"),
+                                                  object: subscription)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
         toggle.tap()
         XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
         XCUIDevice.shared.orientation = .portrait
@@ -49,7 +52,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertFalse(sidebar.exists, "A width change must not override a user's collapsed sidebar.")
         toggle.tap()
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
-        XCTAssertTrue(settings.isSelected, "The selected destination survives closing and reopening.")
+        XCTAssertTrue(subscription.isSelected, "The selected destination survives closing and reopening.")
         #else
         throw XCTSkip("iPad-only navigation UI")
         #endif

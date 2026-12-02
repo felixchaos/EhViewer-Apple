@@ -509,6 +509,7 @@ private struct MainTabWorkspace: View {
                 .buttonStyle(.plain)
                 .listRowBackground(sidebarSelection == tab ? Color.accentColor.opacity(0.15) : nil)
                 .accessibilityAddTraits(sidebarSelection == tab ? .isSelected : [])
+                .accessibilityIdentifier("adaptive-tab-sidebar-item-\(tab)")
             }
         }
         .listStyle(.sidebar)
