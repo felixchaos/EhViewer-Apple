@@ -65,6 +65,7 @@ struct MainTabView: View {
         GeometryReader { geometry in
             #if os(iOS)
             let compact = !ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
+            let drawerOpen = !compact && isTabletSidebarPresented && downloadSetup == nil
             #else
             let compact = false
             #endif
@@ -136,6 +137,22 @@ struct MainTabView: View {
                 }
             }
             #if os(iOS)
+            // Place the drawer above every retained NavigationStack and outside
+            // the workspace clip. The underlying stage keeps its viewport.
+            .allowsHitTesting(!drawerOpen)
+            .accessibilityHidden(drawerOpen)
+            .overlay {
+                if drawerOpen {
+                    navigationDrawer
+                }
+            }
+            .onChange(of: active.id) { _, _ in setDrawerPresented(false) }
+            .onChange(of: compact) { _, isCompact in
+                if isCompact { setDrawerPresented(false) }
+            }
+            .onChange(of: downloadSetup != nil) { _, open in
+                if open { setDrawerPresented(false) }
+            }
             .transformPreference(EhHidesTabBarKey.self) { $0 = $0 || downloadSetup != nil }
             .ehFloatingTabBar(
                 items: MainTab.bottomTabs.map {
@@ -150,6 +167,74 @@ struct MainTabView: View {
             #endif
         }
     }
+
+    #if os(iOS)
+    private var navigationDrawer: some View {
+        ZStack {
+            Color.black.opacity(0.54).ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                adaptiveSidebar
+                Button {
+                    setDrawerPresented(false)
+                } label: {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Navigation Menu")
+                .accessibilityIdentifier("android-navigation-scrim")
+                .accessibilityAction(.escape) { setDrawerPresented(false) }
+            }
+        }
+    }
+
+    private func setDrawerPresented(_ presented: Bool) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+            isTabletSidebarPresented = presented
+        }
+    }
+
+    private var adaptiveSidebar: some View {
+        let sidebarSelection = active.navigation.sidebarSelection
+        return ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
+                    drawerRow(tab, selected: sidebarSelection == tab)
+                }
+                Divider()
+                // Keep the Apple account route available until the source's
+                // navigation account header is implemented.
+                drawerRow(.profile, selected: sidebarSelection == .profile)
+            }
+            .padding(.vertical, 8)
+        }
+        .frame(width: 280)
+        .frame(maxHeight: .infinity)
+        .background(EhColor.background)
+        .accessibilityIdentifier("adaptive-tab-sidebar")
+    }
+
+    private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
+        Button {
+            active.navigation.selectFromSidebar(tab)
+            setDrawerPresented(false)
+        } label: {
+            Label(tab.rawValue, systemImage: tab.icon)
+                .foregroundStyle(selected ? EhColor.accent : Color.primary)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .background(selected ? EhColor.accent.opacity(0.15) : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("adaptive-tab-sidebar-item-\(tab)")
+    }
+
+    #endif
 
     private func push(_ route: TagWorkspaceRoute) {
         if reduceMotion {
@@ -273,7 +358,6 @@ private struct MainTabWorkspace: View {
 
     #if os(iOS)
     @Binding var isTabletSidebarPresented: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceDrawerMotion
     let onRequestDirectRead: (GalleryInfo) -> Void
     @State private var mountedTabs: Set<Tab> = []
     @State private var nestedNavigation = false
@@ -353,56 +437,19 @@ private struct MainTabWorkspace: View {
         }
         #else
         GeometryReader { geometry in
-            // Window width only determines eligibility. Keep the user's choice
-            // when its window narrows, rotates, or pushes another workspace.
-            let sidebarAvailable = ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
-            let drawerOpen = sidebarAvailable && isTabletSidebarPresented && !isBatchSelecting
-            ZStack(alignment: .leading) {
-                VStack(spacing: 0) {
-                    if sidebarAvailable {
-                        tabletSidebarToolbar
-                    }
-                    // Drawer visibility must not resize or recreate the current page.
-                    ZStack {
-                        ForEach(workspace.navigation.retainedTabs.filter { mountedTabs.contains($0) || $0 == selectedTab }, id: \.self) { tab in
-                            tabLayer(tab) { tabContent(tab) }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .environment(\.ehHomeReselect, workspace.homeReselect)
-                    .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
-                    .onChange(of: selectedTab, initial: true) { _, tab in mountedTabs.insert(tab) }
+            VStack(spacing: 0) {
+                if ResponsiveLayout.usesTabSidebar(width: geometry.size.width) {
+                    tabletSidebarToolbar
                 }
-                .allowsHitTesting(!drawerOpen)
-                .accessibilityHidden(drawerOpen)
-
-                if drawerOpen {
-                    Color.black.opacity(0.54).ignoresSafeArea()
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    HStack(spacing: 0) {
-                        adaptiveSidebar
-                            .transition(.move(edge: .leading))
-                        Button {
-                            setDrawerPresented(false)
-                        } label: {
-                            Color.clear
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close Navigation Menu")
-                        .accessibilityIdentifier("android-navigation-scrim")
-                        .accessibilityAction(.escape) { setDrawerPresented(false) }
+                ZStack {
+                    ForEach(workspace.navigation.retainedTabs.filter { mountedTabs.contains($0) || $0 == selectedTab }, id: \.self) { tab in
+                        tabLayer(tab) { tabContent(tab) }
                     }
-                    .zIndex(1)
                 }
-            }
-            .onChange(of: sidebarAvailable) { _, available in
-                if !available { setDrawerPresented(false) }
-            }
-            .onChange(of: workspaceIsActive) { _, active in
-                if !active && isTabletSidebarPresented { setDrawerPresented(false) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.ehHomeReselect, workspace.homeReselect)
+                .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
+                .onChange(of: selectedTab, initial: true) { _, tab in mountedTabs.insert(tab) }
             }
             .allowsHitTesting(clipboardGallery == nil)
             .accessibilityHidden(clipboardGallery != nil)
@@ -501,7 +548,7 @@ private struct MainTabWorkspace: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button {
-                    setDrawerPresented(true)
+                    isTabletSidebarPresented = true
                 } label: {
                     Image(systemName: "line.3.horizontal")
                         .font(.title3)
@@ -518,49 +565,6 @@ private struct MainTabWorkspace: View {
             Divider()
         }
         .background(EhColor.background)
-    }
-
-    private func setDrawerPresented(_ presented: Bool) {
-        withAnimation(reduceDrawerMotion ? nil : .easeOut(duration: 0.22)) {
-            isTabletSidebarPresented = presented
-        }
-    }
-
-    private var adaptiveSidebar: some View {
-        let sidebarSelection = workspace.navigation.sidebarSelection
-        return ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
-                    drawerRow(tab, selected: sidebarSelection == tab)
-                }
-                Divider()
-                // Keep the Apple account route available until the source's
-                // navigation account header is implemented.
-                drawerRow(.profile, selected: sidebarSelection == .profile)
-            }
-            .padding(.vertical, 8)
-        }
-        .frame(width: 280)
-        .frame(maxHeight: .infinity)
-        .background(EhColor.background)
-        .accessibilityIdentifier("adaptive-tab-sidebar")
-    }
-
-    private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
-        Button {
-            workspace.navigation.selectFromSidebar(tab)
-            setDrawerPresented(false)
-        } label: {
-            Label(tab.rawValue, systemImage: tab.icon)
-                .foregroundStyle(selected ? EhColor.accent : Color.primary)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .background(selected ? EhColor.accent.opacity(0.15) : Color.clear)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("adaptive-tab-sidebar-item-\(tab)")
     }
 
     /// 保留全部页面的视图状态：切走的页面只是隐藏而不销毁，
