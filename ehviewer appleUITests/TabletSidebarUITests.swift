@@ -34,17 +34,31 @@ final class TabletSidebarUITests: XCTestCase {
         menu.tap()
         let subscription = app.buttons["adaptive-tab-sidebar-item-subscription"]
         XCTAssertTrue(subscription.waitForExistence(timeout: 5))
-        let rowFrame = subscription.frame
-        XCTAssertFalse(rowFrame.isEmpty)
-        let entry = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: rowFrame.midX - app.frame.minX, dy: rowFrame.midY - app.frame.minY))
-        entry.tap()
+        try tapCenter(of: subscription, in: app)
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
         menu.tap()
         XCTAssertTrue(subscription.waitForExistence(timeout: 5))
         XCTAssertTrue(subscription.isSelected)
+
+        try tapCenter(of: subscription, in: app)
+        XCTAssertTrue(drawer.exists, "Re-selecting the active destination must leave the drawer open.")
+        XCTAssertTrue(subscription.isSelected)
+
+        try tapCenter(of: history, in: app)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["阅读历史"].firstMatch.waitForExistence(timeout: 5))
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
     }
+    #if os(iOS)
+    @MainActor private func tapCenter(of element: XCUIElement, in app: XCUIApplication) throws {
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        let frame = element.frame
+        XCTAssertFalse(frame.isEmpty, "Navigation item has no on-screen geometry")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+            .tap()
+    }
+    #endif
 }

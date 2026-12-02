@@ -219,6 +219,8 @@ struct MainTabView: View {
 
     private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
         Button {
+            // The Android drawer leaves the current route and drawer intact on reselect.
+            guard active.navigation.sidebarSelection != tab else { return }
             active.navigation.selectFromSidebar(tab)
             setDrawerPresented(false)
         } label: {
