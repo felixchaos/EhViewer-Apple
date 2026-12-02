@@ -29,12 +29,16 @@ struct ReaderPageGrid: View {
         self.onSelect = onSelect
         let cached = GalleryCache.shared.getDetail(gid: gid).flatMap { $0.info.token == token ? $0 : nil }
         let site = GalleryActionService.siteBaseURL
-        _previews = State(initialValue: ReaderPreviewSource(
-            seed: seed ?? cached?.previewSet,
-            batchCount: cached?.previewPages,
-            fetch: OfflineGallery.isImported(gid: gid, token: token) ? nil : { page in
+        let fetch: ReaderPreviewSource.Fetch?
+        if OfflineGallery.isImported(gid: gid, token: token) {
+            fetch = nil
+        } else {
+            fetch = { page in
                 try await EhAPI.shared.getPreviewSet(url: "\(site)g/\(gid)/\(token)/?p=\(page)")
             }
+        }
+        _previews = State(initialValue: ReaderPreviewSource(
+            seed: seed ?? cached?.previewSet, batchCount: cached?.previewPages, fetch: fetch
         ))
     }
 
