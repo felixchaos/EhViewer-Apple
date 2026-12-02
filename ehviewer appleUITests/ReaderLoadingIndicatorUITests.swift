@@ -8,12 +8,11 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let indicator = app.descendants(matching: .any)["reader-image-loading"].firstMatch
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
         let close = app.buttons["reader-close"]
-        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
         center.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The center tap must work before the image appears.")
-        center.tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.waitForExistence(timeout: 3), "The center tap must reveal Back before the image appears.")
+        XCTAssertTrue(indicator.exists, "The toolbar must come back while artwork is still loading.")
         XCTAssertTrue(close.isHittable)
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
@@ -30,12 +29,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
         XCTAssertTrue(spread.waitForExistence(timeout: 24))
         let close = app.buttons["reader-close"]
-        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
         center.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "Fitted spread artwork must keep receiving taps.")
-        center.tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.waitForExistence(timeout: 3), "Fitted spread artwork must reveal Back on a center tap.")
         XCTAssertTrue(close.isHittable)
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
