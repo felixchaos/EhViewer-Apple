@@ -1,6 +1,46 @@
 import XCTest
 
 final class ReaderLoadingIndicatorUITests: XCTestCase {
+    @MainActor func testCenterTapRestoresCloseWhileSpreadIsLoading() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread")
+        let indicator = app.descendants(matching: .any)["reader-image-loading"].firstMatch
+        XCTAssertTrue(indicator.waitForExistence(timeout: 5))
+        let close = app.buttons["reader-close"]
+        XCTAssertTrue(close.isHittable)
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        center.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The center tap must work before the image appears.")
+        center.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+        let detailBack = app.buttons["gallery-detail-back"]
+        XCTAssertTrue(detailBack.isHittable)
+        detailBack.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+    }
+
+    @MainActor func testCenterTapRestoresCloseOnLoadedWideSpread() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread")
+        let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
+        XCTAssertTrue(spread.waitForExistence(timeout: 24))
+        let close = app.buttons["reader-close"]
+        XCTAssertTrue(close.isHittable)
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        center.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "Fitted spread artwork must keep receiving taps.")
+        center.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+    }
+
     @MainActor func testDoubleSpreadHasOneIndicatorWhenOneImageFinishesEarlier() throws {
         let app = try openReader(mode: "spread")
         let active = app.descendants(matching: .any).matching(identifier: "reader-image-loading")
