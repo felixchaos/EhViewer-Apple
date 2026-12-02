@@ -145,6 +145,108 @@ struct ReaderResizeTests {
 }
 
 @MainActor
+struct ReaderWidePageTests {
+    private func makeReader() -> ReaderViewModel {
+        let vm = ReaderViewModel()
+        vm.totalPages = 9
+        vm.currentPage = 4
+        vm.updateLayout(screenWidth: 1024, screenHeight: 680)
+        return vm
+    }
+
+    private func artwork(wide: Bool) -> PlatformImage {
+        let width = wide ? 48 : 24
+        let height = wide ? 24 : 48
+        let cg = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                           bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        #if os(iOS)
+        return UIImage(cgImage: cg)
+        #else
+        return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+        #endif
+    }
+
+    @Test func separatesLandscapePagesAtEitherSideAndPreservesExactLogicalPage() {
+        let vm = makeReader()
+        let wide = artwork(wide: true)
+        #expect(vm.spreads.map(\.pages) == [[0], [1, 2], [3, 4], [5, 6], [7, 8]])
+        vm.publishDecodedPage(wide, at: 2)
+        #expect(vm.spreads.map(\.pages) == [[0], [1], [2], [3, 4], [5, 6], [7, 8]])
+        vm.publishDecodedPage(wide, at: 3)
+        #expect(vm.spreads.map(\.pages) == [[0], [1], [2], [3], [4, 5], [6, 7], [8]])
+        #expect(vm.currentSpreadIndex == 4)
+        #expect(vm.currentPage == 4)
+        #expect(vm.pageTurnTarget(forSpreadID: vm.currentSpreadIndex) == nil)
+        #expect(vm.spreadPresentation(at: 2, direction: .rightToLeft)?.image === wide)
+        #expect(vm.spreadPresentation(at: 3, direction: .leftToRight)?.displayedPage == 3)
+    }
+
+    @Test func learnsInSinglePageModeAndDoesNotForgetEvictedDimensions() {
+        let vm = makeReader()
+        vm.toggleDoublePage()
+        vm.publishDecodedPage(artwork(wide: true), at: 4)
+        vm.cachedImages.removeAll()
+        #expect(vm.spreads.map(\.pages) == (0..<9).map { [$0] })
+        vm.toggleDoublePage()
+        #expect(vm.spreads.map(\.pages) == [[0], [1, 2], [3], [4], [5, 6], [7, 8]])
+        #expect(vm.spreads[vm.spreadIndex(for: 4)].isSingle)
+        #expect(vm.currentPage == 4)
+        _ = vm.prepareForGallery(targetGid: 1584, targetToken: "fixture")
+        vm.totalPages = 9
+        vm.computeSpreads()
+        #expect(vm.spreads.map(\.pages) == [[0], [1, 2], [3, 4], [5, 6], [7, 8]])
+    }
+
+    @Test func repeatedAndUnchangedShapesDoNotInvalidateTheScrollAnchor() {
+        let vm = makeReader()
+        let wide = artwork(wide: true)
+        let portrait = artwork(wide: false)
+        let before = vm.spreadLayoutRevision
+        vm.publishDecodedPage(portrait, at: 1)
+        #expect(vm.spreadLayoutRevision == before)
+        vm.publishDecodedPage(wide, at: 2)
+        let changed = vm.spreadLayoutRevision
+        #expect(changed != before)
+        vm.publishDecodedPage(wide, at: 2)
+        #expect(vm.spreadLayoutRevision == changed)
+        vm.publishDecodedPage(portrait, at: 2)
+        #expect(vm.spreadLayoutRevision != changed)
+        #expect(vm.spreads.map(\.pages) == [[0], [1, 2], [3, 4], [5, 6], [7, 8]])
+    }
+
+    #if os(iOS)
+    @Test func rotatedSourceUsesDisplayDimensions() throws {
+        let vm = makeReader()
+        let portrait = artwork(wide: false)
+        let rotated = UIImage(cgImage: try #require(portrait.cgImage), scale: 1, orientation: .right)
+        vm.publishDecodedPage(rotated, at: 4)
+        #expect(vm.spreads[vm.spreadIndex(for: 4)].pages == [4])
+    }
+
+    @Test func downloadedAndSharedImagesApplyTheSamePageShape() async throws {
+        let owner = makeReader()
+        let viewer = makeReader()
+        let gid = Int64.random(in: 900010012000...900010099999)
+        owner.gid = gid
+        viewer.gid = gid
+        owner.token = "fixture"
+        viewer.token = "fixture"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        try #require(artwork(wide: true).pngData()).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        owner.imageURLs[4] = url.absoluteString
+        await owner.loadDownloadedPage(4, from: url, source: url.absoluteString)
+        #expect(owner.spreads[owner.spreadIndex(for: 4)].pages == [4])
+        #expect(viewer.cachedImages.isEmpty)
+        viewer.learnCachedSpreadShapes(for: [3, 4])
+        #expect(viewer.spreads[viewer.spreadIndex(for: 4)].pages == [4])
+        #expect(viewer.cachedImages.isEmpty)
+    }
+    #endif
+}
+
+@MainActor
 struct ReaderOpeningTests {
     private func withStore(_ operation: (ReaderProgressStore, UserDefaults) -> Void) throws {
         let suite = "ehviewer.reader-opening.\(UUID())"
@@ -972,10 +1074,10 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         let restored = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft)).image
         #expect(restored !== reversed)
 
-        model.cachedImages[1] = page(CGSize(width: 48, height: 32), color: .green)
+        model.cachedImages[1] = page(CGSize(width: 32, height: 48), color: .green)
         let replacement = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft))
         #expect(replacement.image !== restored)
-        #expect(replacement.logicalSize == CGSize(width: 80, height: 32))
+        #expect(replacement.logicalSize == CGSize(width: 64, height: 48))
     }
 
     @Test func composingAnotherPairAndDiscardingKeepsAtMostOneEntry() throws {

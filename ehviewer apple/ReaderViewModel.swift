@@ -164,6 +164,9 @@ class ReaderViewModel {
     var isDoublePageEnabled: Bool = false
     /// 页面展页列表 (单页模式下每个 spread 只有一页)
     var spreads: [PageSpread] = []
+    /// Page shapes belong to this gallery, not to the evictable pixel cache.
+    @ObservationIgnored private var landscapePages: Set<Int> = []
+    private(set) var spreadLayoutRevision: UInt64 = 0
     /// 当前展页索引 (Perf P0-1: Optional for scrollPosition binding)
     var currentSpreadIndex: Int? = 0
 
@@ -406,14 +409,56 @@ class ReaderViewModel {
         return spread.pages.contains(currentPage) ? nil : spread.primaryPage
     }
 
-    /// 计算 spreads 数组 — 封面(page 0)单独显示，后续两两配对
+    /// Publish every decoded source through the same path; ImageIO already
+    /// applies the file's orientation, so this measures the displayed image.
+    func publishDecodedPage(_ image: PlatformImage, at page: Int) {
+        if recordPageShape(image, at: page) { reflowSpreads() }
+        cachedImages[page] = image
+    }
+
+    /// A second reader window can already have these images in the shared
+    /// cache. Learn their shape on the spread's loading task, not in its body.
+    func learnCachedSpreadShapes(for pages: [Int]) {
+        var changed = false
+        for page in pages {
+            if let image = image(at: page), recordPageShape(image, at: page) {
+                changed = true
+            }
+        }
+        if changed { reflowSpreads() }
+    }
+
+    private static func isLandscapePageImage(_ image: PlatformImage) -> Bool {
+        let size = image.size
+        return size.height > 0 && size.width > size.height
+    }
+
+    private func recordPageShape(_ image: PlatformImage, at page: Int) -> Bool {
+        guard page > 0, page < totalPages else { return false }
+        if Self.isLandscapePageImage(image) {
+            return landscapePages.insert(page).inserted
+        }
+        return landscapePages.remove(page) != nil
+    }
+
+    private func reflowSpreads() {
+        guard isDoublePageEnabled else { return }
+        #if os(iOS)
+        discardSpreadComposition()
+        #endif
+        computeSpreads()
+        syncSpreadIndex()
+    }
+
+    /// Cover and known wide images stay on their own. Only pair adjacent
+    /// portrait/unknown pages; never pair across a wide image.
     func computeSpreads() {
-        guard totalPages > 0 else { spreads = []; return }
+        guard totalPages > 0 else { setSpreads([]); return }
 
         if !isDoublePageEnabled {
-            spreads = (0..<totalPages).map {
+            setSpreads((0..<totalPages).map {
                 PageSpread(id: $0, primaryPage: $0, secondaryPage: nil)
-            }
+            })
             return
         }
 
@@ -423,7 +468,7 @@ class ReaderViewModel {
         var i = 1
         var spreadIdx = 1
         while i < totalPages {
-            if i + 1 < totalPages {
+            if i + 1 < totalPages, !landscapePages.contains(i), !landscapePages.contains(i + 1) {
                 result.append(PageSpread(id: spreadIdx, primaryPage: i, secondaryPage: i + 1))
                 i += 2
             } else {
@@ -432,7 +477,13 @@ class ReaderViewModel {
             }
             spreadIdx += 1
         }
-        spreads = result
+        setSpreads(result)
+    }
+
+    private func setSpreads(_ updated: [PageSpread]) {
+        guard spreads != updated else { return }
+        spreads = updated
+        spreadLayoutRevision &+= 1
     }
 
     /// 根据 currentPage 同步 currentSpreadIndex
@@ -520,6 +571,15 @@ class ReaderViewModel {
                 return SpreadPresentation(image: secondary, displayedPage: page, logicalSize: nil)
             }
             return nil
+        }
+
+        // A shared-cache hit can be visible just before its loading task
+        // registers the dimensions. Never build a transient wrong composite.
+        if Self.isLandscapePageImage(primary) || Self.isLandscapePageImage(secondary) {
+            if currentPage == spread.secondaryPage, let page = spread.secondaryPage {
+                return SpreadPresentation(image: secondary, displayedPage: page, logicalSize: nil)
+            }
+            return SpreadPresentation(image: primary, displayedPage: spread.primaryPage, logicalSize: nil)
         }
 
         #if os(iOS)
@@ -663,7 +723,7 @@ class ReaderViewModel {
             if cachedImages[p] == nil {
                 let key = cacheKey(for: p)
                 if let img = Self.imageCache.object(forKey: key) {
-                    cachedImages[p] = img
+                    publishDecodedPage(img, at: p)
                     restored = true
                 }
             }
@@ -768,7 +828,8 @@ class ReaderViewModel {
         verticalScrollPage = 0
 
         // 双页模式
-        spreads = []
+        setSpreads([])
+        landscapePages.removeAll()
         currentSpreadIndex = 0
 
         // 图片数据
@@ -926,8 +987,10 @@ class ReaderViewModel {
         guard canLoadForPageSelection(owner) else { return }
 
         // 双页模式下同时加载副页
-        if isDoublePageEnabled, spreadIdx < spreads.count {
-            let spread = spreads[spreadIdx]
+        // Loading the selected image can split its provisional spread.
+        let refreshedSpreadIdx = spreadIndex(for: page)
+        if isDoublePageEnabled, refreshedSpreadIdx < spreads.count {
+            let spread = spreads[refreshedSpreadIdx]
             for p in spread.pages where p != page {
                 await loadPageForSelection(p, owner: owner, resolve: resolve, load: load)
                 guard canLoadForPageSelection(owner) else { return }
@@ -1027,7 +1090,7 @@ class ReaderViewModel {
         // 已缓存 → 直接提升到 Observable 层 (使用 gid:page 复合 key)
         let key = cacheKey(for: index)
         if let cached = Self.imageCache.object(forKey: key) {
-            if cachedImages[index] == nil { cachedImages[index] = cached }
+            if cachedImages[index] == nil { publishDecodedPage(cached, at: index) }
             return
         }
         // 内存里没有 → 先看磁盘缓存。
@@ -1258,7 +1321,7 @@ class ReaderViewModel {
         guard ownsDownload(index, owner) else { return }
 
         Self.imageCache.setObject(image, forKey: cacheKey(for: index), cost: Self.decodedCost(of: image))
-        cachedImages[index] = image
+        publishDecodedPage(image, at: index)
         errorPages.remove(index)
         downloadProgress.removeValue(forKey: index)
         evictDistantPages(from: currentPage)
@@ -1302,7 +1365,7 @@ class ReaderViewModel {
         guard let image else { return .missing }
 
         Self.imageCache.setObject(image, forKey: key, cost: Self.decodedCost(of: image))
-        cachedImages[index] = image
+        publishDecodedPage(image, at: index)
         return .loaded
     }
 
@@ -1356,7 +1419,8 @@ class ReaderViewModel {
         let key = cacheKey(for: index)
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.readerLoadingMode != nil, gallery == EhOfflineUIFixture.synthetic.gid {
+        if let mode = EhOfflineUIFixture.readerLoadingMode, mode != "spread-wide-page",
+           gallery == EhOfflineUIFixture.synthetic.gid {
             // Deliberately hold a real local image read at two repeatable phases.
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
             guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return }
@@ -1391,7 +1455,7 @@ class ReaderViewModel {
 
         if let image {
             Self.imageCache.setObject(image, forKey: key, cost: Self.decodedCost(of: image))
-            cachedImages[index] = image
+            publishDecodedPage(image, at: index)
             downloadProgress.removeValue(forKey: index)
             errorPages.remove(index)
         } else {

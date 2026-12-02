@@ -129,6 +129,7 @@ struct ImageReaderView: View {
     @State private var singlePagePaging = ReaderPagingCommit()
     @State private var zoomedSinglePages: Set<Int> = []
     @State private var spreadPaging = ReaderPagingCommit()
+    @State private var spreadMovementRevision: UInt64?
     // The model's spread index remains the committed one during a swipe
     // so keyboard, tap and grid actions don't start from a transient ID.
     @State private var nativeSpreadAnchor: Int?
@@ -789,7 +790,7 @@ struct ImageReaderView: View {
                     .background(alignment: .topLeading) {
                         if #unavailable(iOS 18) {
                             ReaderLegacyScroll(onMovement: {
-                                spreadPaging.begin(from: vm.currentPage)
+                                beginSpreadPaging()
                             }, onRest: settleSpreadPaging)
                                 .frame(width: 0, height: 0)
                                 .allowsHitTesting(false)
@@ -802,7 +803,14 @@ struct ImageReaderView: View {
                 .scrollPosition(id: $nativeSpreadAnchor)
                 .environment(\.layoutDirection, readingDirection == .rightToLeft ? .rightToLeft : .leftToRight)
                 .onAppear { nativeSpreadAnchor = vm.currentSpreadIndex }
-                .onDisappear { spreadPaging = ReaderPagingCommit() }
+                .onDisappear {
+                    spreadPaging = ReaderPagingCommit()
+                    spreadMovementRevision = nil
+                }
+                .onChange(of: vm.spreadLayoutRevision) { _, _ in
+                    // The same ordinal can now describe different pages.
+                    nativeSpreadAnchor = vm.currentSpreadIndex
+                }
                 .onChange(of: vm.currentPage) { _, _ in spreadPaging.explicitPageChanged() }
                 .onChange(of: vm.currentSpreadIndex) { _, newIndex in
                     if nativeSpreadAnchor != newIndex {
@@ -810,7 +818,7 @@ struct ImageReaderView: View {
                     }
                 }
                 .modifier(ReaderNativePhase(onMovement: {
-                    spreadPaging.begin(from: vm.currentPage)
+                    beginSpreadPaging()
                 }, onRest: settleSpreadPaging))
                 #else
                 .scrollPosition(id: $vm.currentSpreadIndex)
@@ -865,7 +873,18 @@ struct ImageReaderView: View {
     }
 
     #if os(iOS)
+    private func beginSpreadPaging() {
+        if spreadMovementRevision == nil {
+            spreadMovementRevision = vm.spreadLayoutRevision
+        }
+        spreadPaging.begin(from: vm.currentPage)
+    }
+
     private func settleSpreadPaging() {
+            defer { spreadMovementRevision = nil }
+            if let revision = spreadMovementRevision, revision != vm.spreadLayoutRevision {
+                spreadPaging.explicitPageChanged()
+            }
             let candidate = vm.pageTurnTarget(forSpreadID: nativeSpreadAnchor)
             switch spreadPaging.settle(
                 logicalPage: vm.currentPage, candidate: candidate, totalPages: vm.totalPages
@@ -967,8 +986,9 @@ struct ImageReaderView: View {
                     .background { unavailableArtworkTapTarget }
             }
         }
-        .task(id: spread.pages.map { "\(vm.imageURLs[$0] ?? "")_\(vm.retryGeneration[$0, default: 0])" }
+        .task(id: spread.pages.map { "\($0)_\(vm.imageURLs[$0] ?? "")_\(vm.retryGeneration[$0, default: 0])" }
                         .joined(separator: "|")) {
+            vm.learnCachedSpreadShapes(for: spread.pages)
             // The secondary page must keep loading even if its partner already rendered.
             await withTaskGroup(of: Void.self) { group in
                 for p in spread.pages {

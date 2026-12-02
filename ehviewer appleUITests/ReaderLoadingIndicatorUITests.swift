@@ -38,6 +38,24 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
     }
 
+    @MainActor func testLandscapePageStaysSoloAndAdjacentPortraitIsStillReachable() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread-wide-page")
+        let wide = app.descendants(matching: .any)["reader-drawn-page-2"].firstMatch
+        let next = app.descendants(matching: .any)["reader-drawn-page-3"].firstMatch
+        XCTAssertTrue(wide.waitForExistence(timeout: 10))
+        XCTAssertTrue(wide.frame.contains(CGPoint(x: app.frame.midX, y: app.frame.midY)))
+        XCTAssertFalse(app.descendants(matching: .any)["reader-drawn-spread"].exists)
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.50)).tap()
+        let centered = NSPredicate { _, _ in
+            next.exists && next.frame.contains(CGPoint(x: app.frame.midX, y: app.frame.midY))
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: centered, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed)
+    }
+
     @MainActor func testDoubleSpreadHasOneIndicatorWhenOneImageFinishesEarlier() throws {
         let app = try openReader(mode: "spread")
         let active = app.descendants(matching: .any).matching(identifier: "reader-image-loading")
