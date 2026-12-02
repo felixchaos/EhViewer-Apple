@@ -50,9 +50,6 @@ struct ZoomableImageView: UIViewRepresentable {
         scrollView.scaleMode = scaleMode
         scrollView.startPosition = startPosition
         scrollView.allowsHorizontalScrollAtMinZoom = allowsHorizontalScrollAtMinZoom
-        // 初始禁用滚动，防止内层 panGesture 拦截父级 ScrollView 的翻页手势
-        // layoutSubviews 完成后会根据内容溢出情况正确设置
-        scrollView.isScrollEnabled = false
 
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleToFill  // 手动设置 frame，不依赖 contentMode
@@ -193,7 +190,7 @@ struct ZoomableImageView: UIViewRepresentable {
 
             if let zoomScrollView = scrollView as? ZoomableScrollView {
                 zoomScrollView.clampHorizontalOffset()
-                zoomScrollView.updateScrollEnabled()
+                zoomScrollView.updateScrollInteraction()
 
                 let isZoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
                 // 通知外层缩放状态变化
@@ -206,7 +203,7 @@ struct ZoomableImageView: UIViewRepresentable {
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             if let zoomScrollView = scrollView as? ZoomableScrollView {
-                zoomScrollView.updateScrollEnabled()
+                zoomScrollView.updateScrollInteraction()
 
                 let isZoomed = scale > scrollView.minimumZoomScale + 0.01
                 if isZoomed != lastIsZoomed {
@@ -243,8 +240,9 @@ struct ZoomableImageView: UIViewRepresentable {
             // 传入点击位置(相对于 scrollView 视口)和视口尺寸
             // 对齐 Android GalleryView.onSingleTapConfirmed: 由外层根据坐标判断区域
             let location = gesture.location(in: scrollView)
-            let size = scrollView.bounds.size
-            onSingleTap?(location, size)
+            let viewport = scrollView.bounds
+            onSingleTap?(CGPoint(x: location.x - viewport.minX, y: location.y - viewport.minY),
+                         viewport.size)
         }
 
     }
@@ -265,19 +263,17 @@ class ZoomableScrollView: UIScrollView {
     /// 是否允许 1x 缩放时水平滚动 (垂直滚动模式需要)
     var allowsHorizontalScrollAtMinZoom: Bool = false
 
-    /// 根据当前缩放、内容溢出状态更新 isScrollEnabled / bounces
-    /// — 1x + 无溢出: 禁用滚动，让父 ScrollView 处理翻页手势
-    /// — 放大 / 内容溢出: 启用滚动，允许用户平移查看
-    func updateScrollEnabled() {
-        let isZoomed = zoomScale > minimumZoomScale + 0.01
-        let contentOverflows = contentSize.width > bounds.width + 1 ||
-                               contentSize.height > bounds.height + 1
-        let shouldScroll = isZoomed || contentOverflows || allowsHorizontalScrollAtMinZoom
-        isScrollEnabled = shouldScroll
-        // 不禁用 panGestureRecognizer — 依赖 gestureRecognizerShouldBegin 返回 false
-        // 来让 pan 立即 .failed，配合 require(toFail:) 链触发父级翻页
-        // (iOS 上已改用 SwiftUIZoomableImage 避免嵌套 UIScrollView 问题)
-        bounces = !isZoomed
+    // Leave the view enabled to receive taps and pinches. Reject only
+    // a pan that has nothing to move, so the outer reader can still page.
+    private var allowsPan: Bool {
+        zoomScale > minimumZoomScale + 0.01
+            || contentSize.width > bounds.width + 1
+            || contentSize.height > bounds.height + 1
+            || allowsHorizontalScrollAtMinZoom
+    }
+
+    func updateScrollInteraction() {
+        bounces = zoomScale <= minimumZoomScale + 0.01
     }
 
     /// 已关联的父级 pan 手势 (用于 require(toFail:) 去重)
@@ -321,11 +317,11 @@ class ZoomableScrollView: UIScrollView {
         // 仅在 1x (未缩放) 且 bounds 发生变化时重新计算图片布局
         guard zoomScale <= minimumZoomScale + 0.01 else {
             centerImageView()
-            updateScrollEnabled()  // 缩放状态下也确保 pan 手势状态正确
+            updateScrollInteraction()  // 缩放状态下也确保 pan 手势状态正确
             return
         }
         guard bounds.size != lastLayoutBoundsSize else {
-            updateScrollEnabled()  // bounds 未变仍要同步手势状态 (view 复用场景)
+            updateScrollInteraction()  // bounds 未变仍要同步手势状态 (view 复用场景)
             return
         }
         lastLayoutBoundsSize = bounds.size
@@ -370,7 +366,7 @@ class ZoomableScrollView: UIScrollView {
         }
 
         // 布局完成后更新滚动状态 — 确保 1x 缩放时不拦截父 ScrollView 的翻页手势
-        updateScrollEnabled()
+        updateScrollInteraction()
     }
 
     /// 居中图片: 小于屏幕时居中，大于屏幕时对齐边缘 (对齐 Android ImageView.adjustPosition)
@@ -437,14 +433,7 @@ class ZoomableScrollView: UIScrollView {
                 }
             }
 
-            // ② 滚动禁用 (1x 缩放 + 无内容溢出) → 拒绝所有 pan
-            // isScrollEnabled 由 updateScrollEnabled() 根据缩放/溢出/模式计算
-            // 当为 false 时，内层 UIScrollView 不需要处理任何 pan 手势，
-            // 全部透传给父 SwiftUI ScrollView 处理翻页
-            // 这同时修复: 斜向/纵向 pan 被内层吞掉、非 fit/fitWidth 模式翻页失效
-            if !isScrollEnabled {
-                return false
-            }
+            if !allowsPan { return false }
 
             // ③ 滚动启用 (放大 或 1x 内容溢出):
             // 水平方向处理: 无水平溢出 → 直接透传; 有水平溢出 → 边缘透传

@@ -220,6 +220,9 @@ struct ImageReaderView: View {
                         #endif
                     }
                 }
+                .background {
+                    if vm.totalPages == 0 { unavailableArtworkTapTarget }
+                }
                 .ignoresSafeArea(.container)
 
                 // 沉浸式覆盖层 (顶部/底部滑入动画)
@@ -961,6 +964,7 @@ struct ImageReaderView: View {
             } else {
                 pageLoadingIndicator(for: spread.pages, active: active)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { unavailableArtworkTapTarget }
             }
         }
         .task(id: spread.pages.map { "\(vm.imageURLs[$0] ?? "")_\(vm.retryGeneration[$0, default: 0])" }
@@ -1189,7 +1193,13 @@ struct ImageReaderView: View {
     }
 
     private func handleSettledVerticalTap(at point: CGPoint, size: CGSize) {
-        // A scroll settling on another image must not also trigger a tap zone.
+        // A confirmed center tap is an explicit request for controls,
+        // including immediately after scrolling. Keep the settling guard
+        // for the side zones, where an accidental tap would change pages.
+        if isReaderControlTap(at: point, in: size) {
+            toggleReaderControls()
+            return
+        }
         guard Date().timeIntervalSince(lastScrollChangeTime) > 0.5 else { return }
         handleTapZone(location: point, viewSize: size)
     }
@@ -1379,6 +1389,7 @@ struct ImageReaderView: View {
             } else {
                 pageLoadingIndicator(for: [index], active: index == vm.currentPage)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { unavailableArtworkTapTarget }
                     .task(id: "\(vm.imageURLs[index] ?? "")_\(vm.retryGeneration[index, default: 0])") {
                         await vm.superviseLoading(of: index)
                     }
@@ -1387,6 +1398,29 @@ struct ImageReaderView: View {
     }
 
     // MARK: - Tap Zone Detection
+
+    private var unavailableArtworkTapTarget: some View {
+        GeometryReader { geometry in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    guard isReaderControlTap(at: tap.location, in: geometry.size) else { return }
+                    toggleReaderControls()
+                })
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func isReaderControlTap(at point: CGPoint, in size: CGSize) -> Bool {
+        guard size.width > 0, size.height > 0 else { return false }
+        return (tapZoneRatio...(1 - tapZoneRatio)).contains(point.x / size.width)
+            && point.y / size.height > tapZoneVerticalDeadZone
+            && point.y / size.height < 1 - tapZoneVerticalDeadZone
+    }
+
+    private func toggleReaderControls() {
+        withAnimation(.easeInOut(duration: 0.2)) { showOverlay.toggle() }
+    }
 
     private func handleTapZone(location: CGPoint, viewSize: CGSize) {
         guard viewSize.width > 0 && viewSize.height > 0 else { return }
@@ -1414,7 +1448,7 @@ struct ImageReaderView: View {
             }
         } else {
             // 中间 50%: 切换工具栏
-            withAnimation(.easeInOut(duration: 0.2)) { showOverlay.toggle() }
+            toggleReaderControls()
         }
     }
 
@@ -1582,6 +1616,8 @@ struct ImageReaderView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(EhReaderChrome.label)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("返回")
                 .accessibilityIdentifier("reader-close")
@@ -1595,8 +1631,8 @@ struct ImageReaderView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 38)
-            .ehReaderGlass(cornerRadius: 19)
+            .frame(height: 44)
+            .ehReaderGlass(cornerRadius: 22)
 
             Spacer(minLength: 8)
 
@@ -2020,6 +2056,7 @@ private struct SwiftUIZoomableImage: View {
         let ratio = imgSize.width > 0 ? imgSize.height / imgSize.width : 1.0
 
         imageContent(ratio: ratio)
+            .contentShape(Rectangle())
             .background {
                 GeometryReader { geo in
                     Color.clear
