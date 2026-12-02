@@ -164,8 +164,9 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         private func fixtureTrace(_ message: @autoclosure () -> String) {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if leading && ReaderLegacyGesturePath.forceForFixture {
+                let line = message()
                 Logger(subsystem: "Stellatrix.ehviewer-apple", category: "ReaderLegacyEdgeFixture")
-                    .notice("\(message(), privacy: .public)")
+                    .notice("\(line, privacy: .public)")
             }
             #endif
         }
