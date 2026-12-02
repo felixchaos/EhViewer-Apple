@@ -40,6 +40,7 @@ let package = Package(
             ],
             path: "Sources/EhCookie"
         ),
+        .testTarget(name: "EhCookieTests", dependencies: ["EhCookie"]),
         .target(
             name: "EhDNS",
             dependencies: [
