@@ -51,14 +51,7 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         private weak var gestureHost: UIView?
         var onChange: (UIPanGestureRecognizer) -> Void = { _ in }
         lazy var pan: UIPanGestureRecognizer = {
-            let recognizer: UIPanGestureRecognizer
-            if leading {
-                let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(changed(_:)))
-                edge.edges = .left
-                recognizer = edge
-            } else {
-                recognizer = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
-            }
+            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
             recognizer.maximumNumberOfTouches = 1
             recognizer.delegate = self
             return recognizer
@@ -145,8 +138,11 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            let velocity = pan.velocity(in: self)
-            return (leading ? velocity.x : -velocity.x) > abs(velocity.y)
+            let velocity = pan.velocity(in: pan.view)
+            let translation = pan.translation(in: pan.view)
+            let movement = max(abs(velocity.x), abs(velocity.y)) > 1 ? velocity : translation
+            fixtureTrace("begin velocity=\(velocity) translation=\(translation)")
+            return (leading ? movement.x : -movement.x) > abs(movement.y)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
