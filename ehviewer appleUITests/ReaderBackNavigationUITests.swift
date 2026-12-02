@@ -82,13 +82,13 @@ final class ReaderBackNavigationUITests: XCTestCase {
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
         center.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6), "An artwork tap must hide the iOS 17 toolbar.")
-        edgeDrag(in: app, to: 0.065, atY: 0.30, velocity: .slow, hold: 0.4)
+        edgeDrag(in: app, to: 0.065, atY: 0.30, fromX: 0.021, velocity: .slow, hold: 0.4)
         XCTAssertTrue(artwork.exists)
         center.tap()
         XCTAssertTrue(waitForHit(close), "A center tap must still restore Back.")
         center.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
-        edgeDrag(in: app, to: 0.78, atY: 0.30, velocity: .fast, hold: 0)
+        edgeDrag(in: app, to: 0.78, atY: 0.30, fromX: 0.021, velocity: .fast, hold: 0)
         XCTAssertTrue(artwork.waitForNonExistence(timeout: 6),
                       "The legacy left edge must exit independently of toolbar state.")
         XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
@@ -239,9 +239,9 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(readerArtwork(in: app).waitForExistence(timeout: 8))
     }
 
-    @MainActor private func edgeDrag(in app: XCUIApplication, to x: CGFloat, atY: CGFloat = 0.47,
+    @MainActor private func edgeDrag(in app: XCUIApplication, to x: CGFloat, atY: CGFloat = 0.47, fromX: CGFloat = 0.006,
                                      velocity: XCUIGestureVelocity, hold: TimeInterval) {
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.006, dy: atY))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: fromX, dy: atY))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: atY))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
     }

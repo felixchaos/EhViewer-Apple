@@ -21,20 +21,7 @@ struct ReaderInteractiveBack: ViewModifier {
             content.gesture(ReaderBackEdgePan(onProgress: updateOffset, onFinish: finish))
         } else {
             content.background {
-                ReaderLegacyEdgePan(leading: true, edgeWidth: 24, enabled: !finishing) { pan in
-                    guard let view = pan.view else { return }
-                    let distance = max(0, pan.translation(in: view).x)
-                    switch pan.state {
-                    case .began, .changed:
-                        updateOffset(min(distance, view.bounds.width))
-                    case .ended:
-                        finish(distance > 80 || pan.velocity(in: view).x > 500, width: view.bounds.width)
-                    case .cancelled, .failed:
-                        finish(false, width: view.bounds.width)
-                    default:
-                        break
-                    }
-                }
+                ReaderLegacyBackBridge(enabled: !finishing, onProgress: updateOffset, onFinish: finish)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea(.container)
                 .allowsHitTesting(false)
