@@ -15,6 +15,7 @@ enum MainTab: String, CaseIterable {
     case profile = "我的"
 
     static let bottomTabs: [Self] = [.home, .favorites, .downloads, .history, .profile]
+    static let androidDrawerTabs: [Self] = [.home, .subscription, .popular, .toplist, .favorites, .history, .downloads, .settings]
     static let sidebarTabs = allCases.filter { $0 != .more }
     static let moreTabs = sidebarTabs.filter { !bottomTabs.contains($0) }
 
