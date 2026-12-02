@@ -4,11 +4,12 @@ final class TabletSidebarUITests: XCTestCase {
     @MainActor func testSidebarClosesAndReopensWithoutReplacingDetailOrSelection() throws {
         #if os(iOS)
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launch()
-        try XCTSkipUnless(app.frame.width >= 696, "Requires a full-width iPad in portrait.")
+        try XCTSkipUnless(app.frame.width >= 696, "Requires the real wide-pane layout of at least 696 points.")
         let sidebar = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         let toggle = app.buttons["adaptive-tab-sidebar-toggle"]
         let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
@@ -38,8 +39,12 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(settings.isSelected)
         toggle.tap()
         XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .portrait
+        if app.frame.width < 696 {
+            XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+        }
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertTrue(toggle.isHittable)
         XCTAssertFalse(sidebar.exists, "A width change must not override a user's collapsed sidebar.")
         toggle.tap()
