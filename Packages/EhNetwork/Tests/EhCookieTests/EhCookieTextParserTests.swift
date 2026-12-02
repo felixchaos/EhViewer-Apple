@@ -37,6 +37,11 @@ final class EhCookieTextParserTests: XCTestCase {
         XCTAssertFalse(result.isUsable)
     }
 
+    func testCompactJSONObjectRetainsDirectCookieKeys() {
+        let result = EhCookieTextParser.parse(#"{"ipb_member_id":" 123 ","ipb_pass_hash":"fake-pass","sk":"ignored"}"#)
+        XCTAssertEqual(result, .init(memberId: "123", passHash: "fake-pass"))
+    }
+
     func testPlainTextFormatsRemainSupported() {
         for paste in [
             "Cookie: ipb_member_id=123; ipb_pass_hash=fake-pass; igneous=mystery",

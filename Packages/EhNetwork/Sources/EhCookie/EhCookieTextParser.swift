@@ -16,7 +16,8 @@ public enum EhCookieTextParser {
         /// igneous is only needed for ExHentai.
         public var isUsable: Bool { memberId?.isEmpty == false && passHash?.isEmpty == false }
 
-        fileprivate mutating func record(_ key: String, value: String) {
+        fileprivate mutating func record(_ key: String, value rawValue: String) {
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { return }
             switch key.lowercased() {
             case "ipb_member_id": if memberId == nil { memberId = value }
@@ -46,6 +47,13 @@ public enum EhCookieTextParser {
             let entries: [Any]
             if let array = json as? [Any] {
                 entries = array
+            } else if let object = json as? [String: Any], object["name"] == nil {
+                // Also retain compact key/value JSON pasted into older builds.
+                // Do not interpret cookie metadata or nested objects as keys.
+                for key in keys {
+                    if let value = object[key] as? String { result.record(key, value: value) }
+                }
+                return result
             } else {
                 entries = [json]
             }
