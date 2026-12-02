@@ -26,6 +26,13 @@ struct ResponsiveLayout {
         width >= tabSidebarWidth + 520
     }
 
+    /// The content pane width, not the full window width (which may include
+    /// a sidebar). Keep covers legible on narrow Split View windows.
+    static func tabletGalleryGridColumns(in paneWidth: CGFloat, inset: CGFloat, spacing: CGFloat) -> Int {
+        let available = max(0, paneWidth - inset * 2)
+        return min(5, max(2, Int((available + spacing) / (150 + spacing))))
+    }
+
     static func quickSearchDrawerWidth(in availableWidth: CGFloat) -> CGFloat {
         min(280, max(0, availableWidth - 24))
     }

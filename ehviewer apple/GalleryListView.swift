@@ -44,6 +44,21 @@ struct GalleryListView: View {
     @State private var selectedGallery: GalleryInfo?
     @State private var internalSelectedOrigin: WorkspaceGalleryDestination?
     @State private var selectedGridDestination: WorkspaceGalleryDestination?
+    @State private var gridColumnCount = 2
+    private let gridColumnSpacing: CGFloat = 10
+
+    private var usesTabletGrid: Bool {
+        #if os(iOS)
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled,
+           ProcessInfo.processInfo.environment["EH_FIXTURE_TABLET_GRID"] == "1" { return true }
+        #endif
+        return UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        return false
+        #endif
+    }
+
     /// 搜索框聚焦态。用 @State 而非 @FocusState：焦点实际由
     /// UISearchTextField 持有，这里只是把它的状态镜像出来供布局使用。
     @State private var isSearchFocused: Bool = false
@@ -779,6 +794,14 @@ struct GalleryListView: View {
             }
         }
         .listStyle(.plain)
+        .onGeometryChange(for: Int.self) { geometry in
+            usesTabletGrid && presentation == .grid
+                ? ResponsiveLayout.tabletGalleryGridColumns(in: geometry.size.width,
+                                                              inset: EhSpacing.page, spacing: gridColumnSpacing)
+                : 2
+        } action: { count in
+            gridColumnCount = count
+        }
         .navigationDestination(item: $selectedGridDestination) { $0.view() }
         #if os(iOS)
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
@@ -805,15 +828,16 @@ struct GalleryListView: View {
     @ViewBuilder
     private func galleryGridRows<Card: View>(@ViewBuilder card: @escaping (GalleryInfo) -> Card) -> some View {
         let galleries = viewModel.galleries
-        let pairs = stride(from: 0, to: galleries.count, by: 2).map { index in
-            GalleryGridPair(leading: galleries[index], trailing: index + 1 < galleries.count ? galleries[index + 1] : nil)
+        let columns = gridColumnCount
+        let rows = stride(from: 0, to: galleries.count, by: columns).map { start in
+            GalleryGridRow(cards: galleries[start..<min(start + columns, galleries.count)])
         }
-        ForEach(pairs) { pair in
-            HStack(alignment: .top, spacing: 10) {
-                card(pair.leading).frame(maxWidth: .infinity)
-                if let trailing = pair.trailing {
-                    card(trailing).frame(maxWidth: .infinity)
-                } else {
+        ForEach(rows) { row in
+            HStack(alignment: .top, spacing: gridColumnSpacing) {
+                ForEach(row.cards, id: \.gid) { gallery in
+                    card(gallery).frame(maxWidth: .infinity)
+                }
+                ForEach(row.cards.count..<columns, id: \.self) { _ in
                     Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                 }
             }
@@ -824,10 +848,9 @@ struct GalleryListView: View {
         }
     }
 
-    private struct GalleryGridPair: Identifiable {
-        let leading: GalleryInfo
-        let trailing: GalleryInfo?
-        var id: Int64 { leading.gid }
+    private struct GalleryGridRow: Identifiable {
+        let cards: ArraySlice<GalleryInfo>
+        var id: Int64 { cards[cards.startIndex].gid }
     }
 
     private func makeGridCard(_ gallery: GalleryInfo) -> GalleryRow {
