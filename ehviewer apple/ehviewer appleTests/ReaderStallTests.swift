@@ -535,6 +535,30 @@ struct ReaderDirectResponseOwnershipTests {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ReaderDirectResponsePipelineTests {
+    @Test func aMultiChunkPageRetainsEveryEncodedByte() async {
+        let url = URL(string: "https://image.invalid/chunked.png")!
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ReaderDirectFixtureProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let vm = ReaderViewModel()
+        vm.gid = 900010001030
+        vm.totalPages = 1
+        vm.imageURLs[0] = url.absoluteString
+        var written: Data?
+        vm.directResponseFixture = .init(
+            session: session, retryURL: url,
+            beforeDecode: { _ in #expect(vm.downloadProgress[0] == 1) },
+            cacheWriter: { bytes, _, _ in written = bytes },
+            persistentWriter: { _, _, _ in }
+        )
+        await vm.downloadImageData(0)
+        #expect(written == ReaderDirectFixtureProtocol.chunkedPNG)
+        #expect(vm.cachedImages[0]?.size == CGSize(width: 1, height: 1))
+        #expect(vm.downloadProgress[0] == nil)
+    }
+
     @Test func interceptedFallbackWaitsForEncodedCacheAndCanExportExactBytes() async throws {
         let failing = URL(string: "https://image.invalid/fallback.png")!
         let config = URLSessionConfiguration.ephemeral
@@ -821,6 +845,25 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"
     )!
 
+    static let chunkedPNG: Data = {
+        // Valid PNG tEXt chunk larger than two buffer boundaries, with a
+        // partial tail. ImageIO should still decode the same one-pixel image.
+        let payload = Data("Fixture\u{0}".utf8) + Data(repeating: 65, count: 38_027)
+        let body = Data("tEXt".utf8) + payload
+        var crc: UInt32 = .max
+        for byte in body {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0 : 0xedb88320)
+            }
+        }
+        func bigEndian(_ value: UInt32) -> Data {
+            withUnsafeBytes(of: value.bigEndian) { Data($0) }
+        }
+        return originalPNG.dropLast(12) + bigEndian(UInt32(payload.count)) +
+            body + bigEndian(~crc) + originalPNG.suffix(12)
+    }()
+
     // Catch every request from the isolated ephemeral session. Nothing can escape
     // this protocol to a live service, even if production retry constructs a wrong URL.
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -831,11 +874,12 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
             return
         }
         guard let url = request.url, url.host == "image.invalid",
-              url.path == "/old.png" || url.path == "/new.png" else {
+              ["/old.png", "/new.png", "/chunked.png"].contains(url.path) else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
-        let data = url.path == "/old.png" ? Self.originalPNG : Self.replacementPNG
+        let data = url.path == "/chunked.png" ? Self.chunkedPNG :
+            (url.path == "/old.png" ? Self.originalPNG : Self.replacementPNG)
         let response = HTTPURLResponse(
             url: url, statusCode: 200, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "image/png", "Content-Length": "\(data.count)"]
