@@ -31,6 +31,7 @@ struct MainTabView: View {
     @State private var downloadSetup: DownloadSetupRequest?
     #if os(iOS)
     @State private var directReaderGallery: GalleryInfo?
+    @State private var isTabletSidebarPresented = true
     #endif
     private var isDirectReaderPresented: Bool {
         #if os(iOS)
@@ -86,7 +87,7 @@ struct MainTabView: View {
                             }
                         }
                         #if os(iOS)
-                        MainTabWorkspace(workspace: workspace) { gallery in
+                        MainTabWorkspace(workspace: workspace, isTabletSidebarPresented: $isTabletSidebarPresented) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
                                   directReaderGallery == nil else { return }
                             directReaderGallery = gallery
@@ -271,6 +272,7 @@ private struct MainTabWorkspace: View {
     }
 
     #if os(iOS)
+    @Binding var isTabletSidebarPresented: Bool
     let onRequestDirectRead: (GalleryInfo) -> Void
     @State private var mountedTabs: Set<Tab> = []
     @State private var nestedNavigation = false
@@ -350,25 +352,32 @@ private struct MainTabWorkspace: View {
         }
         #else
         GeometryReader { geometry in
-            let showsSidebar = ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
-            HStack(spacing: 0) {
-                if showsSidebar {
-                    adaptiveSidebar
-                        .disabled(isBatchSelecting)
-                        .accessibilityHidden(isBatchSelecting)
-                    Divider()
+            // Window width only determines eligibility. Keep the user's choice
+            // when its window narrows, rotates, or pushes another workspace.
+            let sidebarAvailable = ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
+            VStack(spacing: 0) {
+                if sidebarAvailable {
+                    tabletSidebarToolbar
                 }
-
-                // Keep the same stacks and their state when the navigation controls move.
-                ZStack {
-                    ForEach(workspace.navigation.retainedTabs.filter { mountedTabs.contains($0) || $0 == selectedTab }, id: \.self) { tab in
-                        tabLayer(tab) { tabContent(tab) }
+                HStack(spacing: 0) {
+                    if sidebarAvailable && isTabletSidebarPresented {
+                        adaptiveSidebar
+                            .disabled(isBatchSelecting)
+                            .accessibilityHidden(isBatchSelecting)
+                        Divider()
                     }
+
+                    // Keep the same stacks and their state when the navigation controls move.
+                    ZStack {
+                        ForEach(workspace.navigation.retainedTabs.filter { mountedTabs.contains($0) || $0 == selectedTab }, id: \.self) { tab in
+                            tabLayer(tab) { tabContent(tab) }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .environment(\.ehHomeReselect, workspace.homeReselect)
+                    .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
+                    .onChange(of: selectedTab, initial: true) { _, tab in mountedTabs.insert(tab) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .environment(\.ehHomeReselect, workspace.homeReselect)
-                .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
-                .onChange(of: selectedTab, initial: true) { _, tab in mountedTabs.insert(tab) }
             }
             .allowsHitTesting(clipboardGallery == nil)
             .accessibilityHidden(clipboardGallery != nil)
@@ -463,6 +472,29 @@ private struct MainTabWorkspace: View {
     #endif
 
     #if os(iOS)
+    private var tabletSidebarToolbar: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button {
+                    isTabletSidebarPresented.toggle()
+                } label: {
+                    Image(systemName: "sidebar.leading")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isBatchSelecting)
+                .foregroundStyle(EhColor.accent)
+                .accessibilityLabel(isTabletSidebarPresented ? Text("Hide Sidebar") : Text("Show Sidebar"))
+                .accessibilityIdentifier("adaptive-tab-sidebar-toggle")
+                Spacer(minLength: 0)
+            }
+            Divider()
+        }
+        .background(EhColor.background)
+    }
+
     private var adaptiveSidebar: some View {
         let sidebarSelection = workspace.navigation.sidebarSelection
         return List {
