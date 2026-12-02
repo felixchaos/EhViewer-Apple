@@ -360,7 +360,10 @@ struct ImageReaderView: View {
         }
         #endif
         .sheet(isPresented: $showPageGrid) {
-            ReaderPageGrid(total: vm.totalPages, current: vm.currentPage) { target in
+            ReaderPageGrid(
+                total: vm.totalPages, current: vm.currentPage, gid: gid, token: token,
+                seed: previewSet, localDirectory: vm.pagePreviewDirectory
+            ) { target in
                 showPageGrid = false
                 vm.currentPage = target
                 vm.lazyCurrentPage = target
@@ -2362,71 +2365,6 @@ private func setScreenBrightness(_ brightness: CGFloat) {
     }
 }
 #endif
-
-// MARK: - 页面网格（目录）
-
-/// 跳页网格。对齐 Android 阅读器里的页码目录：
-/// 底部那条 slider 在两百页的本子上根本定位不到具体页，
-/// 而「回到第 87 页」是阅读时的常见需求。
-struct ReaderPageGrid: View {
-    let total: Int
-    let current: Int
-    let onSelect: (Int) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-
-    private let columns = [GridItem(.adaptive(minimum: 54), spacing: 10)]
-
-    var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(0..<max(total, 0), id: \.self) { index in
-                            Button {
-                                onSelect(index)
-                            } label: {
-                                Text("\(index + 1)")
-                                    .font(EhFont.mono(15, weight: index == current ? .bold : .regular))
-                                    .foregroundStyle(index == current
-                                                     ? EhColor.onAccentFill : EhColor.label)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 44)
-                                    .background {
-                                        RoundedRectangle(cornerRadius: EhRadius.smallControl,
-                                                         style: .continuous)
-                                            .fill(index == current ? EhColor.accentFill : EhColor.fill)
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .id(index)
-                        }
-                    }
-                    .padding(EhSpacing.page)
-                }
-                .onAppear {
-                    // 打开就停在当前页上，而不是从第 1 页开始滚
-                    proxy.scrollTo(current, anchor: .center)
-                }
-            }
-            .background(EhColor.background)
-            .navigationTitle("跳转到第 \(current + 1) 页")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        #endif
-    }
-}
-
 
 #if os(iOS)
 private struct ReaderNativePhase: ViewModifier {

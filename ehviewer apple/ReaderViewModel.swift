@@ -224,6 +224,7 @@ class ReaderViewModel {
     /// 上一次预加载的锚点页 —— 用来推断翻页方向
     @ObservationIgnored private var lastPreloadAnchor: Int?
     @ObservationIgnored private var downloadDir: URL?
+    var pagePreviewDirectory: URL? { downloadDir }
     @ObservationIgnored private var openingGalleryHint: GalleryInfo?
     @ObservationIgnored private var readerImageSession: UInt64 = 0
 

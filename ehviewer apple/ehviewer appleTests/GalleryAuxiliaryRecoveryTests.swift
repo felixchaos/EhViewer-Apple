@@ -11,6 +11,40 @@ struct GalleryAuxiliaryRecoveryTests {
         .large(positions.map { LargePreview(position: $0) })
     }
 
+    @Test func readerDirectoryRequestsOnlyOneSharedBatchForADeepPage() async {
+        var pages: [Int] = []
+        let source = ReaderPreviewSource(seed: previews([0, 1, 2]), batchCount: 10) { page in
+            pages.append(page)
+            await Task.yield()
+            return (.normal([NormalPreview(position: 24, offsetX: 36), NormalPreview(position: 25, offsetX: 72)]), 10)
+        }
+        async let first = source.preview(for: 24)
+        async let second = source.preview(for: 25)
+        let (a, b) = await (first, second)
+        if case let .normal(sprite)? = a { #expect(sprite.offsetX == 36) }
+        else { Issue.record("Expected the requested first sprite") }
+        if case let .normal(sprite)? = b { #expect(sprite.offsetX == 72) }
+        else { Issue.record("Expected the requested second sprite") }
+        #expect(pages == [8])
+        #expect(await source.preview(for: 30) == nil)
+        #expect(pages == [8])
+    }
+
+    @Test func readerDirectoryLoadsFirstBatchOnceAndDoesNotRetryFailedVisibleBatch() async {
+        var pages: [Int] = []
+        let source = ReaderPreviewSource(seed: nil, batchCount: nil) { page in
+            pages.append(page)
+            guard page == 0 else { throw Failure.offline }
+            return (self.previews([0, 1, 2]), 4)
+        }
+        #expect(await source.preview(for: 4) == nil)
+        #expect(await source.preview(for: 5) == nil)
+        let first = await source.preview(for: 0)
+        if case .large? = first { }
+        else { Issue.record("Known large preview must survive the failed batch") }
+        #expect(pages == [0, 1])
+    }
+
     @Test func previewJumpFindsOnlyTheExactPositionAndStopsAtTheLastPage() async throws {
         let model = GalleryPreviewsViewModel(seed: previews([0, 4]), totalPages: 3)
         var pages: [Int] = []

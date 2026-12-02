@@ -222,18 +222,7 @@ struct GalleryPreviewsView: View {
             readerTarget = ReaderTarget(page: preview.position)
         } label: {
             VStack(spacing: 6) {
-                Group {
-                    switch preview.type {
-                    case .large(let imageUrl):
-                        CachedAsyncImage(url: URL(string: imageUrl), showProgress: false) { img in
-                            img.resizable().aspectRatio(contentMode: .fill)
-                        } placeholder: {
-                            EhColor.thumbnailPlaceholder
-                        }
-                    case .normal(let normalPreview):
-                        SpritePreviewView(preview: normalPreview)
-                    }
-                }
+                GalleryPreviewThumbnail(type: preview.type)
                 .frame(width: previewWidth, height: previewWidth / previewAspect)
                 .clipShape(RoundedRectangle(cornerRadius: EhRadius.thumbnail, style: .continuous))
                 // 已读的页在底部画一条琥珀线，当前页整格描边。
@@ -285,6 +274,24 @@ struct PreviewItem: Identifiable {
         self.id = position
         self.position = position
         self.type = type
+    }
+}
+
+/// Shared image and sprite loading for the gallery and reader page directories.
+struct GalleryPreviewThumbnail: View {
+    let type: PreviewItem.PreviewType
+
+    var body: some View {
+        switch type {
+        case .large(let imageUrl):
+            CachedAsyncImage(url: URL(string: imageUrl), showProgress: false) { image in
+                image.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                EhColor.thumbnailPlaceholder
+            }
+        case .normal(let preview):
+            SpritePreviewView(preview: preview)
+        }
     }
 }
 
