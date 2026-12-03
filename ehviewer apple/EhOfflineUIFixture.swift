@@ -19,6 +19,23 @@ enum EhOfflineUIFixture {
     static let readerGestureFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_GESTURES"] == "1"
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
     static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
+    static let deepReaderDirectory = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DEEP_READER_DIRECTORY"] == "1"
+    private static var readerDirectoryRequests: [Int: Int] = [:]
+
+    static func directoryPreviews(batch: Int) -> PreviewSet {
+        .large((batch * 8..<min(batch * 8 + 8, 40)).map {
+            LargePreview(position: $0, imageUrl: "https://reader-directory-fixture.invalid/\($0)")
+        })
+    }
+
+    static func fetchDirectoryPreviews(batch: Int) async throws -> (PreviewSet, Int) {
+        readerDirectoryRequests[batch, default: 0] += 1
+        if batch == 3, readerDirectoryRequests[batch] == 1 {
+            try await Task.sleep(for: .seconds(12))
+        }
+        return (directoryPreviews(batch: batch), 5)
+    }
+
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
     static let readerLoadingMode: String? = {
@@ -27,12 +44,12 @@ enum EhOfflineUIFixture {
         return mode
     }()
     static let synthetic = GalleryInfo(
-        gid: readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
-        pages: readerEnabled ? 3 : 0
+        pages: deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
     private static let secondLayoutGallery = GalleryInfo(
         gid: 900010000145, token: "fixture", title: "Second layout fixture", pages: 3
@@ -137,7 +154,9 @@ enum EhOfflineUIFixture {
         AppSettings.shared.launchPage = (0...5).contains(fixturePage) ? fixturePage : 0
         try? EhDatabase.shared.deleteLocalFavorite(gid: synthetic.gid)
         try? EhDatabase.shared.deleteLocalFavorite(gid: cloud.gid)
-        if ProcessInfo.processInfo.environment["EH_FIXTURE_STATIC_PREVIEWS"] == "1" {
+        if deepReaderDirectory {
+            GalleryCache.shared.putDetail(.init(info: synthetic, previewPages: 5, previewSet: directoryPreviews(batch: 0)))
+        } else if ProcessInfo.processInfo.environment["EH_FIXTURE_STATIC_PREVIEWS"] == "1" {
             let previews = (0..<3).map { position in
                 LargePreview(position: position, imageUrl: previewFixtureURL(position).absoluteString)
             }
@@ -259,6 +278,20 @@ enum EhOfflineUIFixture {
     private static let coverPreviewFixtureURL = URL(string: "https://eh-offline-fixture.invalid/portrait-cover.png")!
 
     static func coverImageData(for url: URL) -> Data? {
+        if deepReaderDirectory,
+           url.host == "reader-directory-fixture.invalid",
+           let page = Int(url.lastPathComponent),
+           (0..<40).contains(page) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: CGSize(width: 120, height: 180), format: format).pngData { ctx in
+                [UIColor.systemRed, .systemGreen, .systemBlue][page % 3].setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 180))
+                String(page + 1).draw(at: CGPoint(x: 22, y: 52), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 48), .foregroundColor: UIColor.white
+                ])
+            }
+        }
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1",
               url == coverPreviewFixtureURL else { return nil }
         let format = UIGraphicsImageRendererFormat()
@@ -281,14 +314,16 @@ enum EhOfflineUIFixture {
     }
 
     static func seedReaderFiles() async -> Bool {
-        if encodedExportFixture || volumePagingFixture || readerGestureFixture { AppSettings.shared.volumePage = false }
+        if encodedExportFixture || volumePagingFixture || readerGestureFixture || deepReaderDirectory { AppSettings.shared.volumePage = false }
         if volumePagingFixture {
             AppSettings.shared.reverseVolumePage = false
         }
         if readerPhaseFixture { AppSettings.shared.autoPageInterval = 3 }
         UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
         let progressKey = "reading_progress_\(synthetic.gid)"
-        if tallVolumeFixture {
+        if deepReaderDirectory {
+            UserDefaults.standard.set(28, forKey: progressKey)
+        } else if tallVolumeFixture {
             UserDefaults.standard.set(2, forKey: progressKey)
         } else if readerLoadingMode?.hasPrefix("spread") == true || ProcessInfo.processInfo.environment["EH_FIXTURE_SAVED_READER_PAGE"] == "1" {
             UserDefaults.standard.set(1, forKey: progressKey)
@@ -309,7 +344,7 @@ enum EhOfflineUIFixture {
             ? GalleryInfo(gid: 900010000026, token: "fixture", title: "Sort Fixture Apple", category: .misc, rating: 4, pages: 2)
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)
         for page in 0..<completed.pages {
-            let color: UIColor = [.systemRed, .systemBlue, .systemGreen][page]
+            let color: UIColor = [.systemRed, .systemBlue, .systemGreen][page % 3]
             let height: CGFloat = (verticalGestureFixture || horizontalTallPanFixture) ? 520 : (tallVolumeFixture && page == 2 ? 1_440 : 180)
             let width: CGFloat = readerLoadingMode == "spread-wide-page" && page == 1 ? 280 : 120
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))

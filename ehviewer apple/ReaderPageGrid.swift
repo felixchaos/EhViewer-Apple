@@ -18,6 +18,7 @@ struct ReaderPageGrid: View {
     let onSelect: (Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var visiblePage: Int?
     @State private var previews: ReaderPreviewSource
     @State private var localThumbnails = ReaderLocalThumbnailCache()
 
@@ -25,11 +26,16 @@ struct ReaderPageGrid: View {
          seed: PreviewSet?, localDirectory: URL?, onSelect: @escaping (Int) -> Void) {
         self.total = total
         self.current = current
+        _visiblePage = State(initialValue: (0..<max(total, 0)).contains(current) ? current : nil)
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        self.localDirectory = EhOfflineUIFixture.deepReaderDirectory ? nil : localDirectory
+        #else
         self.localDirectory = localDirectory
+        #endif
         self.onSelect = onSelect
         let cached = GalleryCache.shared.getDetail(gid: gid).flatMap { $0.info.token == token ? $0 : nil }
         let site = GalleryActionService.siteBaseURL
-        let fetch: ReaderPreviewSource.Fetch?
+        var fetch: ReaderPreviewSource.Fetch?
         if OfflineGallery.isImported(gid: gid, token: token) {
             fetch = nil
         } else {
@@ -37,6 +43,11 @@ struct ReaderPageGrid: View {
                 try await EhAPI.shared.getPreviewSet(url: "\(site)g/\(gid)/\(token)/?p=\(page)")
             }
         }
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.deepReaderDirectory {
+            fetch = { try await EhOfflineUIFixture.fetchDirectoryPreviews(batch: $0) }
+        }
+        #endif
         _previews = State(initialValue: ReaderPreviewSource(
             seed: seed ?? cached?.previewSet, batchCount: cached?.previewPages, fetch: fetch
         ))
@@ -44,26 +55,22 @@ struct ReaderPageGrid: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 88, maximum: 136), spacing: 10)], spacing: 12) {
-                        ForEach(0..<max(total, 0), id: \.self) { index in
-                            ReaderPageGridCell(index: index, selected: index == current,
-                                               directory: localDirectory, previews: previews,
-                                               localThumbnails: localThumbnails) {
-                                onSelect(index)
-                            }
-                            .id(index)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88, maximum: 136), spacing: 10)], spacing: 12) {
+                    ForEach(0..<max(total, 0), id: \.self) { index in
+                        ReaderPageGridCell(index: index, selected: index == current,
+                                           directory: localDirectory, previews: previews,
+                                           localThumbnails: localThumbnails) {
+                            onSelect(index)
                         }
                     }
-                    .padding(EhSpacing.page)
                 }
-                .onAppear {
-                    if (0..<max(total, 0)).contains(current) {
-                        proxy.scrollTo(current, anchor: .center)
-                    }
-                }
+                .scrollTargetLayout()
+                .padding(EhSpacing.page)
             }
+            // Bind the initial target to layout rather than issuing a scroll command
+            // before the sheet has measured its adaptive grid.
+            .scrollPosition(id: $visiblePage, anchor: .center)
             .background(EhColor.background)
             .navigationTitle("跳转到第 \(current + 1) 页")
             #if os(iOS)
@@ -93,6 +100,15 @@ private struct ReaderPageGridCell: View {
 
     @State private var localImage: PlatformImage?
     @State private var galleryImage: PreviewItem.PreviewType?
+
+    private var thumbnailAccessibilityValue: String {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.deepReaderDirectory {
+            return galleryImage == nil ? "等待缩略图" : "目录预览已定位"
+        }
+        #endif
+        return localImage == nil ? "" : "本地缩略图"
+    }
 
     var body: some View {
         Button(action: select) {
@@ -130,7 +146,7 @@ private struct ReaderPageGridCell: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(index + 1)")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityValue(localImage == nil ? "" : "本地缩略图")
+        .accessibilityValue(thumbnailAccessibilityValue)
         .task {
             if localImage != nil || galleryImage != nil { return }
             if let directory,

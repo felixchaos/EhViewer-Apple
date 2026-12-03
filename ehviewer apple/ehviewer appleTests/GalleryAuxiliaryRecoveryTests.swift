@@ -45,6 +45,32 @@ struct GalleryAuxiliaryRecoveryTests {
         #expect(pages == [0, 1])
     }
 
+    @Test func closingReaderDirectoryDiscardsLateBatchAndReopeningCanRetry() async {
+        let started = Gate(), unblock = Gate()
+        var requests: [Int] = []
+        let fetch: ReaderPreviewSource.Fetch = { page in
+            requests.append(page)
+            if requests.count == 1 {
+                started.open()
+                // Deliberately ignores cancellation like a response already in transit.
+                await unblock.wait()
+                return (.normal([NormalPreview(position: 24, offsetX: 1)]), 10)
+            }
+            return (.normal([NormalPreview(position: 24, offsetX: 36)]), 10)
+        }
+        let original = ReaderPreviewSource(seed: previews([0, 1, 2]), batchCount: 10, fetch: fetch)
+        let pending = Task { await original.preview(for: 24) }
+        await started.wait()
+        original.cancel()
+        let reopened = ReaderPreviewSource(seed: previews([0, 1, 2]), batchCount: 10, fetch: fetch)
+        let latest = await reopened.preview(for: 24)
+        unblock.open()
+        #expect(await pending.value == nil)
+        if case let .normal(sprite)? = latest { #expect(sprite.offsetX == 36) }
+        else { Issue.record("Missing the preview requested after reopening the directory") }
+        #expect(requests == [8, 8])
+    }
+
     @Test func previewJumpFindsOnlyTheExactPositionAndStopsAtTheLastPage() async throws {
         let model = GalleryPreviewsViewModel(seed: previews([0, 4]), totalPages: 3)
         var pages: [Int] = []
