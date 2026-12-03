@@ -65,6 +65,31 @@ struct LaunchTabTests {
         #expect(ResponsiveLayout.usesTabSidebar(width: sameWidthCompact.width))
     }
 
+    @Test func galleryGridUsesAndroidThumbnailThresholdsAndWindowInsets() {
+        let cases: [(CGSize, CGFloat, [Int])] = [
+            (.init(width: 400, height: 830), 4, [5, 3, 3]),
+            (.init(width: 834, height: 1112), 20, [10, 7, 5]),
+            (.init(width: 1112, height: 834), 76, [12, 8, 6]),
+            (.init(width: 1112, height: 700), 20, [13, 9, 7])
+        ]
+        for (viewport, inset, counts) in cases {
+            for (size, columns) in counts.enumerated() {
+                let grid = GalleryGridMetrics.android(paneWidth: viewport.width, viewport: viewport,
+                                                      displayScale: 1, thumbnailSize: size)
+                #expect(grid.columns == columns)
+                #expect(grid.inset == inset)
+            }
+        }
+        #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 534, targetPixels: 120) == 4)
+        #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 873, targetPixels: 160) == 5)
+        #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 0, targetPixels: 120) == 1)
+        #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 11, targetPixels: 8) == 2)
+        let pane = GalleryGridMetrics.android(paneWidth: 660, viewport: .init(width: 1112, height: 834),
+                                              displayScale: 2, thumbnailSize: 1)
+        #expect(pane.inset == 76)
+        #expect(pane.columns == 4)
+    }
+
     @Test func wideOnlyTabRemainsMountedWhenNarrowingAndAfterSelectingAnotherTab() {
         typealias Tab = MainTabView.Tab
         #expect(Tab.adaptiveContentTabs(visitedExtras: [], selected: .home) == Tab.bottomTabs)

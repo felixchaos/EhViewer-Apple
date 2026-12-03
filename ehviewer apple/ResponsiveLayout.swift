@@ -26,13 +26,6 @@ struct ResponsiveLayout {
         width >= tabSidebarWidth + 520
     }
 
-    /// The content pane width, not the full window width (which may include
-    /// a sidebar). Keep covers legible on narrow Split View windows.
-    static func tabletGalleryGridColumns(in paneWidth: CGFloat, inset: CGFloat, spacing: CGFloat) -> Int {
-        let available = max(0, paneWidth - inset * 2)
-        return min(5, max(2, Int((available + spacing) / (150 + spacing))))
-    }
-
     static func quickSearchDrawerWidth(in availableWidth: CGFloat) -> CGFloat {
         min(280, max(0, availableWidth - 24))
     }
@@ -219,6 +212,48 @@ struct ResponsiveLayout {
         #else
         return 52  // macOS 搜索栏可能更高
         #endif
+    }
+}
+
+nonisolated struct GalleryGridMetrics: Equatable, Sendable {
+    let columns: Int
+    let inset: CGFloat
+    let spacing: CGFloat
+    let verticalPadding: CGFloat
+
+    static let legacy = Self(columns: 2, inset: EhSpacing.page, spacing: 10, verticalPadding: 6)
+
+    static func android(paneWidth: CGFloat, viewport: CGSize, displayScale: CGFloat, thumbnailSize: Int) -> Self {
+        let shortSide = min(viewport.width, viewport.height)
+        let landscape = viewport.width > viewport.height
+        let inset: CGFloat = shortSide >= 720 && landscape ? 76 : shortSide >= 600 ? 20 : 4
+        let target: CGFloat = thumbnailSize == 0 ? 80 : thumbnailSize == 2 ? 160 : 120
+        let availablePixels = max(0, Int(paneWidth * displayScale) - 2 * Int(inset * displayScale))
+        let targetPixels = max(1, Int(target * displayScale))
+        return Self(columns: thumbnailColumns(availablePixels: availablePixels, targetPixels: targetPixels),
+                    inset: inset, spacing: 4, verticalPadding: 2)
+    }
+
+    static func thumbnailColumns(availablePixels: Int, targetPixels: Int) -> Int {
+        let lower = availablePixels / targetPixels
+        guard lower > 0 else { return 1 }
+        let upper = lower + 1
+        // Compare adjacent integer pixel widths. Fractional widths or Double
+        // change the winner at some Android thresholds.
+        let lowerError = abs(1 - Float(availablePixels / lower) / Float(targetPixels))
+        let upperError = abs(1 - Float(availablePixels / upper) / Float(targetPixels))
+        return lowerError < upperError ? lower : upper
+    }
+}
+
+private struct GalleryViewportSizeKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+
+extension EnvironmentValues {
+    var galleryViewportSize: CGSize? {
+        get { self[GalleryViewportSizeKey.self] }
+        set { self[GalleryViewportSizeKey.self] = newValue }
     }
 }
 

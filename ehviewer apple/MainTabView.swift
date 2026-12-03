@@ -106,6 +106,7 @@ struct MainTabView: View {
                     .accessibilityHidden(!current || downloadSetup != nil || isDirectReaderPresented)
                     .ehSuspendTabBarDriver(!current)
                     .environment(\.ehWorkspaceIsActive, current)
+                    .environment(\.galleryViewportSize, geometry.size)
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         push(route)

@@ -44,8 +44,9 @@ struct GalleryListView: View {
     @State private var selectedGallery: GalleryInfo?
     @State private var internalSelectedOrigin: WorkspaceGalleryDestination?
     @State private var selectedGridDestination: WorkspaceGalleryDestination?
-    @State private var gridColumnCount = 2
-    private let gridColumnSpacing: CGFloat = 10
+    @Environment(\.galleryViewportSize) private var galleryViewportSize
+    @Environment(\.displayScale) private var displayScale
+    @State private var gridMetrics = GalleryGridMetrics.legacy
 
     private var usesTabletGrid: Bool {
         #if os(iOS)
@@ -667,6 +668,7 @@ struct GalleryListView: View {
         let showJpn = AppSettings.shared.showJpnTitle
         let isBatchSelecting = selectionBindings?.isSelecting.wrappedValue == true
         let presentation = AppSettings.shared.listMode
+        let thumbnailSize = AppSettings.shared.thumbSize
         let list = List {
             #if os(iOS)
             if browseSource != nil && !isPushed {
@@ -794,13 +796,14 @@ struct GalleryListView: View {
             }
         }
         .listStyle(.plain)
-        .onGeometryChange(for: Int.self) { geometry in
+        .onGeometryChange(for: GalleryGridMetrics.self) { geometry in
             usesTabletGrid && presentation == .grid
-                ? ResponsiveLayout.tabletGalleryGridColumns(in: geometry.size.width,
-                                                              inset: EhSpacing.page, spacing: gridColumnSpacing)
-                : 2
-        } action: { count in
-            gridColumnCount = count
+                ? GalleryGridMetrics.android(paneWidth: geometry.size.width,
+                                             viewport: galleryViewportSize ?? geometry.size,
+                                             displayScale: displayScale, thumbnailSize: thumbnailSize)
+                : .legacy
+        } action: { metrics in
+            gridMetrics = metrics
         }
         .navigationDestination(item: $selectedGridDestination) { $0.view() }
         #if os(iOS)
@@ -828,12 +831,12 @@ struct GalleryListView: View {
     @ViewBuilder
     private func galleryGridRows<Card: View>(@ViewBuilder card: @escaping (GalleryInfo) -> Card) -> some View {
         let galleries = viewModel.galleries
-        let columns = gridColumnCount
+        let columns = gridMetrics.columns
         let rows = stride(from: 0, to: galleries.count, by: columns).map { start in
             GalleryGridRow(cards: galleries[start..<min(start + columns, galleries.count)])
         }
         ForEach(rows) { row in
-            HStack(alignment: .top, spacing: gridColumnSpacing) {
+            HStack(alignment: .top, spacing: gridMetrics.spacing) {
                 ForEach(row.cards, id: \.gid) { gallery in
                     card(gallery).frame(maxWidth: .infinity)
                 }
@@ -841,8 +844,8 @@ struct GalleryListView: View {
                     Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, EhSpacing.page)
-            .padding(.vertical, 6)
+            .padding(.horizontal, gridMetrics.inset)
+            .padding(.vertical, gridMetrics.verticalPadding)
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
         }
