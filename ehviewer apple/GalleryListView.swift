@@ -44,9 +44,6 @@ struct GalleryListView: View {
     @State private var selectedGallery: GalleryInfo?
     @State private var internalSelectedOrigin: WorkspaceGalleryDestination?
     @State private var selectedGridDestination: WorkspaceGalleryDestination?
-    @Environment(\.galleryViewportSize) private var galleryViewportSize
-    @Environment(\.displayScale) private var displayScale
-    @State private var gridMetrics = GalleryGridMetrics.legacy
 
     private var usesTabletGrid: Bool {
         #if os(iOS)
@@ -669,6 +666,19 @@ struct GalleryListView: View {
         let isBatchSelecting = selectionBindings?.isSelecting.wrappedValue == true
         let presentation = AppSettings.shared.listMode
         let thumbnailSize = AppSettings.shared.thumbSize
+        #if os(iOS)
+        if usesTabletGrid && presentation == .grid && !isBatchSelecting {
+            waterfallList(thumbnailSize: thumbnailSize)
+        } else {
+            standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)
+        }
+        #else
+        standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)
+        #endif
+    }
+
+    @ViewBuilder private func standardGalleryList(showJpn: Bool, presentation: EhSettings.ListMode,
+                                                  isBatchSelecting: Bool) -> some View {
         let list = List {
             #if os(iOS)
             if browseSource != nil && !isPushed {
@@ -796,15 +806,6 @@ struct GalleryListView: View {
             }
         }
         .listStyle(.plain)
-        .onGeometryChange(for: GalleryGridMetrics.self) { geometry in
-            usesTabletGrid && presentation == .grid
-                ? GalleryGridMetrics.android(paneWidth: geometry.size.width,
-                                             viewport: galleryViewportSize ?? geometry.size,
-                                             displayScale: displayScale, thumbnailSize: thumbnailSize)
-                : .legacy
-        } action: { metrics in
-            gridMetrics = metrics
-        }
         .navigationDestination(item: $selectedGridDestination) { $0.view() }
         #if os(iOS)
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
@@ -826,17 +827,73 @@ struct GalleryListView: View {
         #endif
     }
 
+    #if os(iOS)
+    private func waterfallList(thumbnailSize: Int) -> some View {
+        let canReselect = browseSource != nil && !isPushed
+        let scroll = ScrollView {
+            VStack(spacing: 0) {
+                if canReselect {
+                    Color.clear.frame(height: 0)
+                        .accessibilityHidden(true)
+                        .id(EhCompactHomeScrollOnReselect.topAnchor)
+                }
+                if case .home = mode, let continueReading {
+                    ContinueReadingCard(snapshot: continueReading).disabled(isRefreshingContinueReading)
+                }
+                if viewModel.isLoading && viewModel.galleries.isEmpty {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在加载…").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                }
+                GalleryWaterfallView(galleries: viewModel.galleries, thumbnailSize: thumbnailSize) { gallery, size in
+                    Button { selectedGridDestination = galleryDestination(gallery) } label: {
+                        GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
+                                   presentation: .grid, onRequestRead: onRequestDirectRead,
+                                   onRequestDownload: requestDownload, onRequestFavorite: toggleFavorite,
+                                   onTagTap: searchTag, waterfallCoverSize: size)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
+                    .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
+                }
+                if viewModel.hasMore {
+                    waterfallPagination
+                }
+            }
+            // Gaps between covers are part of the scrolling surface too.
+            .contentShape(Rectangle())
+            .background(EhColor.background)
+        }
+        .accessibilityIdentifier("gallery-waterfall-scroll")
+        .navigationDestination(item: $selectedGridDestination) { $0.view() }
+        .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
+        .ehTabBarAutoHide(fillsWindow: browseSource != nil)
+        .scrollDismissesKeyboard(.immediately)
+        .refreshable { await viewModel.refreshAsync(mode: effectiveMode) }
+        return scroll.modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
+    }
+
+    private var waterfallPagination: some View {
+        GalleryWaterfallPagination(pageEnd: viewModel.galleries.last?.gid) {
+            await viewModel.loadMore(mode: effectiveMode)
+        }
+    }
+    #endif
+
     /// Group cards into native list rows. Keeping the containing List preserves
     /// refresh, the Home reselect anchor and scroll-driven chrome in grid mode.
     @ViewBuilder
     private func galleryGridRows<Card: View>(@ViewBuilder card: @escaping (GalleryInfo) -> Card) -> some View {
         let galleries = viewModel.galleries
-        let columns = gridMetrics.columns
+        let columns = GalleryGridMetrics.legacy.columns
         let rows = stride(from: 0, to: galleries.count, by: columns).map { start in
             GalleryGridRow(cards: galleries[start..<min(start + columns, galleries.count)])
         }
         ForEach(rows) { row in
-            HStack(alignment: .top, spacing: gridMetrics.spacing) {
+            HStack(alignment: .top, spacing: GalleryGridMetrics.legacy.spacing) {
                 ForEach(row.cards, id: \.gid) { gallery in
                     card(gallery).frame(maxWidth: .infinity)
                 }
@@ -844,8 +901,8 @@ struct GalleryListView: View {
                     Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, gridMetrics.inset)
-            .padding(.vertical, gridMetrics.verticalPadding)
+            .padding(.horizontal, GalleryGridMetrics.legacy.inset)
+            .padding(.vertical, GalleryGridMetrics.legacy.verticalPadding)
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
         }
@@ -1792,6 +1849,7 @@ struct GalleryRow: View {
     var onTagTap: ((String) -> Void)? = nil
     /// 当前搜索用到的标签，命中的 chip 会排前并高亮
     var highlightedTags: Set<String> = []
+    var waterfallCoverSize: CGSize? = nil
 
     @ViewBuilder
     var body: some View {
@@ -1804,7 +1862,10 @@ struct GalleryRow: View {
 
     @ViewBuilder
     private var rowContent: some View {
-        if presentation == .grid {
+        if let waterfallCoverSize {
+            GalleryWaterfallCover(gallery: gallery, size: waterfallCoverSize)
+                .contentShape(Rectangle())
+        } else if presentation == .grid {
             gridCard
         } else {
             EhGalleryRow(gallery: gallery, onTagTap: onTagTap,

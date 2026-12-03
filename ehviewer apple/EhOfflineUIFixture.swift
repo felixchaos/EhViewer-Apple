@@ -413,6 +413,20 @@ enum EhOfflineUIFixture {
     private static var homeReselectRequests = 0
 
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_WATERFALL"] == "1",
+           let page = URLComponents(string: url), page.path.isEmpty || page.path == "/" {
+            let isAppend = page.queryItems?.contains { $0.name == "next" && $0.value == "waterfall" } == true
+            let covers = [(100, 200), (200, 100), (100, 1000), (0, 0), (100, 200), (100, 200)]
+            let indices = isAppend ? 20..<32 : 0..<20
+            let galleries = indices.map { index in
+                let (width, height) = index < 6 ? covers[index] : (100, 200)
+                return GalleryInfo(gid: 900010000250 + Int64(index), token: "fixture",
+                    title: "Waterfall fixture \(index)", pages: 3, simpleLanguage: "EN",
+                    thumbWidth: width, thumbHeight: height)
+            }
+            return GalleryListResult(galleries: galleries, pages: -1,
+                nextHref: isAppend ? nil : "\(page.scheme ?? "https")://\(page.host ?? "e-hentai.org")/?next=waterfall")
+        }
         if workspaceFixture, let components = URLComponents(string: url) {
             let items = components.queryItems ?? []
             func value(_ name: String) -> String? { items.first { $0.name == name }?.value }

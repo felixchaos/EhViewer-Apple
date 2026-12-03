@@ -330,13 +330,14 @@ extension EnvironmentValues {
 /// Only the root Browse Home list opts in; retained inactive tabs never scroll.
 struct EhCompactHomeScrollOnReselect: ViewModifier {
     static let topAnchor = "eh-compact-home-list-top"
+    var enabled = true
     @Environment(\.ehTabBarDriverActive) private var isActive
     @Environment(\.ehHomeReselect) private var reselect
 
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             content.onChange(of: reselect) { _, _ in
-                guard isActive else { return }
+                guard enabled, isActive else { return }
                 // Scroll the current list without changing its identity, source or request state.
                 withAnimation(.easeOut(duration: 0.22)) {
                     proxy.scrollTo(Self.topAnchor, anchor: .top)
