@@ -103,6 +103,7 @@ struct GalleryDetailView: View {
 
     @State private var vm = GalleryDetailViewModel()
     @State private var relatedList: RelatedList?
+    @State private var coverPreview: CoverPreview?
     @State private var showAllTags = false
     @State private var showRatingSheet = false
     @State private var showAllPreviews = false
@@ -127,6 +128,11 @@ struct GalleryDetailView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
+
+    private struct CoverPreview: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
 
     private struct RelatedList: Hashable {
         let search: GalleryBrowseSearch
@@ -166,6 +172,17 @@ struct GalleryDetailView: View {
                 }
             }
         }
+        #if os(iOS)
+        .fullScreenCover(item: $coverPreview) { cover in
+            DetailCoverPreview(url: cover.url) { coverPreview = nil }
+                .statusBarHidden(true)
+        }
+        #else
+        .sheet(item: $coverPreview) { cover in
+            DetailCoverPreview(url: cover.url) { coverPreview = nil }
+                .frame(minWidth: 520, minHeight: 520)
+        }
+        #endif
         .navigationDestination(item: $relatedList) { route in
             GalleryListView(detailSearch: route.search, title: route.title)
                 #if os(iOS)
@@ -351,13 +368,29 @@ struct GalleryDetailView: View {
 
     // MARK: - Header
 
+    private var detailCoverURL: URL? {
+        [vm.detail?.info.thumb, gallery.thumb].lazy.compactMap { value -> URL? in
+            guard let value, let url = URL(string: value),
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  let host = url.host, !host.isEmpty else { return nil }
+            return url
+        }.first
+    }
+
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 14) {
-            EhCoverThumbnail(
-                url: gallery.thumb,
-                size: coverSize,
-                cornerRadius: 8
-            )
+            if let url = detailCoverURL {
+                Button {
+                    coverPreview = CoverPreview(url: url)
+                } label: {
+                    EhCoverThumbnail(url: url.absoluteString, size: coverSize, cornerRadius: 8)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看封面")
+                .accessibilityIdentifier("gallery-detail-open-cover")
+            } else {
+                EhCoverThumbnail(url: nil, size: coverSize, cornerRadius: 8)
+            }
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
@@ -1510,6 +1543,45 @@ struct FlowLayout: Layout {
         }
 
         return (placements, CGSize(width: maxWidth, height: y + rowHeight))
+    }
+}
+
+/// A standalone black cover viewer, with the same aspect-fit and tap-to-close
+/// behavior as the Android detail preview. There is no reader state to mutate.
+private struct DetailCoverPreview: View {
+    let url: URL
+    let onClose: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Button(action: onClose) {
+                    Color.black.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭封面预览")
+                .accessibilityIdentifier("gallery-cover-preview-close")
+
+                CachedAsyncImage(url: url, fixCoverLink: AppSettings.shared.fixThumbUrl,
+                                 animatedContentMode: .fit,
+                                 failureMessage: "封面加载失败") { image in
+                    image.resizable()
+                        .scaledToFit()
+                        .accessibilityLabel("封面")
+                        .accessibilityIdentifier("gallery-cover-preview-image")
+                } placeholder: {
+                    Color.clear
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .allowsHitTesting(false)
+            }
+        }
+        .background(.black)
+        .ignoresSafeArea()
+        .accessibilityAction(.escape, onClose)
+        #if os(macOS)
+        .onExitCommand(perform: onClose)
+        #endif
     }
 }
 

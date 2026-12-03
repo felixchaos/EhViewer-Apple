@@ -30,6 +30,7 @@ enum EhOfflineUIFixture {
         gid: readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: "Synthetic Gallery",
+        thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
         pages: readerEnabled ? 3 : 0
     )
@@ -253,6 +254,21 @@ enum EhOfflineUIFixture {
         try? SpiderInfoFile.write(.init(gid: gallery.gid, token: gallery.token, pages: gallery.pages), to: directory)
         try? image.pngData()?.write(to: directory.appendingPathComponent("00000001.png"), options: .atomic)
 
+    }
+
+    private static let coverPreviewFixtureURL = URL(string: "https://eh-offline-fixture.invalid/portrait-cover.png")!
+
+    static func coverImageData(for url: URL) -> Data? {
+        guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1",
+              url == coverPreviewFixtureURL else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 120, height: 200), format: format).pngData { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 200))
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 20, y: 25, width: 80, height: 150))
+        }
     }
 
     static func previewFixtureURL(_ index: Int) -> URL {

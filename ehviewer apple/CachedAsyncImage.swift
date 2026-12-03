@@ -78,6 +78,8 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let showProgress: Bool
     let fixCoverLink: Bool
+    let animatedContentMode: ContentMode
+    let failureMessage: String?
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
@@ -85,12 +87,16 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         url: URL?,
         showProgress: Bool = true,
         fixCoverLink: Bool = false,
+        animatedContentMode: ContentMode = .fill,
+        failureMessage: String? = nil,
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
     ) {
         self.url = url
         self.showProgress = showProgress
         self.fixCoverLink = fixCoverLink
+        self.animatedContentMode = animatedContentMode
+        self.failureMessage = failureMessage
         self.content = content
         self.placeholder = placeholder
     }
@@ -111,6 +117,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     private func imageContent(site: EhSite) -> some View {
         ThumbnailImageContent(
             url: url, site: site, fixCoverLink: fixCoverLink, showProgress: showProgress,
+            animatedContentMode: animatedContentMode, failureMessage: failureMessage,
             content: content, placeholder: placeholder
         )
     }
@@ -121,6 +128,8 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
     let site: EhSite
     let fixCoverLink: Bool
     let showProgress: Bool
+    let animatedContentMode: ContentMode
+    let failureMessage: String?
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var image: PlatformImage?
@@ -136,7 +145,7 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
                     #if os(macOS)
                     AnimatedImageView(image: image, contentMode: .scaleProportionallyUpOrDown)
                     #else
-                    AnimatedImageView(image: image, contentMode: .scaleAspectFill)
+                    AnimatedImageView(image: image, contentMode: animatedContentMode == .fit ? .scaleAspectFit : .scaleAspectFill)
                     #endif
                 } else {
                     #if os(macOS)
@@ -145,6 +154,9 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
                     content(Image(uiImage: image))
                     #endif
                 }
+            } else if hasFailed, let failureMessage {
+                placeholder()
+                    .overlay { Text(failureMessage).foregroundStyle(.white) }
             } else if hasFailed {
                 // 加载失败: 点击重试
                 placeholder()
@@ -179,6 +191,13 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
         defer { isLoading = false }
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if let fixture = EhOfflineUIFixture.coverImageData(for: url) {
+            let loaded = await ThumbnailDecoder.decode(fixture)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            hasFailed = loaded == nil
+            return
+        }
         if EhOfflineUIFixture.interceptPreview(url) {
             try? await Task.sleep(for: .seconds(20))
             return

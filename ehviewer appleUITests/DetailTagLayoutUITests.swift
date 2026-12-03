@@ -1,6 +1,64 @@
 import XCTest
 
 final class DetailTagLayoutUITests: XCTestCase {
+    @MainActor func testDetailCoverFitsScreenAndClosesFromImageOrBackground() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DETAIL_COVER"] = "1"
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")
+        let card = app.buttons["gallery-grid-900010000001"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        card.tap()
+
+        let cover = app.buttons["gallery-detail-open-cover"].firstMatch
+        let exit = app.buttons["gallery-cover-preview-close"].firstMatch
+        let image = app.images["gallery-cover-preview-image"].firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+        let anchor = cover.frame
+        cover.tap()
+        XCTAssertTrue(exit.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(image.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(image.frame.width / image.frame.height, 0.60, accuracy: 0.025)
+        XCTAssertGreaterThan(image.frame.height, app.frame.height * 0.88)
+        XCTAssertEqual(image.frame.midX, app.frame.midX, accuracy: 3)
+        XCTAssertEqual(image.frame.midY, app.frame.midY, accuracy: 3)
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
+        XCTAssertTrue(exit.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(cover.isHittable)
+        XCTAssertEqual(cover.frame.minY, anchor.minY, accuracy: 2)
+
+        cover.tap()
+        XCTAssertTrue(image.waitForExistence(timeout: 6))
+        // Rotate the presented preview, not the device behind an already closed screen.
+        XCUIDevice.shared.orientation = .portrait
+        let portrait = NSPredicate { _, _ in
+            app.frame.width < app.frame.height && abs(image.frame.midY - app.frame.midY) < 3
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: portrait, object: nil)], timeout: 7), .completed)
+        XCTAssertEqual(image.frame.width / image.frame.height, 0.60, accuracy: 0.025)
+        XCTAssertEqual(image.frame.midX, app.frame.midX, accuracy: 3)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let landscape = NSPredicate { _, _ in app.frame.width > app.frame.height }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: landscape, object: nil)], timeout: 7), .completed)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.50)).tap()
+        XCTAssertTrue(exit.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(cover.isHittable)
+        XCTAssertEqual(cover.frame.minY, anchor.minY, accuracy: 2)
+        XCTAssertFalse(app.buttons["reader-close"].exists)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor func testDetailUploaderAndCategoryOpenIndependentListsAndReturn() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -59,6 +117,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         gallery.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["gallery-detail-open-cover"].exists, "Missing cover URLs must not open an empty preview.")
 
         let previous = app.buttons["fixture before long tag"].firstMatch
         let longTag = String(repeating: "fixture long tag ", count: 8) + "end"
