@@ -118,6 +118,10 @@ enum EhOfflineUIFixture {
     )
 
     static func seed() {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_SETTINGS_BACKUP"] == "1" {
+            // Set a typed preference rather than a UserDefaults argument string.
+            AppSettings.shared.historyInfoSize = 731
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_READ_CACHE_CLEAR_FAILURE"] == "1" {
             seedBlockedReadingCache()
         } else if ProcessInfo.processInfo.environment["EH_FIXTURE_READ_CACHE_LIMIT"] == "1" {

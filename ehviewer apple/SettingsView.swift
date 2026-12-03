@@ -79,10 +79,61 @@ struct DrawerSettingsView: View {
 }
 #endif
 
+#if os(iOS)
+/// The native share popover belongs to the row's own window, never the first
+/// connected scene (which may be a different window on iPad).
+private struct SettingsBackupShareRow: UIViewControllerRepresentable {
+    let onFailure: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.onFailure = onFailure
+    }
+
+    final class Controller: UIViewController {
+        var onFailure: (() -> Void)?
+
+        override func loadView() {
+            let button = UIButton(type: .system)
+            button.setTitle("导出 Apple 端设置（JSON）", for: .normal)
+            button.titleLabel?.font = .preferredFont(forTextStyle: .body)
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.contentHorizontalAlignment = .leading
+            button.accessibilityIdentifier = "settings-backup-share"
+            button.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
+            view = button
+        }
+
+        private func share() {
+            guard let source = viewIfLoaded, source.window != nil, presentedViewController == nil else { return }
+            let fm = FileManager.default
+            let folder = fm.temporaryDirectory.appendingPathComponent("settings-backup-\(UUID().uuidString)", isDirectory: true)
+            let file = folder.appendingPathComponent("ehviewer_settings.json")
+            do {
+                let snapshot = try SettingsBackup.exportJSON(from: .standard)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+                try snapshot.write(to: file, options: .atomic)
+            } catch {
+                try? fm.removeItem(at: folder)
+                onFailure?()
+                return
+            }
+            let activity = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            activity.popoverPresentationController?.sourceView = source
+            activity.popoverPresentationController?.sourceRect = source.bounds
+            activity.completionWithItemsHandler = { _, _, _, _ in try? fm.removeItem(at: folder) }
+            present(activity, animated: true)
+        }
+    }
+}
+#endif
+
 struct SettingsView: View {
     @State private var vm = SettingsViewModel()
     @State private var showSettingsBackupImportPicker = false
     @State private var settingsBackupImportMessage: String?
+    @State private var settingsBackupExportFailed = false
     @Environment(\.openURL) private var openURL
     @Environment(AppState.self) private var inheritedAppState: AppState?
     @State private var standaloneAppState = AppState()
@@ -1134,9 +1185,20 @@ struct SettingsView: View {
             ))
 
             // 导出数据 (对齐 Android: export_data)
+            #if os(iOS)
+            SettingsBackupShareRow { settingsBackupExportFailed = true }
+                .frame(minHeight: 32)
+                .alert("无法导出设置", isPresented: $settingsBackupExportFailed) {
+                    Button("好", role: .cancel) {}
+                }
+            #else
             Button("导出 Apple 端设置（JSON）") {
                 exportSettingsBackup()
             }
+            .alert("无法导出设置", isPresented: $settingsBackupExportFailed) {
+                Button("好", role: .cancel) {}
+            }
+            #endif
 
             // 导入数据 (对齐 Android: import_data)
             Button("导入 Apple 端设置（JSON）") {
@@ -1158,28 +1220,22 @@ struct SettingsView: View {
         }
     }
 
+    #if os(macOS)
     private func exportSettingsBackup() {
-        guard let jsonData = try? SettingsBackup.exportJSON(from: .standard) else { return }
-
-        #if os(iOS)
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("ehviewer_settings.json")
-        try? jsonData.write(to: tempURL)
-
-        let activityVC = UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)
-        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-           let rootVC = windowScene.windows.first?.rootViewController {
-            rootVC.present(activityVC, animated: true)
+        do {
+            let json = try SettingsBackup.exportJSON(from: .standard)
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "ehviewer_settings.json"
+            panel.title = "导出设置"
+            if panel.runModal() == .OK, let url = panel.url {
+                try json.write(to: url, options: .atomic)
+            }
+        } catch {
+            settingsBackupExportFailed = true
         }
-        #else
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "ehviewer_settings.json"
-        panel.title = "导出设置"
-        if panel.runModal() == .OK, let url = panel.url {
-            try? jsonData.write(to: url)
-        }
-        #endif
     }
+    #endif
 
     private func handleSettingsBackupImport(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result, let url = urls.first else { return }

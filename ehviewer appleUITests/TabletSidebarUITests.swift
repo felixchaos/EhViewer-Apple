@@ -320,6 +320,62 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testSettingsBackupShareCancelsAndExportsCurrentSnapshot() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SETTINGS_BACKUP"] = "1"
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        try selectDrawerDestination("settings", in: app)
+        app.buttons["drawer-settings-advanced"].tap()
+        let row = app.buttons["settings-backup-share"].firstMatch
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.28))
+        for _ in 0..<14 where !row.isHittable {
+            lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(row.isHittable, app.debugDescription)
+        let activity = app.otherElements["ActivityListView"].firstMatch
+        let file = activity.descendants(matching: .any)["LP.CaptionBar.TopCaption"].firstMatch
+
+        row.tap()
+        XCTAssertTrue(activity.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        XCTAssertTrue(file.label.contains("ehviewer_settings"), file.label)
+        let close = activity.buttons["header.closeButton"].firstMatch
+        if close.exists {
+            close.tap()
+        } else {
+            // Regular-width popovers can be dismissed from outside.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.18)).tap()
+        }
+        XCTAssertTrue(activity.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(row.isHittable)
+
+        row.tap()
+        XCTAssertTrue(activity.waitForExistence(timeout: 8))
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        let save = activity.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR label == %@ OR label == %@ OR label == %@",
+                        "Save to Files", "保存到“文件”", "储存到“文件”", "存储到“文件”")
+        ).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 6), app.debugDescription)
+        save.tap()
+        let saveDocument = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "存储", "储存", "保存"])).firstMatch
+        XCTAssertTrue(saveDocument.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(saveDocument.isEnabled, app.debugDescription)
+        saveDocument.tap()
+        XCTAssertTrue(saveDocument.waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(row.isHittable)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
     #if os(iOS)
     @MainActor private func launchDrawerStackFixture() -> XCUIApplication {
         let app = XCUIApplication()
