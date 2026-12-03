@@ -188,6 +188,22 @@ struct MainTabView: View {
                 .accessibilityIdentifier("android-navigation-scrim")
                 .accessibilityAction(.escape) { setDrawerPresented(false) }
             }
+            // Keep short edge drags from being interpreted as drawer-row taps.
+            .overlay(alignment: .leading) {
+                Color.clear
+                    .frame(width: 28)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 12)
+                            .onEnded { value in
+                                let delta = value.translation
+                                guard delta.width >= 80, delta.width > abs(delta.height) * 1.6 else { return }
+                                setDrawerPresented(false)
+                            }
+                    )
+                    .accessibilityHidden(true)
+            }
+            .accessibilityAction(.escape) { setDrawerPresented(false) }
         }
     }
 
