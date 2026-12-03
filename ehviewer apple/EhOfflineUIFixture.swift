@@ -18,6 +18,7 @@ enum EhOfflineUIFixture {
     static let tallVolumeFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_TALL_VOLUME"] == "1"
     static let readerGestureFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_GESTURES"] == "1"
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
+    static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
     static let readerLoadingMode: String? = {
@@ -26,7 +27,7 @@ enum EhOfflineUIFixture {
         return mode
     }()
     static let synthetic = GalleryInfo(
-        gid: readerLoadingMode == "spread-wide-page" ? 900010000037 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: "Synthetic Gallery", pages: readerEnabled ? 3 : 0
     )
@@ -287,7 +288,7 @@ enum EhOfflineUIFixture {
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)
         for page in 0..<completed.pages {
             let color: UIColor = [.systemRed, .systemBlue, .systemGreen][page]
-            let height: CGFloat = verticalGestureFixture ? 520 : (tallVolumeFixture && page == 2 ? 1_440 : 180)
+            let height: CGFloat = (verticalGestureFixture || horizontalTallPanFixture) ? 520 : (tallVolumeFixture && page == 2 ? 1_440 : 180)
             let width: CGFloat = readerLoadingMode == "spread-wide-page" && page == 1 ? 280 : 120
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))
             let image = renderer.image { ctx in

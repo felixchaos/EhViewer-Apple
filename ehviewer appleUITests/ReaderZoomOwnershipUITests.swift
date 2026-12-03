@@ -127,6 +127,87 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
     }
 
+    @MainActor func testTabletLegacyVerticalPinchEndsBeforeFreshBidirectionalDrag() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openVerticalReader(legacy: true, splitCenter: true)
+        let fit = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })
+        let close = app.buttons["reader-close"]
+        if close.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+        app.pinch(withScale: 1.8, velocity: 0.8)
+        let zoomed = try XCTUnwrap(waitForMetrics(app) { $0.width > fit.width * 5 / 4 })
+        let trace = app.staticTexts["Fixture pinch"].value as? String ?? ""
+        XCTAssertEqual(trace.split(separator: "|").dropFirst().first, "3", "The two-finger gesture ended before the new drag.")
+
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.77))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.24))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let advanced = try XCTUnwrap(waitForMetrics(app) { $0.y > zoomed.y + 120 && abs($0.width - zoomed.width) <= 2 })
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertNotNil(waitForMetrics(app) { $0.y < advanced.y - 120 && abs($0.width - zoomed.width) <= 2 })
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor func testTabletHorizontalPinchThenVerticalPanStaysOnSamePage() throws {
+        XCUIDevice.shared.orientation = .portrait
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1"
+        app.launch()
+        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 8))
+        read.tap()
+        let first = app.staticTexts["reader-zoom-page-1"]
+        let next = app.staticTexts["reader-zoom-page-2"]
+        XCTAssertTrue(waitForVisible(first, label: "Fit", in: app))
+        let close = app.buttons["reader-close"]
+        if close.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+        app.pinch(withScale: 1.85, velocity: 0.8)
+        let zoomed = try XCTUnwrap(waitForPagedPan(first) { $0.scale > 1250 })
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.77))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.25))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let moved = try XCTUnwrap(waitForPagedPan(first) { $0.y < zoomed.y - 80 && abs($0.scale - zoomed.scale) <= 2 })
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertNotNil(waitForPagedPan(first) { $0.y > moved.y + 80 && abs($0.scale - zoomed.scale) <= 2 })
+        XCTAssertTrue(waitForVisible(first, label: "Zoomed", in: app))
+        if next.exists { XCTAssertFalse(app.frame.contains(next.frame.origin), "Vertical panning must not page forward.") }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor private func waitForPagedPan(
+        _ page: XCUIElement, matching: ((scale: Int, y: Int)) -> Bool
+    ) -> (scale: Int, y: Int)? {
+        let deadline = Date().addingTimeInterval(6)
+        repeat {
+            if page.exists {
+                let values = (page.value as? String ?? "").split(separator: "|").compactMap { Int($0) }
+                if values.count == 2, matching((values[0], values[1])) { return (values[0], values[1]) }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return nil
+    }
+
     @MainActor func testVerticalReaderSupportsTwoFingerPinch() throws {
         let app = try openVerticalReader()
         let fit = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })

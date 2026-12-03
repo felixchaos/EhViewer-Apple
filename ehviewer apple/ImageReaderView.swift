@@ -2197,6 +2197,7 @@ private struct SwiftUIZoomableImage: View {
                 if EhOfflineUIFixture.readerGestureFixture {
                     Text(isZoomed ? "Zoomed" : "Fit")
                         .accessibilityIdentifier("reader-zoom-page-\(pageIndex + 1)")
+                        .accessibilityValue(Text(verbatim: "\(Int(scale * 1000))|\(Int(offset.height))"))
                         .allowsHitTesting(false)
                 }
             }
