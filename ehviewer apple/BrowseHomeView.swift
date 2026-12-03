@@ -91,6 +91,7 @@ struct BrowseHomeView: View {
                     .accessibilityHidden(!visible)
                     .ehSuspendTabBarDriver(!visible)
                     .environment(\.ehBrowseOriginIsCurrent, source == origin)
+                    .environment(\.ehBrowsePageVisible, visible)
             }
 
             if isShowingSearch {
@@ -148,11 +149,20 @@ struct BrowseHomeView: View {
 }
 
 
+private struct EhBrowsePageVisibleKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 private struct EhBrowseOriginIsCurrentKey: EnvironmentKey {
     static let defaultValue = true
 }
 
 extension EnvironmentValues {
+    var ehBrowsePageVisible: Bool {
+        get { self[EhBrowsePageVisibleKey.self] }
+        set { self[EhBrowsePageVisibleKey.self] = newValue }
+    }
+
     var ehBrowseOriginIsCurrent: Bool {
         get { self[EhBrowseOriginIsCurrentKey.self] }
         set { self[EhBrowseOriginIsCurrentKey.self] = newValue }

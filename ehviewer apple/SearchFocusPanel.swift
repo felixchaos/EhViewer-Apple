@@ -102,6 +102,7 @@ struct SearchFocusPanel: View {
                     tint: isAdvancedActive ? EhColor.accent : EhColor.secondaryLabel,
                     action: onOpenAdvancedSearch
                 )
+                .accessibilityIdentifier("gallery-advanced-focus-entry")
             }
             .padding(.bottom, 24)
         }

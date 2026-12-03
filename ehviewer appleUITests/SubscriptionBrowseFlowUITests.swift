@@ -3,6 +3,7 @@ import XCTest
 final class SubscriptionBrowseFlowUITests: XCTestCase {
     @MainActor func testWatchedCursorRatingClearAndSourceScrollAnchor() throws {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SUBSCRIPTION_FLOW"] = "1"
@@ -28,9 +29,17 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         try selectSubscriptions()
         let firstOrigin = app.staticTexts["Watched origin row 1"]
         XCTAssertTrue(firstOrigin.waitForExistence(timeout: 8))
-        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.73))
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.36))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.77))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.27))
         bottom.press(forDuration: 0.08, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0)
+        let searchFields = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索订阅"))
+        XCTAssertFalse(searchFields.allElementsBoundByIndex.contains(where: \.isHittable),
+                       "Advancing through a long list should hide its search bar.")
+        let restoreStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.48))
+        let restoreEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.55))
+        restoreStart.press(forDuration: 0.08, thenDragTo: restoreEnd, withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(searchFields.allElementsBoundByIndex.contains(where: \.isHittable),
+                      "A downward drag away from the top must restore the search bar.")
         let visible = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Watched origin row "))
         let anchor = try XCTUnwrap(visible.allElementsBoundByIndex.first {
             $0.isHittable && $0.frame.midY > app.frame.height * 0.38 && $0.frame.midY < app.frame.height * 0.66
@@ -47,10 +56,16 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Unexpected global flow result"].exists)
 
         _ = try focusWatchedField(applied: "fixtureflow")
-        let advanced = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "高级搜索")).firstMatch
-        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
-        if !advanced.isHittable { app.swipeUp() }
+        let candidates = app.buttons.matching(identifier: "gallery-advanced-focus-entry")
+        for _ in 0..<3 where !candidates.allElementsBoundByIndex.contains(where: \.isHittable) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.52))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.26))
+            start.press(forDuration: 0.07, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        let advanced = try XCTUnwrap(candidates.allElementsBoundByIndex.first(where: \.isHittable), app.debugDescription)
         advanced.tap()
+        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["advanced-search-query-open"].label, "fixtureflow")
         app.switches["Enable advance options"].firstMatch.tap()
         let rating = app.buttons["Minimum Rating:"].firstMatch
         if !rating.isHittable { app.swipeUp() }
@@ -70,8 +85,9 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
 
         try selectSubscriptions()
         let restored = app.staticTexts[anchorLabel].firstMatch
-        XCTAssertTrue(restored.waitForExistence(timeout: 8))
-        XCTAssertTrue(restored.isHittable)
+        let visibleAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: restored)
+        XCTAssertEqual(XCTWaiter.wait(for: [visibleAgain], timeout: 7), .completed,
+                       "Expected \(anchorLabel) at \(anchorY), got \(restored.frame). \(app.debugDescription)")
         XCTAssertEqual(restored.frame.midY, anchorY, accuracy: 2)
     }
 }

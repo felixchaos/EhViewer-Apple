@@ -484,6 +484,13 @@ enum EhOfflineUIFixture {
            let components = URLComponents(string: url) {
             let values = components.queryItems ?? []
             func value(_ name: String) -> String? { values.first { $0.name == name }?.value }
+            if components.path == "/watched", value("f_search") == nil,
+               value("advsearch") == "1", value("f_sp") == "on",
+               value("f_spf") == "17", value("f_spt") == "" {
+                return GalleryListResult(galleries: [
+                    .init(gid: 900010001099, token: "fixture", title: "Watched open-ended page range")
+                ])
+            }
             if value("f_search") == "offline-filter-reset" {
                 if value("advsearch") == "1" { return GalleryListResult() }
                 return GalleryListResult(galleries: [.init(gid: 900010001085, token: "fixture",

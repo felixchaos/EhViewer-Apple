@@ -22,6 +22,7 @@ struct GalleryListView: View {
     typealias ListMode = GalleryListRequest.Source
 
     @Environment(\.ehBrowseOriginIsCurrent) private var browseOriginIsCurrent
+    @Environment(\.ehBrowsePageVisible) private var browsePageVisible
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
@@ -37,6 +38,10 @@ struct GalleryListView: View {
     @State private var viewModel = GalleryListViewModel()
     @State private var showQuickSearch = false
     @State private var showAdvancedSearch = false
+    #if os(iOS)
+    @State private var showBrowseAdvancedSearch = false
+    @State private var browseAdvancedQuery = ""
+    #endif
     @State private var showTagSelector = false
     @State private var advancedSearch = AdvancedSearchState()
     @State private var selectedQuickSearch: QuickSearchRecord?
@@ -539,6 +544,11 @@ struct GalleryListView: View {
             .rightDrawer(isOpen: $showQuickSearch) {
                 galleryRightDrawer
             }
+            #if os(iOS)
+            .fullScreenCover(isPresented: $showBrowseAdvancedSearch) {
+                browseAdvancedSearchPage
+            }
+            #endif
             .sheet(isPresented: $showAdvancedSearch) {
                 advancedSearchSheet
             }
@@ -1078,14 +1088,17 @@ struct GalleryListView: View {
                 tokens: $searchTokens,
                 placeholder: workspaceRoute != nil ? "在此工作区追加筛选" : (searchesSubscriptions ? "搜索订阅" : "搜索标签或标题"),
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
-                isFocused: $isSearchFocused,
+                isFocused: Binding(
+                    get: { isSearchFocused && browsePageVisible },
+                    set: { isSearchFocused = $0 && browsePageVisible }
+                ),
                 onSubmit: { submitSearch() },
                 onClear: { clearSearchField() },
                 onCancel: { restoreAppliedSearchField() }
             )
             if browseSource != nil, !isSearchFocused {
                 Button {
-                    showAdvancedSearch = true
+                    openAdvancedSearch()
                 } label: {
                     Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
                         .labelStyle(.iconOnly)
@@ -1106,6 +1119,9 @@ struct GalleryListView: View {
                 .accessibilityIdentifier("gallery-right-drawer-open")
                 .padding(.trailing, EhSpacing.page)
             }
+        }
+        .onChange(of: browsePageVisible) { _, visible in
+            if !visible { isSearchFocused = false }
         }
         .onChange(of: searchFieldText) { _, text in
             viewModel.updateSuggestions(for: text)
@@ -1309,11 +1325,34 @@ struct GalleryListView: View {
         })
     }
 
+    private func openAdvancedSearch() {
+        #if os(iOS)
+        if onSearchSubmit != nil {
+            browseAdvancedQuery = searchField.submittedQuery
+            isSearchFocused = false
+            restoreAppliedSearchField()
+            showBrowseAdvancedSearch = true
+            return
+        }
+        #endif
+        showAdvancedSearch = true
+    }
+
+    #if os(iOS)
+    private var browseAdvancedSearchPage: some View {
+        GalleryAdvancedSearchSheet(initialState: .init(filters: initialSavedSearch?.initialFilters
+                                          ?? (searchesSubscriptions ? .subscriptionSearch : .init())),
+                                   validatingQuery: browseAdvancedQuery, editsQuery: true) { applied, query in
+            onSearchSubmit?(GalleryBrowseSearch(query: query, applying: applied.appliedListFilters))
+        }
+    }
+    #endif
+
     @ViewBuilder private var advancedSearchSheet: some View {
         let query = searchField.submittedQuery
         if workspaceRoute != nil {
             GalleryAdvancedSearchSheet(initialState: .init(filters: viewModel.appliedFilters),
-                                       validatingQuery: query) { applied in
+                                       validatingQuery: query) { applied, _ in
                 let filters = applied.appliedListFilters
                 isSearchFocused = false
                 syncField(from: query)
@@ -1322,14 +1361,14 @@ struct GalleryListView: View {
         } else if let onSearchSubmit {
             GalleryAdvancedSearchSheet(initialState: .init(filters: initialSavedSearch?.initialFilters
                                              ?? (searchesSubscriptions ? .subscriptionSearch : .init())),
-                                       validatingQuery: query) { applied in
+                                       validatingQuery: query) { applied, _ in
                 let filters = applied.appliedListFilters
                 isSearchFocused = false
                 restoreAppliedSearchField()
                 onSearchSubmit(GalleryBrowseSearch(query: query, applying: filters))
             }
         } else {
-            GalleryAdvancedSearchSheet(initialState: advancedSearch) { applied in
+            GalleryAdvancedSearchSheet(initialState: advancedSearch) { applied, _ in
                 advancedSearch = applied
                 // Standalone lists stage the options until the next search.
                 if standalonePreset == nil {
@@ -1440,7 +1479,7 @@ struct GalleryListView: View {
                    isPushed || isEmbedded || isRegularWidth,
                    workspaceRoute?.origin.cloudSlot == nil {
                     Button {
-                        showAdvancedSearch = true
+                        openAdvancedSearch()
                     } label: {
                         Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
                             .labelStyle(.iconOnly)
@@ -1472,7 +1511,7 @@ struct GalleryListView: View {
     /// 快速搜索被塞进搜索胶囊右侧的三个 15pt 图标里，手机上点不中，
     /// 「快速搜索」还在改版时整个丢了。整屏接管后这些都有整行的落点。
     private func withSearchFocusPanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let showing = isSearchFocused && !hidesOwnSearchBar
+        let showing = isSearchFocused && browsePageVisible && !hidesOwnSearchBar
         return ZStack(alignment: .top) {
             // Keep results and scroll position intact when the editor opens.
             content()
@@ -1504,7 +1543,7 @@ struct GalleryListView: View {
                     if workspaceRoute?.origin.cloudSlot != nil {
                         EhToast.failure("收藏夹搜索仅支持标题和标签等关键词")
                     } else {
-                        showAdvancedSearch = true
+                        openAdvancedSearch()
                     }
                 },
                 onOpenQuickSearch: { showQuickSearch = true },
@@ -2059,20 +2098,27 @@ private extension AdvancedSearchState {
 /// drop it without mutating the search form or the active request.
 private struct GalleryAdvancedSearchSheet: View {
     @State private var draft: AdvancedSearchState
-    let validatingQuery: String?
-    let onApply: (AdvancedSearchState) -> Void
+    @State private var draftQuery: String
+    private let validatesQuery: Bool
+    private let editsQuery: Bool
+    let onApply: (AdvancedSearchState, String) -> Void
 
-    init(initialState: AdvancedSearchState, validatingQuery: String? = nil,
-         onApply: @escaping (AdvancedSearchState) -> Void) {
+    init(initialState: AdvancedSearchState, validatingQuery: String? = nil, editsQuery: Bool = false,
+         onApply: @escaping (AdvancedSearchState, String) -> Void) {
         _draft = State(initialValue: initialState)
-        self.validatingQuery = validatingQuery
+        _draftQuery = State(initialValue: validatingQuery ?? "")
+        validatesQuery = validatingQuery != nil
+        self.editsQuery = editsQuery
         self.onApply = onApply
     }
 
     var body: some View {
         let needsKeyword = draft.searchMode == .uploader || draft.searchMode == .tag
-        let hasRequiredQuery = validatingQuery.map { !ListUrlBuilder.sanitizeKeyword($0).isEmpty } ?? true
-        AdvancedSearchView(state: $draft, allowsApply: !needsKeyword || hasRequiredQuery, onApply: onApply)
+        let sanitizedQuery = ListUrlBuilder.sanitizeKeyword(draftQuery)
+        AdvancedSearchView(state: $draft, allowsApply: !needsKeyword || !validatesQuery || !sanitizedQuery.isEmpty,
+                           query: editsQuery ? $draftQuery : nil) { applied in
+            onApply(applied, sanitizedQuery)
+        }
     }
 }
 

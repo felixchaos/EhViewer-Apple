@@ -252,18 +252,25 @@ struct EhTokenSearchField: UIViewRepresentable {
             }
         }
 
-        // 在 SwiftUI 的更新周期内直接写状态会被丢弃，派发到下一轮 runloop
         func textFieldDidBeginEditing(_ textField: UITextField) {
-            let binding = parent.$isFocused
-            DispatchQueue.main.async { binding.wrappedValue = true }
+            synchronizeFocus(of: textField)
         }
 
         func textFieldDidEndEditing(_ textField: UITextField) {
-            let binding = parent.$isFocused
-            DispatchQueue.main.async { binding.wrappedValue = false }
+            synchronizeFocus(of: textField)
+        }
+
+        // The field can already have lost focus by the next SwiftUI update.
+        // Publish its current state, not a queued begin-editing event.
+        private func synchronizeFocus(of field: UITextField) {
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field else { return }
+                self.parent.isFocused = field.isFirstResponder
+            }
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            textField.resignFirstResponder()
             parent.onSubmit()
             return true
         }

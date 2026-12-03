@@ -2,7 +2,7 @@
 //  AdvancedSearchView.swift
 //  ehviewer apple
 //
-//  搜索面板 — 100% 复刻 Android SearchLayout + AdvanceSearchTable + CategoryTable
+//  共用高级搜索选项；浏览入口另外提供独立的关键词编辑状态。
 //
 
 import SwiftUI
@@ -195,19 +195,31 @@ struct AdvancedSearchState {
 struct AdvancedSearchView: View {
     @Binding var state: AdvancedSearchState
     var allowsApply: Bool = true
+    var query: Binding<String>? = nil
     var onApply: (AdvancedSearchState) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var isEditingQuery = false
+    @FocusState private var queryFocused: Bool
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    normalSearchCard
-                    if state.enableAdvance {
-                        advanceOptionsCard
-                    }
+            VStack(spacing: 0) {
+                if let query {
+                    queryBar(query)
                 }
-                .padding()
+                // Keep the form's scroll position while editing the query.
+                ScrollView {
+                    VStack(spacing: 16) {
+                        normalSearchCard
+                        if state.enableAdvance {
+                            advanceOptionsCard
+                        }
+                    }
+                    .padding()
+                }
+                .opacity(isEditingQuery ? 0 : 1)
+                .allowsHitTesting(!isEditingQuery)
+                .accessibilityHidden(isEditingQuery)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("搜索选项")
@@ -216,10 +228,11 @@ struct AdvancedSearchView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(isEditingQuery ? "返回" : "取消", action: goBack)
+                        .accessibilityIdentifier("advanced-search-back")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("应用") { onApply(state); dismiss() }
+                    Button("应用", action: apply)
                         .disabled(!allowsApply)
                 }
                 #if os(iOS)
@@ -245,8 +258,62 @@ struct AdvancedSearchView: View {
         }
         #if os(iOS)
         .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        .presentationDragIndicator(query == nil ? .visible : .hidden)
         #endif
+    }
+
+    private func queryBar(_ query: Binding<String>) -> some View {
+        HStack(spacing: 4) {
+            if isEditingQuery {
+                TextField("搜索标签或标题", text: query)
+                    .focused($queryFocused)
+                    .submitLabel(.search)
+                    .onSubmit(apply)
+                    .onAppear { queryFocused = true }
+                    .accessibilityIdentifier("advanced-search-query-field")
+                    .frame(minHeight: 44)
+            } else {
+                Button {
+                    isEditingQuery = true
+                } label: {
+                    Text(query.wrappedValue.isEmpty ? "搜索标签或标题" : query.wrappedValue)
+                        .foregroundStyle(query.wrappedValue.isEmpty ? .secondary : .primary)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("advanced-search-query-open")
+            }
+
+            if !query.wrappedValue.isEmpty {
+                Button {
+                    query.wrappedValue = ""
+                } label: {
+                    Label("清除关键词", systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityIdentifier("advanced-search-query-clear")
+            }
+        }
+        .padding(.horizontal, 16)
+        .background(Color(.secondarySystemGroupedBackground))
+    }
+
+    private func goBack() {
+        if isEditingQuery {
+            queryFocused = false
+            isEditingQuery = false
+        } else {
+            dismiss()
+        }
+    }
+
+    private func apply() {
+        guard allowsApply else { return }
+        queryFocused = false
+        onApply(state)
+        dismiss()
     }
 
     // MARK: - Card 1: Normal Search
