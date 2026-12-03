@@ -470,6 +470,22 @@ enum EhOfflineUIFixture {
 
     private static var homeReselectRequests = 0
 
+    private static var shortWatchedRequests = 0
+    static func shortWatchedResponse(_ url: String) async throws -> GalleryListResult? {
+        guard let scenario = ProcessInfo.processInfo.environment["EH_FIXTURE_SHORT_WATCHED"],
+              let request = URLComponents(string: url), request.path == "/watched",
+              !((request.queryItems ?? []).contains { $0.name == "f_search" && $0.value?.isEmpty == false }) else { return nil }
+        if scenario == "empty" { return GalleryListResult() }
+        shortWatchedRequests += 1
+        if scenario == "retry", shortWatchedRequests == 1 {
+            try await Task.sleep(for: .seconds(12))
+            throw URLError(.notConnectedToInternet)
+        }
+        return GalleryListResult(galleries: [
+            .init(gid: 900010014001, token: "fixture", title: "Single watched result")
+        ])
+    }
+
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
         if ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1",
            let parts = URLComponents(string: url) {

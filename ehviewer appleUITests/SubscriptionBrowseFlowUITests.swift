@@ -90,4 +90,69 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
                        "Expected \(anchorLabel) at \(anchorY), got \(restored.frame). \(app.debugDescription)")
         XCTAssertEqual(restored.frame.midY, anchorY, accuracy: 2)
     }
+
+    @MainActor func testLoadingAndRetryKeepWatchedSearchAvailable() throws {
+        let app = try launchShortWatched("retry")
+        let loading = app.staticTexts["正在加载…"].firstMatch
+        XCTAssertTrue(loading.waitForExistence(timeout: 4))
+        XCTAssertTrue(watchedField(in: app).isHittable, "Loading must not block search.")
+        try openAndCloseAdvanced(in: app)
+        let retry = app.buttons["重试"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 18))
+        XCTAssertTrue(watchedField(in: app).isHittable, "Error must not block search.")
+        retry.tap()
+        let result = app.staticTexts["Single watched result"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 6))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.65))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.30))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(watchedField(in: app).isHittable, "A bounce on a short list must not hide search.")
+        try submitScopedQuery(in: app)
+    }
+
+    @MainActor func testEmptyWatchedListKeepsAdvancedAndScopeAvailable() throws {
+        let app = try launchShortWatched("empty")
+        XCTAssertTrue(app.staticTexts["订阅里还没有内容"].firstMatch.waitForExistence(timeout: 6))
+        try openAndCloseAdvanced(in: app)
+        try submitScopedQuery(in: app)
+    }
+
+    @MainActor private func launchShortWatched(_ scenario: String) throws -> XCUIApplication {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SHORT_WATCHED"] = scenario
+        app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        let choices = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
+        try XCTUnwrap(choices.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        return app
+    }
+
+    @MainActor private func watchedField(in app: XCUIApplication) -> XCUIElement {
+        let fields = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索订阅"))
+        return fields.allElementsBoundByIndex.first(where: \.isHittable) ?? fields.firstMatch
+    }
+
+    @MainActor private func openAndCloseAdvanced(in app: XCUIApplication) throws {
+        let entries = app.buttons.matching(identifier: "gallery-advanced-options")
+        try XCTUnwrap(entries.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        let bar = app.navigationBars["搜索选项"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.buttons["advanced-search-back"].tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor private func submitScopedQuery(in app: XCUIApplication) throws {
+        let field = watchedField(in: app)
+        XCTAssertTrue(field.isHittable)
+        field.tap()
+        let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        XCTAssertTrue(focused.waitForExistence(timeout: 5))
+        focused.typeText("offlineparity\n")
+        XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Global fixture result"].exists)
+    }
 }

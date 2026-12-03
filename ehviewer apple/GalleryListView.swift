@@ -2198,7 +2198,10 @@ class GalleryListViewModel {
         }
         if let listRequest { return try await listRequest(url) }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.enabled { return try EhOfflineUIFixture.listResponse(url) }
+        if EhOfflineUIFixture.enabled {
+            if let result = try await EhOfflineUIFixture.shortWatchedResponse(url) { return result }
+            return try EhOfflineUIFixture.listResponse(url)
+        }
         #endif
         return try await EhAPI.shared.getGalleryList(url: url)
     }
