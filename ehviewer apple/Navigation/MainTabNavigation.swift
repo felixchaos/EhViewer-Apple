@@ -29,6 +29,10 @@ enum MainTab: String, CaseIterable {
         }
     }
 
+    // Drawer source selections replace navigation history. Library and
+    // account destinations are not browse roots.
+    var isAndroidDrawerRoot: Bool { browseSource != nil }
+
     static func fromLaunchPage(_ page: Int) -> Self {
         // Popular and Top List are browse sources within Home, not compact tab stacks.
         switch page {

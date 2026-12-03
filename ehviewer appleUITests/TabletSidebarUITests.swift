@@ -102,6 +102,94 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testExplicitRootFromDetailDoesNotKeepOldBackStack() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+
+        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
+        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        gallery.tap()
+        XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
+        try selectDrawerDestination("popular", in: app)
+        let popular = app.buttons["gallery-grid-900010000004"].firstMatch
+        XCTAssertTrue(popular.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(popular.isHittable)
+        XCTAssertFalse(detailBack.exists)
+        XCTAssertFalse(app.buttons["workspace-back"].exists)
+        try selectDrawerDestination("home", in: app)
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        XCTAssertTrue(gallery.isHittable, "Reopening Home must show its list, not the old detail.")
+        XCTAssertFalse(detailBack.exists)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
+    @MainActor func testExplicitRootClosesTagWorkspaceButHistoryVisitKeepsIt() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+
+        let origin = app.staticTexts["Synthetic tag history item"].firstMatch
+        XCTAssertTrue(origin.waitForExistence(timeout: 8), app.debugDescription)
+        origin.tap()
+        let tag = app.buttons["route fixture"].firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
+        tag.tap()
+        let workspaceBack = app.buttons["workspace-back"].firstMatch
+        let tags = app.staticTexts["workspace-tags"].firstMatch
+        XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(tags.exists)
+        try selectDrawerDestination("downloads", in: app)
+        XCTAssertTrue(workspaceBack.isHittable, "An ordinary destination must not reset the workspace.")
+        try selectDrawerDestination("history", in: app)
+        XCTAssertTrue(tags.isHittable, "Returning from an ordinary destination must retain the tag workspace.")
+        try selectDrawerDestination("toplist", in: app)
+        XCTAssertTrue(app.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(workspaceBack.exists)
+        XCTAssertFalse(tags.exists)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor private func selectDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
+        let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        XCTAssertTrue(menus.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        // A retained root can still appear in XCTest's hierarchy. The top
+        // workspace's header puts its menu below the root's menu.
+        let shown = menus.allElementsBoundByIndex.filter { !$0.frame.isEmpty && app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        let menu = try XCTUnwrap(shown.max { $0.frame.minY < $1.frame.minY })
+        try tapCenter(of: menu, in: app)
+        let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), app.debugDescription)
+        let item = app.buttons["adaptive-tab-sidebar-item-\(destination)"].firstMatch
+        if item.exists && item.frame.midY > min(drawer.frame.maxY, app.frame.maxY) - 8 {
+            drawer.swipeUp()
+        }
+        try tapCenter(of: item, in: app)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+    #endif
+
     #if os(iOS)
     @MainActor private func tapCenter(of element: XCUIElement, in app: XCUIApplication) throws {
         XCTAssertTrue(element.waitForExistence(timeout: 5))

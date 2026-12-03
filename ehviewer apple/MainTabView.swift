@@ -238,7 +238,15 @@ struct MainTabView: View {
         Button {
             // The Android drawer leaves the current route and drawer intact on reselect.
             guard active.navigation.sidebarSelection != tab else { return }
-            active.navigation.selectFromSidebar(tab)
+            if tab.isAndroidDrawerRoot {
+                // Replace the shell as well as the route: its NavigationStack
+                // and list state may still hold a detail or a submitted search.
+                let root = WorkspaceLayer(rootDestination: tab)
+                outgoingLayer = nil
+                workspaces = [root]
+            } else {
+                active.navigation.selectFromSidebar(tab)
+            }
             setDrawerPresented(false)
         } label: {
             Label(tab.rawValue, systemImage: tab.icon)
@@ -328,7 +336,7 @@ private final class WorkspaceLayer: Identifiable {
     var homeReselect: UUID?
     #endif
 
-    init(route: TagWorkspaceRoute? = nil) {
+    init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil) {
         self.route = route
         #if os(macOS)
         var initialNavigation = MainTabNavigation(launchPage: AppSettings.shared.launchPage, usesHomeBrowseContainer: false)
@@ -349,6 +357,9 @@ private final class WorkspaceLayer: Identifiable {
             initialNavigation.select(initial)
             entryTab = initialNavigation.selection
         } else {
+            if let rootDestination {
+                initialNavigation.selectFromSidebar(rootDestination)
+            }
             entryTab = nil
         }
         navigation = initialNavigation
