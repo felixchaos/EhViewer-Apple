@@ -1,6 +1,65 @@
 import XCTest
 
 final class ReaderLoadingIndicatorUITests: XCTestCase {
+    /// Exercise the tablet-only tap map on an offline landscape simulator.
+    @MainActor func testTabletCenterSeparatesSettingsFromSeekAndKeepsBackReachable() throws {
+        try checkSplitTabletCenter(legacy: false)
+    }
+
+    @MainActor func testTabletCenterLegacyGesturePathKeepsBackReachable() throws {
+        try checkSplitTabletCenter(legacy: true)
+    }
+
+    @MainActor private func checkSplitTabletCenter(legacy: Bool) throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread", splitCenter: true, legacy: legacy)
+        let close = app.buttons["reader-close"]
+        let seek = app.sliders["reader-seek-slider"]
+        let done = app.buttons["reader-settings-done"]
+        let loading = app.descendants(matching: .any)["reader-image-loading"].firstMatch
+        XCTAssertTrue(loading.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.75))
+
+        upper.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 4), "Upper center opens settings even while art is loading.")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(seek.exists, "Opening and closing settings must not change initial seek visibility.")
+
+        lower.tap()
+        XCTAssertTrue(seek.waitForExistence(timeout: 4))
+        XCTAssertTrue(close.isHittable, "The lower-center action has to make Back reachable.")
+        XCTAssertFalse(done.exists)
+        let initialPage = seek.value as? String
+        XCTAssertNotNil(initialPage)
+
+        let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
+        XCTAssertTrue(spread.waitForExistence(timeout: 26))
+        upper.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 4), "The loaded spread uses the same tap map.")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(seek.isHittable)
+        XCTAssertEqual(seek.value as? String, initialPage, "Settings must not turn a page.")
+        XCTAssertTrue(app.buttons["reader-pages"].isHittable, "Thumbnail page navigation remains available.")
+
+        // With the controls displayed, tap the lower artwork above the Slider
+        // itself; taking a tap from the Slider would break scrubbing.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap()
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 4))
+        lower.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+        let detailBack = app.buttons["gallery-detail-back"]
+        XCTAssertTrue(detailBack.isHittable)
+        detailBack.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+    }
+
     @MainActor func testCenterTapRestoresCloseWhileSpreadIsLoading() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -153,13 +212,17 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    @MainActor private func openReader(mode: String) throws -> XCUIApplication {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
+    @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false) throws -> XCUIApplication {
+        if !splitCenter {
+            try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
+        }
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_READER_LOADING"] = mode
+        if splitCenter { app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1" }
+        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))

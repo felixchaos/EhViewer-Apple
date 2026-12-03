@@ -153,8 +153,20 @@ struct ImageReaderView: View {
     @State private var verticalPinch: (scale: CGFloat, anchor: ReaderVerticalMediaScroll.ZoomAnchor)?
     #endif
 
-    // 点击区域比例 (左右各 30%，中间 40% 用于工具栏)
-    private let tapZoneRatio: CGFloat = 0.30
+    private var usesSplitReaderCenter: Bool {
+        #if os(iOS)
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled,
+           ProcessInfo.processInfo.environment["EH_FIXTURE_SPLIT_READER_CENTER"] == "1" { return true }
+        #endif
+        return UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        return false
+        #endif
+    }
+
+    // Preserve the legacy tap map outside the tablet port.
+    private var tapZoneRatio: CGFloat { usesSplitReaderCenter ? 1 / 3 : 0.30 }
     /// 纵向边缘死区比例 (上下各 20%，防止误触)
     private let tapZoneVerticalDeadZone: CGFloat = 0.20
 
@@ -1226,10 +1238,7 @@ struct ImageReaderView: View {
         // A confirmed center tap is an explicit request for controls,
         // including immediately after scrolling. Keep the settling guard
         // for the side zones, where an accidental tap would change pages.
-        if isReaderControlTap(at: point, in: size) {
-            toggleReaderControls()
-            return
-        }
+        if handleReaderControlTap(at: point, in: size) { return }
         guard Date().timeIntervalSince(lastScrollChangeTime) > 0.5 else { return }
         handleTapZone(location: point, viewSize: size)
     }
@@ -1441,18 +1450,27 @@ struct ImageReaderView: View {
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(SpatialTapGesture().onEnded { tap in
-                    guard isReaderControlTap(at: tap.location, in: geometry.size) else { return }
-                    toggleReaderControls()
+                    _ = handleReaderControlTap(at: tap.location, in: geometry.size)
                 })
                 .accessibilityHidden(true)
         }
     }
 
-    private func isReaderControlTap(at point: CGPoint, in size: CGSize) -> Bool {
+    @discardableResult
+    private func handleReaderControlTap(at point: CGPoint, in size: CGSize) -> Bool {
         guard size.width > 0, size.height > 0 else { return false }
-        return (tapZoneRatio...(1 - tapZoneRatio)).contains(point.x / size.width)
-            && point.y / size.height > tapZoneVerticalDeadZone
-            && point.y / size.height < 1 - tapZoneVerticalDeadZone
+        let x = point.x / size.width
+        let y = point.y / size.height
+        guard (tapZoneRatio...(1 - tapZoneRatio)).contains(x),
+              y > tapZoneVerticalDeadZone, y < 1 - tapZoneVerticalDeadZone else { return false }
+        // Keep the seek panel's prior visibility when opening settings. Closing
+        // settings returns to the same page and the same chrome state.
+        if usesSplitReaderCenter && y < 0.5 {
+            showSettings = true
+        } else {
+            toggleReaderControls()
+        }
+        return true
     }
 
     private func toggleReaderControls() {
@@ -1461,6 +1479,7 @@ struct ImageReaderView: View {
 
     private func handleTapZone(location: CGPoint, viewSize: CGSize) {
         guard viewSize.width > 0 && viewSize.height > 0 else { return }
+        if handleReaderControlTap(at: location, in: viewSize) { return }
 
         let relX = location.x / viewSize.width
         let relY = location.y / viewSize.height
@@ -1483,9 +1502,6 @@ struct ImageReaderView: View {
             } else {
                 goToNextPage()
             }
-        } else {
-            // 中间 50%: 切换工具栏
-            toggleReaderControls()
         }
     }
 
@@ -1522,8 +1538,15 @@ struct ImageReaderView: View {
             VStack(spacing: 8) {
                 Image(systemName: "hand.tap")
                     .font(.title)
-                Text("单击: 显示/隐藏工具栏")
-                    .font(.caption.bold())
+                if usesSplitReaderCenter {
+                    Text("中央上半部：阅读设置")
+                        .font(.caption.bold())
+                    Text("中央下半部：页码与返回")
+                        .font(.caption.bold())
+                } else {
+                    Text("单击: 显示/隐藏工具栏")
+                        .font(.caption.bold())
+                }
                 if guidance.showsDoubleTapZoom(for: input) {
                     Divider()
                         .frame(width: 80)
@@ -1757,6 +1780,7 @@ struct ImageReaderView: View {
                     Task { await vm.onPageChange(target) }
                 }
                 .tint(EhColor.accentFill)
+                .accessibilityIdentifier("reader-seek-slider")
 
                 Text("\(vm.totalPages)")
                     .font(EhFont.mono(13))
@@ -2033,6 +2057,7 @@ struct ReaderSettingsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
+                        .accessibilityIdentifier("reader-settings-done")
                 }
             }
         }
