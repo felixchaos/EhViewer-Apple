@@ -73,6 +73,15 @@ struct ImageReaderView: View {
     /// 进度条拖动中的本地值 —— 松手才提交给 ViewModel
     @State private var isSeeking = false
     @State private var seekValue: Double = 0
+    @State private var tabletSeekCycle: UUID?
+    @State private var tabletSeekTimedOut = false
+    @State private var tabletSeekCommitPage: Int?
+
+    private var tabletSeekDeadline: UUID? {
+        guard usesSplitReaderCenter, showOverlay, !tabletSeekTimedOut, !isSeeking,
+              !showPageGrid, !showSettings, !showTutorial, isReaderSceneActive else { return nil }
+        return tabletSeekCycle
+    }
 
     // 从设置读取
     @State private var readingDirection: ReadingDirection = .topToBottom
@@ -290,6 +299,15 @@ struct ImageReaderView: View {
         .onDisappear(perform: cleanupReader)
         .task(id: canAutoPage) {
             await runAutoPage()
+        }
+        .task(id: tabletSeekDeadline) { [deadline = tabletSeekDeadline] in
+            guard let deadline else { return }
+            do { try await Task.sleep(for: .seconds(3)) }
+            catch { return }
+            guard !Task.isCancelled, tabletSeekDeadline == deadline else { return }
+            // The progress/auto-read panel times out, not the reader's Back
+            // action. Keep a way out even while artwork is unavailable.
+            withAnimation(.easeInOut(duration: 0.2)) { tabletSeekTimedOut = true }
         }
         .task(id: openAttempt) {
             await vm.openGallery(
@@ -694,6 +712,10 @@ struct ImageReaderView: View {
     /// 那里一直挡着；而往回翻常常是为了找刚才那一页，这时候突然弹出工具条
     /// 反而更碍事。要用工具条点一下屏幕中间就行。
     private func enterFullscreenOnAdvance(from old: Int?, to new: Int?) {
+        if usesSplitReaderCenter, let new, tabletSeekCommitPage == new {
+            tabletSeekCommitPage = nil
+            return
+        }
         guard let new, let old, new > old, showOverlay else { return }
         withAnimation(.easeInOut(duration: 0.2)) { showOverlay = false }
     }
@@ -1474,7 +1496,17 @@ struct ImageReaderView: View {
     }
 
     private func toggleReaderControls() {
-        withAnimation(.easeInOut(duration: 0.2)) { showOverlay.toggle() }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if usesSplitReaderCenter && showOverlay && tabletSeekTimedOut {
+                tabletSeekTimedOut = false
+            } else {
+                showOverlay.toggle()
+            }
+            if usesSplitReaderCenter {
+                tabletSeekCycle = showOverlay ? UUID() : nil
+                if showOverlay { tabletSeekTimedOut = false }
+            }
+        }
     }
 
     private func handleTapZone(location: CGPoint, viewSize: CGSize) {
@@ -1659,7 +1691,7 @@ struct ImageReaderView: View {
             Spacer()
 
             // 底部工具栏 — 从底部滑入
-            if showOverlay {
+            if showOverlay && (!usesSplitReaderCenter || !tabletSeekTimedOut) {
                 bottomBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -1734,6 +1766,7 @@ struct ImageReaderView: View {
 
     /// 底部页码文案 —— 双页时显示成 "12–13"
     private var pageIndicatorText: String {
+        if usesSplitReaderCenter && isSeeking { return "\(displayedPage + 1)" }
         if vm.isDoublePageEnabled, let idx = vm.currentSpreadIndex, idx < vm.spreads.count {
             let spread = vm.spreads[idx]
             if let sec = spread.secondaryPage {
@@ -1755,32 +1788,7 @@ struct ImageReaderView: View {
                 // 拖动期间只更新本地 state，不碰 vm.currentPage。
                 // currentPage 是 @Observable，每动一像素写一次会让整个阅读器
                 // (ScrollView + 所有页视图) 重新求值 —— 这正是拖进度条卡顿的原因。
-                Slider(
-                    value: Binding(
-                        get: { isSeeking ? seekValue : Double(vm.currentPage) },
-                        // setter 自己置 isSeeking —— 不能依赖 onEditingChanged(true)
-                        // 先于第一次 set 到达，否则它会把刚拖到的值清回当前页
-                        set: { newValue in
-                            isSeeking = true
-                            seekValue = newValue
-                        }
-                    ),
-                    in: 0...Double(max(vm.totalPages - 1, 1)),
-                    step: 1
-                ) { editing in
-                    guard !editing else { return }
-                    isSeeking = false
-                    let target = Int(seekValue.rounded())
-                    guard target != vm.currentPage,
-                          target >= 0, target < vm.totalPages else { return }
-                    vm.currentPage = target
-                    vm.lazyCurrentPage = target
-                    vm.verticalScrollPage = target
-                    if vm.isDoublePageEnabled { vm.syncSpreadIndex() }
-                    Task { await vm.onPageChange(target) }
-                }
-                .tint(EhColor.accentFill)
-                .accessibilityIdentifier("reader-seek-slider")
+                readerSeekControl
 
                 Text("\(vm.totalPages)")
                     .font(EhFont.mono(13))
@@ -1808,6 +1816,62 @@ struct ImageReaderView: View {
         .ehReaderGlass(cornerRadius: EhRadius.card)
         .padding(.horizontal, EhSpacing.page)
         .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var readerSeekControl: some View {
+        #if os(iOS)
+        if usesSplitReaderCenter {
+            TabletReaderSeekSlider(
+                page: vm.currentPage, maximum: max(1, vm.totalPages - 1),
+                onBegin: {
+                    seekValue = Double(vm.currentPage)
+                    isSeeking = true
+                },
+                onPreview: { seekValue = Double($0) },
+                onFinish: { target in finishReaderSeek(target) },
+                onCancel: {
+                    isSeeking = false
+                    tabletSeekCycle = UUID()
+                }
+            )
+            .frame(height: 32)
+        } else {
+            legacyReaderSeekControl
+        }
+        #else
+        legacyReaderSeekControl
+        #endif
+    }
+
+    private var legacyReaderSeekControl: some View {
+        Slider(
+            value: Binding(
+                get: { isSeeking ? seekValue : Double(vm.currentPage) },
+                set: { value in
+                    isSeeking = true
+                    seekValue = value
+                }
+            ),
+            in: 0...Double(max(vm.totalPages - 1, 1)),
+            step: 1
+        ) { editing in
+            if !editing { finishReaderSeek(isSeeking ? Int(seekValue.rounded()) : vm.currentPage) }
+        }
+        .tint(EhColor.accentFill)
+        .accessibilityIdentifier("reader-seek-slider")
+    }
+
+    private func finishReaderSeek(_ target: Int) {
+        isSeeking = false
+        if usesSplitReaderCenter { tabletSeekCycle = UUID() }
+        guard target != vm.currentPage, target >= 0, target < vm.totalPages else { return }
+        if usesSplitReaderCenter { tabletSeekCommitPage = target }
+        vm.currentPage = target
+        vm.lazyCurrentPage = target
+        vm.verticalScrollPage = target
+        if vm.isDoublePageEnabled { vm.syncSpreadIndex() }
+        Task { await vm.onPageChange(target) }
     }
 
     private func modeBlock(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {

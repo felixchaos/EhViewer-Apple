@@ -38,6 +38,9 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
 
         let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
         XCTAssertTrue(spread.waitForExistence(timeout: 26))
+        // The earlier progress panel can time out while the files load.
+        // Reopen if needed; settings still leaves manually visible controls alone.
+        if !seek.exists { lower.tap(); XCTAssertTrue(seek.waitForExistence(timeout: 3)) }
         upper.tap()
         XCTAssertTrue(done.waitForExistence(timeout: 4), "The loaded spread uses the same tap map.")
         done.tap()
@@ -58,6 +61,41 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(detailBack.isHittable)
         detailBack.tap()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+    }
+
+    @MainActor func testTabletSeekStaysOpenDuringLongDragAndHidesAfterRelease() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread-wide-page", splitCenter: true)
+        let widePage = app.descendants(matching: .any)["reader-drawn-page-2"].firstMatch
+        XCTAssertTrue(widePage.waitForExistence(timeout: 10))
+        let seek = app.sliders["reader-seek-slider"]
+        let close = app.buttons["reader-close"]
+        let reveal = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.75))
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 5))
+        reveal.tap()
+        XCTAssertTrue(seek.waitForExistence(timeout: 4))
+        let initialPage = seek.value as? String
+        XCTAssertNotNil(initialPage)
+        let thumb = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        let samePage = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.50))
+        thumb.press(forDuration: 0.05, thenDragTo: samePage, withVelocity: .slow, thenHoldForDuration: 3.35)
+        XCTAssertTrue(seek.isHittable, "Releasing on the same page gives the slider a new deadline.")
+        XCTAssertEqual(seek.value as? String, initialPage)
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable, "Timing out never makes Back disappear.")
+
+        reveal.tap()
+        XCTAssertTrue(seek.waitForExistence(timeout: 4))
+        let end = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.50))
+        thumb.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 3.35)
+        XCTAssertTrue(seek.isHittable, "Long dragging must not consume the new deadline.")
+        XCTAssertNotEqual(seek.value as? String, initialPage, "Releasing commits the requested page.")
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(app.buttons["reader-pages"].isHittable, "Thumbnails are independent of the seek timeout.")
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
     }
 
     @MainActor func testCenterTapRestoresCloseWhileSpreadIsLoading() throws {
