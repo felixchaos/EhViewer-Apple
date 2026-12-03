@@ -113,6 +113,7 @@ struct GalleryListView: View {
     private var onSearchReplay: ((GalleryBrowseSearch) -> Void)?
     /// Retain the independently applied saved options when editing its query.
     private var initialSavedSearch: GalleryBrowseSearch?
+    private var detailSearchTitle: String?
 
     static let toplistPeriods: [(tl: Int, title: String)] = [
         (15, "全部时间"), (13, "过去一年"), (12, "过去一月"), (11, "昨天"),
@@ -172,6 +173,16 @@ struct GalleryListView: View {
         self.mode = mode
         self.isPushed = isPushed
         self.externalSelection = nil
+    }
+
+    /// A detail action opens a new list with its own request and editor.
+    init(detailSearch search: GalleryBrowseSearch, title: String) {
+        self.init(mode: .search(keyword: search.query), isPushed: true)
+        detailSearchTitle = title
+        var state = AdvancedSearchState()
+        state.restoreListFilters(search.initialFilters)
+        _advancedSearch = State(initialValue: state)
+        _viewModel = State(initialValue: GalleryListViewModel(initialFilters: search.initialFilters))
     }
 
     init(mode: ListMode, selection: Binding<GalleryInfo?>,
@@ -654,6 +665,7 @@ struct GalleryListView: View {
     }
 
     private var navigationTitle: String {
+        if let detailSearchTitle { return detailSearchTitle }
         switch mode {
         case .home: return AppSettings.shared.gallerySite == .exHentai ? "ExHentai" : "E-Hentai"
         case .subscription: return "订阅"

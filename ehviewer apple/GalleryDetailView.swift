@@ -102,6 +102,7 @@ struct GalleryDetailView: View {
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
 
     @State private var vm = GalleryDetailViewModel()
+    @State private var relatedList: RelatedList?
     @State private var showAllTags = false
     @State private var showRatingSheet = false
     @State private var showAllPreviews = false
@@ -126,6 +127,11 @@ struct GalleryDetailView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
+
+    private struct RelatedList: Hashable {
+        let search: GalleryBrowseSearch
+        let title: String
+    }
 
     var body: some View {
         ScrollView {
@@ -159,6 +165,12 @@ struct GalleryDetailView: View {
                     }
                 }
             }
+        }
+        .navigationDestination(item: $relatedList) { route in
+            GalleryListView(detailSearch: route.search, title: route.title)
+                #if os(iOS)
+                .toolbar(.visible, for: .navigationBar)
+                #endif
         }
         #if os(iOS)
         // 详情是沉浸式页面：底部浮条会盖住预览网格，且这一屏没有平级切换的需要
@@ -344,28 +356,42 @@ struct GalleryDetailView: View {
             EhCoverThumbnail(
                 url: gallery.thumb,
                 size: coverSize,
-                category: gallery.category,
                 cornerRadius: 8
             )
 
             VStack(alignment: .leading, spacing: 5) {
-                // 分类只在封面角标上出现一次。
-                //
-                // 这里原本还有一行分类名小字，注释写的是「封面带的是分类色条，
-                // 所以文字不重复」——但对齐 Android 那一版之后 EhCoverThumbnail
-                // 画的已经是分类角标（右上角那块 Western），文字于是成了
-                // 同一个词并排出现两遍。
                 Text(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
                     .font(EhFont.title)
                     .foregroundStyle(EhColor.label)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if let uploader = gallery.uploader, !uploader.isEmpty {
-                    Text(uploader + (gallery.posted.map { " · " + $0 } ?? ""))
-                        .font(EhFont.meta)
-                        .foregroundStyle(EhColor.secondaryLabel)
-                        .lineLimit(1)
+                if let uploader = vm.detail?.info.uploader ?? gallery.uploader,
+                   !ListUrlBuilder.sanitizeKeyword(uploader).isEmpty {
+                    HStack(spacing: 4) {
+                        Button {
+                            relatedList = RelatedList(
+                                search: .init(query: uploader,
+                                              applying: .init(mode: .uploader, cacheMode: SearchMode.uploader.rawValue)),
+                                title: uploader
+                            )
+                        } label: {
+                            Text(uploader)
+                                .foregroundStyle(EhColor.accent)
+                                .lineLimit(1)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("gallery-detail-uploader")
+
+                        if let posted = vm.detail?.info.posted ?? gallery.posted {
+                            Text("· " + posted)
+                                .foregroundStyle(EhColor.secondaryLabel)
+                                .lineLimit(1)
+                        }
+                    }
+                    .font(EhFont.meta)
                 }
 
                 Spacer(minLength: 4)
@@ -387,6 +413,23 @@ struct GalleryDetailView: View {
                 .disabled(!vm.canRate)
 
                 HStack(spacing: EhSpacing.row) {
+                    let category = vm.detail?.info.category ?? gallery.category
+                    if category.rawValue > 0, category.rawValue.nonzeroBitCount == 1,
+                       EhCategory.all.contains(category) {
+                        Button {
+                            relatedList = RelatedList(
+                                search: .init(query: "", applying: .init(category: category.rawValue)),
+                                title: category.displayName
+                            )
+                        } label: {
+                            Text(category.displayName)
+                                .foregroundStyle(category.labelColor)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("gallery-detail-category")
+                    }
                     Text("\(gallery.pages) 页")
                     if let size = vm.size { Text(size) }
                     if let lang = vm.language { Text(lang) }

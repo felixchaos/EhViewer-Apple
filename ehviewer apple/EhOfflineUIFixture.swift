@@ -29,7 +29,9 @@ enum EhOfflineUIFixture {
     static let synthetic = GalleryInfo(
         gid: readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
-        token: "fixture", title: "Synthetic Gallery", pages: readerEnabled ? 3 : 0
+        token: "fixture", title: "Synthetic Gallery",
+        uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
+        pages: readerEnabled ? 3 : 0
     )
     private static let secondLayoutGallery = GalleryInfo(
         gid: 900010000145, token: "fixture", title: "Second layout fixture", pages: 3
@@ -418,6 +420,25 @@ enum EhOfflineUIFixture {
     private static var homeReselectRequests = 0
 
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1",
+           let parts = URLComponents(string: url) {
+            if parts.path == "/uploader/Fixture Artist" {
+                return GalleryListResult(galleries: [
+                    .init(gid: 900010012001, token: "fixture", title: "Uploader-only fixture")
+                ], pages: 2, nextPage: 1)
+            }
+            if parts.path == "/uploader/Fixture Artist/1" {
+                return GalleryListResult(galleries: [
+                    .init(gid: 900010012002, token: "fixture", title: "Uploader next page fixture")
+                ])
+            }
+            if parts.path == "/", parts.queryItems?.contains(where: { $0.name == "f_cats" && $0.value == "1022" }) == true,
+               parts.queryItems?.contains(where: { $0.name == "f_search" }) != true {
+                return GalleryListResult(galleries: [
+                    .init(gid: 900010012003, token: "fixture", title: "Category-only fixture")
+                ])
+            }
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_WATERFALL"] == "1",
            let page = URLComponents(string: url), page.path.isEmpty || page.path == "/" {
             let isAppend = page.queryItems?.contains { $0.name == "next" && $0.value == "waterfall" } == true

@@ -1,6 +1,53 @@
 import XCTest
 
 final class DetailTagLayoutUITests: XCTestCase {
+    @MainActor func testDetailUploaderAndCategoryOpenIndependentListsAndReturn() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DETAIL_LINKS"] = "1"
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")
+        let home = app.buttons["gallery-grid-900010000001"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        let anchor = home.frame
+        home.tap()
+
+        let uploader = app.buttons["gallery-detail-uploader"].firstMatch
+        let category = app.buttons["gallery-detail-category"].firstMatch
+        XCTAssertTrue(uploader.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(category.isHittable)
+        uploader.tap()
+        let uploaderList = app.navigationBars["Fixture Artist"]
+        XCTAssertTrue(uploaderList.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["gallery-grid-900010012001"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["gallery-grid-900010012002"].firstMatch.waitForExistence(timeout: 8),
+                      "Pagination must keep the same uploader endpoint.")
+        uploaderList.buttons.firstMatch.tap()
+        XCTAssertTrue(uploader.isHittable)
+
+        category.tap()
+        let categoryList = app.navigationBars["Misc"]
+        XCTAssertTrue(categoryList.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["gallery-grid-900010012003"].firstMatch.waitForExistence(timeout: 8),
+                      "A category-only search must remain valid without a keyword.")
+        XCTAssertFalse(app.buttons["gallery-grid-900010012001"].firstMatch.isHittable)
+        categoryList.buttons.firstMatch.tap()
+        XCTAssertTrue(category.isHittable)
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(home.isHittable)
+        XCTAssertEqual(home.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(home.frame.minY, anchor.minY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor func testLongGalleryTagWrapsWithinViewportWithoutClippingOtherTags() {
         continueAfterFailure = false
         let app = XCUIApplication()
