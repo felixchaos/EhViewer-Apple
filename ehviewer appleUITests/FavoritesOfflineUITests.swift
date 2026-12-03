@@ -332,11 +332,58 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(historyItem.waitForExistence(timeout: 8))
     }
 
+    @MainActor private func chooseCategory(_ slot: Int, in app: XCUIApplication) {
+        let button = app.buttons["favorites-category-open"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 8))
+        button.tap()
+        let target = app.buttons["favorites-slot-\(slot)"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 6))
+        target.tap()
+    }
+
+    @MainActor func testFavoritesDrawerReselectKeepsSearchAndChangingCategoryClearsIt() {
+        checkFavoritesDrawerSearch()
+    }
+
+    @MainActor func testWideFavoritesDrawerReselectKeepsSearchAndChangingCategoryClearsIt() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        checkFavoritesDrawerSearch()
+    }
+
+    @MainActor private func checkFavoritesDrawerSearch() {
+        let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
+        let initial = app.staticTexts["Workspace local favorite"].firstMatch
+        XCTAssertTrue(initial.waitForExistence(timeout: 8))
+        let open = app.buttons["favorites-category-open"].firstMatch
+        let close = app.buttons["favorites-category-close"].firstMatch
+        XCTAssertFalse(app.buttons["favorites-slot-0"].exists)
+        header(app).buttons["搜索"].firstMatch.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("fixture-no-match\n")
+        let appliedQuery = field.value as? String
+        XCTAssertTrue(appliedQuery?.hasPrefix("fixture-no-") == true)
+        XCTAssertFalse(initial.exists)
+        open.tap()
+        let all = app.buttons["favorites-slot--1"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.isSelected)
+        all.tap()
+        XCTAssertTrue(close.isHittable, "Selecting the same category should leave the drawer open.")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, appliedQuery)
+        chooseCategory(0, in: app)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Workspace cloud origin"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(initial.exists)
+    }
+
     @MainActor func testCloudTagWorkspacesKeepScopeAndDoNotMoveTabBar() {
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
-        let slot = app.buttons["favorites-slot-0"].firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 8))
-        slot.tap()
+        chooseCategory(0, in: app)
         let source = app.staticTexts["Workspace cloud origin"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 8))
         let firstTag = app.buttons["fixture first"].firstMatch
@@ -354,11 +401,14 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertEqual(tabBar.frame.minX, originalFrame.minX, accuracy: 1)
             XCTAssertEqual(tabBar.frame.midY, originalFrame.midY, accuracy: 1)
         }
-        let layer2Tag = app.buttons.matching(NSPredicate(format: "label == %@", "fixture second")).allElementsBoundByIndex.first(where: \.isHittable) ?? app.buttons["fixture second"].firstMatch
+        // The root is still mounted under this workspace. Its same-named
+        // chip can be reported hittable even at a different on-screen point.
+        let firstLayerCard = app.cells.containing(.staticText, identifier: "Workspace cloud first layer").firstMatch
+        let layer2Tag = firstLayerCard.buttons["fixture second"].firstMatch
         XCTAssertTrue(layer2Tag.waitForExistence(timeout: 8))
         layer2Tag.tap()
         let layer2 = app.staticTexts["Workspace narrowed both tags"].firstMatch
-        XCTAssertTrue(layer2.waitForExistence(timeout: 8))
+        XCTAssertTrue(layer2.waitForExistence(timeout: 8), app.debugDescription)
         if compact {
             tab("历史", in: app)
             XCTAssertTrue(app.staticTexts["阅读历史"].firstMatch.waitForExistence(timeout: 8))
@@ -379,14 +429,17 @@ final class FavoritesOfflineUITests: XCTestCase {
         workspaceBack.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 8))
         XCTAssertFalse(workspaceBack.exists)
+        let opening = app.buttons["favorites-category-open"].firstMatch
+        opening.tap()
+        let slot = app.buttons["favorites-slot-0"].firstMatch
+        XCTAssertTrue(slot.waitForExistence(timeout: 6))
         XCTAssertTrue(slot.isSelected)
+        app.buttons["favorites-category-close"].firstMatch.tap()
     }
 
     @MainActor func testCloudFavoriteSelectionUsesItsActionsInsteadOfTabSwitching() {
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
-        let slot = app.buttons["favorites-slot-0"].firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 8))
-        slot.tap()
+        chooseCategory(0, in: app)
         let item = app.staticTexts["Workspace cloud origin"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 8))
         let tabBar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs").firstMatch
@@ -399,6 +452,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         select.tap()
         let done = app.buttons["favorites-selection-done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["favorites-category-open"].firstMatch.isEnabled)
         XCTAssertTrue(tabBar.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.buttons["全选"].firstMatch.isHittable)
         done.tap()
@@ -408,9 +462,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testCloudFavoriteBatchSelectionSuppressesSingleRowGestures() {
         continueAfterFailure = false
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
-        let slot = app.buttons["favorites-slot-0"].firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 8))
-        slot.tap()
+        chooseCategory(0, in: app)
         let item = app.staticTexts["Workspace cloud origin"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 8))
         let point = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -456,9 +508,7 @@ final class FavoritesOfflineUITests: XCTestCase {
 
     @MainActor func testLocalFavoriteSelectionReplacesFloatingNavigation() {
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
-        let slot = app.buttons["favorites-slot--2"].firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 8))
-        slot.tap()
+        chooseCategory(-2, in: app)
         XCTAssertTrue(app.staticTexts["Workspace local favorite"].firstMatch.waitForExistence(timeout: 8))
         let tabBar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs").firstMatch
         guard tabBar.exists else { return }
@@ -470,6 +520,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         select.tap()
         let done = app.buttons["favorites-selection-done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["favorites-category-open"].firstMatch.isEnabled)
         XCTAssertTrue(tabBar.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.buttons["全选"].firstMatch.isHittable)
         done.tap()
@@ -493,9 +544,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
         app.launchEnvironment["EH_FIXTURE_FAVORITE_DOWNLOAD_CONFLICT"] = "1"
         app.launch()
-        let slot = app.buttons[cloud ? "favorites-slot-0" : "favorites-slot--2"].firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 8))
-        slot.tap()
+        chooseCategory(cloud ? 0 : -2, in: app)
         let retained = app.staticTexts["Retained favorite fixture"].firstMatch
         let clean = app.staticTexts["Clean favorite fixture"].firstMatch
         XCTAssertTrue(retained.waitForExistence(timeout: 8))

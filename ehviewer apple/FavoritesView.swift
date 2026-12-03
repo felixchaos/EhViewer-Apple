@@ -30,6 +30,7 @@ struct FavoritesView: View {
     }
     @State private var searchText = ""
     @State private var isSearching = false
+    @State private var showsCategoryDrawer = false
     @State private var localFavorites: [LocalFavoriteRecord] = []
     @State private var isLoadingLocal = false
 
@@ -101,9 +102,23 @@ struct FavoritesView: View {
                     // 它是对标题的注解，不该单独占一行。
                     EhPageHeader(
                         title: "收藏",
-                        subtitle: selectedSlot >= 0 ? syncStatusText : nil
+                        subtitle: favoriteHeaderSubtitle
                     ) {
                         EhSearchToggleButton(isActive: $isSearching)
+                        if usesCategoryDrawer {
+                            Button {
+                                showsCategoryDrawer = true
+                            } label: {
+                                Label("收藏分类", systemImage: "line.3.horizontal")
+                                    .labelStyle(.iconOnly)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isSelectingFavorites)
+                            .accessibilityIdentifier("favorites-category-open")
+                            .accessibilityValue(categoryTitle(selectedSlot))
+                        }
                         if (selectedSlot == -2 || selectedSlot == -1) && !localFavorites.isEmpty && !isSelectMode {
                             localBatchToolbar
                         }
@@ -117,7 +132,7 @@ struct FavoritesView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("favorites-page-header")
 
-                    slotPicker
+                    if !usesCategoryDrawer { slotPicker }
                     Divider()
                     if selectedSlot == -2 {
                         localFavoritesContent
@@ -140,6 +155,13 @@ struct FavoritesView: View {
                 .ehWorkspaceBatchSelection(isSelectMode || isCloudSelecting)
                 .ehPageSearch(isActive: $isSearching, text: $searchText, placeholder: "搜索收藏")
                 .ehCompactHeader()
+                .modifier(FavoritesCategoryDrawerHost(available: usesCategoryDrawer,
+                                                       allowsEdgeOpening: !isSelectingFavorites,
+                                                       isOpen: $showsCategoryDrawer,
+                                                       drawer: { categoryDrawer }))
+                .onChange(of: isSelectingFavorites) { _, selecting in
+                    if selecting { showsCategoryDrawer = false }
+                }
                 .navigationDestination(for: GalleryInfo.self) { gallery in
                     GalleryDetailView(gallery: gallery).id(gallery.gid)
                 }
@@ -678,6 +700,99 @@ struct FavoritesView: View {
 
     // MARK: - Slot Picker
 
+    private var favoriteHeaderSubtitle: String? {
+        let sync = selectedSlot >= 0 ? syncStatusText : nil
+        guard usesCategoryDrawer else { return sync }
+        return [categoryTitle(selectedSlot), sync].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var isSelectingFavorites: Bool { isSelectMode || isCloudSelecting || isBatchProcessing }
+
+    private var usesCategoryDrawer: Bool {
+        #if os(iOS)
+        !isEmbedded && workspaceRoute == nil
+        #else
+        false
+        #endif
+    }
+
+    private func categoryTitle(_ slot: Int) -> String {
+        switch slot {
+        case -2: return "本地收藏"
+        case -1: return "全部"
+        default: return AppSettings.shared.favCatName(slot)
+        }
+    }
+
+    private var categoryDrawer: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: EhSpacing.meta) {
+                Text("收藏分类").font(.system(size: 20, weight: .bold))
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("默认收藏夹", selection: Binding(
+                        get: { AppSettings.shared.defaultFavSlot },
+                        set: { AppSettings.shared.defaultFavSlot = $0 }
+                    )) {
+                        Text("每次询问").tag(-2)
+                        Text("本地收藏").tag(-1)
+                        ForEach(0..<10) { slot in Text(categoryTitle(slot)).tag(slot) }
+                    }
+                } label: {
+                    Label("默认收藏夹", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("favorites-category-default")
+                Button {
+                    showsCategoryDrawer = false
+                } label: {
+                    Label("关闭收藏分类", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("favorites-category-close")
+            }
+            .padding(.leading, EhSpacing.page)
+            .padding(.trailing, EhSpacing.meta)
+
+            EhHairline(inset: EhSpacing.page)
+            List(-2..<10, id: \.self) { slot in
+                let selected = selectedSlot == slot
+                Button {
+                    guard !isSelectingFavorites, !selected else { return }
+                    searchText = ""
+                    isSearching = false
+                    selectedSlot = slot
+                    showsCategoryDrawer = false
+                    Haptics.tap()
+                } label: {
+                    HStack {
+                        Text(categoryTitle(slot))
+                        Spacer()
+                        if slot >= 0, AppSettings.shared.favCount(slot) > 0 {
+                            Text(AppSettings.shared.favCount(slot).formatted())
+                                .font(EhFont.meta)
+                                .foregroundStyle(EhColor.secondaryLabel)
+                        }
+                        if selected { Image(systemName: "checkmark").foregroundStyle(EhColor.accent) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("favorites-slot-\(slot)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+        }
+        .background(EhColor.background)
+    }
+
     private var slotPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 同步状态只在页头副标题里出现一次。
@@ -764,4 +879,19 @@ extension LocalFavoriteRecord {
 
 #Preview {
     FavoritesView()
+}
+
+private struct FavoritesCategoryDrawerHost<Drawer: View>: ViewModifier {
+    let available: Bool
+    let allowsEdgeOpening: Bool
+    @Binding var isOpen: Bool
+    @ViewBuilder let drawer: () -> Drawer
+
+    func body(content: Content) -> some View {
+        if available {
+            content.rightDrawer(isOpen: $isOpen, allowsEdgeOpening: allowsEdgeOpening, content: drawer)
+        } else {
+            content
+        }
+    }
 }

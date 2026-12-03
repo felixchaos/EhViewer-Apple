@@ -2944,6 +2944,7 @@ extension NSColor {
 private struct RightDrawerOverlay<DrawerContent: View>: View {
     @Binding var isOpen: Bool
     @Binding var edgeDragProgress: CGFloat
+    let allowsEdgeOpening: Bool
     @ViewBuilder let drawerContent: () -> DrawerContent
 
     /// 实时拖拽偏移 (正值 = 向右拖, 负值 = 向左拖)
@@ -3050,7 +3051,7 @@ private struct RightDrawerOverlay<DrawerContent: View>: View {
 
             #if os(macOS)
             // 右侧边缘滑动感应区 (关闭时: 从右向左滑动打开)
-            if !isOpen {
+            if !isOpen && allowsEdgeOpening {
                 HStack {
                     Spacer()
                     Color.clear
@@ -3089,6 +3090,7 @@ private struct RightDrawerOverlay<DrawerContent: View>: View {
 
 private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     @Binding var isOpen: Bool
+    let allowsEdgeOpening: Bool
     let drawerContent: () -> DrawerContent
     @State private var edgeDragProgress: CGFloat = 0
 
@@ -3096,17 +3098,17 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
         drawerGesture(on: content)
             .overlay {
                 RightDrawerOverlay(isOpen: $isOpen, edgeDragProgress: $edgeDragProgress,
-                                   drawerContent: drawerContent)
+                                   allowsEdgeOpening: allowsEdgeOpening, drawerContent: drawerContent)
             }
     }
 
     @ViewBuilder private func drawerGesture(on content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 18, *) {
-            content.gesture(RightDrawerEdgePan(enabled: !isOpen, onChange: updateDrag))
+            content.gesture(RightDrawerEdgePan(enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag))
         } else {
             content.background {
-                ReaderLegacyEdgePan(leading: false, edgeWidth: 30, enabled: !isOpen, onChange: updateDrag)
+                ReaderLegacyEdgePan(leading: false, edgeWidth: 30, enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag)
                     .allowsHitTesting(false)
             }
         }
@@ -3185,8 +3187,9 @@ private struct RightDrawerEdgePan: UIGestureRecognizerRepresentable {
 
 extension View {
     /// 右侧抽屉修饰器 (对齐 Android EhDrawerLayout)
-    func rightDrawer<Content: View>(isOpen: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
-        modifier(RightDrawerModifier(isOpen: isOpen, drawerContent: content))
+    func rightDrawer<Content: View>(isOpen: Binding<Bool>, allowsEdgeOpening: Bool = true,
+                                   @ViewBuilder content: @escaping () -> Content) -> some View {
+        modifier(RightDrawerModifier(isOpen: isOpen, allowsEdgeOpening: allowsEdgeOpening, drawerContent: content))
     }
 }
 
