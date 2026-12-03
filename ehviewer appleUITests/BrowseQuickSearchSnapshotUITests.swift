@@ -42,6 +42,6 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.984, dy: 0.58))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.58))
         start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.15)
-        XCTAssertTrue(app.staticTexts["快速搜索"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["gallery-right-drawer-close"].firstMatch.waitForExistence(timeout: 6))
     }
 }

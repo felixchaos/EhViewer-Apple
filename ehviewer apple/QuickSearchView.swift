@@ -7,6 +7,7 @@
 
 import SwiftUI
 import EhModels
+import EhAPI
 import EhDatabase
 import EhSettings
 
@@ -214,14 +215,20 @@ struct QuickSearchDrawerContent: View {
     @Binding var selectedSearch: QuickSearchRecord?
     let currentSearch: QuickSearchRecord?
     let onDismiss: () -> Void
+    var onSubscriptions: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             // 顶部标题栏 (对齐 Android drawer header)
             HStack(spacing: EhSpacing.meta) {
-                Text("快速搜索")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(EhColor.label)
+                if let onSubscriptions {
+                    GalleryDrawerPageTitle("快速搜索", destination: "订阅标签", id: "gallery-right-quick-search",
+                                           action: onSubscriptions)
+                } else {
+                    Text("快速搜索")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(EhColor.label)
+                }
                 Spacer()
                 // The drawer saves the applied request, not an unsubmitted edit.
                 Button {
@@ -308,6 +315,172 @@ struct QuickSearchDrawerContent: View {
                 .ignoresSafeArea()
         }
         .task { vm.loadSearches() }
+    }
+}
+
+struct GalleryRightDrawerPages: View {
+    private enum Page: Hashable { case quickSearch, subscriptions }
+
+    let allowsSubscriptions: Bool
+    @Binding var selectedSearch: QuickSearchRecord?
+    let currentSearch: QuickSearchRecord?
+    let onTag: (String) -> Void
+    let onDismiss: () -> Void
+
+    @State private var page: Page = .quickSearch
+    @State private var tags: [UserTag]?
+    @State private var errorMessage: String?
+    @State private var retry = 0
+    private var site: EhSite { AppSettings.shared.gallerySite }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button(action: onDismiss) {
+                    Label("关闭右侧抽屉", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gallery-right-drawer-close")
+            }
+            if allowsSubscriptions {
+                #if os(iOS)
+                TabView(selection: $page) {
+                    quickSearch.tag(Page.quickSearch)
+                    subscriptions.tag(Page.subscriptions)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                #else
+                if page == .quickSearch { quickSearch } else { subscriptions }
+                #endif
+            } else {
+                quickSearch
+            }
+        }
+        .background(EhColor.background)
+        .task(id: LoadKey(page: page, site: site, retry: retry)) {
+            guard page == .subscriptions, tags == nil else { return }
+            await loadTags()
+        }
+        .onChange(of: site) { _, _ in
+            tags = nil
+            errorMessage = nil
+            retry += 1
+        }
+    }
+
+    private struct LoadKey: Hashable {
+        let page: Page
+        let site: EhSite
+        let retry: Int
+    }
+
+    private var quickSearch: some View {
+        QuickSearchDrawerContent(selectedSearch: $selectedSearch, currentSearch: currentSearch,
+                                 onDismiss: onDismiss,
+                                 onSubscriptions: allowsSubscriptions ? { switchTo(.subscriptions) } : nil)
+    }
+
+    private var subscriptions: some View {
+        VStack(spacing: 0) {
+            HStack {
+                GalleryDrawerPageTitle("订阅标签", destination: "快速搜索", id: "gallery-right-subscriptions") {
+                    switchTo(.quickSearch)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, EhSpacing.page)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            EhHairline(inset: EhSpacing.page)
+            if let errorMessage {
+                EhStateView(kind: .error(title: "无法加载订阅标签",
+                                        message: errorMessage),
+                            primaryAction: ("重试", { retry += 1 }))
+            } else if let tags {
+                if tags.isEmpty {
+                    EhStateView(kind: .empty(symbol: "tag", title: "无订阅标签", message: ""))
+                } else {
+                    List(tags) { tag in
+                        Button {
+                            onTag(tag.tagName)
+                        } label: {
+                            HStack(spacing: EhSpacing.row) {
+                                Image(systemName: tag.watched ? "eye" : (tag.hidden ? "eye.slash" : "tag"))
+                                    .frame(width: 24)
+                                    .opacity(tag.watched || tag.hidden ? 1 : 0)
+                                    .accessibilityHidden(true)
+                                Text(EhTagDatabase.shared.getTranslation(tag.tagName) ?? tag.tagName)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("gallery-right-tag-\(tag.userTagId)")
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            } else {
+                ProgressView("正在加载订阅标签")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(EhColor.background)
+    }
+
+    private func switchTo(_ page: Page) {
+        withAnimation(.easeInOut(duration: 0.24)) { self.page = page }
+    }
+
+    private func loadTags() async {
+        errorMessage = nil
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled {
+            tags = [.init(userTagId: "offline", tagName: "artist:drawer fixture", watched: true)]
+            return
+        }
+        #endif
+        do {
+            let result = try await EhAPI.shared.getWatchedList(url: EhURL.myTagsUrl(for: site))
+            guard !Task.isCancelled else { return }
+            tags = result.userTags
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = EhError.localizedMessage(for: error)
+        }
+    }
+}
+
+private struct GalleryDrawerPageTitle: View {
+    let title: String
+    let destination: String
+    let id: String
+    let action: () -> Void
+
+    init(_ title: String, destination: String, id: String, action: @escaping () -> Void) {
+        self.title = title
+        self.destination = destination
+        self.id = id
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(EhColor.label)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint("切换到\(destination)")
+        .accessibilityIdentifier(id)
     }
 }
 

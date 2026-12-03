@@ -568,6 +568,10 @@ enum EhOfflineUIFixture {
         // Deliberately distinct responses prove the UI chose the expected request.
         // Keep the original home fixture and other paths stable.
         switch URLComponents(string: url)?.path {
+        case "/tag/artist:drawer fixture":
+            return GalleryListResult(galleries: [
+                .init(gid: 900010000499, token: "fixture", title: "Drawer tag first page")
+            ])
         case "/tag/artist:\(historyTag)" where historyTagFixtureEnabled:
             return GalleryListResult(galleries: [historyTagResult])
         case "/popular":

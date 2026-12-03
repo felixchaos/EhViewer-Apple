@@ -241,9 +241,13 @@ struct GalleryListView: View {
         self.hidesEmptyState = hidesEmptyState
     }
 
+    // A subscription chosen in the drawer replaces this scene's request.
+    @State private var drawerTag: String?
+
     /// 当前实际运行模式 — 如果搜索框有内容，则为搜索模式
     /// 但收藏夹模式下搜索应保持在收藏夹内 (对齐 Android: 收藏夹搜索只搜收藏内容)
     private var effectiveMode: ListMode {
+        if let drawerTag { return .tag(keyword: drawerTag) }
         if let workspaceRoute {
             return workspaceRoute.request(extra: viewModel.searchText, filters: viewModel.appliedFilters).source
         }
@@ -533,11 +537,7 @@ struct GalleryListView: View {
             // 聚焦时列表内容与用户无关，让面板完全接管
 
             .rightDrawer(isOpen: $showQuickSearch) {
-                QuickSearchDrawerContent(
-                    selectedSearch: $selectedQuickSearch,
-                    currentSearch: currentQuickSearchRecord,
-                    onDismiss: { showQuickSearch = false }
-                )
+                galleryRightDrawer
             }
             .sheet(isPresented: $showAdvancedSearch) {
                 advancedSearchSheet
@@ -603,11 +603,7 @@ struct GalleryListView: View {
         #endif
 
         .rightDrawer(isOpen: $showQuickSearch) {
-            QuickSearchDrawerContent(
-                selectedSearch: $selectedQuickSearch,
-                currentSearch: currentQuickSearchRecord,
-                onDismiss: { showQuickSearch = false }
-            )
+            galleryRightDrawer
         }
         .sheet(isPresented: $showAdvancedSearch) {
             advancedSearchSheet
@@ -1004,11 +1000,7 @@ struct GalleryListView: View {
         #endif
 
         .rightDrawer(isOpen: $showQuickSearch) {
-            QuickSearchDrawerContent(
-                selectedSearch: $selectedQuickSearch,
-                currentSearch: currentQuickSearchRecord,
-                onDismiss: { showQuickSearch = false }
-            )
+            galleryRightDrawer
         }
         .sheet(isPresented: $showAdvancedSearch) {
             advancedSearchSheet
@@ -1073,25 +1065,48 @@ struct GalleryListView: View {
 
     private var searchesSubscriptions: Bool {
         if let workspaceRoute { return workspaceRoute.origin.scope == .watched }
+        if drawerTag != nil { return false }
         if let standalonePreset { return standalonePreset.initialFilters.mode == .subscription }
         if case .subscription = mode { return true }
         return initialSavedSearch?.initialFilters.mode == .subscription
     }
 
     private var searchBarView: some View {
-        EhSearchBar(
-            text: $searchFieldText,
-            tokens: $searchTokens,
-            placeholder: workspaceRoute != nil ? "在此工作区追加筛选" : (searchesSubscriptions ? "搜索订阅" : "搜索标签或标题"),
-            showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
-            isFocused: $isSearchFocused,
-            // 右侧不再放小图标：15pt 的点按目标远低于 HIG 的 44pt，手机上按不中。
-            // 标签选择器、高级搜索、快速搜索都移进聚焦面板，那里有整行宽度。
-            trailingButtons: [],
-            onSubmit: { submitSearch() },
-            onClear: { clearSearchField() },
-            onCancel: { restoreAppliedSearchField() }
-        )
+        HStack(spacing: 0) {
+            EhSearchBar(
+                text: $searchFieldText,
+                tokens: $searchTokens,
+                placeholder: workspaceRoute != nil ? "在此工作区追加筛选" : (searchesSubscriptions ? "搜索订阅" : "搜索标签或标题"),
+                showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
+                isFocused: $isSearchFocused,
+                onSubmit: { submitSearch() },
+                onClear: { clearSearchField() },
+                onCancel: { restoreAppliedSearchField() }
+            )
+            if browseSource != nil, !isSearchFocused {
+                Button {
+                    showAdvancedSearch = true
+                } label: {
+                    Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gallery-advanced-options")
+                Button {
+                    showQuickSearch = true
+                } label: {
+                    Label("打开右侧抽屉", systemImage: "bookmark")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gallery-right-drawer-open")
+                .padding(.trailing, EhSpacing.page)
+            }
+        }
         .onChange(of: searchFieldText) { _, text in
             viewModel.updateSuggestions(for: text)
         }
@@ -1153,6 +1168,13 @@ struct GalleryListView: View {
     }
 
     private func clearSearchField() {
+        if drawerTag != nil {
+            drawerTag = nil
+            isSearchFocused = false
+            syncField(from: "")
+            viewModel.restoreDrawerOrigin(mode)
+            return
+        }
         setSearchField(.init(tokens: [], text: ""))
         submitSearch()
     }
@@ -1194,6 +1216,7 @@ struct GalleryListView: View {
     /// 快速搜索。在浏览容器里同样要切到搜索页，
     /// 而不是把当前这一页原地变成搜索结果。
     private var currentQuickSearchRecord: QuickSearchRecord? {
+        if drawerTag != nil { return nil } // Tag routes are not representable in saved-search snapshots yet.
         if onSearchSubmit != nil {
             return initialSavedSearch.flatMap(BrowseQuickSearchSnapshot.save)
         }
@@ -1217,6 +1240,7 @@ struct GalleryListView: View {
             restoreAppliedSearchField()
             (onSearchReplay ?? onSearchSubmit)(preset)
         } else {
+            drawerTag = nil
             syncField(from: preset.query)
             switch replay {
             case .snapshot:
@@ -1370,10 +1394,37 @@ struct GalleryListView: View {
                 onSearchSubmit(browseSearch(for: query))
             }
         } else {
+            drawerTag = nil
             standalonePreset = nil
             syncField(from: query)
             viewModel.performSearch(query: query, filters: advancedSearch.appliedListFilters)
         }
+    }
+
+    private var supportsDrawerSubscriptions: Bool {
+        guard workspaceRoute == nil else { return false }
+        switch mode {
+        case .home, .subscription, .popular, .search, .tag: return true
+        default: return false
+        }
+    }
+
+    private var galleryRightDrawer: some View {
+        GalleryRightDrawerPages(
+            allowsSubscriptions: supportsDrawerSubscriptions,
+            selectedSearch: $selectedQuickSearch,
+            currentSearch: currentQuickSearchRecord,
+            onTag: { tag in
+                drawerTag = tag
+                standalonePreset = nil
+                advancedSearch = .init()
+                isSearchFocused = false
+                syncField(from: tag)
+                viewModel.applyDrawerTag(tag)
+                showQuickSearch = false
+            },
+            onDismiss: { showQuickSearch = false }
+        )
     }
 
     // MARK: - 统一工具栏 (对齐 Android FAB secondaryButtons)
@@ -2414,17 +2465,37 @@ class GalleryListViewModel {
 
     @discardableResult
     func applyQuickSearchSnapshot(_ preset: GalleryBrowseSearch) -> Task<Void, Never> {
-        listEpoch &+= 1
-        let epoch = listEpoch
         let source = workspaceRoute?.request(extra: preset.query, filters: preset.initialFilters).source
             ?? GalleryListRequest.Source.search(keyword: preset.query)
-        searchText = preset.query
-        submittedTagRouteQuery = preset.query
+        return replaceList(source: source, query: preset.query, filters: preset.initialFilters)
+    }
+
+    func applyDrawerTag(_ tag: String) {
+        replaceList(source: .tag(keyword: tag), query: tag, filters: .init())
+    }
+
+    func restoreDrawerOrigin(_ origin: GalleryListRequest.Source) {
+        let query: String
+        switch origin {
+        case .search(let keyword), .tag(let keyword): query = keyword
+        default: query = ""
+        }
+        replaceList(source: origin, query: query, filters: .init())
+    }
+
+    @discardableResult
+    private func replaceList(source: GalleryListRequest.Source, query: String,
+                             filters: GalleryListRequest.Filters) -> Task<Void, Never> {
+        listEpoch &+= 1
+        let epoch = listEpoch
+        searchText = query
+        submittedTagRouteQuery = query
         currentMode = source
-        currentFilters = preset.initialFilters
+        currentFilters = filters
         galleries = []
         isLoading = true
         hasMore = false
+        totalPages = 0
         errorMessage = nil
         currentPage = 0
         prevHref = nil
@@ -2904,19 +2975,41 @@ private struct RightDrawerOverlay<DrawerContent: View>: View {
         }
     }
 
+    private func closeDrawer() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { isOpen = false }
+    }
+
     private func drawer(width drawerWidth: CGFloat) -> some View {
         let overlayOpacity = overlayOpacity(drawerWidth: drawerWidth)
         return ZStack(alignment: .trailing) {
-            // 半透明遮罩
-            Color.black
-                .opacity(overlayOpacity)
+            Color.black.opacity(overlayOpacity)
                 .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        isOpen = false
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            if isOpen {
+                HStack(spacing: 0) {
+                    Button(action: closeDrawer) {
+                        Rectangle().fill(.clear)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭右侧抽屉")
+                    .accessibilityIdentifier("gallery-right-drawer-scrim")
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(.clear)
+                            .frame(width: 24)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                                let delta = value.translation
+                                if delta.width >= 80, delta.width > abs(delta.height) * 1.6 { closeDrawer() }
+                            })
+                            .accessibilityHidden(true)
+                    }
+                    Color.clear.frame(width: drawerWidth)
+                        .allowsHitTesting(false)
                 }
-                .allowsHitTesting(isOpen || edgeDragProgress > 0)
+                .ignoresSafeArea(edges: .vertical)
+            }
 
             // ★ 懒加载抽屉内容: 仅在打开或拖拽时才渲染 drawerContent，避免每次父视图重渲染时创建 QuickSearchDrawerContent
             Group {
@@ -2931,32 +3024,29 @@ private struct RightDrawerOverlay<DrawerContent: View>: View {
                 .background(.regularMaterial)
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
                 .shadow(color: .black.opacity(overlayOpacity > 0.05 ? 0.15 : 0), radius: 8, x: -3)
+                .overlay(alignment: .leading) {
+                    if isOpen {
+                        Rectangle().fill(.clear)
+                            .frame(width: 12)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                                .onChanged { value in
+                                    dragOffset = max(0, value.translation.width)
+                                }
+                                .onEnded { value in
+                                    if dragOffset > drawerWidth * 0.3 || value.predictedEndTranslation.width > 200 {
+                                        closeDrawer()
+                                    } else {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
+                                            dragOffset = 0
+                                        }
+                                    }
+                                })
+                            .accessibilityHidden(true)
+                    }
+                }
                 .offset(x: currentOffset(drawerWidth: drawerWidth))
-                .gesture(
-                    // 打开状态: 向右拖拽关闭
-                    isOpen ?
-                    DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                        .onChanged { value in
-                            let translation = value.translation.width
-                            if translation > 0 {
-                                dragOffset = translation
-                            }
-                        }
-                        .onEnded { value in
-                            let velocity = value.predictedEndTranslation.width
-                            if dragOffset > drawerWidth * 0.3 || velocity > 200 {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                    isOpen = false
-                                }
-                            } else {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
-                                    dragOffset = 0
-                                }
-                            }
-                            dragOffset = 0
-                        }
-                    : nil
-                )
+                .accessibilityAction(.escape) { closeDrawer() }
 
             #if os(macOS)
             // 右侧边缘滑动感应区 (关闭时: 从右向左滑动打开)
