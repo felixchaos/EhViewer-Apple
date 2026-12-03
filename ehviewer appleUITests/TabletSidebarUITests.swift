@@ -157,10 +157,13 @@ final class TabletSidebarUITests: XCTestCase {
         let tags = app.staticTexts["workspace-tags"].firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(tags.exists)
+        let originalTags = tags.label
         try selectDrawerDestination("downloads", in: app)
-        XCTAssertTrue(workspaceBack.isHittable, "An ordinary destination must not reset the workspace.")
-        try selectDrawerDestination("history", in: app)
+        XCTAssertFalse(tags.isHittable)
+        try popDrawerVisit(in: app)
         XCTAssertTrue(tags.isHittable, "Returning from an ordinary destination must retain the tag workspace.")
+        XCTAssertEqual(tags.label, originalTags)
+        XCTAssertTrue(workspaceBack.isHittable)
         try selectDrawerDestination("toplist", in: app)
         XCTAssertTrue(app.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(workspaceBack.exists)
@@ -170,7 +173,87 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testDrawerReusesEarlierFavoritesAndPreservesHomeAnchor() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let card = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.isHittable)
+        let anchor = card.frame
+
+        try selectDrawerDestination("favorites", in: app)
+        try selectDrawerDestination("history", in: app)
+        try selectDrawerDestination("favorites", in: app)
+        try popDrawerVisit(in: app)
+        XCTAssertTrue(card.isHittable)
+        XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
+        XCTAssertFalse(app.buttons["drawer-visit-back"].exists)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
+    @MainActor func testDrawerHistoryPushesAgainWhileDownloadsReusesEarlierVisit() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let card = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+
+        try selectDrawerDestination("history", in: app)
+        try selectDrawerDestination("downloads", in: app)
+        try selectDrawerDestination("history", in: app)
+        try popDrawerVisit(in: app)
+
+        // If History had reused a lower scene, this would already be Home.
+        try assertCheckedDrawerDestination("downloads", in: app)
+        try popDrawerVisit(in: app)
+        try assertCheckedDrawerDestination("history", in: app)
+        try popDrawerVisit(in: app)
+        XCTAssertTrue(card.isHittable)
+
+        try selectDrawerDestination("downloads", in: app)
+        try selectDrawerDestination("history", in: app)
+        try selectDrawerDestination("downloads", in: app)
+        try popDrawerVisit(in: app)
+        XCTAssertTrue(card.isHittable, "Reopening an earlier Downloads must trim the overlying History.")
+        XCTAssertFalse(app.buttons["drawer-visit-back"].exists)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
     #if os(iOS)
+    @MainActor private func launchDrawerStackFixture() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        return app
+    }
+
+    @MainActor private func popDrawerVisit(in app: XCUIApplication) throws {
+        try tapCenter(of: app.buttons["drawer-visit-back"].firstMatch, in: app)
+    }
+
+    @MainActor private func assertCheckedDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
+        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        let item = app.buttons["adaptive-tab-sidebar-item-\(destination)"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        XCTAssertTrue(item.isSelected)
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+    }
+
     @MainActor private func selectDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
         let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
         XCTAssertTrue(menus.firstMatch.waitForExistence(timeout: 6), app.debugDescription)

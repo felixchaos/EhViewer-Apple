@@ -77,7 +77,7 @@ struct MainTabView: View {
                         if let route = workspace.route {
                             if current || outgoingLayer == workspace.id {
                                 workspaceHeader(route,
-                                                depth: workspaces.firstIndex { $0.id == workspace.id } ?? 0,
+                                                depth: workspaces.prefix(while: { $0.id != workspace.id }).filter { $0.route != nil }.count + 1,
                                                 canGoBack: current && workspace.canGoBack)
                                     .accessibilityHidden(!current)
                             } else {
@@ -88,6 +88,10 @@ struct MainTabView: View {
                             }
                         }
                         #if os(iOS)
+                        if let destination = workspace.drawerVisit {
+                            drawerVisitHeader(destination, canGoBack: current && workspace.canGoBack)
+                                .accessibilityHidden(!current)
+                        }
                         MainTabWorkspace(workspace: workspace, isTabletSidebarPresented: $isTabletSidebarPresented) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
                                   directReaderGallery == nil else { return }
@@ -244,6 +248,8 @@ struct MainTabView: View {
                 let root = WorkspaceLayer(rootDestination: tab)
                 outgoingLayer = nil
                 workspaces = [root]
+            } else if [.favorites, .history, .downloads].contains(tab) {
+                openDrawerVisit(tab)
             } else {
                 active.navigation.selectFromSidebar(tab)
             }
@@ -261,7 +267,52 @@ struct MainTabView: View {
         .accessibilityIdentifier("adaptive-tab-sidebar-item-\(tab)")
     }
 
+    private func openDrawerVisit(_ tab: Tab) {
+        outgoingLayer = nil
+        // Favorites and Downloads reuse their previous visit; History is
+        // only a no-op when it is already the checked row.
+        if tab != .history, let index = workspaces.lastIndex(where: { $0.drawerVisit == tab }) {
+            // A compact tab change may have selected another tab in this
+            // visit since it was pushed. Reveal the destination, not that tab.
+            workspaces[index].navigation.selectFromSidebar(tab)
+            workspaces.removeSubrange((index + 1)..<workspaces.count)
+        } else {
+            workspaces.append(WorkspaceLayer(drawerVisit: tab))
+        }
+    }
+
+    private func drawerVisitHeader(_ destination: Tab, canGoBack: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                if canGoBack {
+                    Button(action: popWorkspace) {
+                        Image(systemName: "chevron.backward")
+                            .font(.headline)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
+                    .accessibilityIdentifier("drawer-visit-back")
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                Text(destination.rawValue)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("drawer-visit-destination")
+                Spacer()
+            }
+            Divider()
+        }
+        .background(EhColor.background)
+    }
+
     #endif
+
+    private func popWorkspace() {
+        guard workspaces.count > 1, active.canGoBack else { return }
+        transition { workspaces.removeLast() }
+    }
 
     private func push(_ route: TagWorkspaceRoute) {
         if reduceMotion {
@@ -286,10 +337,7 @@ struct MainTabView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if canGoBack {
-                    Button {
-                        guard workspaces.count > 1, active.canGoBack else { return }
-                        transition { workspaces.removeLast() }
-                    } label: {
+                    Button(action: popWorkspace) {
                         Image(systemName: "chevron.backward")
                             .font(.headline)
                             .frame(width: 44, height: 44)
@@ -330,14 +378,16 @@ private final class WorkspaceLayer: Identifiable {
     let id = UUID()
     let route: TagWorkspaceRoute?
     let entryTab: MainTab?
+    let drawerVisit: MainTab?
     var navigation: MainTabNavigation
     var canGoBack = true
     #if os(iOS)
     var homeReselect: UUID?
     #endif
 
-    init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil) {
+    init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil, drawerVisit: MainTab? = nil) {
         self.route = route
+        self.drawerVisit = drawerVisit
         #if os(macOS)
         var initialNavigation = MainTabNavigation(launchPage: AppSettings.shared.launchPage, usesHomeBrowseContainer: false)
         #else
@@ -357,8 +407,8 @@ private final class WorkspaceLayer: Identifiable {
             initialNavigation.select(initial)
             entryTab = initialNavigation.selection
         } else {
-            if let rootDestination {
-                initialNavigation.selectFromSidebar(rootDestination)
+            if let destination = rootDestination ?? drawerVisit {
+                initialNavigation.selectFromSidebar(destination)
             }
             entryTab = nil
         }
@@ -577,19 +627,23 @@ private struct MainTabWorkspace: View {
     private var tabletSidebarToolbar: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Button {
-                    isTabletSidebarPresented = true
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                if workspaceIsActive {
+                    Button {
+                        isTabletSidebarPresented = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBatchSelecting)
+                    .foregroundStyle(EhColor.accent)
+                    .accessibilityLabel("Open Navigation Menu")
+                    .accessibilityIdentifier("adaptive-tab-sidebar-toggle")
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
-                .disabled(isBatchSelecting)
-                .foregroundStyle(EhColor.accent)
-                .accessibilityLabel("Open Navigation Menu")
-                .accessibilityIdentifier("adaptive-tab-sidebar-toggle")
                 Spacer(minLength: 0)
             }
             Divider()
