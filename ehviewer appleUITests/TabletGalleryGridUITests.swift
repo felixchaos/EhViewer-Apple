@@ -63,6 +63,69 @@ final class TabletGalleryGridUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testWidthRoundTripRetainsScrolledGalleryPosition() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_WATERFALL"] = "1"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchArguments += ["-list_mode", "2", "-thumb_size", "1"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery.")
+        let scroll = app.scrollViews["gallery-waterfall-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8))
+        func card(_ index: Int) -> XCUIElement {
+            app.buttons["gallery-grid-\(900010000250 + index)"].firstMatch
+        }
+        let target = card(20)
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.88))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.38))
+        for _ in 0..<10 {
+            if target.isHittable { break }
+            start.press(forDuration: 0.04, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(target.isHittable)
+        let viewport = scroll.frame
+        let visibleAnchor = try XCTUnwrap(app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "gallery-grid-900010000")
+        ).allElementsBoundByIndex.compactMap { item -> (String, CGRect)? in
+            let frame = item.frame
+            guard frame.minY >= viewport.minY + 1, frame.minY < viewport.maxY - 40 else { return nil }
+            return (item.identifier, frame)
+        }.min { a, b in
+            abs(a.1.minY - b.1.minY) < 1 ? a.0 < b.0 : a.1.minY < b.1.minY
+        })
+        let anchor = app.buttons[visibleAnchor.0].firstMatch
+        XCTAssertTrue(anchor.isHittable)
+        let wideHeight = visibleAnchor.1.height
+        let widePosition = visibleAnchor.1.minY - viewport.minY
+
+        XCUIDevice.shared.orientation = .portrait
+        let narrow = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width < 500 }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [narrow], timeout: 8), .completed)
+        let narrowAnchor = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            anchor.isHittable && abs(anchor.frame.minY - scroll.frame.minY - widePosition) <= 26
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [narrowAnchor], timeout: 6), .completed,
+                       "Missing \(visibleAnchor.0) at previous relative Y \(widePosition); actual \(anchor.frame.minY - scroll.frame.minY).")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width >= 800 }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed)
+        let wideAnchor = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            anchor.isHittable && abs(anchor.frame.height - wideHeight) <= 2 &&
+                abs(anchor.frame.minY - scroll.frame.minY - widePosition) <= 26
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wideAnchor], timeout: 6), .completed,
+                       "Round trip displaced \(visibleAnchor.0) from \(widePosition) to \(anchor.frame.minY - scroll.frame.minY).")
+        #else
+        throw XCTSkip("Requires iOS wide gallery.")
+        #endif
+    }
+
     @MainActor func testWideGridFitsAnAdditionalCardAndOpensThatGallery() throws {
         #if os(iOS)
         continueAfterFailure = false

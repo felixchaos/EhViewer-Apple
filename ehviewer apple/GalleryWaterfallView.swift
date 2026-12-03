@@ -1,5 +1,8 @@
 import SwiftUI
 import EhModels
+#if os(iOS)
+import UIKit
+#endif
 
 #if os(iOS)
 /// Sits in the page's only ScrollView. The full content has a stable frame,
@@ -14,6 +17,21 @@ struct GalleryWaterfallView<Card: View>: View {
     @Environment(\.layoutDirection) private var direction
     @State private var viewportSize: CGSize = .zero
     @State private var plan: GalleryWaterfallGeometry?
+    @State private var lastGeometry = GeometryHistory()
+    @State private var pendingRestore: WaterfallAnchorRestore?
+
+    nonisolated private struct ViewportSample: Equatable, Sendable {
+        let size: CGSize
+        let gridTop: CGFloat
+    }
+
+    // Mutable bookkeeping only; ordinary scrolling does not rebuild the plan.
+    private final class GeometryHistory {
+        var latest: ViewportSample?
+        var beforeWidthChange: ViewportSample?
+        var retained: (gid: Int64, screenY: CGFloat, gridTop: CGFloat)?
+        var lastReflowTime: TimeInterval = -.infinity
+    }
 
     private struct CardSize: Equatable {
         let gid: Int64
@@ -52,12 +70,29 @@ struct GalleryWaterfallView<Card: View>: View {
                                              inset: inset, scale: scale, card: card)
                 }
             }
-            .onGeometryChange(for: CGSize.self) { geometry in
-                let height = geometry.bounds(of: .scrollView(axis: .vertical))?.height ?? 0
-                return CGSize(width: geometry.size.width, height: height)
+            .background(alignment: .topLeading) {
+                if let pendingRestore {
+                    WaterfallScrollAnchorProbe(request: pendingRestore)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onGeometryChange(for: ViewportSample.self) { geometry in
+                let scroll: NamedCoordinateSpace = .scrollView(axis: .vertical)
+                let top = geometry.frame(in: scroll).minY
+                return ViewportSample(
+                    size: CGSize(width: geometry.size.width, height: geometry.bounds(of: scroll)?.height ?? 0),
+                    gridTop: top
+                )
             } action: { value in
-                guard value.width > 0, value.height > 0 else { return }
-                viewportSize = value
+                guard value.size.width > 0, value.size.height > 0, value.gridTop.isFinite else { return }
+                if abs(value.size.width - viewportSize.width) >= 1 {
+                    lastGeometry.beforeWidthChange = lastGeometry.latest
+                }
+                lastGeometry.latest = value
+                if value.size != viewportSize { viewportSize = value.size }
             }
             .onChange(of: input, initial: true) { old, new in
                 guard new.width > 0 else { return }
@@ -71,10 +106,94 @@ struct GalleryWaterfallView<Card: View>: View {
                 for entry in new.cards.dropFirst(canAppend ? old.cards.count : 0) {
                     updated.append(width: entry.width, height: entry.height)
                 }
+                let reflowed = old.width != new.width || old.columns != new.columns || old.rtl != new.rtl
+                if reflowed, old.cards == new.cards, let plan,
+                   let sample = lastGeometry.beforeWidthChange ?? lastGeometry.latest,
+                   sample.gridTop < -16,
+                   let anchor = reflowAnchor(in: plan, cards: old.cards, sample: sample),
+                   let replacement = updated.placement(at: anchor.item) {
+                    let gridY = replacement.frame.minY / scale - anchor.screenY
+                    lastGeometry.retained = (new.cards[anchor.item].gid, anchor.screenY, -gridY)
+                    lastGeometry.lastReflowTime = CACurrentMediaTime()
+                    pendingRestore = WaterfallAnchorRestore(gridY: gridY, expectedPaneWidth: viewportSize.width)
+                } else if old.cards != new.cards && !canAppend {
+                    lastGeometry.retained = nil
+                    pendingRestore = nil
+                }
+                lastGeometry.beforeWidthChange = nil
                 plan = updated
             }
     }
+
+    private func reflowAnchor(in plan: GalleryWaterfallGeometry, cards: [CardSize],
+                              sample: ViewportSample) -> (item: Int, screenY: CGFloat)? {
+        // Animated rotation can measure many intermediate widths before the
+        // scroll correction runs. Keep the first visible gallery across them.
+        let transitionsOverlap = CACurrentMediaTime() - lastGeometry.lastReflowTime < 0.45
+        if let retained = lastGeometry.retained,
+           transitionsOverlap || abs(retained.gridTop - sample.gridTop) < 12,
+           let index = cards.firstIndex(where: { $0.gid == retained.gid }) {
+            return (index, retained.screenY)
+        }
+        let top = -sample.gridTop * scale
+        let visible = plan.placements(in: CGRect(x: 0, y: top, width: sample.size.width * scale,
+                                                  height: sample.size.height * scale))
+        // Prefer a cover that starts in the viewport (then the leading item
+        // on a tie). The offset is relative to the scrolling pane, not chrome.
+        let anchor = visible.filter { $0.frame.minY >= top + scale }.min { a, b in
+            a.frame.minY == b.frame.minY ? a.item < b.item : a.frame.minY < b.frame.minY
+        } ?? visible.first
+        return anchor.map { ($0.item, $0.frame.minY / scale + sample.gridTop) }
+    }
 }
+
+private struct WaterfallAnchorRestore: Equatable {
+    let id = UUID()
+    let gridY: CGFloat
+    let expectedPaneWidth: CGFloat
+}
+
+/// Set only a one-shot offset on the grid's own enclosing scroll view after
+/// its new bounds are laid out. No delegates, gestures or global lookup.
+private struct WaterfallScrollAnchorProbe: UIViewRepresentable {
+    let request: WaterfallAnchorRestore
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.schedule(request) }
+
+    final class Probe: UIView {
+        private var latest: UUID?
+        private var finished: UUID?
+
+        func schedule(_ request: WaterfallAnchorRestore) {
+            guard latest != request.id else { return }
+            latest = request.id
+            apply(request, attempts: 6, delay: .milliseconds(100))
+        }
+
+        private func apply(_ request: WaterfallAnchorRestore, attempts: Int, delay: DispatchTimeInterval) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, latest == request.id, finished != request.id else { return }
+                var ancestor = superview
+                while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+                guard let scroll = ancestor as? UIScrollView, scroll.window != nil,
+                      abs(bounds.width - request.expectedPaneWidth) < 3 else {
+                    if attempts > 1 { apply(request, attempts: attempts - 1, delay: .milliseconds(16)) }
+                    return
+                }
+                guard !scroll.isTracking, !scroll.isDragging else { return }
+                scroll.layoutIfNeeded()
+                let minimum = -scroll.adjustedContentInset.top
+                let maximum = max(minimum, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+                let point = convert(CGPoint.zero, to: scroll)
+                let offset = min(maximum, max(minimum, point.y + request.gridY))
+                finished = request.id
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+            }
+        }
+    }
+}
+
 /// Scrolling updates only this lightweight window. The parent never
 /// re-enumerates the complete gallery list on a scroll bucket change.
 private struct GalleryWaterfallViewport<Card: View>: View {
