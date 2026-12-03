@@ -80,6 +80,53 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
     }
 
+    @MainActor func testTabletLegacyVerticalZoomScrollsBothWaysAndReturnsToBrowse() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openVerticalReader(legacy: true, splitCenter: true)
+        let fit = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })
+        let zoomPoint = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.43))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
+        let toggle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60))
+        let close = app.buttons["reader-close"]
+        let settings = app.buttons["reader-settings-done"]
+
+        zoomPoint.doubleTap()
+        let zoomed = try XCTUnwrap(waitForMetrics(app) { $0.width > fit.width * 3 / 2 })
+        XCTAssertFalse(settings.exists, "Double tap must zoom without opening the settings sheet.")
+        if close.exists {
+            toggle.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.77))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.24))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let first = try XCTUnwrap(waitForMetrics(app) { $0.y > zoomed.y + 120 && $0.width == zoomed.width })
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let second = try XCTUnwrap(waitForMetrics(app) { $0.y > first.y + 120 && $0.width == zoomed.width },
+                                   "A second forward drag should continue to scroll while zoomed.")
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let reversed = try XCTUnwrap(waitForMetrics(app) { $0.y < second.y - 120 && $0.width == zoomed.width },
+                                     "Reverse drag must return toward earlier content without resetting zoom.")
+
+        upper.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        XCTAssertNotNil(waitForMetrics(app) { $0.width == reversed.width && abs($0.y - reversed.y) < 40 })
+        XCTAssertFalse(close.exists, "Opening settings does not bring up the progress controls.")
+
+        toggle.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+        let detailBack = app.buttons["gallery-detail-back"]
+        XCTAssertTrue(detailBack.isHittable)
+        detailBack.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+    }
+
     @MainActor func testVerticalReaderSupportsTwoFingerPinch() throws {
         let app = try openVerticalReader()
         let fit = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })
@@ -101,8 +148,10 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
                         "Pinching out must enlarge images without switching to horizontal paging.")
     }
 
-    @MainActor private func openVerticalReader(legacy: Bool = false) throws -> XCUIApplication {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_GESTURES"] == "1")
+    @MainActor private func openVerticalReader(legacy: Bool = false, splitCenter: Bool = false) throws -> XCUIApplication {
+        if !splitCenter {
+            try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_GESTURES"] == "1")
+        }
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
@@ -110,6 +159,7 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launchEnvironment["EH_FIXTURE_VERTICAL_GESTURES"] = "1"
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
+        if splitCenter { app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1" }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
