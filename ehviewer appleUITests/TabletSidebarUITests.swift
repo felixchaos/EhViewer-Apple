@@ -231,6 +231,95 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testSettingsBackKeepsTheOriginalScrolledGallery() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let card = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.isHittable)
+        let anchor = card.frame
+
+        try selectDrawerDestination("settings", in: app)
+        for section in ["eh", "reading", "downloads", "privacy", "advanced", "about"] {
+            XCTAssertTrue(app.buttons["drawer-settings-\(section)"].exists)
+        }
+        let reading = app.buttons["drawer-settings-reading"]
+        reading.tap()
+        let scale = app.descendants(matching: .any)["settings-picker-page-scaling"].firstMatch
+        XCTAssertTrue(scale.waitForExistence(timeout: 5), app.debugDescription)
+        let back = app.navigationBars.firstMatch.buttons.firstMatch
+        XCTAssertTrue(back.exists)
+        back.tap()
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        app.buttons["drawer-settings-back"].tap()
+        XCTAssertTrue(card.isHittable)
+        XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
+    @MainActor func testSettingsThumbnailSizeChangesGalleryAndPersists() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let card = app.buttons["gallery-grid-900010000001"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.isHittable)
+        let width = card.frame.width
+
+        func openThumbnailPicker() throws -> XCUIElement {
+            try selectDrawerDestination("settings", in: app)
+            app.buttons["drawer-settings-eh"].tap()
+            let size = app.descendants(matching: .any)["settings-picker-thumbnail-size"].firstMatch
+            // Start inside the form, below the landscape navigation bar
+            // and above the Home indicator, instead of using a screen-edge swipe.
+            let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81))
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.28))
+            for _ in 0..<9 where !size.isHittable {
+                bottom.press(forDuration: 0.08, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(size.isHittable, app.debugDescription)
+            return size
+        }
+        func optionSelected(_ label: String, by size: XCUIElement) -> Bool {
+            (size.value as? String)?.contains(label) == true || size.label.contains(label)
+        }
+
+        let size = try openThumbnailPicker()
+        let larger = !optionSelected("大", by: size)
+        let target = larger ? "大" : "小"
+        size.tap()
+        let option = app.buttons.matching(NSPredicate(format: "label == %@", target)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+        option.tap()
+        XCTAssertTrue(optionSelected(target, by: size))
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.buttons["drawer-settings-back"].tap()
+
+        let geometryChanged = NSPredicate { _, _ in
+            guard card.isHittable else { return false }
+            return larger ? card.frame.width > width + 10 : card.frame.width < width - 10
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: geometryChanged, object: nil)], timeout: 8), .completed)
+        XCTAssertTrue(optionSelected(target, by: try openThumbnailPicker()))
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
     #if os(iOS)
     @MainActor private func launchDrawerStackFixture() -> XCUIApplication {
         let app = XCUIApplication()

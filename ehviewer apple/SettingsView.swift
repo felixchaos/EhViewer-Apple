@@ -19,6 +19,66 @@ import AppKit
 import UIKit
 #endif
 
+#if os(iOS)
+/// A separate settings navigation stack, leaving the browsing stack in place.
+struct DrawerSettingsView: View {
+    let onClose: () -> Void
+
+    private enum Page: String, CaseIterable {
+        case eh, reading, downloads, privacy, advanced, about
+
+        var title: String {
+            switch self {
+            case .eh: "EH"
+            case .reading: "阅读"
+            case .downloads: "下载"
+            case .privacy: "隐私"
+            case .advanced: "高级"
+            case .about: "更新与支持"
+            }
+        }
+
+        var scope: SettingsView.Scope {
+            switch self {
+            case .eh: .eh
+            case .reading: .reading
+            case .downloads: .downloads
+            case .privacy: .privacy
+            case .advanced: .drawerAdvanced
+            case .about: .about
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(Page.allCases, id: \.self) { page in
+                NavigationLink(value: page) { Text(page.title) }
+                    .accessibilityIdentifier("drawer-settings-\(page.rawValue)")
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onClose) {
+                        Image(systemName: "chevron.backward")
+                    }
+                    .accessibilityLabel("返回")
+                    .accessibilityIdentifier("drawer-settings-back")
+                }
+            }
+            .accessibilityAction(.escape, onClose)
+            .navigationDestination(for: Page.self) { page in
+                SettingsView(scope: page.scope, title: page.title)
+            }
+        }
+        .background(EhColor.background.ignoresSafeArea())
+        .tint(EhColor.accent)
+    }
+}
+#endif
+
 struct SettingsView: View {
     @State private var vm = SettingsViewModel()
     @State private var showSettingsBackupImportPicker = false
@@ -49,6 +109,8 @@ struct SettingsView: View {
         case network         // 网络与容灾
         case tagDatabase     // 标签翻译数据库
         case about
+        case eh
+        case drawerAdvanced
 
         var title: String {
             switch self {
@@ -62,14 +124,18 @@ struct SettingsView: View {
             case .network:       return "网络与容灾"
             case .tagDatabase:   return "标签翻译数据库"
             case .about:         return "关于与更新"
+            case .eh:            return "EH"
+            case .drawerAdvanced: return "高级"
             }
         }
     }
 
     private var scope: Scope = .all
+    private var titleOverride: String?
 
-    init(scope: Scope) {
+    init(scope: Scope, title: String? = nil) {
         self.scope = scope
+        self.titleOverride = title
         self.isPushed = true
     }
 
@@ -133,10 +199,20 @@ struct SettingsView: View {
                 advancedSection
             case .about:
                 aboutSection
+            case .eh:
+                accountSection
+                siteSection
+                filterSection
+                listThumbnailSection
+                favoritesSection
+            case .drawerAdvanced:
+                displaySection
+                networkSection
+                advancedSection
             }
         }
         .toggleStyle(EhSettingsSwitchStyle())
-        .navigationTitle(scope.title)
+        .navigationTitle(titleOverride ?? scope.title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { vm.checkLoginState() }
         #endif
@@ -291,7 +367,14 @@ struct SettingsView: View {
 
     private var siteSection: some View {
         Section("站点") {
-            Picker("默认站点", selection: $vm.gallerySite) {
+            Picker("默认站点", selection: Binding(
+                get: { vm.gallerySite },
+                set: { selection in
+                    guard selection != vm.gallerySite else { return }
+                    vm.gallerySite = selection
+                    NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
+                }
+            )) {
                 Text("E-Hentai").tag(0)
                 Text("ExHentai").tag(1)
             }
@@ -1208,11 +1291,6 @@ struct SettingsView: View {
         .sheet(isPresented: $vm.showLogExport) {
             LogExportView()
         }
-        .onChange(of: vm.gallerySite) { _, _ in
-            // 站点切换通知: 放在 View 层而非 ViewModel.didSet 中
-            // 因为 @Observable 宏使 didSet 在 init() 中也会触发，导致 GalleryListView 误刷新
-            NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
-        }
     }
 
     @ViewBuilder
@@ -1689,8 +1767,7 @@ class SettingsViewModel {
         didSet {
             let newSite = EhSite(rawValue: gallerySite) ?? .eHentai
             AppSettings.shared.gallerySite = newSite
-            // ⚠️ 不在 didSet 中发送通知 — @Observable 宏使 didSet 在 init() 中也会触发
-            // 通知改由 SettingsView.body 的 .onChange(of: vm.gallerySite) 发送
+            // The picker posts only for explicit selection, not during model initialization.
         }
     }
     var showJpnTitle: Bool = false {

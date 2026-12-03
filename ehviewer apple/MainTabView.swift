@@ -32,6 +32,7 @@ struct MainTabView: View {
     #if os(iOS)
     @State private var directReaderGallery: GalleryInfo?
     @State private var isTabletSidebarPresented = false
+    @State private var isDrawerSettingsPresented = false
     #endif
     private var isDirectReaderPresented: Bool {
         #if os(iOS)
@@ -47,8 +48,13 @@ struct MainTabView: View {
     var body: some View {
         workspaceSurface
             #if os(iOS)
-            .allowsHitTesting(!isDirectReaderPresented)
-            .accessibilityHidden(isDirectReaderPresented)
+            .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented)
+            .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented)
+            .overlay {
+                if isDrawerSettingsPresented {
+                    DrawerSettingsView { isDrawerSettingsPresented = false }
+                }
+            }
             // The reader covers the workspace and its chrome without changing
             // their safe-area layout or the last scroll-driven chrome state.
             .overlay {
@@ -242,7 +248,9 @@ struct MainTabView: View {
         Button {
             // The Android drawer leaves the current route and drawer intact on reselect.
             guard active.navigation.sidebarSelection != tab else { return }
-            if tab.isAndroidDrawerRoot {
+            if tab == .settings {
+                isDrawerSettingsPresented = true
+            } else if tab.isAndroidDrawerRoot {
                 // Replace the shell as well as the route: its NavigationStack
                 // and list state may still hold a detail or a submitted search.
                 let root = WorkspaceLayer(rootDestination: tab)
