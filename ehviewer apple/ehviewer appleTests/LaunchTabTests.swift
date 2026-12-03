@@ -268,3 +268,46 @@ struct RetainedTabBarTests {
     }
 }
 #endif
+
+struct GalleryWaterfallGeometryTests {
+    private let covers = [(100, 200), (200, 100), (100, 1000), (0, 0), (150, 100), (100, 200)]
+
+    @Test func androidReferenceUsesShortestColumnAndIntegerImageHeights() {
+        var geometry = GalleryWaterfallGeometry(usableWidth: 372, columnCount: 3, edge: 2)
+        let firstPage = covers.prefix(4).map { geometry.append(width: $0.0, height: $0.1) }
+        let top = CGRect(x: 0, y: 0, width: 372, height: 50)
+        let visibleBeforeAppend = geometry.placements(in: top)
+        let nextPage = covers.dropFirst(4).map { geometry.append(width: $0.0, height: $0.1) }
+        let all = firstPage + nextPage
+        #expect(all.map(\.column) == [0, 1, 2, 1, 0, 1])
+        #expect(all.map(\.frame.height) == [240, 80, 363, 179, 80, 240])
+        #expect(all.map(\.frame.minY) == [2, 2, 2, 86, 246, 269])
+        #expect(geometry.contentHeight == 511)
+        #expect(geometry.placement(at: 3) == firstPage[3])
+        #expect(geometry.placement(at: 4) == nextPage[0])
+        #expect(geometry.placement(at: 6) == nil)
+        #expect(geometry.placements(in: top) == visibleBeforeAppend)
+        #expect(visibleBeforeAppend.map(\.item) == [0, 1, 2])
+        #expect(geometry.placements(in: CGRect(x: 124, y: 82, width: 124, height: 4)).isEmpty)
+    }
+
+    @Test func scanDirectionStartsOnRightInRTLAndKeepsRemainderOnLeft() {
+        var geometry = GalleryWaterfallGeometry(usableWidth: 374, columnCount: 3, edge: 2, rightToLeft: true)
+        let all = covers.map { geometry.append(width: $0.0, height: $0.1) }
+        #expect(all.map(\.column) == [2, 1, 0, 1, 2, 1])
+        #expect(all.prefix(3).map(\.frame.minX) == [252, 128, 4])
+    }
+
+    @Test func distantViewportMatchesFullFrameFilterWithoutMaterializingOffscreenCells() {
+        var geometry = GalleryWaterfallGeometry(usableWidth: 920, columnCount: 8, edge: 2)
+        let all = (0..<6000).map { index in
+            let size = covers[index % covers.count]
+            return geometry.append(width: size.0, height: size.1)
+        }
+        let window = CGRect(x: 0, y: geometry.contentHeight * 3 / 4, width: 920, height: 600)
+        let visible = geometry.placements(in: window)
+        #expect(geometry.count == 6000)
+        #expect(visible.count < 80)
+        #expect(visible == all.filter { $0.frame.intersects(window) })
+    }
+}
