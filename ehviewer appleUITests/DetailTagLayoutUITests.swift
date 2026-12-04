@@ -42,11 +42,13 @@ final class DetailTagLayoutUITests: XCTestCase {
         let submit = app.buttons["gallery-comment-submit"].firstMatch
         XCTAssertTrue(submit.isHittable)
         submit.tap()
-        let posted = app.staticTexts["Fixture posted comment"].firstMatch
+        let posted = app.buttons["gallery-comment-row-501"].firstMatch
         XCTAssertTrue(posted.waitForExistence(timeout: 6))
+        XCTAssertTrue(posted.label.contains("Fixture posted comment"))
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))
-        let edit = app.buttons["gallery-comment-edit-501"].firstMatch
-        XCTAssertTrue(edit.isHittable)
+        posted.tap()
+        let edit = app.buttons["编辑"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         let original = NSPredicate { _, _ in (input.value as? String) == "[b]Fixture original[/b]" }
@@ -60,6 +62,60 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(detail.isHittable)
         XCTAssertTrue(detail.label.contains("Fixture posted comment"))
         XCTAssertTrue(app.buttons["gallery-detail-back"].firstMatch.isHittable)
+    }
+
+    @MainActor func testCommentMenuVoteAndLoadAllKeepDetailInSync() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_COMMENTS"] = "refresh"
+        app.launchArguments += ["-show_gallery_comment", "YES", "-list_mode", "0"]
+        app.launch()
+
+        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        gallery.tap()
+        let detail = app.buttons["gallery-detail-comments"].firstMatch
+        for _ in 0..<4 where !detail.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(detail.isHittable)
+        XCTAssertFalse(detail.label.contains("Fixture newly loaded reply"))
+        detail.tap()
+
+        let load = app.buttons["gallery-comments-load-all"].firstMatch
+        XCTAssertTrue(load.waitForExistence(timeout: 6))
+        load.tap()
+        let second = app.buttons["gallery-comment-row-602"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        XCTAssertFalse(load.exists)
+        let first = app.buttons["gallery-comment-row-601"].firstMatch
+        first.tap()
+        let vote = app.buttons["赞同"].firstMatch
+        XCTAssertTrue(vote.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["反对"].exists)
+        XCTAssertFalse(app.buttons["编辑"].exists)
+        vote.tap()
+
+        let scored = NSPredicate { _, _ in first.label.contains("+4") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: scored, object: nil)], timeout: 6), .completed)
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 6))
+        XCTAssertTrue(detail.label.contains("Fixture newly loaded reply"))
+        XCTAssertTrue(detail.label.contains("+4"))
+
+        detail.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertTrue(second.exists)
+        XCTAssertFalse(load.exists)
+        first.tap()
+        let undo = app.buttons["撤销赞同"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        let scoreCleared = NSPredicate { _, _ in first.exists && !first.label.contains("+4") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: scoreCleared, object: nil)], timeout: 6), .completed)
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 6))
+        XCTAssertTrue(detail.label.contains("Fixture newly loaded reply"))
+        XCTAssertFalse(detail.label.contains("+4"))
     }
 
     @MainActor func testDetailCoverFitsScreenAndClosesFromImageOrBackground() throws {

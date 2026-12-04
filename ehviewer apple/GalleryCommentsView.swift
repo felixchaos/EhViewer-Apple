@@ -19,11 +19,17 @@ struct GalleryCommentsView: View {
     
     let onChanged: (GalleryCommentList) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var vm: GalleryCommentsViewModel
     @State private var loadRequest: UUID?
 
     @State private var composing: CommentComposeTarget?
+    @State private var actionCommentID: Int64?
+    @State private var voteRequest: CommentVoteRequest?
+
+    private struct CommentVoteRequest: Equatable {
+        let id: Int64
+        let direction: Int
+    }
 
     init(gid: Int64, token: String, apiUid: Int64, apiKey: String,
          initialComments: [GalleryComment], hasMore: Bool,
@@ -71,11 +77,14 @@ struct GalleryCommentsView: View {
                         if vm.isLoading {
                             ProgressView("正在加载评论")
                             Button("取消") { cancelLoading() }
+                                .accessibilityIdentifier("gallery-comments-cancel-loading")
                         } else {
                             if vm.loadFailed { Text("评论加载失败。") }
                             Button(vm.loadFailed ? "重试" : "加载全部评论") {
                                 loadRequest = UUID()
                             }
+                            .disabled(voteRequest != nil)
+                            .accessibilityIdentifier("gallery-comments-load-all")
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -91,11 +100,42 @@ struct GalleryCommentsView: View {
         #endif
         .task(id: loadRequest) {
             guard loadRequest != nil else { return }
-            await vm.loadAllComments {
-                try await EhAPI.shared.getAllComments(gid: gid, token: token)
+            let updated = await vm.loadAllComments {
+                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                if EhOfflineUIFixture.commentsRefreshFixture(gid: gid) {
+                    return EhOfflineUIFixture.allFixtureComments
+                }
+                #endif
+                return try await EhAPI.shared.getAllComments(gid: gid, token: token)
+            }
+            if let updated { onChanged(updated) }
+        }
+        .task(id: voteRequest) {
+            guard let request = voteRequest else { return }
+            defer { if voteRequest == request { voteRequest = nil } }
+            do {
+                let updated = try await vm.voteComment(commentId: request.id) {
+                    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                    if EhOfflineUIFixture.commentsRefreshFixture(gid: gid) {
+                        let prior = vm.comments.first(where: { $0.id == request.id })
+                        let alreadySet = request.direction > 0 ? prior?.voteUpEd == true : prior?.voteDownEd == true
+                        return VoteCommentResult(score: alreadySet ? 0 : 4, vote: alreadySet ? 0 : request.direction)
+                    }
+                    #endif
+                    return try await EhAPI.shared.voteComment(
+                        apiUid: apiUid, apiKey: apiKey, gid: gid, token: token,
+                        commentId: request.id, commentVote: request.direction
+                    )
+                }
+                if let updated { onChanged(updated) }
+            } catch {
+                if !Task.isCancelled { EhToast.failure("无法确认投票结果。") }
             }
         }
-        .onDisappear { cancelLoading() }
+        .onDisappear {
+            cancelLoading()
+            voteRequest = nil
+        }
         .navigationBarBackButtonHidden(composing != nil)
         .toolbar {
             if composing != nil {
@@ -165,119 +205,81 @@ struct GalleryCommentsView: View {
     // MARK: - 单条评论
     
     private func commentRow(_ comment: GalleryComment) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // 头部：用户名、上传者徽标、时间、分数
-            HStack(spacing: 8) {
-                Text(comment.user)
-                    .font(EhFont.body.weight(.semibold))
+        Button {
+            actionCommentID = comment.id
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                // 头部：用户名、上传者徽标、时间、分数
+                HStack(spacing: 8) {
+                    Text(comment.user)
+                        .font(EhFont.body.weight(.semibold))
+                        .foregroundStyle(EhColor.label)
+
+                    // 上传者本人的评论单独标出来：同一串评论里，作者的说明
+                    // （补图、修正、致歉）和读者的闲聊分量完全不同。
+                    // 服务端不单独下发标记，但上传者评论的 id 固定为 0（也因此不可投票）。
+                    if comment.id == 0 {
+                        Text("上传者")
+                            .font(EhFont.footnote.weight(.semibold))
+                            .foregroundStyle(EhColor.onAccentFill)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(EhColor.accentFill))
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(comment.time, style: .date)
+                        .font(EhFont.mono(11))
+                        .foregroundStyle(EhColor.tertiaryLabel)
+
+                    if comment.score != 0 {
+                        Text(comment.score > 0 ? "+\(comment.score)" : "\(comment.score)")
+                            .font(EhFont.mono(12, weight: .semibold))
+                            .foregroundStyle(comment.score > 0 ? EhColor.success : EhColor.danger)
+                    }
+                }
+
+                // 评论内容 (HTML 转纯文本，完整显示)
+                Text(comment.comment.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression))
+                    .font(EhFont.body)
                     .foregroundStyle(EhColor.label)
-
-                // 上传者本人的评论单独标出来：同一串评论里，作者的说明
-                // （补图、修正、致歉）和读者的闲聊分量完全不同。
-                // 服务端不单独下发标记，但上传者评论的 id 固定为 0（也因此不可投票）。
-                if comment.id == 0 {
-                    Text("上传者")
-                        .font(EhFont.footnote.weight(.semibold))
-                        .foregroundStyle(EhColor.onAccentFill)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(EhColor.accentFill))
-                }
-
-                Spacer(minLength: 4)
-
-                Text(comment.time, style: .date)
-                    .font(EhFont.mono(11))
-                    .foregroundStyle(EhColor.tertiaryLabel)
-
-                if comment.score != 0 {
-                    Text(comment.score > 0 ? "+\(comment.score)" : "\(comment.score)")
-                        .font(EhFont.mono(12, weight: .semibold))
-                        .foregroundStyle(comment.score > 0 ? EhColor.success : EhColor.danger)
+            
+                // 编辑信息
+                if let lastEdited = comment.lastEdited {
+                    Text("最后编辑: \(lastEdited, style: .date)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
-
-            // 评论内容 (HTML 转纯文本，完整显示)
-            Text(comment.comment.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression))
-                .font(EhFont.body)
-                .foregroundStyle(EhColor.label)
-            
-            // 投票 / 编辑
-            if comment.voteUpAble || comment.voteDownAble || comment.editable {
-                HStack(spacing: 16) {
-                    // editable 由服务端下发 —— 只有自己的评论才有
-                    if comment.editable {
-                        Button {
-                            composing = CommentComposeTarget(comment: comment)
-                        } label: {
-                            Label("编辑", systemImage: "pencil")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .accessibilityIdentifier("gallery-comment-edit-\(comment.id)")
-                    }
-
-                    if comment.voteUpAble {
-                        Button {
-                            Task {
-                                if !(await vm.voteComment(
-                                    apiUid: apiUid, apiKey: apiKey,
-                                    gid: gid, token: token,
-                                    commentId: comment.id, vote: 1
-                                )) { EhToast.failure("无法确认投票结果。") }
-                            }
-                        } label: {
-                            Label("赞同", systemImage: comment.voteUpEd ? "hand.thumbsup.fill" : "hand.thumbsup")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    
-                    if comment.voteDownAble {
-                        Button {
-                            Task {
-                                if !(await vm.voteComment(
-                                    apiUid: apiUid, apiKey: apiKey,
-                                    gid: gid, token: token,
-                                    commentId: comment.id, vote: -1
-                                )) { EhToast.failure("无法确认投票结果。") }
-                            }
-                        } label: {
-                            Label("反对", systemImage: comment.voteDownEd ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
+            .padding()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("gallery-comment-row-\(comment.id)")
+        .confirmationDialog("评论操作", isPresented: Binding(
+            get: { actionCommentID == comment.id },
+            set: { if !$0 && actionCommentID == comment.id { actionCommentID = nil } }
+        ), titleVisibility: .visible) {
+            Button("复制评论内容") { copyComment(comment) }
+            if comment.editable {
+                Button("编辑") { composing = CommentComposeTarget(comment: comment) }
+            }
+            if comment.voteUpAble && voteRequest == nil && !vm.isLoading {
+                Button(comment.voteUpEd ? "撤销赞同" : "赞同") {
+                    voteRequest = CommentVoteRequest(id: comment.id, direction: 1)
                 }
             }
-            
-            // 编辑信息
-            if let lastEdited = comment.lastEdited {
-                Text("最后编辑: \(lastEdited, style: .date)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            if comment.voteDownAble && voteRequest == nil && !vm.isLoading {
+                Button(comment.voteDownEd ? "撤销反对" : "反对") {
+                    voteRequest = CommentVoteRequest(id: comment.id, direction: -1)
+                }
             }
         }
-        .padding()
-        // 长按菜单（对齐 Android GalleryCommentsScene 的 copy_comment_text /
-        // join_blacklist）。此前评论行只有投票和编辑按钮，想复制一段评论
-        // 或者屏蔽一个反复刷屏的人，都没有出口。
         .contextMenu {
-            Button {
-                #if os(iOS)
-                UIPasteboard.general.string = Self.plainText(comment.comment)
-                #else
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(Self.plainText(comment.comment), forType: .string)
-                #endif
-                EhToast.success("已复制评论")
-            } label: {
+            Button { copyComment(comment) } label: {
                 Label("复制评论内容", systemImage: "doc.on.doc")
             }
-
             if !comment.user.isEmpty {
                 Button(role: .destructive) {
                     blockCommenter(comment.user)
@@ -286,6 +288,16 @@ struct GalleryCommentsView: View {
                 }
             }
         }
+    }
+
+    private func copyComment(_ comment: GalleryComment) {
+        #if os(iOS)
+        UIPasteboard.general.string = Self.plainText(comment.comment)
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(Self.plainText(comment.comment), forType: .string)
+        #endif
+        EhToast.success("已复制评论")
     }
 
     /// 复制时给纯文本，不给 HTML —— 评论正文在模型里是带标签的原始 HTML，
@@ -327,6 +339,7 @@ final class GalleryCommentsViewModel {
     private(set) var isLoading = false
     private(set) var loadFailed = false
     private var activeLoad: UUID?
+    private var listRevision = UUID()
 
     init(comments: [GalleryComment], hasMore: Bool) {
         self.comments = comments
@@ -334,6 +347,7 @@ final class GalleryCommentsViewModel {
     }
 
     func replaceComments(_ list: GalleryCommentList) {
+        listRevision = UUID()
         comments = list.comments
         hasMore = list.hasMore
         loadFailed = false
@@ -344,8 +358,9 @@ final class GalleryCommentsViewModel {
         isLoading = false
     }
 
-    func loadAllComments(fetch: @MainActor () async throws -> GalleryCommentList) async {
-        guard hasMore, activeLoad == nil, !Task.isCancelled else { return }
+    @discardableResult
+    func loadAllComments(fetch: @MainActor () async throws -> GalleryCommentList) async -> GalleryCommentList? {
+        guard hasMore, activeLoad == nil, !Task.isCancelled else { return nil }
         let id = UUID()
         activeLoad = id
         isLoading = true
@@ -356,34 +371,26 @@ final class GalleryCommentsViewModel {
 
         do {
             let result = try await fetch()
-            guard activeLoad == id, !Task.isCancelled else { return }
+            guard activeLoad == id, !Task.isCancelled else { return nil }
             replaceComments(result)
+            return result
         } catch {
-            guard activeLoad == id, !Task.isCancelled, !(error is CancellationError) else { return }
-            loadFailed = true
+            if activeLoad == id, !Task.isCancelled, !(error is CancellationError) { loadFailed = true }
+            return nil
         }
     }
 
     func voteComment(
-        apiUid: Int64, apiKey: String,
-        gid: Int64, token: String,
-        commentId: Int64, vote: Int
-    ) async -> Bool {
-        do {
-            let result = try await EhAPI.shared.voteComment(
-                apiUid: apiUid, apiKey: apiKey,
-                gid: gid, token: token,
-                commentId: commentId, commentVote: vote
-            )
-            if let idx = comments.firstIndex(where: { $0.id == commentId }) {
-                comments[idx].score = result.score
-                comments[idx].voteUpEd = result.vote == 1
-                comments[idx].voteDownEd = result.vote == -1
-            }
-            return true
-        } catch {
-            return false
-        }
+        commentId: Int64, send: @MainActor () async throws -> VoteCommentResult
+    ) async throws -> GalleryCommentList? {
+        let revision = listRevision
+        let result = try await send()
+        guard !Task.isCancelled, listRevision == revision,
+              let index = comments.firstIndex(where: { $0.id == commentId }) else { return nil }
+        comments[index].score = result.score
+        comments[index].voteUpEd = result.vote > 0
+        comments[index].voteDownEd = result.vote < 0
+        return GalleryCommentList(comments: comments, hasMore: hasMore)
     }
 }
 

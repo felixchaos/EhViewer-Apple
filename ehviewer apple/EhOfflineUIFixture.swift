@@ -231,6 +231,10 @@ enum EhOfflineUIFixture {
             let tags = ["fixture before long tag", longTag, "fixture after long tag"]
                 + (1...20).map { "fixture tag \($0)" }
             GalleryCache.shared.putDetail(.init(info: synthetic, tags: [.init(groupName: "artist", tags: tags)]))
+        } else if commentsRefreshFixture(gid: synthetic.gid) {
+            GalleryCache.shared.putDetail(.init(info: synthetic, comments: .init(
+                comments: [allFixtureComments.comments[0]], hasMore: true
+            )))
         } else {
             GalleryCache.shared.putDetail(.init(info: synthetic))
         }
@@ -381,6 +385,16 @@ enum EhOfflineUIFixture {
     static func commentsFixture(gid: Int64) -> Bool {
         enabled && gid == synthetic.gid && ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENTS"] == "1"
     }
+
+    static func commentsRefreshFixture(gid: Int64) -> Bool {
+        enabled && gid == synthetic.gid && ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENTS"] == "refresh"
+    }
+
+    static let allFixtureComments = GalleryCommentList(comments: [
+        GalleryComment(id: 601, voteUpAble: true, user: "Fixture vote author", comment: "Fixture votable comment"),
+        GalleryComment(id: 602, user: "Fixture next author", comment: "Fixture newly loaded reply"),
+        GalleryComment(id: 603, user: "Fixture third author", comment: "Fixture third reply")
+    ])
 
     static func seedReaderFiles() async -> Bool {
         if downloadSearchIDs != nil {
