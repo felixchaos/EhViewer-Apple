@@ -23,6 +23,7 @@ import UIKit
 /// A separate settings navigation stack, leaving the browsing stack in place.
 struct DrawerSettingsView: View {
     let onClose: () -> Void
+    @Environment(\.ehAppearance) private var appearance
 
     private enum Page: String, CaseIterable {
         case eh, reading, downloads, privacy, advanced, about
@@ -57,6 +58,7 @@ struct DrawerSettingsView: View {
                     .accessibilityIdentifier("drawer-settings-\(page.rawValue)")
             }
             .listStyle(.insetGrouped)
+            .ehThemeListBackground(appearance)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -73,7 +75,7 @@ struct DrawerSettingsView: View {
                 SettingsView(scope: page.scope, title: page.title)
             }
         }
-        .background(EhColor.background.ignoresSafeArea())
+        .background(appearance.windowBackground.ignoresSafeArea())
         .tint(EhColor.accent)
     }
 }
@@ -131,6 +133,7 @@ private struct SettingsBackupShareRow: UIViewControllerRepresentable {
 
 struct SettingsView: View {
     @State private var vm = SettingsViewModel()
+    @Environment(\.ehAppearance) private var appearance
     @State private var showSettingsBackupImportPicker = false
     @State private var settingsBackupImportMessage: String?
     @State private var settingsBackupExportFailed = false
@@ -266,6 +269,7 @@ struct SettingsView: View {
                 advancedSection
             }
         }
+        .ehThemeListBackground(appearance)
         .toggleStyle(EhSettingsSwitchStyle())
         .navigationTitle(titleOverride ?? scope.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -668,12 +672,12 @@ struct SettingsView: View {
         Section("外观") {
             // 深色模式 (对齐 Android Settings.KEY_THEME)
             Picker("主题", selection: Binding(
-                get: { AppSettings.shared.theme },
-                set: { AppSettings.shared.theme = $0 }
+                get: { appearance },
+                set: { AppSettings.shared.theme = $0.rawValue }
             )) {
-                Text("跟随系统").tag(0)
-                Text("浅色").tag(1)
-                Text("深色").tag(2)
+                ForEach(EhAppTheme.allCases) { theme in
+                    Text(theme.title).tag(theme)
+                }
             }
             .accessibilityIdentifier("settings-picker-theme")
 

@@ -33,6 +33,7 @@ private func nativeImage(_ img: NSImage) -> Image { Image(nsImage: img) }
 // MARK: - ImageReaderView
 
 struct ImageReaderView: View {
+    @Environment(\.ehAppearance) private var appearance
     let gid: Int64
     let token: String
     let pages: Int
@@ -1771,7 +1772,7 @@ struct ImageReaderView: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 44)
-            .ehReaderGlass(cornerRadius: 22)
+            .ehReaderGlass(cornerRadius: 22, appearance: appearance)
 
             Spacer(minLength: 8)
 
@@ -1798,7 +1799,7 @@ struct ImageReaderView: View {
             .font(.system(size: 15, weight: .medium))
             .padding(.horizontal, 14)
             .frame(height: 38)
-            .ehReaderGlass(cornerRadius: 19)
+            .ehReaderGlass(cornerRadius: 19, appearance: appearance)
         }
         .padding(.horizontal, EhSpacing.page)
         .padding(.top, 8)
@@ -1862,7 +1863,7 @@ struct ImageReaderView: View {
             }
         }
         .padding(EhSpacing.page)
-        .ehReaderGlass(cornerRadius: EhRadius.card)
+        .ehReaderGlass(cornerRadius: EhRadius.card, appearance: appearance)
         .padding(.horizontal, EhSpacing.page)
         .padding(.bottom, 8)
     }

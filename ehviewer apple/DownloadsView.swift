@@ -66,6 +66,7 @@ private extension DownloadListCategory {
 }
 
 struct DownloadsView: View {
+    @Environment(\.ehAppearance) private var appearance
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     #if os(iOS)
@@ -1158,7 +1159,7 @@ struct DownloadsView: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, EhSpacing.page)
         .padding(.vertical, 2)
-        .background(EhColor.background)
+        .background(appearance.windowBackground)
     }
 
     private func downloadPageButtons(_ page: DownloadPagination) -> some View {

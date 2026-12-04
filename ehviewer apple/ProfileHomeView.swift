@@ -231,6 +231,8 @@ struct ProfileHomeView: View {
 
     // MARK: - 设置入口
 
+    @Environment(\.ehAppearance) private var appearance
+
     private var settingsList: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("设置").ehSectionHeader()
@@ -238,6 +240,7 @@ struct ProfileHomeView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(SettingsEntry.all.enumerated()), id: \.element.route) { index, entry in
+                    let summary = entry.route == .appearance ? appearance.title : entry.value()
                     NavigationLink(value: entry.route) {
                         HStack(spacing: 12) {
                             Image(systemName: entry.symbol)
@@ -248,7 +251,7 @@ struct ProfileHomeView: View {
                                 .font(EhFont.body)
                                 .foregroundStyle(EhColor.label)
                             Spacer()
-                            if let value = entry.value() {
+                            if let value = summary {
                                 Text(value)
                                     .font(EhFont.meta)
                                     .foregroundStyle(EhColor.tertiaryLabel)
@@ -263,7 +266,7 @@ struct ProfileHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(entry.title)
-                    .accessibilityValue(entry.value() ?? "")
+                    .accessibilityValue(summary ?? "")
                     .accessibilityIdentifier(entry.route == .favorites ? "settings-favorites-entry"
                                              : entry.route == .downloads ? "settings-downloads-entry" : "")
 
@@ -400,7 +403,7 @@ private struct SettingsEntry {
 
     static let all: [SettingsEntry] = [
         .init(route: .appearance, symbol: "circle.lefthalf.filled", title: "外观", tint: EhColor.info) {
-            EhAppTheme(rawValue: AppSettings.shared.theme)?.title
+            nil
         },
         .init(route: .listAndThumbnail, symbol: "square.grid.2x2", title: "列表与缩略图", tint: EhColor.info) {
             ["小", "中", "大"][safe: AppSettings.shared.thumbSize] ?? nil

@@ -37,9 +37,6 @@ struct RootView: View {
     /// ExHentai 切换提示
     @State private var showExHAlert = false
 
-    /// 缓存深色模式偏好 — 打破 body 对 AppSettings.shared.theme 的直接 observation 链
-    @State private var cachedColorScheme: ColorScheme?
-
     /// Sad Panda / igneous 失效警告 (V-15)
     @State private var showSadPandaAlert = false
     /// 磁盘空间不足警告
@@ -119,8 +116,6 @@ struct RootView: View {
         .withGlobalErrorBoundary()
         // 已登录用户: 启动时异步获取资料 + ExH 检测 (不 mutate isSignedIn，不触发重渲染)
         .task {
-            // 在 .task 中初始化 cachedColorScheme，打破 body 对 AppSettings.shared.theme 的直接观察
-            cachedColorScheme = Self.computeColorScheme()
             // 已下载/已收藏的标记要在任何列表第一次画出来之前就备好，
             // 否则首屏那几行永远是「没下载过」的样子
             await GalleryStatusCache.shared.reload()
@@ -187,9 +182,7 @@ struct RootView: View {
         } message: {
             Text("已清除失效的 igneous Cookie。重新登录以恢复 ExHentai 访问，或切换至 E-Hentai。")
         }
-        // 对齐 Android: 深色模式支持 (Settings.KEY_THEME)
-        // 0=跟随系统, 1=浅色, 2=深色  (使用 cachedColorScheme 避免 body 直接读 AppSettings)
-        .preferredColorScheme(cachedColorScheme)
+        .ehAppAppearance()
         // 强调色提到根视图：引导流程（站点选择、18+ 警告、登录）在
         // MainTabView 之外，此前不受它的 .tint 影响，第一屏还是系统蓝
         .tint(EhColor.accent)
@@ -334,16 +327,6 @@ struct RootView: View {
         }
     }
 
-    /// 深色模式偏好 (对齐 Android: Settings.KEY_THEME)
-    /// 静态方法: 用于 .task 中初始化 cachedColorScheme，不在 body 中直接调用
-    private static func computeColorScheme() -> ColorScheme? {
-        switch AppSettings.shared.theme {
-        case 1: return .light
-        case 2: return .dark
-        default: return nil // 0: 跟随系统
-        }
-    }
-    
     private func determineNextStep() {
         let settings = AppSettings.shared
         flowStep = startupGate.nextStep(

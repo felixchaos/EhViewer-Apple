@@ -1,6 +1,75 @@
 import XCTest
+#if os(iOS)
+import UIKit
+#endif
 
 final class TabletSidebarUITests: XCTestCase {
+    @MainActor func testDrawerThemeCycleAndDownloadsPosition() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_THEME_LIGHT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchArguments = ["-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        try selectDrawerDestination("downloads", in: app)
+        let page2 = app.buttons["downloads-page-number-2"].firstMatch
+        XCTAssertTrue(page2.waitForExistence(timeout: 14))
+        page2.tap()
+        let row = app.staticTexts["Pagination fixture 51"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 7))
+        let anchor = row.frame
+        let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let visibleMenu = try XCTUnwrap(menus.allElementsBoundByIndex.filter { !$0.frame.isEmpty }
+            .max { $0.frame.minY < $1.frame.minY })
+        try tapCenter(of: visibleMenu, in: app)
+        let theme = app.buttons["android-navigation-theme"].firstMatch
+        func assertTheme(_ label: String, pixel: Int) throws {
+            let state = NSPredicate(format: "exists == true AND label == %@", label)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: state, object: theme)],
+                                         timeout: 5), .completed)
+            let screenshot = theme.screenshot()
+            let swatch = screenshot.image
+            let normalized = UIGraphicsImageRenderer(size: swatch.size).image { _ in
+                swatch.draw(in: CGRect(origin: .zero, size: swatch.size))
+            }
+            let image = try XCTUnwrap(normalized.cgImage)
+            let sample = try XCTUnwrap(image.cropping(to: CGRect(x: Double(image.width) * 0.84,
+                 y: Double(image.height) * 0.50, width: 1, height: 1).integral))
+            var rgba = [UInt8](repeating: 0, count: 4)
+            try rgba.withUnsafeMutableBytes { bytes in
+                let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            if rgba.prefix(3).contains(where: { abs(Int($0) - pixel) > 5 }) {
+                add(XCTAttachment(screenshot: screenshot))
+                add(XCTAttachment(screenshot: app.screenshot()))
+                XCTFail("Theme \(label): \(rgba), expected \(pixel)")
+            }
+        }
+        try assertTheme("浅色", pixel: 255)
+        try tapCenter(of: theme, in: app)
+        try assertTheme("深色", pixel: 50)
+        try tapCenter(of: theme, in: app)
+        try assertTheme("纯黑", pixel: 0)
+        try tapCenter(of: theme, in: app)
+        try assertTheme("浅色", pixel: 255)
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertEqual(anchor.minY, row.frame.minY, accuracy: 2)
+        XCTAssertEqual(app.staticTexts["downloads-page-indicator"].firstMatch.value as? String, "第 2 / 11 页")
+        #else
+        throw XCTSkip("Requires wide iOS navigation")
+        #endif
+    }
+
     @MainActor func testCardWidthPickerAndBackupKeepOpenWorkspaces() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -404,6 +473,39 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testSettingsThemeChangesDrawerWithoutMovingGallery() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let card = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        let anchor = card.frame
+        try selectDrawerDestination("settings", in: app)
+        app.buttons["drawer-settings-advanced"].tap()
+        let picker = app.buttons["settings-picker-theme"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        picker.tap()
+        let black = app.buttons.matching(NSPredicate(format: "label == %@", "纯黑")).firstMatch
+        XCTAssertTrue(black.waitForExistence(timeout: 5), app.debugDescription)
+        black.tap()
+        XCTAssertTrue(black.waitForNonExistence(timeout: 5))
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.buttons["drawer-settings-back"].tap()
+        XCTAssertTrue(card.isHittable)
+        XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
+        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        let theme = app.buttons["android-navigation-theme"].firstMatch
+        XCTAssertTrue(theme.waitForExistence(timeout: 5))
+        XCTAssertEqual(theme.label, "纯黑")
+        #else
+        throw XCTSkip("Requires wide iOS navigation")
+        #endif
+    }
+
     @MainActor func testSettingsBackKeepsTheOriginalScrolledGallery() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -583,7 +685,9 @@ final class TabletSidebarUITests: XCTestCase {
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         XCTAssertTrue(drawer.waitForExistence(timeout: 5), app.debugDescription)
         let item = app.buttons["adaptive-tab-sidebar-item-\(destination)"].firstMatch
-        if item.exists && item.frame.midY > min(drawer.frame.maxY, app.frame.maxY) - 8 {
+        let footer = app.buttons["android-navigation-theme"].firstMatch
+        XCTAssertTrue(footer.exists)
+        for _ in 0..<2 where item.exists && item.frame.midY > min(footer.frame.minY, app.frame.maxY) - 8 {
             drawer.swipeUp()
         }
         try tapCenter(of: item, in: app)

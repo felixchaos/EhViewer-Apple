@@ -16,6 +16,7 @@
 //
 
 import SwiftUI
+import EhSettings
 
 #if canImport(UIKit)
 import UIKit
@@ -190,46 +191,92 @@ enum EhColor {
 
 // MARK: - 主题设置
 
-/// 外观设置的三个选项，对应「设置 · 外观」的三张卡片。
-///
-/// rawValue 直接对应已有的 `AppSettings.theme`（0 跟随系统 / 1 浅色 / 2 深色，
-/// 对齐 Android 的 `Settings.KEY_THEME`）——不要另立一份设置，
-/// `RootView.computeColorScheme()` 读的就是它。
+/// Apple backup values 0–2 stay unchanged; Android ordinals are different.
 enum EhAppTheme: Int, CaseIterable, Identifiable {
     case system = 0
     case light = 1
     case dark = 2
+    case black = 3
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
-        case .system: return "跟随系统"
-        case .light:  return "浅色"
-        case .dark:   return "深色"
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        case .black: "纯黑"
         }
     }
 
-    /// 传给 `.preferredColorScheme`；`nil` 表示跟随系统
     var colorScheme: ColorScheme? {
         switch self {
-        case .system: return nil
-        case .light:  return .light
-        case .dark:   return .dark
+        case .system: nil
+        case .light: .light
+        case .dark, .black: .dark
+        }
+    }
+
+    var windowBackground: Color {
+        switch self {
+        case .dark: .ehFixed(0x323232)
+        case .black: .black
+        default: EhColor.background
+        }
+    }
+
+    var usesExplicitDarkPalette: Bool { self == .dark || self == .black }
+
+    func drawerSuccessor(visibleScheme: ColorScheme) -> Self {
+        switch self {
+        case .system: visibleScheme == .dark ? .black : .dark
+        case .light: .dark
+        case .dark: .black
+        case .black: .light
         }
     }
 }
 
+private struct EhAppearanceKey: EnvironmentKey {
+    static let defaultValue = EhAppTheme.system
+}
+
+extension EnvironmentValues {
+    var ehAppearance: EhAppTheme {
+        get { self[EhAppearanceKey.self] }
+        set { self[EhAppearanceKey.self] = newValue }
+    }
+}
+
+private struct EhAppAppearanceModifier: ViewModifier {
+    @AppStorage(AppSettings.themeKey) private var value = 0
+    func body(content: Content) -> some View {
+        let theme = EhAppTheme(rawValue: value) ?? .system
+        content.environment(\.ehAppearance, theme)
+            .preferredColorScheme(theme.colorScheme)
+    }
+}
+
+extension View {
+    func ehAppAppearance() -> some View { modifier(EhAppAppearanceModifier()) }
+}
+
 // MARK: - 阅读器配色
 
-/// 阅读器工具条的颜色。**不跟随明暗模式**。
-///
-/// 阅读器底色恒为纯黑，工具条却在用跟随主题的 EhColor：浅色模式下
-/// 黑画面上贴着亮白面板、深色文字，对比刺眼且与画面完全不搭。
-/// 这里全部固定成「深色底 + 浅色字」。
+/// Reader controls always use light lettering against the dark reader chrome.
 enum EhReaderChrome {
     static let label = Color.white.opacity(0.95)
     static let secondaryLabel = Color.white.opacity(0.65)
     static let tertiaryLabel = Color.white.opacity(0.42)
     static let fill = Color.white.opacity(0.14)
+}
+
+// Preserve the platform treatment for System/Light; explicit Android dark
+// modes replace the scroller's window fill, not the row interaction layers.
+extension View {
+    func ehThemeListBackground(_ appearance: EhAppTheme) -> some View {
+        let explicit = appearance.usesExplicitDarkPalette
+        return scrollContentBackground(explicit ? .hidden : .automatic)
+            .background((explicit ? appearance.windowBackground : .clear).ignoresSafeArea())
+    }
 }

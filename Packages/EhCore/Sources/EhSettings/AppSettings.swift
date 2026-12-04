@@ -271,15 +271,16 @@ public final class AppSettings: @unchecked Sendable {
     }
 
     // MARK: - 外观 (UI 联动)
+    public static let themeKey = "theme"
     public var theme: Int {
         get {
             access(keyPath: \.theme)
-            return _defaults.integer(forKey: "theme")
+            return _defaults.integer(forKey: Self.themeKey)
         }
         set {
-            guard newValue != _defaults.integer(forKey: "theme") else { return }
+            guard newValue != _defaults.integer(forKey: Self.themeKey) else { return }
             withMutation(keyPath: \.theme) {
-                _defaults.set(newValue, forKey: "theme")
+                _defaults.set(newValue, forKey: Self.themeKey)
             }
         }
     }

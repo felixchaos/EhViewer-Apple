@@ -27,6 +27,8 @@ extension View {
 struct MainTabView: View {
     typealias Tab = MainTab
     @State private var workspaces = [WorkspaceLayer()]
+    @Environment(\.ehAppearance) private var appearance
+    @Environment(\.colorScheme) private var visibleScheme
     private let notificationInbox = DownloadNotificationInbox.shared
     @State private var outgoingLayer: UUID?
     @State private var downloadSetup: DownloadSetupRequest?
@@ -148,7 +150,7 @@ struct MainTabView: View {
                         MainTabWorkspace(workspace: workspace)
                         #endif
                     }
-                    .background(EhColor.background)
+                    .background(appearance.windowBackground)
                     .offset(x: current ? 0 : -distance * 0.26)
                     .opacity(current || outgoingLayer == workspace.id ? 1 : 0)
                     .zIndex(Double(workspaces.firstIndex { $0.id == workspace.id } ?? 0))
@@ -267,22 +269,35 @@ struct MainTabView: View {
 
     private var adaptiveSidebar: some View {
         let sidebarSelection = active.navigation.sidebarSelection
-        return ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
-                    drawerRow(tab, selected: sidebarSelection == tab)
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
+                        drawerRow(tab, selected: sidebarSelection == tab)
+                    }
+                    Divider()
+                    // Keep this route until the account header replaces it.
+                    drawerRow(.profile, selected: sidebarSelection == .profile)
                 }
-                Divider()
-                // Keep the Apple account route available until the source's
-                // navigation account header is implemented.
-                drawerRow(.profile, selected: sidebarSelection == .profile)
+                .padding(.vertical, 8)
             }
-            .padding(.vertical, 8)
+            .accessibilityIdentifier("adaptive-tab-sidebar")
+            Divider()
+            Button {
+                AppSettings.shared.theme = appearance.drawerSuccessor(visibleScheme: visibleScheme).rawValue
+            } label: {
+                Label(appearance.title, systemImage: "circle.lefthalf.filled")
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("android-navigation-theme")
         }
         .frame(width: 280)
         .frame(maxHeight: .infinity)
-        .background(EhColor.background)
-        .accessibilityIdentifier("adaptive-tab-sidebar")
+        .background(appearance.windowBackground)
     }
 
     private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
@@ -355,7 +370,7 @@ struct MainTabView: View {
             }
             Divider()
         }
-        .background(EhColor.background)
+        .background(appearance.windowBackground)
     }
 
     private func popWorkspace() {
@@ -418,7 +433,7 @@ struct MainTabView: View {
             .padding(.trailing, 16)
             Divider()
         }
-        .background(EhColor.background)
+        .background(appearance.windowBackground)
     }
 }
 
@@ -469,6 +484,7 @@ private final class WorkspaceLayer: Identifiable {
 }
 
 private struct MainTabWorkspace: View {
+    @Environment(\.ehAppearance) private var appearance
     @Bindable var workspace: WorkspaceLayer
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @State private var isBatchSelecting = false
@@ -597,7 +613,7 @@ private struct MainTabWorkspace: View {
                             }
                             .ehWorkspaceGalleryDestination()
                     }
-                    .background(EhColor.background)
+                    .background(appearance.windowBackground)
                 }
             }
         }
@@ -701,7 +717,7 @@ private struct MainTabWorkspace: View {
             }
             Divider()
         }
-        .background(EhColor.background)
+        .background(appearance.windowBackground)
     }
 
     /// 保留全部页面的视图状态：切走的页面只是隐藏而不销毁，

@@ -1,9 +1,27 @@
 import EhSettings
 import Foundation
 import Testing
+import SwiftUI
 @testable import ehviewer_apple
 
 struct SettingsBackupTests {
+    @Test func themeArchiveKeepsAppleOrdinalsAndRoundTripsBlack() throws {
+        let name = "theme-backup-\(UUID())"
+        let store = try #require(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        for (raw, theme) in [(0, EhAppTheme.system), (1, .light), (2, .dark), (3, .black)] {
+            let blob = Data("{\"theme\":\(raw)}".utf8)
+            _ = try SettingsBackup.restoreJSON(blob, into: store)
+            #expect(EhAppTheme(rawValue: store.integer(forKey: AppSettings.themeKey)) == theme)
+            let exported = try SettingsBackup.exportJSON(from: store)
+            let values = try #require(JSONSerialization.jsonObject(with: exported) as? [String: Any])
+            #expect(values[AppSettings.themeKey] as? Int == raw)
+        }
+        #expect(EhAppTheme.black.colorScheme == .dark)
+        #expect(EhAppTheme.system.drawerSuccessor(visibleScheme: .light) == .dark)
+        #expect(EhAppTheme.system.drawerSuccessor(visibleScheme: .dark) == .black)
+    }
+
     @MainActor
     @Test(.enabled(if: ProcessInfo.processInfo.environment["EH_OFFLINE_UNIT_TEST_HOST"] == "1"))
     func appRestoreUpdatesWebsiteCookiesWithoutChangingDownloadDefault() throws {

@@ -248,6 +248,9 @@ enum EhOfflineUIFixture {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
 
     static func seed() {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_THEME_LIGHT"] == "1" {
+            AppSettings.shared.theme = 1
+        }
         if detailCardWidthFixture {
             UserDefaults.standard.set(0, forKey: AppSettings.detailCardWidthKey)
             UserDefaults.standard.set(1, forKey: AppSettings.detailCoverSizeKey)

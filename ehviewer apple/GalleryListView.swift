@@ -18,6 +18,7 @@ import UIKit.UIGestureRecognizerSubclass
 #endif
 
 struct GalleryListView: View {
+    @Environment(\.ehAppearance) private var appearance
     let mode: ListMode
 
     typealias ListMode = GalleryListRequest.Source
@@ -848,6 +849,7 @@ struct GalleryListView: View {
             }
         }
         .listStyle(.plain)
+        .ehThemeListBackground(appearance)
         .navigationDestination(item: $selectedGridDestination) { $0.view() }
         #if os(iOS)
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
@@ -907,7 +909,7 @@ struct GalleryListView: View {
             }
             // Gaps between covers are part of the scrolling surface too.
             .contentShape(Rectangle())
-            .background(EhColor.background)
+            .background(appearance.windowBackground)
             .background {
                 GalleryContentDrawerBridge(
                     enabled: !showQuickSearch && canSlideGalleryDrawer,
