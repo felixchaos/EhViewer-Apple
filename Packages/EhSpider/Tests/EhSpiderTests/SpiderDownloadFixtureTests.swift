@@ -13,10 +13,13 @@ private actor FixtureDownloadTransport {
     private(set) var previewRequests: [Int] = []
     private let previewWidth: Int?
     private let totalPages: Int
+    private let exercisesDeadline: Bool
+    private(set) var cancelledImages: [Int] = []
 
-    init(previewWidth: Int? = nil, totalPages: Int = 6) {
+    init(previewWidth: Int? = nil, totalPages: Int = 6, exercisesDeadline: Bool = false) {
         self.previewWidth = previewWidth
         self.totalPages = totalPages
+        self.exercisesDeadline = exercisesDeadline
     }
     // A neutral, one-pixel PNG.
     static let image = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aewoAAAAASUVORK5CYII=")!
@@ -47,8 +50,17 @@ private actor FixtureDownloadTransport {
         defer { active -= 1 }
         attempts[page, default: 0] += 1
         if previewWidth == nil && page == 1 && attempts[page] == 1 {
-            try await Task.sleep(for: .milliseconds(160))
-            throw URLError(.timedOut)
+            if exercisesDeadline {
+                do {
+                    try await Task.sleep(for: .seconds(4))
+                } catch is CancellationError {
+                    cancelledImages.append(page)
+                    throw CancellationError()
+                }
+            } else {
+                try await Task.sleep(for: .milliseconds(160))
+                throw URLError(.timedOut)
+            }
         }
         try await Task.sleep(for: .milliseconds(previewWidth == nil ? 20 : 1))
         finished.append(page)
@@ -105,6 +117,44 @@ private actor FixtureDownloadTransport {
         #expect(await spider.getSpiderInfo().previewPerPage == 40)
         for page in 0..<gallery.pages {
             #expect(await spider.getPageState(page) == SpiderQueen.stateFinish)
+        }
+    }
+
+    @Test func downloadTimeoutChoicesAllowLongTransfersAndKeepConnectionDetection() {
+        let long = SpiderQueen.imageTransferPolicy(mode: .download, selectedTimeout: 200)
+        #expect(long.deadline == 200)
+        #expect(long.inactivity == 120)
+        #expect(!long.useSystemResourceWindow)
+        let off = SpiderQueen.imageTransferPolicy(mode: .download, selectedTimeout: 0)
+        #expect(off.deadline == nil)
+        #expect(off.inactivity == 60)
+        #expect(off.useSystemResourceWindow)
+        let read = SpiderQueen.imageTransferPolicy(mode: .read, selectedTimeout: 60)
+        #expect(read.deadline == nil)
+        #expect(read.inactivity == 60)
+        #expect(!read.useSystemResourceWindow)
+    }
+
+    @Test func downloadDeadlineCancelsOnlyTheSlowImageAndRetriesItLast() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let gallery = GalleryInfo(gid: -30, token: "neutral", title: "Neutral deadline", pages: 6)
+        let transport = FixtureDownloadTransport(exercisesDeadline: true)
+        let info = SpiderInfo(gid: gallery.gid, token: gallery.token, pages: gallery.pages,
+                              pTokenMap: Dictionary(uniqueKeysWithValues: (0..<6).map { ($0, "abcd") }))
+        let den = SpiderDen(galleryID: gallery.gid, mode: .download, downloadDirectory: directory)
+        let spider = SpiderQueen(galleryInfo: gallery, spiderInfo: info, mode: .download, spiderDen: den,
+                                imageRequestTimeout: 10, imageTransferDeadline: 0.25) { request in
+            try await transport.receive(request)
+        }
+        await spider.startDownload()
+
+        #expect(await transport.cancelledImages == [1])
+        #expect(await transport.imageRequests.count == 7)
+        #expect(await transport.finished.last == 1)
+        for page in 0..<gallery.pages {
+            let path = try #require(await spider.getLocalImageUrl(page))
+            #expect(try Data(contentsOf: path) == FixtureDownloadTransport.image)
         }
     }
 

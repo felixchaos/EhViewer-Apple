@@ -41,22 +41,42 @@ public actor SpiderQueen {
 
     private let receive: @Sendable (URLRequest) async throws -> (Data, URLResponse)
     private let imageRequestTimeout: TimeInterval
+    private let imageTransferDeadline: TimeInterval?
     private let downloadQuality: DownloadQuality?
 
     /// 在全局速率限制下发起网络请求 — 防止跨实例并发失控 (V-09)
     /// 所有 SpiderQueen 实例共享同一个 EhRateLimiter，全局最多 5 个并发图片请求
-    private func rateLimitedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+    private func rateLimitedData(for request: URLRequest, deadline: TimeInterval? = nil) async throws -> (Data, URLResponse) {
         try await EhRateLimiter.shared.acquireImageSlot()
         do {
             // A cancelled waiter may still receive the slot. Return it
             // without starting a new request for a retired transfer.
             try Task.checkCancellation()
-            let result = try await receive(request)
+            let result = try await Self.receiveData(request, deadline: deadline, receive: receive)
             await EhRateLimiter.shared.releaseImageSlot()
             return result
         } catch {
             await EhRateLimiter.shared.releaseImageSlot()
             throw error
+        }
+    }
+
+    /// Race only an actual transfer, not time spent waiting for a slot.
+    /// A timed-out request relinquishes its network task and follows page retry.
+    static func receiveData(
+        _ request: URLRequest, deadline: TimeInterval?,
+        receive: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    ) async throws -> (Data, URLResponse) {
+        guard let deadline else { return try await receive(request) }
+        return try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+            group.addTask { try await receive(request) }
+            group.addTask {
+                try await Task.sleep(for: .seconds(deadline))
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw CancellationError() }
+            return result
         }
     }
 
@@ -68,21 +88,31 @@ public actor SpiderQueen {
 
     // MARK: - 生命周期
 
+    nonisolated static func imageTransferPolicy(mode: Mode, selectedTimeout: Int)
+        -> (inactivity: TimeInterval, deadline: TimeInterval?, useSystemResourceWindow: Bool) {
+        let unrestrictedDownload = mode == .download && selectedTimeout == 0
+        let inactivity = TimeInterval(unrestrictedDownload ? 60 : max(10, min(120, selectedTimeout)))
+        let deadline = mode == .download && selectedTimeout > 0 ? TimeInterval(selectedTimeout) : nil
+        return (inactivity, deadline, unrestrictedDownload)
+    }
+
     public init(galleryInfo: GalleryInfo, spiderInfo: SpiderInfo, mode: Mode = .read,
                 downloadQuality: DownloadQuality? = nil, downloadDirectory: URL? = nil) {
-        let inactivity = TimeInterval(max(10, min(120, AppSettings.shared.downloadTimeout)))
-        let configuration = Self.sessionConfiguration(inactivity: inactivity,
-                                                      proxy: AppSettings.shared.appliedProxy, downloadQuality: downloadQuality)
+        let policy = Self.imageTransferPolicy(mode: mode, selectedTimeout: AppSettings.shared.downloadTimeout)
+        let configuration = Self.sessionConfiguration(inactivity: policy.inactivity,
+                                                      proxy: AppSettings.shared.appliedProxy, downloadQuality: downloadQuality,
+                                                      useSystemResourceWindow: policy.useSystemResourceWindow)
         let session = URLSession(configuration: configuration)
         let den = SpiderDen(galleryID: galleryInfo.gid, mode: mode == .download ? .download : .read,
                             downloadDirectory: downloadDirectory ?? SpiderDen.getGalleryDownloadDir(galleryInfo: galleryInfo))
         self.init(galleryInfo: galleryInfo, spiderInfo: spiderInfo, mode: mode, spiderDen: den,
-                  imageRequestTimeout: inactivity, downloadQuality: downloadQuality) { request in try await session.data(for: request) }
+                  imageRequestTimeout: policy.inactivity, imageTransferDeadline: policy.deadline, downloadQuality: downloadQuality) { request in try await session.data(for: request) }
     }
 
     static func sessionConfiguration(inactivity: TimeInterval, proxy: ProxySettings,
                                      downloadQuality: DownloadQuality? = nil,
-                                     sourceCookies: HTTPCookieStorage = .shared) -> URLSessionConfiguration {
+                                     sourceCookies: HTTPCookieStorage = .shared,
+                                     useSystemResourceWindow: Bool = false) -> URLSessionConfiguration {
         let configuration = downloadQuality == nil ? URLSessionConfiguration.default : URLSessionConfiguration.ephemeral
         if let downloadQuality, let storage = configuration.httpCookieStorage {
             // Use Foundation's domain-matched cookie handling, including on redirects.
@@ -109,13 +139,14 @@ public actor SpiderQueen {
         }
         configuration.connectionProxyDictionary = proxy.connectionProxyDictionary
         configuration.timeoutIntervalForRequest = inactivity
-        configuration.timeoutIntervalForResource = inactivity * 4
+        if !useSystemResourceWindow { configuration.timeoutIntervalForResource = inactivity * 4 }
         return configuration
     }
 
     init(
         galleryInfo: GalleryInfo, spiderInfo: SpiderInfo, mode: Mode, spiderDen: SpiderDen,
-        imageRequestTimeout: TimeInterval, downloadQuality: DownloadQuality? = nil, receive: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
+        imageRequestTimeout: TimeInterval, imageTransferDeadline: TimeInterval? = nil,
+        downloadQuality: DownloadQuality? = nil, receive: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse)
     ) {
         self.galleryInfo = galleryInfo
         self.spiderInfo = spiderInfo
@@ -123,6 +154,7 @@ public actor SpiderQueen {
         self.spiderDen = spiderDen
         self.receive = receive
         self.imageRequestTimeout = imageRequestTimeout
+        self.imageTransferDeadline = imageTransferDeadline
         self.downloadQuality = downloadQuality
 
         let pageCount = max(0, galleryInfo.pages)
@@ -363,7 +395,7 @@ public actor SpiderQueen {
         // 使用带 cookies 的 session 下载图片
         var request = URLRequest(url: url)
         request.timeoutInterval = imageRequestTimeout
-        let (data, response) = try await rateLimitedData(for: request)
+        let (data, response) = try await rateLimitedData(for: request, deadline: imageTransferDeadline)
 
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {

@@ -264,7 +264,8 @@ struct ProfileHomeView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(entry.title)
                     .accessibilityValue(entry.value() ?? "")
-                    .accessibilityIdentifier(entry.route == .favorites ? "settings-favorites-entry" : "")
+                    .accessibilityIdentifier(entry.route == .favorites ? "settings-favorites-entry"
+                                             : entry.route == .downloads ? "settings-downloads-entry" : "")
 
                     if index < SettingsEntry.all.count - 1 {
                         EhHairline(inset: EhSpacing.page + 34)

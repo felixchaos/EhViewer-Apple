@@ -31,6 +31,28 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(reads(scale, as: option))
     }
 
+    @MainActor func testDownloadTimeoutChoicesPersistAndCanDisableTheAppLimit() {
+        let app = launch()
+        let entry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        let timeout = picker("download-timeout", in: app)
+        XCTAssertTrue(timeout.isHittable)
+        timeout.tap()
+        choose("200 秒", in: app)
+        XCTAssertTrue(reads(timeout, as: "200 秒"))
+        back(in: app)
+        entry.tap()
+        XCTAssertTrue(reads(timeout, as: "200 秒"))
+        timeout.tap()
+        choose("不设时限", in: app)
+        XCTAssertTrue(reads(timeout, as: "不设时限"))
+        back(in: app)
+        entry.tap()
+        XCTAssertTrue(reads(timeout, as: "不设时限"))
+    }
+
     @MainActor func testPrivacySwitchChangesImmediatelyAndPersistsAfterReopening() {
         let app = launch()
         open("隐私与锁定", in: app)

@@ -14,6 +14,19 @@ import Testing
         #expect(AppSettings(defaults: defaults).multiThreadDownload == 1)
     }
 
+    @Test func downloadTimeoutKeepsLegacyValueAndPersistsNewChoices() throws {
+        let suite = "EhDownloadTimeoutTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.downloadTimeout == 60)
+        #expect(AppSettings.downloadTimeoutChoices(current: 60) == [0, 10, 30, 50, 60, 100, 200, 300])
+        settings.downloadTimeout = 200
+        #expect(AppSettings(defaults: defaults).downloadTimeout == 200)
+        settings.downloadTimeout = 0
+        #expect(AppSettings(defaults: defaults).downloadTimeout == 0)
+    }
+
     @Test func cancelledWaiterQuitsBeforeActiveImagesReleaseSlots() async throws {
         let limiter = EhRateLimiter()
         for _ in 0..<5 { try await limiter.acquireImageSlot() }

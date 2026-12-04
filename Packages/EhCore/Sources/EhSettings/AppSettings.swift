@@ -99,10 +99,16 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.syncDownloadWhileReading) { _defaults.set(newValue, forKey: "sync_download_while_reading") } }
     }
 
+    /// Android download-timeout choices. An older Apple choice is also
+    /// shown so opening Settings never rewrites a saved preference.
+    public static func downloadTimeoutChoices(current: Int) -> [Int] {
+        Array(Set([0, 10, 30, 50, 60, 100, 200, 300, current])).sorted()
+    }
+
     @ObservationIgnored
     public var downloadTimeout: Int {
-        get { _defaults.object(forKey: "download_timeout") as? Int ?? 60 }
-        set { _defaults.set(newValue, forKey: "download_timeout") }
+        get { min(300, max(0, _defaults.object(forKey: "download_timeout") as? Int ?? 60)) }
+        set { _defaults.set(min(300, max(0, newValue)), forKey: "download_timeout") }
     }
 
     @ObservationIgnored

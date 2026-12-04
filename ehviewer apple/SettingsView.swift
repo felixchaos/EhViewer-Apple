@@ -983,7 +983,15 @@ struct SettingsView: View {
 
             Stepper("并发线程: \(vm.multiThread)", value: $vm.multiThread, in: 1...5)
 
-            Stepper("超时 (秒): \(vm.downloadTimeout)", value: $vm.downloadTimeout, in: 10...120, step: 10)
+            Picker("单张下载时限", selection: $vm.downloadTimeout) {
+                ForEach(AppSettings.downloadTimeoutChoices(current: vm.downloadTimeout), id: \.self) { seconds in
+                    Text(seconds == 0 ? "不设时限" : "\(seconds) 秒").tag(seconds)
+                }
+            }
+            .accessibilityIdentifier("settings-picker-download-timeout")
+            Text("仅影响之后启动的下载。连接中断仍会超时。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             // 下载延迟 (对齐 Android Settings.KEY_DOWNLOAD_DELAY)
             Stepper("下载延迟: \(vm.downloadDelay) ms", value: $vm.downloadDelay, in: 0...2000, step: 100)
