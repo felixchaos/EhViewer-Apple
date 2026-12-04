@@ -37,6 +37,7 @@ struct MainTabView: View {
     @State private var directReaderGallery: GalleryInfo?
     @State private var isTabletSidebarPresented = false
     @State private var isDrawerSettingsPresented = false
+    @State private var drawerAccountSheet: DrawerAccountSheet?
     @State private var drawerQuota = DrawerImageQuota()
     @AppStorage("show_eh_limits") private var showDrawerQuota = true
     private var accountProfile: AccountProfileStore { .shared }
@@ -86,6 +87,15 @@ struct MainTabView: View {
                     }
                     .accessibilityIdentifier("offline-download-notification-trigger")
                 }
+                if EhOfflineUIFixture.drawerAccounts {
+                    VStack {
+                        Button("测试 A") { EhOfflineUIFixture.switchDrawerMember("970021") }
+                        Button("测试 B") { EhOfflineUIFixture.switchDrawerMember("970022") }
+                        Button("测试访客") { EhOfflineUIFixture.switchDrawerMember(nil) }
+                        Button("测试头像") { EhOfflineUIFixture.setDrawerFixtureAvatar() }
+                    }
+                    .buttonStyle(.bordered)
+                }
                 if EhOfflineUIFixture.detailCardWidthFixture {
                     Button("导入测试设置") {
                         _ = try? SettingsBackup.restoreAppJSON(Data(#"{"detail_card_width":0}"#.utf8))
@@ -100,6 +110,7 @@ struct MainTabView: View {
                 else if isTabletSidebarPresented { refreshDrawerQuota() }
             }
             .onChange(of: accountProfile.memberID) {
+                drawerAccountSheet = nil
                 if isTabletSidebarPresented { refreshDrawerQuota() }
                 else { drawerQuota.invalidate() }
             }
@@ -107,6 +118,30 @@ struct MainTabView: View {
                 accountProfile.synchronize()
                 drawerQuota.invalidate()
                 if isTabletSidebarPresented { refreshDrawerQuota() }
+            }
+            .sheet(item: $drawerAccountSheet) { sheet in
+                switch sheet {
+                case .login:
+                    LoginView()
+                        .presentationDragIndicator(.visible)
+                case .avatar(let member):
+                    NavigationStack {
+                        ScrollView {
+                            LocalAccountAvatarEditor(memberID: member, startsExpanded: true)
+                                .id(member)
+                                .padding(20)
+                        }
+                        .navigationTitle("头像")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { drawerAccountSheet = nil }
+                                    .accessibilityIdentifier("drawer-avatar-close")
+                            }
+                        }
+                    }
+                    .presentationDetents([.medium, .large])
+                }
             }
             .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented)
             .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented)
@@ -304,14 +339,11 @@ struct MainTabView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 0) {
+                    drawerAccountHeader
                     ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
                         drawerRow(tab, selected: sidebarSelection == tab)
                     }
-                    Divider()
-                    // Keep this route until the account header replaces it.
-                    drawerRow(.profile, selected: sidebarSelection == .profile)
                 }
-                .padding(.vertical, 8)
             }
             .accessibilityIdentifier("adaptive-tab-sidebar")
             if showDrawerQuota && accountProfile.isSignedIn {
@@ -335,6 +367,60 @@ struct MainTabView: View {
         .frame(maxHeight: .infinity)
         .background(appearance.windowBackground)
         .onAppear { refreshDrawerQuota() }
+    }
+
+    private var drawerAccountHeader: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Button {
+                drawerAccountSheet = accountProfile.memberID.map(DrawerAccountSheet.avatar) ?? .login
+            } label: {
+                LocalAccountAvatar(bytes: accountProfile.avatar, size: 64)
+                    .background(.white.opacity(0.14), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accountProfile.isSignedIn ? "编辑头像" : "登录")
+            .accessibilityValue(accountProfile.avatar == nil ? "默认头像" : "本地头像")
+            .accessibilityIdentifier("android-drawer-account-avatar")
+
+            Button {
+                if accountProfile.isSignedIn {
+                    active.navigation.selectFromSidebar(.profile)
+                    setDrawerPresented(false)
+                } else {
+                    drawerAccountSheet = .login
+                }
+            } label: {
+                Text(accountProfile.displayTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("android-drawer-account-name")
+        }
+        .padding(.leading, 32)
+        .padding(.trailing, 16)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 160, alignment: .bottom)
+        .background {
+            LinearGradient(colors: [Color.ehFixed(0x42352D), Color.ehFixed(0x26201C)],
+                           startPoint: .topTrailing, endPoint: .bottomLeading)
+        }
+        .task(id: accountProfile.memberID) {
+            await accountProfile.refreshName()
+        }
+    }
+
+    private enum DrawerAccountSheet: Identifiable {
+        case login, avatar(String)
+        var id: String {
+            switch self {
+            case .login: "login"
+            case .avatar(let member): "avatar-\(member)"
+            }
+        }
     }
 
     private func drawerRow(_ tab: Tab, selected: Bool) -> some View {

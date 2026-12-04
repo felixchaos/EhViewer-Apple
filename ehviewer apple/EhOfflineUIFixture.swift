@@ -22,6 +22,26 @@ enum EhOfflineUIFixture {
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
     static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
     static let deepReaderDirectory = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DEEP_READER_DIRECTORY"] == "1"
+    static let drawerAccounts = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_ACCOUNTS"] == "1"
+    static var drawerMember: String?
+
+    static func switchDrawerMember(_ member: String?) {
+        drawerMember = member
+        let profile = AccountProfileStore.shared
+        profile.synchronize()
+        profile.broadcastSessionChange()
+    }
+
+    static func setDrawerFixtureAvatar() {
+        let profile = AccountProfileStore.shared
+        guard let id = profile.memberID else { return }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).pngData { context in
+            (id == "970021" ? UIColor.systemRed : UIColor.systemBlue).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        try? profile.setAvatar(png, for: id)
+    }
+
     private static var drawerQuotaRequests = 0
     static func drawerQuotaResponse() async -> HomeDetail? {
         guard ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_QUOTA"] == "1" else { return nil }

@@ -4,6 +4,81 @@ import UIKit
 #endif
 
 final class TabletSidebarUITests: XCTestCase {
+    @MainActor func testDrawerAccountIdentityAndAvatarEditorKeepGallery() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchArguments = ["-list_mode", "2", "-show_eh_limits", "NO"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
+        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let name = app.buttons["android-drawer-account-name"].firstMatch
+        let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
+        let close = app.buttons["drawer-avatar-close"].firstMatch
+        let scrim = app.buttons["android-navigation-scrim"].firstMatch
+        let edit = app.buttons["account-avatar-photo"].firstMatch
+
+        func expectName(_ label: String) {
+            let updated = NSPredicate(format: "exists == true AND label == %@", label)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: updated, object: name)],
+                                         timeout: 5), .completed)
+        }
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        let anchor = gallery.frame
+        try tapCenter(of: menu, in: app)
+        expectName("未登录")
+        XCTAssertEqual(avatar.label, "登录")
+        XCTAssertEqual(avatar.value as? String, "默认头像")
+
+        app.buttons["测试 A"].tap()
+        expectName("Fixture account A")
+        app.buttons["测试头像"].tap()
+        XCTAssertEqual(avatar.value as? String, "本地头像")
+        let avatarA = avatar.screenshot().pngRepresentation
+        try tapCenter(of: avatar, in: app)
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        let fromFile = app.buttons["account-avatar-file"].firstMatch
+        XCTAssertTrue(fromFile.exists)
+        fromFile.tap()
+        let files = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.")).firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 8))
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        close.tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(avatar.value as? String, "本地头像")
+
+        app.buttons["测试 B"].tap()
+        expectName("Fixture account B")
+        app.buttons["测试头像"].tap()
+        XCTAssertEqual(avatar.value as? String, "本地头像")
+        XCTAssertNotEqual(avatarA, avatar.screenshot().pngRepresentation)
+        app.buttons["测试访客"].tap()
+        expectName("未登录")
+        XCTAssertEqual(avatar.value as? String, "默认头像")
+        app.buttons["测试 A"].tap()
+        expectName("Fixture account A")
+        XCTAssertEqual(avatar.value as? String, "本地头像")
+        XCTAssertEqual(avatarA, avatar.screenshot().pngRepresentation)
+        try tapCenter(of: scrim, in: app)
+        XCTAssertTrue(gallery.isHittable)
+        XCTAssertEqual(gallery.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires wide iOS drawer")
+        #endif
+    }
+
     @MainActor func testDrawerQuotaCachesRefreshAndRejectsUnavailable() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -358,6 +433,9 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(drawer.exists, "Re-selecting the active destination must leave the drawer open.")
         XCTAssertTrue(subscription.isSelected)
 
+        if history.frame.midY >= app.buttons["android-navigation-theme"].firstMatch.frame.minY {
+            drawer.swipeUp()
+        }
         try tapCenter(of: history, in: app)
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["阅读历史"].firstMatch.waitForExistence(timeout: 5))

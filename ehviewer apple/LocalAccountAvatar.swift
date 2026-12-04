@@ -51,10 +51,15 @@ private nonisolated struct PickedAccountAvatar: Transferable {
 struct LocalAccountAvatarEditor: View {
     let memberID: String
     @State private var photo: PhotosPickerItem?
-    @State private var showOptions = false
+    @State private var showOptions: Bool
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var error: String?
+
+    init(memberID: String, startsExpanded: Bool = false) {
+        self.memberID = memberID
+        _showOptions = State(initialValue: startsExpanded)
+    }
 
     var body: some View {
         let profile = AccountProfileStore.shared

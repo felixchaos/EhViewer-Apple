@@ -102,6 +102,18 @@ final class AccountProfileStore {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
             let env = ProcessInfo.processInfo.environment
+            if EhOfflineUIFixture.drawerAccounts {
+                return AccountProfileStore(
+                    defaults: UserDefaults(suiteName: "OfflineDrawerAccounts") ?? .standard,
+                    files: AccountAvatarFiles(directory: URL.temporaryDirectory
+                        .appendingPathComponent("OfflineDrawerAvatars", isDirectory: true)),
+                    currentMemberID: { EhOfflineUIFixture.drawerMember },
+                    fetchName: { member in
+                        if member == "970021" { try await Task.sleep(for: .milliseconds(700)) }
+                        return member == "970021" ? "Fixture account A" : "Fixture account B"
+                    }
+                )
+            }
             let fixtureName = env["EH_FIXTURE_ACCOUNT_PROFILE"] == "1" ? "Synthetic account" : nil
             return AccountProfileStore(
                 defaults: UserDefaults(suiteName: "OfflineAccountProfileFixture") ?? .standard,
