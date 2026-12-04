@@ -163,6 +163,94 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
     }
 
+    @MainActor func testAdvancedLinkOpensDetailAndBackKeepsWatchedDraft() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ADVANCED_LINK"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
+        try XCTUnwrap(tabs.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
+        let options = openAdvanced(in: app)
+        app.switches["Enable advance options"].firstMatch.tap()
+        let pages = app.buttons["Pages:"].firstMatch
+        reveal(pages, in: app)
+        pages.tap()
+        let from = app.textFields["from"].firstMatch
+        reveal(from, in: app)
+        from.tap()
+        from.typeText("17")
+
+        let entry = app.buttons["advanced-search-query-open"]
+        let field = app.textFields["advanced-search-query-field"]
+        let link = app.buttons["advanced-query-link"]
+        let direct = "https://e-hentai.org/g/900010015101/a1b2c3d4e5/"
+        let image = "https://exhentai.org/s/b2c3d4e5f6/900010015102-7"
+        entry.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(direct)
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(app.staticTexts["Direct link fixture"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        app.buttons["gallery-detail-back"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertEqual(entry.label, direct)
+        XCTAssertEqual(from.value as? String, "17")
+        XCTAssertFalse(field.exists)
+
+        entry.tap()
+        app.buttons["advanced-search-query-clear"].tap()
+        field.tap()
+        field.typeText(image)
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let retry = app.buttons["gallery-link-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["Resolved link fixture"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(retry.exists)
+        app.buttons["gallery-detail-back"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertEqual(entry.label, image)
+        XCTAssertEqual(from.value as? String, "17")
+        XCTAssertFalse(field.exists)
+
+        entry.tap()
+        app.buttons["advanced-search-query-clear"].tap()
+        options.buttons["advanced-search-back"].tap()
+        options.buttons["应用"].tap()
+        XCTAssertTrue(app.staticTexts["Watched open-ended page range"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testBrowseLinkOpensDetailThenReturnsToGallery() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ADVANCED_LINK"] = "1"
+        app.launch()
+        let origin = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(origin.waitForExistence(timeout: 8))
+        app.textFields.firstMatch.tap()
+        let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        XCTAssertTrue(focused.waitForExistence(timeout: 5))
+        focused.typeText("900010015101/a1b2c3d4e5")
+        let link = app.buttons["browse-query-link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        XCTAssertTrue(app.staticTexts["Direct link fixture"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        app.buttons["gallery-detail-back"].tap()
+        XCTAssertTrue(origin.waitForExistence(timeout: 6))
+        XCTAssertTrue(origin.isHittable)
+        XCTAssertFalse(link.exists)
+    }
+
     @MainActor @discardableResult private func openAdvanced(in app: XCUIApplication) -> XCUIElement {
         let advanced = app.buttons.matching(identifier: "gallery-advanced-options")
             .allElementsBoundByIndex.first(where: \.isHittable) ?? app.buttons["gallery-advanced-options"].firstMatch

@@ -51,6 +51,7 @@ struct GalleryListView: View {
     @State private var selectedGallery: GalleryInfo?
     @State private var internalSelectedOrigin: WorkspaceGalleryDestination?
     @State private var selectedGridDestination: WorkspaceGalleryDestination?
+    @State private var selectedSearchLink: GallerySearchLink?
 
     private var usesTabletGrid: Bool {
         #if os(iOS)
@@ -1402,7 +1403,8 @@ struct GalleryListView: View {
     private var browseAdvancedSearchPage: some View {
         GalleryAdvancedSearchSheet(initialState: .init(filters: initialSavedSearch?.initialFilters
                                           ?? (searchesSubscriptions ? .subscriptionSearch : .init())),
-                                   validatingQuery: browseAdvancedQuery, editsQuery: true, historyModel: viewModel) { applied, query in
+                                   validatingQuery: browseAdvancedQuery, editsQuery: true, historyModel: viewModel,
+                                   linkDestination: galleryDestination) { applied, query in
             viewModel.addSearchToHistory(query)
             onSearchSubmit?(GalleryBrowseSearch(query: query, applying: applied.appliedListFilters))
         }
@@ -1583,6 +1585,9 @@ struct GalleryListView: View {
                 .ehSuspendTabBarDriver(showing)
             if showing { searchSuggestionsOverlay }
         }
+        .navigationDestination(item: $selectedSearchLink) { link in
+            GallerySearchLinkPage(link: link, destination: galleryDestination)
+        }
     }
 
     @ViewBuilder
@@ -1612,7 +1617,12 @@ struct GalleryListView: View {
                 isAdvancedActive: advancedSearch.isEnabled,
                 onSearchFullSite: searchesSubscriptions && onSearchSubmit != nil && !searchField.submittedQuery.isEmpty
                     ? { submitSearch(searchField.submittedQuery, fullSite: true) }
-                    : nil
+                    : nil,
+                onOpenLink: { link in
+                    isSearchFocused = false
+                    restoreAppliedSearchField()
+                    selectedSearchLink = link
+                }
             )
             .transition(.opacity)
         }
@@ -2164,15 +2174,18 @@ private struct GalleryAdvancedSearchSheet: View {
     private let validatesQuery: Bool
     private let editsQuery: Bool
     private let historyModel: GalleryListViewModel?
+    private let linkDestination: ((GalleryInfo) -> WorkspaceGalleryDestination)?
     let onApply: (AdvancedSearchState, String) -> Void
 
     init(initialState: AdvancedSearchState, validatingQuery: String? = nil, editsQuery: Bool = false,
-         historyModel: GalleryListViewModel? = nil, onApply: @escaping (AdvancedSearchState, String) -> Void) {
+         historyModel: GalleryListViewModel? = nil,
+         linkDestination: ((GalleryInfo) -> WorkspaceGalleryDestination)? = nil, onApply: @escaping (AdvancedSearchState, String) -> Void) {
         _draft = State(initialValue: initialState)
         _draftQuery = State(initialValue: validatingQuery ?? "")
         validatesQuery = validatingQuery != nil
         self.editsQuery = editsQuery
         self.historyModel = historyModel
+        self.linkDestination = linkDestination
         self.onApply = onApply
     }
 
@@ -2181,7 +2194,7 @@ private struct GalleryAdvancedSearchSheet: View {
         let sanitizedQuery = ListUrlBuilder.sanitizeKeyword(draftQuery)
         AdvancedSearchView(state: $draft, allowsApply: !needsKeyword || !validatesQuery || !sanitizedQuery.isEmpty,
                            query: editsQuery ? $draftQuery : nil, queryHistory: historyModel?.searchHistory ?? [],
-                           onRemoveHistory: historyModel?.removeSearchHistory) { applied in
+                           onRemoveHistory: historyModel?.removeSearchHistory, linkDestination: linkDestination) { applied in
             onApply(applied, sanitizedQuery)
         }
     }

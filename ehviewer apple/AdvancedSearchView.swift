@@ -8,6 +8,8 @@
 import SwiftUI
 import EhModels
 import EhSettings
+import EhParser
+import EhAPI
 
 // MARK: - 搜索模式
 
@@ -199,9 +201,11 @@ struct AdvancedSearchView: View {
     var query: Binding<String>? = nil
     var queryHistory: [String] = []
     var onRemoveHistory: ((String) -> Void)? = nil
+    var linkDestination: ((GalleryInfo) -> WorkspaceGalleryDestination)? = nil
     var onApply: (AdvancedSearchState) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var isEditingQuery = false
+    @State private var selectedLink: GallerySearchLink?
     private enum FocusedField: Hashable { case query, pageFrom, pageTo }
     @FocusState private var focusedField: FocusedField?
 
@@ -228,11 +232,22 @@ struct AdvancedSearchView: View {
                     if isEditingQuery, let query {
                         AdvancedQuerySuggestions(
                             query: query, history: queryHistory, onRemoveHistory: onRemoveHistory,
-                            onReplaceDraft: { query.wrappedValue = $0; focusedField = .query }
+                            onReplaceDraft: { query.wrappedValue = $0; focusedField = .query },
+                            onOpenLink: linkDestination == nil ? nil : { link in
+                                focusedField = nil
+                                isEditingQuery = false
+                                selectedLink = link
+                            }
                         )
                     }
                 }
             }
+            .navigationDestination(item: $selectedLink) { link in
+                if let linkDestination {
+                    GallerySearchLinkPage(link: link, destination: linkDestination)
+                }
+            }
+            .ehWorkspaceGalleryDestination()
             .background(Color(.systemGroupedBackground))
             .navigationTitle("搜索选项")
             #if os(iOS)
@@ -301,6 +316,7 @@ struct AdvancedSearchView: View {
             if !query.wrappedValue.isEmpty {
                 Button {
                     query.wrappedValue = ""
+                    if isEditingQuery { focusedField = .query }
                 } label: {
                     Label("清除关键词", systemImage: "xmark.circle.fill")
                         .labelStyle(.iconOnly)
@@ -562,12 +578,13 @@ extension NSColor {
 }
 
 
-/// Rows edit only the advanced form's value draft; they cannot start a request.
+/// History and tag rows edit only the draft. Link rows navigate without submitting it.
 private struct AdvancedQuerySuggestions: View {
     @Binding var query: String
     let history: [String]
     let onRemoveHistory: ((String) -> Void)?
     let onReplaceDraft: (String) -> Void
+    let onOpenLink: ((GallerySearchLink) -> Void)?
 
     @State private var match: (query: String, rows: [GalleryListViewModel.TagSuggestionItem])?
 
@@ -579,6 +596,14 @@ private struct AdvancedQuerySuggestions: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                if let onOpenLink, let link = GallerySearchLink(query) {
+                    Button { onOpenLink(link) } label: {
+                        row(symbol: "book", title: "打开画廊")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("advanced-query-link")
+                    Divider().padding(.leading, 48)
+                }
                 ForEach(matchingHistory, id: \.self) { term in
                     row(symbol: "clock", title: term)
                         .contentShape(Rectangle())
@@ -654,5 +679,100 @@ private struct AdvancedQuerySuggestions: View {
         .frame(minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Resolve only gallery identifiers; never fetch or open the pasted URL itself.
+enum GallerySearchLink: Hashable {
+    case detail(gid: Int64, token: String)
+    case page(gid: Int64, token: String, index: Int)
+
+    init?(_ raw: String) {
+        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path: String
+        if let url = URLComponents(string: input), let scheme = url.scheme?.lowercased() {
+            guard ["http", "https"].contains(scheme),
+                  let host = url.host?.lowercased(),
+                  [EhURL.domainE, EhURL.domainEX, EhURL.domainLofi].contains(host),
+                  url.user == nil, url.password == nil, url.port == nil else { return nil }
+            path = url.percentEncodedPath
+            guard path.hasPrefix("/g/") || path.hasPrefix("/mpv/") || path.hasPrefix("/s/") else { return nil }
+        } else {
+            path = input
+        }
+
+        if path.range(of: #"\A(?:(?:/g/|/mpv/))?[0-9]+/[0-9a-f]{10}/?\z"#, options: .regularExpression) != nil,
+           let detail = GalleryDetailUrlParser.parseLoose(path), detail.gid > 0 {
+            self = .detail(gid: detail.gid, token: detail.token)
+            return
+        }
+        if path.range(of: #"\A(?:/s/)?[0-9a-f]{10}/[0-9]+-[0-9]+/?\z"#, options: .regularExpression) != nil,
+           let page = GalleryPageUrlParser.parseLoose(path.hasPrefix("/s/") ? path : "/s/" + path),
+           page.gid > 0, (0..<Int(Int32.max)).contains(page.page) {
+            self = .page(gid: page.gid, token: page.pToken, index: page.page)
+            return
+        }
+        return nil
+    }
+}
+
+/// Loading and detail share a single Back step. Cancellation prevents a
+/// response from reopening a link after the user has returned to search.
+struct GallerySearchLinkPage: View {
+    let link: GallerySearchLink
+    let destination: (GalleryInfo) -> WorkspaceGalleryDestination
+    @State private var resolved: GalleryInfo?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            switch link {
+            case let .detail(gid, token):
+                destination(.init(gid: gid, token: token)).view()
+            case let .page(gid, token, index):
+                if let resolved {
+                    destination(resolved).view()
+                } else {
+                    VStack(spacing: 16) {
+                        if failed {
+                            Text("无法解析图片链接")
+                            Button("重试") {
+                                failed = false
+                                attempt += 1
+                            }
+                            .accessibilityIdentifier("gallery-link-retry")
+                        } else {
+                            ProgressView("正在解析图片链接")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationTitle("图片链接")
+                    #if os(iOS)
+                    .toolbar(.visible, for: .navigationBar)
+                    #endif
+                    .task(id: attempt) { await resolve(gid: gid, token: token, index: index) }
+                }
+            }
+        }
+    }
+
+    private func resolve(gid: Int64, token: String, index: Int) async {
+        do {
+            let galleryToken: String
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.enabled {
+                galleryToken = try EhOfflineUIFixture.resolveSearchLink(gid: gid, token: token, index: index)
+            } else {
+                galleryToken = try await EhAPI.shared.getGalleryToken(gid: gid, gtoken: token, page: index)
+            }
+            #else
+            galleryToken = try await EhAPI.shared.getGalleryToken(gid: gid, gtoken: token, page: index)
+            #endif
+            try Task.checkCancellation()
+            resolved = .init(gid: gid, token: galleryToken)
+        } catch {
+            if !Task.isCancelled { failed = true }
+        }
     }
 }

@@ -377,8 +377,17 @@ struct GalleryDetailView: View {
         }.first
     }
 
+    private var headerGallery: GalleryInfo {
+        guard var info = vm.detail?.info else { return gallery }
+        if info.title?.isEmpty != false { info.title = gallery.title }
+        if info.titleJpn?.isEmpty != false { info.titleJpn = gallery.titleJpn }
+        if info.pages <= 0 { info.pages = gallery.pages }
+        return info
+    }
+
     private var headerSection: some View {
-        HStack(alignment: .top, spacing: 14) {
+        let info = headerGallery
+        return HStack(alignment: .top, spacing: 14) {
             if let url = detailCoverURL {
                 Button {
                     coverPreview = CoverPreview(url: url)
@@ -393,7 +402,7 @@ struct GalleryDetailView: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
+                Text(info.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
                     .font(EhFont.title)
                     .foregroundStyle(EhColor.label)
                     .lineLimit(4)
@@ -463,7 +472,7 @@ struct GalleryDetailView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("gallery-detail-category")
                     }
-                    Text("\(gallery.pages) 页")
+                    if info.pages > 0 { Text("\(info.pages) 页") }
                     if let size = vm.size { Text(size) }
                     if let lang = vm.language { Text(lang) }
                 }

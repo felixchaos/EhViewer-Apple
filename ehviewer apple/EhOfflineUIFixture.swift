@@ -139,6 +139,14 @@ enum EhOfflineUIFixture {
     )
 
     static func seed() {
+        if advancedLinkFixture {
+            GalleryCache.shared.putDetail(.init(info: .init(
+                gid: 900010015101, token: "a1b2c3d4e5", title: "Direct link fixture", pages: 20
+            )))
+            GalleryCache.shared.putDetail(.init(info: .init(
+                gid: 900010015102, token: "e5d4c3b2a1", title: "Resolved link fixture", pages: 20
+            )))
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1" {
             UserDefaults.standard.set(["draft-kept", "draft-remove", "unrelated-history"], forKey: "ehSearchHistory")
         }
@@ -486,6 +494,18 @@ enum EhOfflineUIFixture {
         for index in 0..<55 {
             sqlite3_exec(db, "INSERT INTO HISTORY (GID,TOKEN,TITLE,CATEGORY,RATING,TIME,MODE) VALUES (\(900010000100 + index),'sample','Imported reading \(index)',1,0,\(1_700_000_000_000 + index),0);", nil, nil, nil)
         }
+    }
+
+    private static let advancedLinkFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_LINK"] == "1"
+    private static var pageLinkRequests = 0
+
+    static func resolveSearchLink(gid: Int64, token: String, index: Int) throws -> String {
+        guard advancedLinkFixture else { throw URLError(.unsupportedURL) }
+        pageLinkRequests += 1
+        guard gid == 900010015102, token == "b2c3d4e5f6", index == 6, pageLinkRequests == 2 else {
+            throw URLError(.cannotParseResponse)
+        }
+        return "e5d4c3b2a1"
     }
 
     private static var advancedDraftRequests = 0

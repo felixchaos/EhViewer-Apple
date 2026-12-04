@@ -37,10 +37,15 @@ struct SearchFocusPanel: View {
     var onOpenQuickSearch: () -> Void
     var isAdvancedActive: Bool
     var onSearchFullSite: (() -> Void)? = nil
+    var onOpenLink: ((GallerySearchLink) -> Void)? = nil
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if tokens.isEmpty, let onOpenLink, let link = GallerySearchLink(text) {
+                    entryRow(symbol: "book", title: "打开画廊", subtitle: text) { onOpenLink(link) }
+                        .accessibilityIdentifier("browse-query-link")
+                }
                 if let onSearchFullSite {
                     entryRow(symbol: "globe", title: "搜全站", subtitle: "不限于订阅",
                              action: onSearchFullSite)
