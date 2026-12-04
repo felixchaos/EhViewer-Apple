@@ -53,6 +53,24 @@ enum EhOfflineUIFixture {
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
         pages: autoPageFixture ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
+    private static let similarGalleryFixture: GalleryDetail? = {
+        let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_SIMILAR_GALLERY"]
+        let gid: Int64, title: String, uploader: String?, artists: [String]
+        switch mode {
+        case "title":
+            (gid, title, uploader, artists) = (900010018001, "[Circle] (Event) Atlas & Sky+ ch. 1-3 [ENG]", "Secondary Uploader", ["secondary artist"])
+        case "artist":
+            (gid, title, uploader, artists) = (900010018002, "{Group} ~Edition~", "Secondary Uploader", ["first artist", "second artist"])
+        case "uploader":
+            (gid, title, uploader, artists) = (900010018003, "(Event)", "Fallback Uploader", [])
+        case "missing":
+            (gid, title, uploader, artists) = (900010018004, "[Metadata only]", nil, [])
+        default:
+            return nil
+        }
+        return .init(info: .init(gid: gid, token: "fixture", title: title, titleJpn: "表示タイトル", uploader: uploader),
+                     tags: [.init(groupName: "group", tags: ["not an artist"]), .init(groupName: "artist", tags: artists)])
+    }()
     private static let secondLayoutGallery = GalleryInfo(
         gid: 900010000145, token: "fixture", title: "Second layout fixture", pages: 3
     )
@@ -283,6 +301,7 @@ enum EhOfflineUIFixture {
         } else {
             GalleryCache.shared.putDetail(.init(info: synthetic))
         }
+        if let similarGalleryFixture { GalleryCache.shared.putDetail(similarGalleryFixture) }
         GalleryCache.shared.putDetail(.init(info: cloud, isFavorited: true))
         if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_PRESENTATION"] == "1" {
             GalleryCache.shared.putDetail(.init(info: secondLayoutGallery))
@@ -694,6 +713,24 @@ enum EhOfflineUIFixture {
             }
         }
 
+        if let fixture = similarGalleryFixture, let parts = URLComponents(string: url) {
+            let query = parts.queryItems?.first(where: { $0.name == "f_search" })?.value
+            let result: (Int64, String)?
+            switch (parts.path, query) {
+            case ("/", "\"Atlas & Sky+\""): result = (900010018010, "Quoted title result")
+            case ("/tag/artist:first artist", nil):
+                return GalleryListResult(galleries: [
+                    .init(gid: 900010018011, token: "fixture", title: "First artist result")
+                ], pages: 2, nextPage: 1)
+            case ("/tag/artist:first artist/1", nil): result = (900010018012, "First artist next page")
+            case ("/uploader/Fallback Uploader", nil): result = (900010018013, "Uploader fallback result")
+            case ("/", nil): return GalleryListResult(galleries: [fixture.info])
+            default: result = nil
+            }
+            return GalleryListResult(galleries: result.map {
+                [.init(gid: $0.0, token: "fixture", title: $0.1)]
+            } ?? [])
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1",
            let parts = URLComponents(string: url) {
             if parts.path == "/uploader/Fixture Artist" {

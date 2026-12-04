@@ -298,9 +298,7 @@ nonisolated struct GalleryListRequest: Sendable {
         case .search(let keyword):
             return buildListURL(mode: filters.mode, keyword: keyword, page: page, site: site)
         case .tag(let keyword):
-            let encoded = keyword.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? keyword
-            let baseURL = "\(EhURL.host(for: site))tag/\(encoded)"
-            return page > 0 ? "\(baseURL)/\(page)" : baseURL
+            return buildListURL(mode: .tag, keyword: keyword, page: page, site: site)
         case .favorites(let slot):
             return buildFavoritesURL(slot: slot, parameter: "page=\(page)", site: site)
         }

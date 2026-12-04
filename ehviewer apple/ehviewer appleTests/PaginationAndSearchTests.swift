@@ -147,6 +147,28 @@ struct PaginationAndSearchTests {
         #expect(url.contains("f_search="))
     }
 
+    @Test func quotedQueryPreservesFormDelimitersAndUnicode() throws {
+        var builder = ListUrlBuilder()
+        builder.keyword = #""雪 & Sky+ #2?""#
+        let components = try #require(URLComponents(string: builder.build(site: .eHentai)))
+        #expect(components.queryItems == [URLQueryItem(name: "f_search", value: builder.keyword)])
+        #expect(components.percentEncodedQuery?.contains("%26") == true)
+        #expect(components.percentEncodedQuery?.contains("%2B") == true)
+        #expect(components.fragment == nil)
+    }
+
+    @Test func typedKeywordIsOnePathComponentBeforeItsPage() throws {
+        var builder = ListUrlBuilder()
+        builder.keyword = "artist:A/B+C #1"
+        builder.pageIndex = 3
+        for (mode, name) in [(ListUrlBuilder.Mode.tag, "tag"), (.uploader, "uploader")] {
+            builder.mode = mode
+            let components = try #require(URLComponents(string: builder.build(site: .eHentai)))
+            #expect(components.percentEncodedPath == "/\(name)/artist%3AA%2FB%2BC%20%231/3")
+            #expect(components.fragment == nil)
+        }
+    }
+
     /// 订阅模式指向 /watched (issue #9: 只看订阅标签)
     @Test func subscriptionModeUsesWatchedUrl() {
         var builder = ListUrlBuilder()
@@ -485,6 +507,9 @@ struct GalleryTagRouteTests {
         let request = GalleryListRequest(source: selected)
         #expect(URLComponents(string: request.pageURL(0, site: .eHentai))?.path == "/tag/artist:route fixture")
         #expect(URLComponents(string: request.pageURL(2, site: .eHentai))?.path == "/tag/artist:route fixture/2")
+        let punctuation = GalleryListRequest(source: .tag(keyword: "artist:A/B+C"))
+        #expect(URLComponents(string: punctuation.pageURL(2, site: .eHentai))?.percentEncodedPath
+                == "/tag/artist%3AA%2FB%2BC/2")
     }
 
     @Test func explicitSearchAndClearMatchTheirOwnRequestModes() {

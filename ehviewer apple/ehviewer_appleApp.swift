@@ -128,7 +128,9 @@ struct EhViewerApp: App {
                 if EhOfflineUIFixture.readerEnabled {
                     EhOfflineReaderFixtureHost()
                 } else {
-                    MainTabView().environment(AppState())
+                    MainTabView()
+                        .environment(AppState())
+                        .ehToastHost()
                 }
             } else {
                 defaultRoot

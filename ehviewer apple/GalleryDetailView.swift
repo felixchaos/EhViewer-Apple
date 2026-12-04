@@ -91,6 +91,47 @@ extension View {
     }
 }
 
+
+/// The detail's related-search rules are independent of the displayed title
+/// language and of the currently open browsing workspace.
+nonisolated enum GallerySimilarity {
+    case title(String)
+    case artist(String)
+    case uploader(String)
+
+    // Keep metadata removal separate from the first title separator. Match
+    // the reference's ASCII whitespace and chapter-range rules, not a trim
+    // of the resulting first component.
+    private static let annotations = #"(?:\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|~[^~]*~|[ \t\n\r\x0C\x0B]++)"#
+    private static let prefix = try! NSRegularExpression(pattern: "^" + annotations + "*")
+    private static let suffix = try! NSRegularExpression(
+        pattern: #"(?:[ \t\n\r\x0C\x0B]+[cC][hH].[0-9 \t\n\r\x0C\x0B-]+)?"# + annotations + "*$"
+    )
+
+    static func resolve(_ detail: GalleryDetail) -> Self? {
+        if let raw = detail.info.title {
+            let leadingStripped = strip(prefix, from: raw)
+            let clean = strip(suffix, from: leadingStripped)
+            let first = clean.prefix { $0 != "|" }
+            if !first.isEmpty { return .title(String(first)) }
+        }
+        if let artist = detail.tags.first(where: { $0.groupName == "artist" && !$0.tags.isEmpty })?.tags.first,
+           !ListUrlBuilder.sanitizeKeyword(artist).isEmpty {
+            return .artist(artist)
+        }
+        if let uploader = detail.info.uploader, !ListUrlBuilder.sanitizeKeyword(uploader).isEmpty {
+            return .uploader(uploader)
+        }
+        return nil
+    }
+
+    private static func strip(_ regex: NSRegularExpression, from title: String) -> String {
+        guard let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let range = Range(match.range, in: title) else { return title }
+        return title.replacingCharacters(in: range, with: "")
+    }
+}
+
 struct GalleryDetailView: View {
     let gallery: GalleryInfo
     var tagOrigin: TagWorkspaceOrigin = .browse
@@ -149,6 +190,10 @@ struct GalleryDetailView: View {
                 actionBar
                     .padding(.vertical, 10)
                 Divider()
+                if let detail = vm.detail {
+                    similarityAction(GallerySimilarity.resolve(detail))
+                    Divider()
+                }
 
                 if vm.isLoading {
                     ProgressView("加载详情...")
@@ -402,11 +447,30 @@ struct GalleryDetailView: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(info.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
+                let title = Text(info.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
                     .font(EhFont.title)
                     .foregroundStyle(EhColor.label)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
+                if let regularTitle = vm.detail?.info.title, !regularTitle.isEmpty {
+                    Button {
+                        #if os(iOS)
+                        UIPasteboard.general.string = regularTitle
+                        #else
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(regularTitle, forType: .string)
+                        #endif
+                        EhToast.success("已复制标题")
+                    } label: {
+                        title.multilineTextAlignment(.leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("复制原始标题")
+                    .accessibilityIdentifier("gallery-detail-copy-title")
+                } else {
+                    title
+                }
 
                 if let uploader = vm.detail?.info.uploader ?? gallery.uploader,
                    !ListUrlBuilder.sanitizeKeyword(uploader).isEmpty {
@@ -745,26 +809,30 @@ struct GalleryDetailView: View {
         removalPrompt = DownloadRemovalPrompt(gid: task.gallery.gid, identity: task.recordIdentity, root: root)
     }
 
-    private func actionButton(icon: String, title: String, action: @escaping () -> Void, longPressAction: (() -> Void)? = nil) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.title3)
-                Text(title)
-                    .font(.caption2)
+    private func similarityAction(_ target: GallerySimilarity?) -> some View {
+        Button {
+            guard let target else { return }
+            let search: GalleryBrowseSearch = switch target {
+            case .title(let title):
+                .init(query: "\"\(title)\"")
+            case .artist(let artist):
+                .init(query: "artist:\(artist)", applying: .init(mode: .tag, cacheMode: SearchMode.tag.rawValue))
+            case .uploader(let uploader):
+                .init(query: uploader, applying: .init(mode: .uploader, cacheMode: SearchMode.uploader.rawValue))
             }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            relatedList = RelatedList(search: search, title: "相似画廊")
+        } label: {
+            Label("相似画廊", systemImage: "square.on.square")
+                .font(EhFont.body)
+                .frame(minHeight: 44)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        #if os(iOS)
-        .hoverEffect(.highlight)
-        #endif
-        // 对齐 Android: 长按手势支持 (收藏按钮长按弹出选择器)
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.5)
-                .onEnded { _ in longPressAction?() }
-        )
+        .foregroundStyle(target == nil ? EhColor.secondaryLabel : EhColor.accent)
+        .disabled(target == nil)
+        .padding(.horizontal, EhSpacing.page - 8)
+        .accessibilityIdentifier("gallery-detail-similar")
     }
 
     // MARK: - Tags

@@ -176,6 +176,68 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    @MainActor private func verifySimilarity(mode: String, id: Int, resultIDs: [Int], landscape: Bool = true) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SIMILAR_GALLERY"] = mode
+        app.launchArguments += ["-list_mode", "2", "-show_jpn_title", "YES"]
+        app.launch()
+        let home = app.buttons["gallery-grid-\(id)"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
+        let anchor = home.frame
+        home.tap()
+
+        let similar = app.buttons["gallery-detail-similar"]
+        XCTAssertTrue(similar.waitForExistence(timeout: 8), app.debugDescription)
+        if mode == "title" {
+            let title = app.buttons["gallery-detail-copy-title"]
+            XCTAssertEqual(title.label, "表示タイトル")
+            title.tap()
+            XCTAssertTrue(app.staticTexts["已复制标题"].waitForExistence(timeout: 2))
+        }
+        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        if resultIDs.isEmpty {
+            XCTAssertFalse(similar.isEnabled, "No unrelated list should open when metadata is missing.")
+        } else {
+            for _ in 0..<3 where !similar.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(similar.isHittable, app.debugDescription)
+            similar.tap()
+            let results = app.navigationBars["相似画廊"]
+            XCTAssertTrue(results.waitForExistence(timeout: 8), app.debugDescription)
+            for resultID in resultIDs {
+                XCTAssertTrue(app.buttons["gallery-grid-\(resultID)"].firstMatch.waitForExistence(timeout: 8),
+                              "Each page must use the expected typed request.")
+            }
+            results.buttons.firstMatch.tap()
+            XCTAssertTrue(similar.waitForExistence(timeout: 8))
+        }
+        detailBack.tap()
+        XCTAssertTrue(home.isHittable)
+        XCTAssertEqual(home.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(home.frame.minY, anchor.minY, accuracy: 2)
+    }
+
+    @MainActor func testSimilarityPrefersQuotedRegularTitleOverArtistAndUploader() {
+        verifySimilarity(mode: "title", id: 900010018001, resultIDs: [900010018010], landscape: false)
+    }
+
+    @MainActor func testSimilarityPaginatesFirstArtistAndRestoresParent() {
+        verifySimilarity(mode: "artist", id: 900010018002, resultIDs: [900010018011, 900010018012])
+    }
+
+    @MainActor func testSimilarityFallsBackToUploader() {
+        verifySimilarity(mode: "uploader", id: 900010018003, resultIDs: [900010018013])
+    }
+
+    @MainActor func testSimilarityDoesNotOpenUnrelatedResultsWithoutMetadata() {
+        verifySimilarity(mode: "missing", id: 900010018004, resultIDs: [])
+    }
+
     @MainActor func testDetailUploaderAndCategoryOpenIndependentListsAndReturn() throws {
         #if os(iOS)
         continueAfterFailure = false

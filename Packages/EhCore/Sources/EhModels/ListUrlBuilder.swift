@@ -209,6 +209,16 @@ public struct ListUrlBuilder: Sendable, Codable {
            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // These are individual values, not entire URLs. In particular, '+' and
+    // '&' must survive form decoding, and a slash in a name is not a segment.
+    private static let keywordValueCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
+
+    private static func encodedKeyword(_ keyword: String) -> String? {
+        sanitizeKeyword(keyword).addingPercentEncoding(withAllowedCharacters: keywordValueCharacters)
+    }
+
     // MARK: - 构建 URL (对应 Android build())
 
     public func build(site: EhSite = .eHentai) -> String {
@@ -227,10 +237,8 @@ public struct ListUrlBuilder: Sendable, Codable {
             }
 
             // 关键词
-            if let kw = keyword.map(Self.sanitizeKeyword), !kw.isEmpty {
-                if let encoded = kw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                    params.append("f_search=\(encoded)")
-                }
+            if let encoded = keyword.flatMap(Self.encodedKeyword), !encoded.isEmpty {
+                params.append("f_search=\(encoded)")
             }
 
             // 分页
@@ -271,8 +279,7 @@ public struct ListUrlBuilder: Sendable, Codable {
             return baseUrl + "?" + params.joined(separator: "&")
 
         case .uploader:
-            let encoded = keyword.map(Self.sanitizeKeyword)?
-                .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+            let encoded = keyword.flatMap(Self.encodedKeyword) ?? ""
             var url = EhURL.host(for: site) + "uploader/" + encoded
             if pageIndex > 0 {
                 url += "/\(pageIndex)"
@@ -280,8 +287,7 @@ public struct ListUrlBuilder: Sendable, Codable {
             return url
 
         case .tag:
-            let encoded = keyword.map(Self.sanitizeKeyword)?
-                .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+            let encoded = keyword.flatMap(Self.encodedKeyword) ?? ""
             var url = EhURL.host(for: site) + "tag/" + encoded
             if pageIndex > 0 {
                 url += "/\(pageIndex)"

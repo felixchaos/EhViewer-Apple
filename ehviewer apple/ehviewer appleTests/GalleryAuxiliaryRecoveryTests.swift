@@ -5,6 +5,43 @@ import Testing
 
 @MainActor
 struct GalleryAuxiliaryRecoveryTests {
+    @Test(arguments: [
+        ("[Group] (Event) Atlas ch. 1-3 [ENG]", "Atlas"),
+        ("{Group} Atlas|English", "Atlas"),
+        ("[Group] Atlas | English", "Atlas "),
+        ("~Label~ Atlas CH. 12-15", "Atlas"),
+        ("Atlas ch. 3 stays", "Atlas ch. 3 stays"),
+    ])
+    func similarityExtractsRegularTitle(_ input: (String, String)) {
+        let detail = GalleryDetail(info: .init(title: input.0, titleJpn: "別の題"))
+        guard case let .title(actual)? = GallerySimilarity.resolve(detail) else {
+            Issue.record("Expected a regular-title route")
+            return
+        }
+        #expect(actual == input.1)
+    }
+
+    @Test func similarityUsesFirstRawArtistThenUploaderAndNeverUsesTranslatedTitle() {
+        var detail = GalleryDetail(info: .init(title: "[Metadata]", titleJpn: "別の題", uploader: "Uploader"),
+                                   tags: [.init(groupName: "group", tags: ["not an artist"]),
+                                          .init(groupName: "artist"),
+                                          .init(groupName: "artist", tags: ["first artist", "second artist"])])
+        guard case let .artist(artist)? = GallerySimilarity.resolve(detail) else {
+            Issue.record("Expected an artist route")
+            return
+        }
+        #expect(artist == "first artist")
+
+        detail.tags = []
+        guard case let .uploader(uploader)? = GallerySimilarity.resolve(detail) else {
+            Issue.record("Expected an uploader route")
+            return
+        }
+        #expect(uploader == "Uploader")
+        detail.info.uploader = nil
+        #expect(GallerySimilarity.resolve(detail) == nil)
+    }
+
     private enum Failure: Error { case offline }
 
     private func previews(_ positions: [Int]) -> PreviewSet {
