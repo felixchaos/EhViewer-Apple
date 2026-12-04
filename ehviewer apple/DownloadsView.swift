@@ -68,6 +68,19 @@ private extension DownloadListCategory {
 struct DownloadsView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    #if os(iOS)
+    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.displayScale) private var displayScale
+    @State private var paneWidth: CGFloat = 0
+    #endif
+
+    private var usesWideCards: Bool {
+        #if os(iOS)
+        return paneWidth >= 600
+        #else
+        return false
+        #endif
+    }
     private let workspaceRoute: TagWorkspaceRoute?
     private let persistsPreferences: Bool
     private let notification: DownloadNotificationDestination?
@@ -201,6 +214,14 @@ struct DownloadsView: View {
                         Label("搜索下载", systemImage: "magnifyingglass").labelStyle(.iconOnly)
                     }
                     .accessibilityIdentifier("downloads-search-open")
+                    if usesWideCards && !isSelectMode && !visible.isEmpty {
+                        Button(action: enterSelectMode) {
+                            Label("批量操作", systemImage: "checkmark.circle").labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("downloads-select-wide")
+                    }
                     mainToolbarMenu(base: base, visibleGids: visibleGids, orderedGids: orderedGids, selected: selected)
                 }
 
@@ -233,7 +254,7 @@ struct DownloadsView: View {
                     .frame(maxHeight: .infinity)
                 } else {
                     ScrollViewReader { proxy in
-                        downloadList(visible, scope: all)
+                        downloadContent(visible, scope: all)
                             .task(id: notificationScrollGID) {
                                 guard let gid = notificationScrollGID,
                                       visible.contains(where: { $0.gallery.gid == gid }) else { return }
@@ -256,6 +277,9 @@ struct DownloadsView: View {
                 }
             }
             .ehCompactHeader()
+            #if os(iOS)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
+            #endif
             .accessibilityHidden(!workspaceIsActive)
             .ehWorkspaceBatchSelection(isSelectMode)
             #if os(iOS)
@@ -872,6 +896,11 @@ struct DownloadsView: View {
 
     // MARK: - 主工具栏菜单
 
+    private func enterSelectMode() {
+        isSelectMode = true
+        selectedGids.removeAll()
+    }
+
     private func mainToolbarMenu(base: [DownloadTask], visibleGids: Set<Int64>, orderedGids: [Int64], selected: Set<Int64>) -> some View {
         Menu {
             if isSelectMode {
@@ -971,11 +1000,10 @@ struct DownloadsView: View {
 
                 Divider()
 
-                Button {
-                    isSelectMode = true
-                    selectedGids.removeAll()
-                } label: {
-                    Label("批量操作", systemImage: "checkmark.circle")
+                if !usesWideCards {
+                    Button(action: enterSelectMode) {
+                        Label("批量操作", systemImage: "checkmark.circle")
+                    }
                 }
 
                 Button {
@@ -1193,60 +1221,97 @@ struct DownloadsView: View {
         .disabled(isSelectMode)
     }
 
+    private func downloadsInPane(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
+        #if os(iOS)
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            if width >= 600 {
+                let metrics = GalleryDetailGridMetrics(paneWidth: width,
+                    viewport: viewport ?? CGSize(width: width, height: geometry.size.height),
+                    scale: displayScale, detailSize: AppSettings.shared.detailSize)
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
+                                              count: metrics.columns), spacing: metrics.spacing) {
+                        ForEach(visible, id: \.gallery.gid) { task in
+                            downloadCell(task, scope: scope, wide: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke)
+                                        .allowsHitTesting(false)
+                                }
+                                .accessibilityElement(children: .contain)
+                                .accessibilityIdentifier("download-card-\(task.gallery.gid)")
+                                .padding(2)
+                                .id(task.gallery.gid)
+                        }
+                    }
+                    .padding(.horizontal, metrics.inset)
+                    .padding(.vertical, 4)
+                }
+                .accessibilityIdentifier(workspaceIsActive ? "downloads-active-grid" : "downloads-inactive-grid")
+                .ehTabBarAutoHide(enabled: !isSelectMode)
+            } else {
+                downloadList(visible, scope: scope)
+            }
+        }
+        #else
+        downloadList(visible, scope: scope)
+        #endif
+    }
+
+    @ViewBuilder
+    private func downloadCell(_ task: DownloadTask, scope: [DownloadTask], wide: Bool) -> some View {
+        let gid = task.gallery.gid
+        if isSelectMode {
+            Button {
+                toggleSelection(gid: gid)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: selectedGids.contains(gid) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(selectedGids.contains(gid) ? Color.accentColor : Color.secondary)
+                    DownloadTaskRow(task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid])
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            let open: () -> Void = { readerGallery = task.gallery }
+            let tagTap: ((String) -> Void)? = task.gallery.simpleTags?.isEmpty == false
+                ? workspaceNavigation.map { navigation in
+                    { tag in navigation.open(downloadTagRoute(tag, visible: scope)) }
+                }
+                : nil
+            let row = DownloadTaskRow(
+                task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid], onTagTap: tagTap,
+                actions: .init(
+                    pause: { vm.pauseTask(gid: gid) },
+                    resume: { vm.resumeTask(gid: gid) },
+                    requestDelete: {
+                        deletingTaskGid = gid
+                        showSingleDeleteConfirm = true
+                    },
+                    share: { Task { await shareGallery(task.gallery) } },
+                    airDrop: { Task { await shareGallery(task.gallery, via: .airDrop) } }
+                )
+            )
+            if wide || tagTap != nil {
+                // The grid's pause/resume and tag controls are siblings of the
+                // cell tap, not child buttons of another Button.
+                row.contentShape(Rectangle())
+                    .onTapGesture(perform: open)
+                    .accessibilityAction(named: Text("阅读"), open)
+            } else {
+                Button(action: open) { row }.buttonStyle(.plain)
+            }
+        }
+    }
+
     private func downloadList(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
         List {
             ForEach(visible, id: \.gallery.gid) { task in
-                if isSelectMode {
-                    Button {
-                        toggleSelection(gid: task.gallery.gid)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: selectedGids.contains(task.gallery.gid) ? "checkmark.circle.fill" : "circle")
-                                .font(.title3)
-                                .foregroundStyle(selectedGids.contains(task.gallery.gid) ? Color.accentColor : Color.secondary)
-
-                            DownloadTaskRow(
-                                task: task,
-                                readingPage: readingProgress[task.gallery.gid],
-                                storageSize: storage.sizes[task.gallery.gid]
-                            )
-                        }
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    let open: () -> Void = { readerGallery = task.gallery }
-                    let tagTap: ((String) -> Void)? = task.gallery.simpleTags?.isEmpty == false
-                        ? workspaceNavigation.map { navigation in
-                            { tag in navigation.open(downloadTagRoute(tag, visible: scope)) }
-                        }
-                        : nil
-                    let row = DownloadTaskRow(
-                        task: task,
-                        readingPage: readingProgress[task.gallery.gid],
-                        storageSize: storage.sizes[task.gallery.gid],
-                        onTagTap: tagTap,
-                        actions: .init(
-                            pause: { vm.pauseTask(gid: task.gallery.gid) },
-                            resume: { vm.resumeTask(gid: task.gallery.gid) },
-                            requestDelete: {
-                                deletingTaskGid = task.gallery.gid
-                                showSingleDeleteConfirm = true
-                            },
-                            share: { Task { await shareGallery(task.gallery) } },
-                            airDrop: { Task { await shareGallery(task.gallery, via: .airDrop) } }
-                        )
-                    )
-                    if tagTap == nil {
-                        // Preserve the ordinary row as one accessible button,
-                        // including its measured size and download status.
-                        Button(action: open) { row }.buttonStyle(.plain)
-                    } else {
-                        // Tag buttons must not be children of a row button.
-                        row.contentShape(Rectangle())
-                            .onTapGesture(perform: open)
-                            .accessibilityAction(named: Text("阅读"), open)
-                    }
-                }
+                downloadCell(task, scope: scope, wide: false)
             }
         }
         .listStyle(.plain)
@@ -1254,6 +1319,10 @@ struct DownloadsView: View {
         #if os(iOS)
         .ehTabBarAutoHide(enabled: !isSelectMode)
         #endif
+    }
+
+    private func downloadContent(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
+        downloadsInPane(visible, scope: scope)
         .overlay {
             if isExporting {
                 VStack(spacing: 10) {

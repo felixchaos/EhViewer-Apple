@@ -84,6 +84,83 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testWideDownloadsKeepsCardActionsAndPageScope() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOADS_WIDE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] = "warm"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-detail_size", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        XCTAssertTrue(indicator.waitForExistence(timeout: 16), app.debugDescription)
+        let grid = app.scrollViews["downloads-active-grid"].firstMatch
+        XCTAssertTrue(grid.exists)
+        app.buttons["downloads-page-number-2"].firstMatch.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 7))
+
+        let completed = grid.staticTexts["Pagination fixture 51"].firstMatch
+        let running = grid.staticTexts["Pagination fixture 52"].firstMatch
+        XCTAssertTrue(completed.isHittable)
+        XCTAssertTrue(running.isHittable)
+        XCTAssertGreaterThan(running.frame.minX, completed.frame.maxX)
+        XCTAssertEqual(running.frame.minY, completed.frame.minY, accuracy: 3)
+
+        func card(_ number: Int) -> XCUIElement {
+            grid.descendants(matching: .any)["download-card-\(900030000000 + number)"].firstMatch
+        }
+        let pause = card(52).buttons["download-row-accessory-pause"].firstMatch
+        XCTAssertTrue(pause.isHittable, app.debugDescription)
+        pause.tap()
+        XCTAssertTrue(card(52).buttons["download-row-accessory-resume"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(card(51).buttons["download-row-accessory-resume"].exists)
+        XCTAssertFalse(app.buttons["reader-close"].exists, "The status button must not also open the reader.")
+
+        let select = app.buttons["downloads-select-wide"].firstMatch
+        XCTAssertTrue(select.isHittable, app.debugDescription)
+        select.tap()
+        let selectBar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
+        XCTAssertTrue(selectBar.waitForExistence(timeout: 7))
+        XCTAssertFalse(card(52).buttons["download-row-accessory-resume"].exists)
+        selectBar.buttons["全选"].firstMatch.tap()
+        selectBar.buttons["删除"].firstMatch.tap()
+        let confirmation = app.staticTexts["确认删除 50 个下载？"].firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), app.debugDescription)
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35)).tap() }
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        selectBar.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
+
+        app.buttons["offline-download-notification-trigger"].firstMatch.tap()
+        let back = app.buttons["drawer-visit-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7))
+        let target = app.scrollViews["downloads-active-grid"].staticTexts["Pagination fixture 294"].firstMatch
+        XCTAssertTrue(target.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
+        XCTAssertTrue(completed.isHittable)
+
+        completed.press(forDuration: 0.8)
+        let airDrop = app.buttons["download-row-airdrop"].firstMatch
+        XCTAssertTrue(airDrop.waitForExistence(timeout: 5))
+        airDrop.tap()
+        let sheet = app.otherElements["ActivityListView"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), app.debugDescription)
+        let name = sheet.descendants(matching: .any)["LP.CaptionBar.TopCaption"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertTrue(name.label.hasPrefix("Pagination fixture 51"))
+        sheet.buttons["header.closeButton"].tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+    }
+
     @MainActor func testLargeDownloadsPageSizeAndSelectionOnlyAffectCurrentPage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

@@ -192,11 +192,23 @@ enum EhOfflineUIFixture {
 
     private static func seedDownloadPagination() {
         AppSettings.shared.recentDownloadLabel = nil
+        let wide = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOADS_WIDE"] == "1"
         for (offset, gid) in downloadPaginationIDs.enumerated() {
+            let item = offset + 1
+            let wideNeighbor = [51, 52, 53].contains(item)
+            let title = "Pagination fixture \(item)"
+            if wide && item == 51 {
+                seedRetainedDownloadFiles(for: .init(gid: gid, token: "fixture", title: title, pages: 1))
+            }
+            if wideNeighbor {
+                try? EhDatabase.shared.deleteDownload(gid: gid)
+            }
             guard (try? EhDatabase.shared.getDownload(gid: gid)) == nil else { continue }
+            let state = wide && item == 52 ? DownloadManager.stateDownload
+                : wide && item == 53 ? DownloadManager.stateNone : DownloadManager.stateFinish
             try? EhDatabase.shared.insertDownload(.init(
-                gid: gid, token: "fixture", title: "Pagination fixture \(offset + 1)",
-                pages: 1, state: DownloadManager.stateFinish,
+                gid: gid, token: "fixture", title: title,
+                pages: 1, state: state,
                 date: Date(timeIntervalSince1970: 1_700_000_000 - Double(offset))
             ))
         }

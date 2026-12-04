@@ -284,6 +284,14 @@ struct RetainedTabBarTests {
 #endif
 
 struct GalleryWaterfallGeometryTests {
+    @Test func downloadDetailDensityHonorsExactOldTabletAndCompactBoundaries() {
+        let oldTablet = CGSize(width: 1112, height: 834)
+        #expect(GalleryDetailGridMetrics(paneWidth: 1112, viewport: oldTablet, scale: 2, detailSize: 0).columns == 2)
+        #expect(GalleryDetailGridMetrics(paneWidth: 1111, viewport: oldTablet, scale: 2, detailSize: 0).columns == 1)
+        #expect(GalleryDetailGridMetrics(paneWidth: 792, viewport: oldTablet, scale: 2, detailSize: 1).columns == 2)
+        #expect(GalleryDetailGridMetrics(paneWidth: 791, viewport: oldTablet, scale: 2, detailSize: 1).columns == 1)
+    }
+
     @Test func historyDensityFloorsActualPaneAfterAndroidInsets() {
         let phone = CGSize(width: 852, height: 393)
         #expect(GalleryDetailGridMetrics(paneWidth: 648, viewport: phone, scale: 3, detailSize: 1).columns == 2)
