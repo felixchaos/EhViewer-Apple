@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import EhSettings
 
 /// 响应式布局配置
 struct ResponsiveLayout {
@@ -227,11 +228,15 @@ nonisolated struct GalleryGridMetrics: Equatable, Sendable {
         let shortSide = min(viewport.width, viewport.height)
         let landscape = viewport.width > viewport.height
         let inset: CGFloat = shortSide >= 720 && landscape ? 76 : shortSide >= 600 ? 20 : 4
-        let target: CGFloat = thumbnailSize == 0 ? 80 : thumbnailSize == 2 ? 160 : 120
+        let target = thumbnailTarget(thumbnailSize)
         let availablePixels = max(0, Int(paneWidth * displayScale) - 2 * Int(inset * displayScale))
         let targetPixels = max(1, Int(target * displayScale))
         return Self(columns: thumbnailColumns(availablePixels: availablePixels, targetPixels: targetPixels),
                     inset: inset, spacing: 4, verticalPadding: 2)
+    }
+
+    static func thumbnailTarget(_ size: Int) -> CGFloat {
+        size == 0 ? 80 : size == 2 ? 160 : 120
     }
 
     static func thumbnailColumns(availablePixels: Int, targetPixels: Int) -> Int {
@@ -243,6 +248,80 @@ nonisolated struct GalleryGridMetrics: Equatable, Sendable {
         let lowerError = abs(1 - Float(availablePixels / lower) / Float(targetPixels))
         let upperError = abs(1 - Float(availablePixels / upper) / Float(targetPixels))
         return lowerError < upperError ? lower : upper
+    }
+}
+
+/// Android uses two distinct measurements for its two preview grids.
+nonisolated enum GalleryPreviewGridSurface {
+    case detail, full
+
+    static let artworkAspect: CGFloat = 0.667
+
+    func inset(shortSide: CGFloat) -> CGFloat {
+        switch self {
+        case .detail: shortSide >= 600 ? 24 : 16
+        case .full: 4
+        }
+    }
+
+    var spacing: CGFloat { self == .detail ? 8 : 4 }
+
+    func columns(paneWidth: CGFloat, shortSide: CGFloat, scale: CGFloat, thumbnailSize: Int) -> Int {
+        let insetPixels = Int(inset(shortSide: shortSide) * scale)
+        // Full-preview item decoration has 2 dp per item edge and 2 dp of
+        // RecyclerView padding per side. Only the latter affects span count.
+        let layoutInset = self == .full ? insetPixels - insetPixels / 2 : insetPixels
+        let available = max(0, Int(paneWidth * scale) - 2 * layoutInset)
+        let target = max(1, Int(GalleryGridMetrics.thumbnailTarget(thumbnailSize) * scale))
+        switch self {
+        case .detail: return Self.detailColumns(availablePixels: available, targetPixels: target)
+        case .full: return GalleryGridMetrics.thumbnailColumns(availablePixels: available, targetPixels: target)
+        }
+    }
+
+    static func detailColumns(availablePixels: Int, targetPixels: Int) -> Int {
+        let lower = availablePixels / targetPixels
+        guard lower > 0 else { return 1 }
+        let upper = lower + 1
+        let lowerError = abs(availablePixels - lower * targetPixels) * upper
+        let upperError = abs(availablePixels - upper * targetPixels) * lower
+        return lowerError < upperError ? lower : upper
+    }
+
+    static func usesCenterCrop(_ size: CGSize) -> Bool {
+        size.height > 0 && size.width > size.height * 0.5 && size.width < size.height * 0.8
+    }
+
+    static func artworkMode(_ size: CGSize) -> ContentMode {
+        usesCenterCrop(size) ? .fill : .fit
+    }
+}
+
+struct GalleryPreviewTileGrid<Content: View>: View {
+    let surface: GalleryPreviewGridSurface
+    let content: Content
+    @Environment(\.displayScale) private var scale
+    @Environment(\.galleryViewportSize) private var viewport
+    @State private var measuredWidth: CGFloat = 0
+
+    init(surface: GalleryPreviewGridSurface, @ViewBuilder content: () -> Content) {
+        self.surface = surface
+        self.content = content()
+    }
+
+    var body: some View {
+        let width = measuredWidth > 0 ? measuredWidth : viewport?.width ?? 375
+        let shortSide = viewport.map { min($0.width, $0.height) } ?? width
+        let count = surface.columns(paneWidth: width, shortSide: shortSide, scale: scale,
+                                    thumbnailSize: AppSettings.shared.thumbSize)
+        let items = Array(repeating: GridItem(.flexible(minimum: 1), spacing: surface.spacing), count: count)
+        LazyVGrid(columns: items, spacing: surface.spacing) { content }
+            .scrollTargetLayout(isEnabled: surface == .full)
+            .padding(.horizontal, surface.inset(shortSide: shortSide))
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                measuredWidth = width
+            }
     }
 }
 

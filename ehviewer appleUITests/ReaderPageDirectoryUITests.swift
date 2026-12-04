@@ -1,6 +1,90 @@
 import XCTest
+import UIKit
 
 final class ReaderPageDirectoryUITests: XCTestCase {
+    @MainActor func testPreviewGridsResizeAndKeepWideAndBoundaryImagesUncropped() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        func open(_ size: Int) -> (XCUIApplication, CGFloat, CGFloat) {
+            let app = XCUIApplication()
+            app.launchEnvironment["EH_FIXTURE_PREVIEW_THUMB_SIZE"] = String(size)
+            app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+            app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+            app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
+            app.launchEnvironment["EH_FIXTURE_PREVIEW_ASPECT"] = "1"
+            app.launch()
+            let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+            XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+            gallery.tap()
+            let all = app.buttons["gallery-detail-all-previews"].firstMatch
+            let detailFirst = app.buttons["gallery-detail-preview-1"].firstMatch
+            for _ in 0..<8 where !detailFirst.isHittable || !all.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(detailFirst.isHittable, app.debugDescription)
+            XCTAssertTrue(all.isHittable)
+            let detailWidth = detailFirst.frame.width
+            all.tap()
+            let fullFirst = app.buttons["gallery-preview-image-1"]
+            XCTAssertTrue(fullFirst.waitForExistence(timeout: 6))
+            XCTAssertTrue(fullFirst.isHittable)
+            return (app, detailWidth, fullFirst.frame.width)
+        }
+        let (large, detailLarge, fullLarge) = open(2)
+        large.terminate()
+        let (small, detailSmall, fullSmall) = open(0)
+        XCTAssertGreaterThan(detailLarge, detailSmall * 1.3)
+        XCTAssertGreaterThan(fullLarge, fullSmall * 1.3)
+
+        let wide = small.buttons["gallery-preview-image-1"].frame
+        let portrait = small.buttons["gallery-preview-image-2"].frame
+        let boundary = small.buttons["gallery-preview-image-3"].frame
+        let screenshotSize = small.frame.size
+        func pixel(_ image: CGImage, _ tile: CGRect, y: CGFloat) -> (UInt8, UInt8, UInt8)? {
+            // All three are in the top row. A cropped image can extend its
+            // button's AX frame outside the visible clip; use the fitted
+            // tile's row origin as the shared visual boundary.
+            let point = CGPoint(x: tile.midX, y: wide.minY + wide.width / 0.667 * y)
+            guard let crop = image.cropping(to: CGRect(
+                x: floor(point.x * CGFloat(image.width) / screenshotSize.width),
+                y: floor(point.y * CGFloat(image.height) / screenshotSize.height), width: 1, height: 1
+            )) else { return nil }
+            var rgba = [UInt8](repeating: 0, count: 4)
+            let success = rgba.withUnsafeMutableBytes { bytes -> Bool in
+                guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                              bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return true
+            }
+            return success ? (rgba[0], rgba[1], rgba[2]) : nil
+        }
+        func cyan(_ rgb: (UInt8, UInt8, UInt8)?) -> Bool {
+            guard let (r, g, b) = rgb else { return false }
+            return r < 45 && g > 185 && b > 185
+        }
+        func green(_ rgb: (UInt8, UInt8, UInt8)?) -> Bool {
+            guard let (r, g, b) = rgb else { return false }
+            return r < 45 && g > 185 && b < 60
+        }
+        func blue(_ rgb: (UInt8, UInt8, UInt8)?) -> Bool {
+            guard let (r, g, b) = rgb else { return false }
+            return r < 45 && g < 65 && b > 185
+        }
+        var sampled: CGImage?
+        for _ in 0..<8 {
+            let image = UIImage(data: small.screenshot().pngRepresentation)?.cgImage
+            if let image, cyan(pixel(image, wide, y: 0.5)),
+               green(pixel(image, portrait, y: 0.5)), blue(pixel(image, boundary, y: 0.5)) {
+                sampled = image
+                break
+            }
+        }
+        let image = try XCTUnwrap(sampled, "The offline images must actually render before sampling.")
+        XCTAssertFalse(cyan(pixel(image, wide, y: 0.08)), "Wide art must fit the cell instead of filling it.")
+        let portraitEdge = pixel(image, portrait, y: 0.035)
+        XCTAssertTrue(green(portraitEdge), "Center-crop must remove the thin red edge: \(String(describing: portraitEdge)).")
+        XCTAssertFalse(blue(pixel(image, boundary, y: 0.035)), "The exact 0.8 boundary must fit.")
+    }
+
     @MainActor func testGalleryPreviewBatchJumpCancelAndOpenExactImage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

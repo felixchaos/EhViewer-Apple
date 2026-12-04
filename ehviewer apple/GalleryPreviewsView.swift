@@ -43,10 +43,6 @@ struct GalleryPreviewsView: View {
     @State private var showJumpSheet = false
     @State private var jumpText = ""
     
-    // 预览图尺寸 (对齐 Android gallery_grid_column_width_middle = 120dp)
-    private let previewWidth: CGFloat = 120
-    private let previewAspect: CGFloat = 2.0 / 3.0  // 对齐 Android FixedThumb aspect=0.667
-    
     init(gid: Int64, token: String, totalPages: Int, galleryPages: Int, initialPreviewSet: PreviewSet) {
         self.gid = gid
         self.token = token
@@ -65,14 +61,12 @@ struct GalleryPreviewsView: View {
                         .padding(.top, 12)
                         .accessibilityIdentifier("gallery-preview-previous")
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: previewWidth, maximum: previewWidth + 20), spacing: 8)], spacing: 16) {
+                GalleryPreviewTileGrid(surface: .full) {
                     ForEach(vm.allPreviews, id: \.position) { preview in
                         previewItem(preview: preview)
                     }
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal, 8)
-                .padding(.vertical)
+                .padding(.vertical, 4)
 
                 previewFooter
             }
@@ -317,9 +311,7 @@ struct GalleryPreviewsView: View {
             readerTarget = ReaderTarget(page: preview.position)
         } label: {
             VStack(spacing: 6) {
-                GalleryPreviewThumbnail(type: preview.type)
-                .frame(width: previewWidth, height: previewWidth / previewAspect)
-                .clipShape(RoundedRectangle(cornerRadius: EhRadius.thumbnail, style: .continuous))
+                GalleryPreviewArtwork(type: preview.type)
                 // 已读的页在底部画一条琥珀线，当前页整格描边。
                 // 翻到一半退出来再进预览时，能立刻看出读到哪了。
                 .overlay(alignment: .bottom) {
@@ -373,20 +365,43 @@ struct PreviewItem: Identifiable {
     }
 }
 
+/// Layout only; the thumbnail cache and the reader's original images are unchanged.
+struct GalleryPreviewArtwork: View {
+    let type: PreviewItem.PreviewType
+
+    var body: some View {
+        EhColor.thumbnailPlaceholder
+            .aspectRatio(GalleryPreviewGridSurface.artworkAspect, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay { GalleryPreviewThumbnail(type: type, usesAndroidAspect: true) }
+            .clipShape(.rect(cornerRadius: EhRadius.thumbnail))
+    }
+}
+
 /// Shared image and sprite loading for the gallery and reader page directories.
 struct GalleryPreviewThumbnail: View {
     let type: PreviewItem.PreviewType
+    var usesAndroidAspect = false
 
     var body: some View {
         switch type {
         case .large(let imageUrl):
-            CachedAsyncImage(url: URL(string: imageUrl), showProgress: false) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                EhColor.thumbnailPlaceholder
+            if usesAndroidAspect {
+                CachedAsyncImage(url: URL(string: imageUrl), showProgress: false,
+                                 intrinsicContentMode: GalleryPreviewGridSurface.artworkMode) { image in
+                    image.resizable()
+                } placeholder: {
+                    EhColor.thumbnailPlaceholder
+                }
+            } else {
+                CachedAsyncImage(url: URL(string: imageUrl), showProgress: false) { image in
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    EhColor.thumbnailPlaceholder
+                }
             }
         case .normal(let preview):
-            SpritePreviewView(preview: preview)
+            SpritePreviewView(preview: preview, usesAndroidAspect: usesAndroidAspect)
         }
     }
 }

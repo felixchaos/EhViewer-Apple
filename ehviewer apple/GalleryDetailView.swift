@@ -932,11 +932,14 @@ struct GalleryDetailView: View {
     // MARK: - Previews (对齐 Android: 使用网格布局显示预览)
 
     private func previewSection(_ previewSet: PreviewSet) -> some View {
-        // 预览图尺寸 (对齐 Android gallery_grid_column_width_middle = 120dp, aspect=0.667)
-        let previewWidth: CGFloat = 100
-        let previewHeight: CGFloat = 142  // 100 / 0.667 ≈ 150, 稍小一点
-        let columns = [GridItem(.adaptive(minimum: previewWidth, maximum: previewWidth + 20), spacing: 8)]
-        
+        let previews: [PreviewItem]
+        switch previewSet {
+        case .large(let items):
+            previews = items.map { PreviewItem(position: $0.position, type: .large(imageUrl: $0.imageUrl)) }
+        case .normal(let items):
+            previews = items.map { PreviewItem(position: $0.position, type: .normal($0)) }
+        }
+
         return VStack(alignment: .leading, spacing: 8) {
             Divider()
             HStack {
@@ -963,64 +966,28 @@ struct GalleryDetailView: View {
             .padding(.horizontal)
             .padding(.top, 8)
 
-            // 网格布局预览 (对齐 Android: AutoGridLayoutManager 网格布局)
-            LazyVGrid(columns: columns, spacing: 12) {
-                switch previewSet {
-                case .large(let items):
-                    ForEach(items.sorted(by: { $0.position < $1.position }), id: \.position) { preview in
+            GalleryPreviewTileGrid(surface: .detail) {
+                ForEach(previews.sorted { $0.position < $1.position }) { preview in
+                    Button {
+                        vm.readerLaunchItem = ReaderLaunchItem(
+                            gid: gallery.gid, token: gallery.token,
+                            pages: vm.detail?.info.pages ?? gallery.pages,
+                            previewSet: vm.detail?.previewSet, initialPage: preview.position
+                        )
+                    } label: {
                         VStack(spacing: 4) {
-                            CachedAsyncImage(url: URL(string: preview.imageUrl), showProgress: false) { img in
-                                img.resizable().aspectRatio(contentMode: .fill)
-                            } placeholder: {
-                                Color(.tertiarySystemFill)
-                            }
-                            .frame(width: previewWidth, height: previewHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .onTapGesture {
-                                // 对齐 Android: intent.putExtra(GalleryActivity.KEY_PAGE, index)
-                                vm.readerLaunchItem = ReaderLaunchItem(
-                                    gid: gallery.gid,
-                                    token: gallery.token,
-                                    pages: vm.detail?.info.pages ?? gallery.pages,
-                                    previewSet: vm.detail?.previewSet,
-                                    initialPage: preview.position
-                                )
-                            }
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityLabel("第 \(preview.position + 1) 页预览")
-                            
-                            // 页码标签 (对齐 Android: position + 1)
+                            GalleryPreviewArtwork(type: preview.type)
                             Text("\(preview.position + 1)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                        .contentShape(Rectangle())
                     }
-                case .normal(let items):
-                    ForEach(items.sorted(by: { $0.position < $1.position }), id: \.position) { preview in
-                        VStack(spacing: 4) {
-                            SpritePreviewView(preview: preview)
-                                .frame(width: previewWidth, height: previewHeight)
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                                .onTapGesture {
-                                    // 对齐 Android: intent.putExtra(GalleryActivity.KEY_PAGE, index)
-                                    vm.readerLaunchItem = ReaderLaunchItem(
-                                        gid: gallery.gid,
-                                        token: gallery.token,
-                                        pages: vm.detail?.info.pages ?? gallery.pages,
-                                        previewSet: vm.detail?.previewSet,
-                                        initialPage: preview.position
-                                    )
-                                }
-                            
-                            // 页码标签
-                            Text("\(preview.position + 1)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("第 \(preview.position + 1) 页预览")
+                    .accessibilityIdentifier("gallery-detail-preview-\(preview.position + 1)")
                 }
             }
-            .padding(.horizontal)
 
             // ★ 底部额外的「查看全部」按钮 — 方便用户滚动到底部后直接点击
             if vm.previewPages > 1 {
@@ -1666,6 +1633,7 @@ struct RatingSheet: View {
 /// 多个预览图片共用一张大图，通过 offsetX 裁剪显示不同部分
 struct SpritePreviewView: View {
     let preview: NormalPreview
+    var usesAndroidAspect = false
 
     /// 只保存**裁剪好**的那一小块，不再持有整张精灵图
     @State private var thumbnail: PlatformImage?
@@ -1675,10 +1643,13 @@ struct SpritePreviewView: View {
         Group {
             if let thumbnail {
                 #if os(iOS)
-                Image(uiImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
+                let image = Image(uiImage: thumbnail)
                 #else
-                Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
+                let image = Image(nsImage: thumbnail)
                 #endif
+                image.resizable().aspectRatio(
+                    contentMode: usesAndroidAspect ? GalleryPreviewGridSurface.artworkMode(thumbnail.size) : .fill
+                )
             } else {
                 placeholderView
             }

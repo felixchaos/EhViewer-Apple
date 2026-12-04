@@ -214,6 +214,10 @@ enum EhOfflineUIFixture {
     )
 
     static func seed() {
+        if let value = ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_THUMB_SIZE"].flatMap(Int.init),
+           (0...2).contains(value) {
+            AppSettings.shared.thumbSize = value
+        }
         if downloadPaginationFixture { seedDownloadPagination() }
         if downloadPaginationFixture {
             switch ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] {
@@ -394,6 +398,18 @@ enum EhOfflineUIFixture {
            (0..<40).contains(page) {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_ASPECT"] == "1", page < 3 {
+                let size = CGSize(width: [150, 55, 80][page], height: 100)
+                let bounds = CGRect(origin: .zero, size: size)
+                return UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+                    [UIColor.cyan, .green, .blue][page].setFill()
+                    ctx.fill(bounds)
+                    if page == 1 {
+                        UIColor.red.setFill()
+                        ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: 6))
+                    }
+                }
+            }
             return UIGraphicsImageRenderer(size: CGSize(width: 120, height: 180), format: format).pngData { ctx in
                 [UIColor.systemRed, .systemGreen, .systemBlue][page % 3].setFill()
                 ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 180))

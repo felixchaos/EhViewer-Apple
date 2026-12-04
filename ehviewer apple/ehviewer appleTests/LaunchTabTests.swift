@@ -90,6 +90,20 @@ struct LaunchTabTests {
         #expect(pane.columns == 4)
     }
 
+    @Test func previewGridsUseDistinctAndroidThresholdsAndStrictCropBounds() {
+        #expect(GalleryPreviewGridSurface.detailColumns(availablePixels: 534, targetPixels: 120) == 5)
+        #expect(GalleryPreviewGridSurface.detailColumns(availablePixels: 873, targetPixels: 160) == 6)
+        #expect(GalleryPreviewGridSurface.full.columns(paneWidth: 538, shortSide: 420, scale: 1, thumbnailSize: 1) == 4)
+        #expect(GalleryPreviewGridSurface.full.columns(paneWidth: 877, shortSide: 700, scale: 1, thumbnailSize: 2) == 5)
+        #expect(GalleryPreviewGridSurface.detail.inset(shortSide: 599) == 16)
+        #expect(GalleryPreviewGridSurface.detail.inset(shortSide: 600) == 24)
+        #expect(GalleryPreviewGridSurface.full.inset(shortSide: 700) == 4)
+        #expect(GalleryPreviewGridSurface.usesCenterCrop(CGSize(width: 55, height: 100)))
+        for width in [40, 50, 80, 120] {
+            #expect(!GalleryPreviewGridSurface.usesCenterCrop(CGSize(width: width, height: 100)))
+        }
+    }
+
     @Test func wideOnlyTabRemainsMountedWhenNarrowingAndAfterSelectingAnotherTab() {
         typealias Tab = MainTabView.Tab
         #expect(Tab.adaptiveContentTabs(visitedExtras: [], selected: .home) == Tab.bottomTabs)

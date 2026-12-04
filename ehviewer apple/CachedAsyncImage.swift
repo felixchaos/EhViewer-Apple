@@ -79,6 +79,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let showProgress: Bool
     let fixCoverLink: Bool
     let animatedContentMode: ContentMode
+    let intrinsicContentMode: ((CGSize) -> ContentMode)?
     let failureMessage: String?
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
@@ -88,6 +89,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         showProgress: Bool = true,
         fixCoverLink: Bool = false,
         animatedContentMode: ContentMode = .fill,
+        intrinsicContentMode: ((CGSize) -> ContentMode)? = nil,
         failureMessage: String? = nil,
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
@@ -96,6 +98,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         self.showProgress = showProgress
         self.fixCoverLink = fixCoverLink
         self.animatedContentMode = animatedContentMode
+        self.intrinsicContentMode = intrinsicContentMode
         self.failureMessage = failureMessage
         self.content = content
         self.placeholder = placeholder
@@ -117,7 +120,8 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     private func imageContent(site: EhSite) -> some View {
         ThumbnailImageContent(
             url: url, site: site, fixCoverLink: fixCoverLink, showProgress: showProgress,
-            animatedContentMode: animatedContentMode, failureMessage: failureMessage,
+            animatedContentMode: animatedContentMode, intrinsicContentMode: intrinsicContentMode,
+            failureMessage: failureMessage,
             content: content, placeholder: placeholder
         )
     }
@@ -129,6 +133,7 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
     let fixCoverLink: Bool
     let showProgress: Bool
     let animatedContentMode: ContentMode
+    let intrinsicContentMode: ((CGSize) -> ContentMode)?
     let failureMessage: String?
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
@@ -140,19 +145,25 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
     var body: some View {
         Group {
             if let image {
+                let resolvedMode = intrinsicContentMode?(image.size)
                 if image.isAnimated {
                     // GIF 动画: 使用原生 ImageView 播放，SwiftUI Image 不支持动画
                     #if os(macOS)
                     AnimatedImageView(image: image, contentMode: .scaleProportionallyUpOrDown)
                     #else
-                    AnimatedImageView(image: image, contentMode: animatedContentMode == .fit ? .scaleAspectFit : .scaleAspectFill)
+                    AnimatedImageView(image: image, contentMode: (resolvedMode ?? animatedContentMode) == .fit ? .scaleAspectFit : .scaleAspectFill)
                     #endif
                 } else {
                     #if os(macOS)
-                    content(Image(nsImage: image))
+                    let swiftUIImage = Image(nsImage: image)
                     #else
-                    content(Image(uiImage: image))
+                    let swiftUIImage = Image(uiImage: image)
                     #endif
+                    if let resolvedMode {
+                        content(swiftUIImage).aspectRatio(contentMode: resolvedMode)
+                    } else {
+                        content(swiftUIImage)
+                    }
                 }
             } else if hasFailed, let failureMessage {
                 placeholder()
