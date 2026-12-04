@@ -1164,7 +1164,7 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         // Reopening the grid proves the logical reading position changed.
         if !pages.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         }
         XCTAssertTrue(pages.waitForExistence(timeout: 5))
         pages.tap()
@@ -1181,7 +1181,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             let hud = app.staticTexts["2 / 3"].firstMatch
             if !hud.waitForExistence(timeout: 4) { attachHierarchy(app, note: "Reader reopen did not show page 2") }
             XCTAssertTrue(hud.exists)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         }
         XCTAssertTrue(pages.waitForExistence(timeout: 5))
         pages.tap()

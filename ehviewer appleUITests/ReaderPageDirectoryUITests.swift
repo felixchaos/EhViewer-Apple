@@ -127,7 +127,7 @@ final class ReaderPageDirectoryUITests: XCTestCase {
 
         let directory = app.buttons["reader-pages"]
         if !directory.waitForExistence(timeout: 3) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65)).tap()
         }
         XCTAssertTrue(directory.waitForExistence(timeout: 4))
         directory.tap()
@@ -157,7 +157,7 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         read.tap()
 
         let directory = app.buttons["reader-pages"]
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
         if !directory.waitForExistence(timeout: 4) { center.tap() }
         XCTAssertTrue(directory.waitForExistence(timeout: 4))
         directory.tap()
@@ -200,7 +200,7 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         read.tap()
 
         let directory = app.buttons["reader-pages"]
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
         func openDirectory(on page: Int) {
             if !directory.waitForExistence(timeout: 3) { center.tap() }
             XCTAssertTrue(directory.waitForExistence(timeout: 4))

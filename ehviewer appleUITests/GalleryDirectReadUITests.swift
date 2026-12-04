@@ -60,7 +60,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         // page HUD first, then show the controls with the normal reader gesture.
         XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["我的"].firstMatch.isHittable)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5))
 
         let pages = app.buttons["reader-pages"]
@@ -242,7 +242,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         let pages = app.buttons["reader-pages"]
         if !pages.waitForExistence(timeout: 3) {
             XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 4))
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         }
         XCTAssertTrue(pages.waitForExistence(timeout: 5))
     }

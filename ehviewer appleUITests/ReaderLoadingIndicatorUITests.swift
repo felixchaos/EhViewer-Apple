@@ -35,7 +35,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertFalse(fourth.waitForExistence(timeout: 2.3))
         read.tap()
         XCTAssertTrue(third.waitForExistence(timeout: 5))
-        if !toggle.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        if !toggle.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap() }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.label, "开始自动翻页")
     }
@@ -71,6 +71,45 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         settings.tap()
         scrollToInterval()
         XCTAssertTrue(value.label.contains("1 秒"))
+    }
+
+    @MainActor func testCompactReaderSeparatesCenterAndUsesAndroidSideThirds() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", compactTapFixture: true)
+        let page2 = app.staticTexts["Fixture page 2"]
+        let page3 = app.staticTexts["Fixture page 3"]
+        let close = app.buttons["reader-close"]
+        let seek = app.sliders["reader-seek-slider"]
+        let done = app.buttons["reader-settings-done"]
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.68))
+        XCTAssertTrue(page2.waitForExistence(timeout: 7))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+
+        upper.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(page2.exists)
+        XCTAssertFalse(seek.exists)
+        lower.tap()
+        XCTAssertTrue(seek.waitForExistence(timeout: 4))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable, "The seek timeout must not hide Back.")
+
+        // Both taps are in the old 20% dead band, and the left tap is also
+        // outside the old 30% side zone. They belong to the Android thirds.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.17)).tap()
+        XCTAssertTrue(page3.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["reader-image-loading"].firstMatch.exists,
+                      "A known page waiting for artwork must still accept an edge tap.")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.31, dy: 0.17)).tap()
+        XCTAssertTrue(page2.waitForExistence(timeout: 5))
+        if !close.exists { lower.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
     }
 
     /// Exercise the tablet-only tap map on an offline landscape simulator.
@@ -215,7 +254,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
         let close = app.buttons["reader-close"]
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
         center.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 3), "The center tap must reveal Back before the image appears.")
         XCTAssertTrue(indicator.exists, "The toolbar must come back while artwork is still loading.")
@@ -236,7 +275,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(spread.waitForExistence(timeout: 24))
         let close = app.buttons["reader-close"]
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
         center.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 3), "Fitted spread artwork must reveal Back on a center tap.")
         XCTAssertTrue(close.isHittable)
@@ -359,8 +398,9 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false, autoPage: String? = nil) throws -> XCUIApplication {
-        if !splitCenter && autoPage == nil {
+    @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false,
+                                           autoPage: String? = nil, compactTapFixture: Bool = false) throws -> XCUIApplication {
+        if !splitCenter && autoPage == nil && !compactTapFixture {
             try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
         }
         continueAfterFailure = false
@@ -372,7 +412,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         } else {
             app.launchEnvironment["EH_FIXTURE_READER_LOADING"] = mode
         }
-        if splitCenter { app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1" }
+        if compactTapFixture {
+            app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
+            app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
+        }
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch

@@ -183,7 +183,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         direct.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         let settings = app.buttons["reader-settings"].firstMatch
         if !settings.waitForExistence(timeout: 4) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         }
         XCTAssertTrue(settings.waitForExistence(timeout: 6))
         settings.tap()
@@ -293,7 +293,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         let close = app.buttons["reader-close"].firstMatch
         if !close.waitForExistence(timeout: 4) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         }
         XCTAssertTrue(close.waitForExistence(timeout: 6))
         close.tap()

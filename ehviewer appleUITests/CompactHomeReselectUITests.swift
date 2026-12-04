@@ -129,7 +129,7 @@ final class CompactHomeReselectUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         waitUntil(pages, isHittable: true)
         waitUntil(profileTab, isHittable: false)
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
         center.tap()
         waitUntil(pages, isHittable: false)
         waitUntil(profileTab, isHittable: false)

@@ -162,7 +162,6 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launchEnvironment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] = "1"
-        app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1"
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
@@ -240,7 +239,6 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launchEnvironment["EH_FIXTURE_VERTICAL_GESTURES"] = "1"
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
-        if splitCenter { app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1" }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))

@@ -77,14 +77,14 @@ struct ImageReaderView: View {
     /// 进度条拖动中的本地值 —— 松手才提交给 ViewModel
     @State private var isSeeking = false
     @State private var seekValue: Double = 0
-    @State private var tabletSeekCycle: UUID?
-    @State private var tabletSeekTimedOut = false
-    @State private var tabletSeekCommitPage: Int?
+    @State private var readerSeekCycle: UUID?
+    @State private var readerSeekTimedOut = false
+    @State private var readerSeekCommitPage: Int?
 
-    private var tabletSeekDeadline: UUID? {
-        guard usesSplitReaderCenter, showOverlay, !tabletSeekTimedOut, !isSeeking,
+    private var readerSeekDeadline: UUID? {
+        guard usesSplitReaderControls, showOverlay, !readerSeekTimedOut, !isSeeking,
               !showPageGrid, !showSettings, !showTutorial, isReaderSceneActive else { return nil }
-        return tabletSeekCycle
+        return readerSeekCycle
     }
 
     // 从设置读取
@@ -168,22 +168,15 @@ struct ImageReaderView: View {
     @State private var verticalPinch: (scale: CGFloat, anchor: ReaderVerticalMediaScroll.ZoomAnchor)?
     #endif
 
-    private var usesSplitReaderCenter: Bool {
+    private var artworkTapMap: ReaderArtworkTapMap {
         #if os(iOS)
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.enabled,
-           ProcessInfo.processInfo.environment["EH_FIXTURE_SPLIT_READER_CENTER"] == "1" { return true }
-        #endif
-        return UIDevice.current.userInterfaceIdiom == .pad
+        .androidTouch
         #else
-        return false
+        .desktop
         #endif
     }
 
-    // Preserve the legacy tap map outside the tablet port.
-    private var tapZoneRatio: CGFloat { usesSplitReaderCenter ? 1 / 3 : 0.30 }
-    /// 纵向边缘死区比例 (上下各 20%，防止误触)
-    private let tapZoneVerticalDeadZone: CGFloat = 0.20
+    private var usesSplitReaderControls: Bool { artworkTapMap == .androidTouch }
 
     /// 显式初始化器 (Fix D-2: 移除 isDownloaded 参数，由 ReaderViewModel 自行检查)
     init(
@@ -308,14 +301,14 @@ struct ImageReaderView: View {
         .task(id: canAutoPage) {
             await runAutoPage()
         }
-        .task(id: tabletSeekDeadline) { [deadline = tabletSeekDeadline] in
+        .task(id: readerSeekDeadline) { [deadline = readerSeekDeadline] in
             guard let deadline else { return }
             do { try await Task.sleep(for: .seconds(3)) }
             catch { return }
-            guard !Task.isCancelled, tabletSeekDeadline == deadline else { return }
+            guard !Task.isCancelled, readerSeekDeadline == deadline else { return }
             // The progress/auto-read panel times out, not the reader's Back
             // action. Keep a way out even while artwork is unavailable.
-            withAnimation(.easeInOut(duration: 0.2)) { tabletSeekTimedOut = true }
+            withAnimation(.easeInOut(duration: 0.2)) { readerSeekTimedOut = true }
         }
         .task(id: openAttempt) {
             await vm.openGallery(
@@ -744,8 +737,8 @@ struct ImageReaderView: View {
     /// 那里一直挡着；而往回翻常常是为了找刚才那一页，这时候突然弹出工具条
     /// 反而更碍事。要用工具条点一下屏幕中间就行。
     private func enterFullscreenOnAdvance(from old: Int?, to new: Int?) {
-        if usesSplitReaderCenter, let new, tabletSeekCommitPage == new {
-            tabletSeekCommitPage = nil
+        if usesSplitReaderControls, let new, readerSeekCommitPage == new {
+            readerSeekCommitPage = nil
             return
         }
         guard let new, let old, new > old, showOverlay else { return }
@@ -1524,7 +1517,15 @@ struct ImageReaderView: View {
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(SpatialTapGesture().onEnded { tap in
-                    _ = handleReaderControlTap(at: tap.location, in: geometry.size)
+                    guard usesSplitReaderControls, vm.totalPages > 0 else {
+                        _ = handleReaderControlTap(at: tap.location, in: geometry.size)
+                        return
+                    }
+                    if readingDirection == .topToBottom {
+                        handleSettledVerticalTap(at: tap.location, size: geometry.size)
+                    } else {
+                        handleTapZone(location: tap.location, viewSize: geometry.size)
+                    }
                 })
                 .accessibilityHidden(true)
         }
@@ -1532,60 +1533,48 @@ struct ImageReaderView: View {
 
     @discardableResult
     private func handleReaderControlTap(at point: CGPoint, in size: CGSize) -> Bool {
-        guard size.width > 0, size.height > 0 else { return false }
-        let x = point.x / size.width
-        let y = point.y / size.height
-        guard (tapZoneRatio...(1 - tapZoneRatio)).contains(x),
-              y > tapZoneVerticalDeadZone, y < 1 - tapZoneVerticalDeadZone else { return false }
-        // Keep the seek panel's prior visibility when opening settings. Closing
-        // settings returns to the same page and the same chrome state.
-        if usesSplitReaderCenter && y < 0.5 {
+        applyReaderControl(artworkTapMap.target(at: point, in: size))
+    }
+
+    @discardableResult
+    private func applyReaderControl(_ target: ReaderArtworkTapMap.Target) -> Bool {
+        switch target {
+        case .settings:
+            // Closing settings preserves the active page and seek panel.
             showSettings = true
-        } else {
+            return true
+        case .controls:
             toggleReaderControls()
+            return true
+        case .left, .right, .none:
+            return false
         }
-        return true
     }
 
     private func toggleReaderControls() {
         withAnimation(.easeInOut(duration: 0.2)) {
-            if usesSplitReaderCenter && showOverlay && tabletSeekTimedOut {
-                tabletSeekTimedOut = false
+            if usesSplitReaderControls && showOverlay && readerSeekTimedOut {
+                readerSeekTimedOut = false
             } else {
                 showOverlay.toggle()
             }
-            if usesSplitReaderCenter {
-                tabletSeekCycle = showOverlay ? UUID() : nil
-                if showOverlay { tabletSeekTimedOut = false }
+            if usesSplitReaderControls {
+                readerSeekCycle = showOverlay ? UUID() : nil
+                if showOverlay { readerSeekTimedOut = false }
             }
         }
     }
 
     private func handleTapZone(location: CGPoint, viewSize: CGSize) {
-        guard viewSize.width > 0 && viewSize.height > 0 else { return }
-        if handleReaderControlTap(at: location, in: viewSize) { return }
-
-        let relX = location.x / viewSize.width
-        let relY = location.y / viewSize.height
-
-        guard relY > tapZoneVerticalDeadZone && relY < (1 - tapZoneVerticalDeadZone) else {
-            return
-        }
-
-        if relX < tapZoneRatio {
-            // 左侧 25%: RTL → 下一页, LTR/垂直 → 上一页
-            if readingDirection == .rightToLeft {
-                goToNextPage()
-            } else {
-                goToPreviousPage()
-            }
-        } else if relX > (1 - tapZoneRatio) {
-            // 右侧 25%: RTL → 上一页, LTR/垂直 → 下一页
-            if readingDirection == .rightToLeft {
-                goToPreviousPage()
-            } else {
-                goToNextPage()
-            }
+        let target = artworkTapMap.target(at: location, in: viewSize)
+        if applyReaderControl(target) { return }
+        switch target {
+        case .left:
+            if readingDirection == .rightToLeft { goToNextPage() } else { goToPreviousPage() }
+        case .right:
+            if readingDirection == .rightToLeft { goToPreviousPage() } else { goToNextPage() }
+        case .settings, .controls, .none:
+            break
         }
     }
 
@@ -1594,8 +1583,8 @@ struct ImageReaderView: View {
     private func readerTutorialOverlay(geometry: GeometryProxy) -> some View {
         let w = geometry.size.width
         let h = geometry.size.height
-        let sideW = w * tapZoneRatio
-        let deadH = h * tapZoneVerticalDeadZone
+        let sideW = w * artworkTapMap.sideFraction
+        let deadH = h * artworkTapMap.verticalDeadZone
         let guidance = ReaderGestureGuidance(direction: readingDirection)
         #if os(macOS)
         let input: ReaderGestureGuidance.Input = .pointer
@@ -1622,7 +1611,7 @@ struct ImageReaderView: View {
             VStack(spacing: 8) {
                 Image(systemName: "hand.tap")
                     .font(.title)
-                if usesSplitReaderCenter {
+                if usesSplitReaderControls {
                     Text("中央上半部：阅读设置")
                         .font(.caption.bold())
                     Text("中央下半部：页码与返回")
@@ -1660,17 +1649,17 @@ struct ImageReaderView: View {
             .foregroundStyle(.white)
             .position(x: w - sideW / 2, y: h / 2)
 
-            // 上方死区标注
-            Text("此区单击无操作")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.5))
-                .position(x: w / 2, y: deadH / 2)
+            if deadH > 0 {
+                Text("此区单击无操作")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.5))
+                    .position(x: w / 2, y: deadH / 2)
 
-            // 下方死区标注
-            Text("此区单击无操作")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.5))
-                .position(x: w / 2, y: h - deadH / 2)
+                Text("此区单击无操作")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.5))
+                    .position(x: w / 2, y: h - deadH / 2)
+            }
 
             // 当前阅读模式的主要移动方式
             VStack(spacing: 4) {
@@ -1680,7 +1669,7 @@ struct ImageReaderView: View {
                     .font(.caption)
             }
             .foregroundStyle(.white.opacity(0.8))
-            .position(x: w / 2, y: h - deadH - 40)
+            .position(x: w / 2, y: h - max(deadH, 56) - 40)
 
             // 关闭按钮
             VStack {
@@ -1711,14 +1700,16 @@ struct ImageReaderView: View {
                 .fill(.white.opacity(0.2))
                 .frame(width: 1, height: h - deadH * 2)
                 .position(x: w - sideW, y: h / 2)
-            Rectangle()
-                .fill(.white.opacity(0.15))
-                .frame(width: w, height: 1)
-                .position(x: w / 2, y: deadH)
-            Rectangle()
-                .fill(.white.opacity(0.15))
-                .frame(width: w, height: 1)
-                .position(x: w / 2, y: h - deadH)
+            if deadH > 0 {
+                Rectangle()
+                    .fill(.white.opacity(0.15))
+                    .frame(width: w, height: 1)
+                    .position(x: w / 2, y: deadH)
+                Rectangle()
+                    .fill(.white.opacity(0.15))
+                    .frame(width: w, height: 1)
+                    .position(x: w / 2, y: h - deadH)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1743,7 +1734,7 @@ struct ImageReaderView: View {
             Spacer()
 
             // 底部工具栏 — 从底部滑入
-            if showOverlay && (!usesSplitReaderCenter || !tabletSeekTimedOut) {
+            if showOverlay && (!usesSplitReaderControls || !readerSeekTimedOut) {
                 bottomBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -1818,7 +1809,7 @@ struct ImageReaderView: View {
 
     /// 底部页码文案 —— 双页时显示成 "12–13"
     private var pageIndicatorText: String {
-        if usesSplitReaderCenter && isSeeking { return "\(displayedPage + 1)" }
+        if usesSplitReaderControls && isSeeking { return "\(displayedPage + 1)" }
         if vm.isDoublePageEnabled, let idx = vm.currentSpreadIndex, idx < vm.spreads.count {
             let spread = vm.spreads[idx]
             if let sec = spread.secondaryPage {
@@ -1875,7 +1866,7 @@ struct ImageReaderView: View {
     @ViewBuilder
     private var readerSeekControl: some View {
         #if os(iOS)
-        if usesSplitReaderCenter {
+        if usesSplitReaderControls {
             TabletReaderSeekSlider(
                 page: vm.currentPage, maximum: max(1, vm.totalPages - 1),
                 onBegin: {
@@ -1886,7 +1877,7 @@ struct ImageReaderView: View {
                 onFinish: { target in finishReaderSeek(target) },
                 onCancel: {
                     isSeeking = false
-                    tabletSeekCycle = UUID()
+                    readerSeekCycle = UUID()
                 }
             )
             .frame(height: 32)
@@ -1918,9 +1909,9 @@ struct ImageReaderView: View {
 
     private func finishReaderSeek(_ target: Int) {
         isSeeking = false
-        if usesSplitReaderCenter { tabletSeekCycle = UUID() }
+        if usesSplitReaderControls { readerSeekCycle = UUID() }
         guard target != vm.currentPage, target >= 0, target < vm.totalPages else { return }
-        if usesSplitReaderCenter { tabletSeekCommitPage = target }
+        if usesSplitReaderControls { readerSeekCommitPage = target }
         vm.currentPage = target
         vm.lazyCurrentPage = target
         vm.verticalScrollPage = target

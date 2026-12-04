@@ -199,7 +199,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
     @MainActor private func revealToolsOnPageTwo(_ app: XCUIApplication) {
         if !app.buttons["reader-pages"].waitForExistence(timeout: 3) {
             XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5))
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         }
     }
 
