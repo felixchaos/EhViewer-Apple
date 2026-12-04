@@ -12,6 +12,14 @@ import Testing
         #expect(DownloadPagination(count: 0, requestedPage: 99, pageSize: 50, enabled: true).range.isEmpty)
     }
 
+    @Test func fivePageButtonsFollowTheReferenceWindow() {
+        for (page, expected) in [(0, 0..<5), (5, 3..<8), (10, 6..<11)] {
+            let projection = DownloadPagination(count: 501, requestedPage: page, pageSize: 50, enabled: true)
+            #expect(projection.pageButtons == expected)
+        }
+        #expect(DownloadPagination(count: 501, requestedPage: 1, pageSize: 200, enabled: true).pageButtons == 0..<3)
+    }
+
     @Test(arguments: [50, 100, 200, 300, 500])
     func pagesPartitionListWithoutRepeatingOrSkippingRecords(_ size: Int) {
         let count = 1_123

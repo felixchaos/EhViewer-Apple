@@ -8,6 +8,13 @@ public struct DownloadPagination: Equatable, Sendable {
     public let pageCount: Int
     public let range: Range<Int>
 
+    /// Up to five page buttons, centered when both sides have room.
+    public var pageButtons: Range<Int> {
+        let length = min(5, pageCount)
+        let first = min(max(0, index - 2), pageCount - length)
+        return first..<(first + length)
+    }
+
     public init(count: Int, requestedPage: Int, pageSize: Int, enabled: Bool) {
         let count = max(0, count)
         let size = max(1, pageSize)

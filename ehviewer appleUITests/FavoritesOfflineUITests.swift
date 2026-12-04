@@ -36,22 +36,35 @@ final class FavoritesOfflineUITests: XCTestCase {
         let fifty = app.buttons["每页 50 本"].firstMatch
         XCTAssertTrue(fifty.waitForExistence(timeout: 5))
         fifty.tap()
-        XCTAssertEqual(indicator.label, "第 1 / 11 页")
+        XCTAssertEqual(indicator.label, "共 501 本")
+        XCTAssertEqual(indicator.value as? String, "第 1 / 11 页")
+        func numbered(_ p: Int) -> XCUIElement { app.buttons["downloads-page-number-\(p)"].firstMatch }
+        func buttonsVisible(_ range: ClosedRange<Int>) {
+            XCTAssertEqual((1...11).filter { numbered($0).exists }, Array(range))
+        }
+        buttonsVisible(1...5)
         XCTAssertTrue(app.staticTexts["Pagination fixture 1"].isHittable)
+        numbered(5).tap()
+        XCTAssertTrue(app.staticTexts["Pagination fixture 201"].waitForExistence(timeout: 7))
+        numbered(6).tap()
+        XCTAssertEqual(indicator.value as? String, "第 6 / 11 页")
+        buttonsVisible(4...8)
+        XCTAssertTrue(app.staticTexts["Pagination fixture 251"].waitForExistence(timeout: 7))
+        numbered(8).tap()
+        numbered(10).tap()
+        numbered(11).tap()
+        XCTAssertTrue(app.staticTexts["Pagination fixture 501"].waitForExistence(timeout: 7))
+        buttonsVisible(7...11)
         let next = app.buttons["downloads-page-next"]
-        next.tap()
-        XCTAssertTrue(app.staticTexts["Pagination fixture 51"].waitForExistence(timeout: 7))
-        XCTAssertEqual(indicator.label, "第 2 / 11 页")
-        XCTAssertFalse(app.staticTexts["Pagination fixture 1"].exists)
-
+        XCTAssertFalse(next.isEnabled)
         menu.tap()
         let twoHundred = app.buttons["每页 200 本"].firstMatch
         XCTAssertTrue(twoHundred.waitForExistence(timeout: 5))
         twoHundred.tap()
-        XCTAssertEqual(indicator.label, "第 1 / 3 页")
+        XCTAssertEqual(indicator.value as? String, "第 1 / 3 页")
         next.tap()
         XCTAssertTrue(app.staticTexts["Pagination fixture 201"].waitForExistence(timeout: 7))
-        XCTAssertEqual(indicator.label, "第 2 / 3 页")
+        XCTAssertEqual(indicator.value as? String, "第 2 / 3 页")
 
         let actions = app.buttons["downloads-actions"].firstMatch
         actions.tap()

@@ -217,8 +217,6 @@ struct DownloadsView: View {
                     storageOverview
                 }
 
-                if page.isPaginated { downloadPageBar(page) }
-
                 // 内容
                 if visible.isEmpty {
                     EhStateView(kind: .empty(
@@ -230,6 +228,11 @@ struct DownloadsView: View {
                 } else {
                     downloadList(visible, scope: all)
                         .id(page.index)
+                }
+
+                if page.isPaginated {
+                    Divider()
+                    downloadPageBar(page, count: all.count)
                 }
 
                 // 批量操作底栏
@@ -1059,47 +1062,94 @@ struct DownloadsView: View {
         return origin.selecting(tag)
     }
 
-    private func downloadPageBar(_ page: DownloadPagination) -> some View {
-        HStack(spacing: 10) {
+    private func downloadPageBar(_ page: DownloadPagination, count: Int) -> some View {
+        let total = Text("共 \(count) 本")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .accessibilityValue("第 \(page.index + 1) / \(page.pageCount) 页")
+            .accessibilityIdentifier("downloads-page-indicator")
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                total.fixedSize()
+                downloadPageButtons(page).fixedSize()
+                downloadPageSizeMenu().fixedSize()
+            }
+            VStack(spacing: 0) {
+                downloadPageButtons(page)
+                HStack {
+                    total
+                    Spacer(minLength: 4)
+                    downloadPageSizeMenu()
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, EhSpacing.page)
+        .padding(.vertical, 2)
+        .background(EhColor.background)
+    }
+
+    private func downloadPageButtons(_ page: DownloadPagination) -> some View {
+        HStack(spacing: 2) {
             Button { requestedDownloadPage = page.index - 1 } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                Image(systemName: "chevron.left").frame(width: 34, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("上一页")
             .accessibilityIdentifier("downloads-page-previous")
             .disabled(page.index == 0 || isSelectMode)
 
-            Text("第 \(page.index + 1) / \(page.pageCount) 页")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("downloads-page-indicator")
+            ForEach(page.pageButtons, id: \.self) { index in
+                let current = index == page.index
+                Button {
+                    requestedDownloadPage = index
+                } label: {
+                    Text((index + 1).formatted(.number.grouping(.never)))
+                        .font(.footnote.monospacedDigit().weight(current ? .bold : .regular))
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 30, minHeight: 44)
+                        .background {
+                            if current {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(EhColor.accent.opacity(0.15))
+                                    .padding(.vertical, 8)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("第 \(index + 1) 页")
+                .accessibilityAddTraits(current ? .isSelected : [])
+                .accessibilityIdentifier("downloads-page-number-\(index + 1)")
+                .disabled(isSelectMode)
+            }
 
             Button { requestedDownloadPage = page.index + 1 } label: {
-                Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+                Image(systemName: "chevron.right").frame(width: 34, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("下一页")
             .accessibilityIdentifier("downloads-page-next")
             .disabled(page.index + 1 >= page.pageCount || isSelectMode)
-
-            Spacer(minLength: 2)
-
-            Menu {
-                ForEach(AppSettings.downloadPageSizes, id: \.self) { size in
-                    Button("每页 \(size) 本") {
-                        guard size != downloadPageSize else { return }
-                        requestedDownloadPage = page.range.lowerBound / size
-                        if persistsPreferences { AppSettings.shared.downloadPageSize = size }
-                        else { localDownloadPageSize = size }
-                    }
-                }
-            } label: {
-                Label("每页 \(downloadPageSize) 本", systemImage: "chevron.down")
-                    .font(.subheadline)
-            }
-            .accessibilityIdentifier("downloads-page-size")
-            .disabled(isSelectMode)
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, EhSpacing.page)
+    }
+
+    private func downloadPageSizeMenu() -> some View {
+        Menu {
+            ForEach(AppSettings.downloadPageSizes, id: \.self) { size in
+                Button("每页 \(size) 本") {
+                    guard size != downloadPageSize else { return }
+                    requestedDownloadPage = 0
+                    if persistsPreferences { AppSettings.shared.downloadPageSize = size }
+                    else { localDownloadPageSize = size }
+                }
+            }
+        } label: {
+            Label("每页 \(downloadPageSize) 本", systemImage: "chevron.down")
+                .font(.caption)
+                .padding(.vertical, 8)
+        }
+        .accessibilityIdentifier("downloads-page-size")
+        .disabled(isSelectMode)
     }
 
     private func downloadList(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
