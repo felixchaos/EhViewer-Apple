@@ -59,6 +59,52 @@ import EhSpider
         if continuous { #expect(notices.dropLast().allSatisfy { !$0.isFinal && $0.batchID == firstNotice.batchID }) }
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func batchResumeHonorsOrderWithoutInterruptingActiveOrReorderingDisplay(_ ascending: Bool, _ selection: Bool) async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let a = fixture(101), b = fixture(102), outside = fixture(103)
+        let completed = fixture(104), active = fixture(105), waiting = fixture(106)
+        for (gallery, state, timestamp) in [
+            (a, DownloadManager.stateNone, 10), (b, DownloadManager.stateFailed, 20),
+            (outside, DownloadManager.stateNone, 30), (completed, DownloadManager.stateFinish, 40)
+        ] {
+            try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: gallery, state: state),
+                                                                    date: Date(timeIntervalSince1970: Double(timestamp))))
+        }
+        let gate = HeldTransfer(gid: active.gid)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { gallery, _, _ in
+            if gallery.gid == active.gid { return gate }
+            let transfer = HeldTransfer(gid: gallery.gid)
+            Task { await transfer.allowReturn() }
+            return transfer
+        })
+        let listener = RecordingListener()
+        await manager.setListener(listener)
+        #expect(await manager.startDownload(gallery: active) == .enqueued)
+        await gate.waitUntilStarted()
+        #expect(await manager.startDownload(gallery: waiting) == .enqueued)
+        let displayed = await manager.getAllTasks().map(\.gallery.gid)
+
+        let requested = selection ? [a.gid, completed.gid, b.gid, a.gid] : nil
+        await manager.resumeBatch(gids: requested, ascending: ascending)
+        #expect(await manager.getTaskState(gid: active.gid) == DownloadManager.stateDownload)
+        #expect(await manager.getTaskState(gid: waiting.gid) == DownloadManager.stateWait)
+        #expect(await manager.getTaskState(gid: completed.gid) == DownloadManager.stateFinish)
+        #expect(await manager.getTaskState(gid: outside.gid) == (selection ? DownloadManager.stateNone : DownloadManager.stateWait))
+        let forward = selection ? [a.gid, b.gid] : [outside.gid, b.gid, a.gid]
+        let newTasks = ascending ? forward : Array(forward.reversed())
+
+        await gate.allowReturn()
+        await listener.waitUntilFinished(count: 2 + newTasks.count)
+        let completions = await listener.completions.map(\.gid)
+        let expected = !selection && !ascending
+            ? [active.gid] + newTasks + [waiting.gid] : [active.gid, waiting.gid] + newTasks
+        #expect(completions == expected)
+        #expect(await manager.getAllTasks().map(\.gallery.gid) == displayed)
+    }
+
     @Test func batchCommandsPreserveIneligibleStatesAndCompletedFiles() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

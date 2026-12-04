@@ -160,7 +160,8 @@ struct DownloadsView: View {
     var body: some View {
         let base = tasksMatchingLabelCategoryAndSearch
         let visible = shownTasks(in: base)
-        let visibleGids = Set(visible.map(\.gallery.gid))
+        let orderedGids = visible.map(\.gallery.gid)
+        let visibleGids = Set(orderedGids)
         let selected = selectedGids.intersection(visibleGids)
 
         NavigationStack {
@@ -171,7 +172,7 @@ struct DownloadsView: View {
                         Label("搜索下载", systemImage: "magnifyingglass").labelStyle(.iconOnly)
                     }
                     .accessibilityIdentifier("downloads-search-open")
-                    mainToolbarMenu(base: base, visibleGids: visibleGids, selected: selected)
+                    mainToolbarMenu(base: base, visibleGids: visibleGids, orderedGids: orderedGids, selected: selected)
                 }
 
                 // 标签选择栏
@@ -207,7 +208,7 @@ struct DownloadsView: View {
 
                 // 批量操作底栏
                 if isSelectMode {
-                    batchActionBar(visibleGids: visibleGids, selected: selected)
+                    batchActionBar(visibleGids: visibleGids, orderedGids: orderedGids, selected: selected)
                 }
             }
             .ehCompactHeader()
@@ -431,7 +432,7 @@ struct DownloadsView: View {
 
     // MARK: - 批量操作底栏
 
-    private func batchActionBar(visibleGids: Set<Int64>, selected: Set<Int64>) -> some View {
+    private func batchActionBar(visibleGids: Set<Int64>, orderedGids: [Int64], selected: Set<Int64>) -> some View {
         // 浮起玻璃条而非通栏工具栏：与底部导航条同一语言，
         // 且多选态下它是临时出现的，浮条更像「临时接管」而不是常驻结构
         HStack(spacing: 0) {
@@ -451,7 +452,7 @@ struct DownloadsView: View {
             }
 
             batchButton(symbol: "play.fill", title: "开始", enabled: !eligibleForResume(selected).isEmpty) {
-                batchResume(selected)
+                batchResume(orderedGids.filter { selected.contains($0) })
             }
             batchButton(symbol: "pause.fill", title: "暂停", enabled: !eligibleForPause(selected).isEmpty) {
                 batchPause(selected)
@@ -794,7 +795,7 @@ struct DownloadsView: View {
 
     // MARK: - 主工具栏菜单
 
-    private func mainToolbarMenu(base: [DownloadTask], visibleGids: Set<Int64>, selected: Set<Int64>) -> some View {
+    private func mainToolbarMenu(base: [DownloadTask], visibleGids: Set<Int64>, orderedGids: [Int64], selected: Set<Int64>) -> some View {
         Menu {
             if isSelectMode {
                 // 选择模式工具
@@ -809,7 +810,7 @@ struct DownloadsView: View {
                 Divider()
 
                 Button {
-                    batchResume(selected)
+                    batchResume(orderedGids.filter { selected.contains($0) })
                 } label: {
                     Label("批量开始 (\(eligibleForResume(selected).count))", systemImage: "play")
                 }
@@ -1334,13 +1335,12 @@ struct DownloadsView: View {
         }
     }
 
-    private func batchResume(_ selected: Set<Int64>) {
-        let targets = eligibleForResume(selected)
+    private func batchResume(_ selectedInDisplayOrder: [Int64]) {
+        let targets = eligibleForResume(Set(selectedInDisplayOrder))
         guard !targets.isEmpty else { return }
+        let ordered = selectedInDisplayOrder.filter { targets.contains($0) }
         Task {
-            for gid in targets {
-                await DownloadManager.shared.resumeDownload(gid: gid)
-            }
+            await DownloadManager.shared.resumeBatch(gids: ordered, ascending: AppSettings.shared.downloadOrderAscending)
             await vm.loadTasks()
             exitSelectMode()
         }
@@ -1694,11 +1694,7 @@ class DownloadsViewModel {
 
     func resumeAll() {
         Task {
-            for task in tasks where task.state == DownloadManager.stateNone || task.state == DownloadManager.stateFailed {
-                await DownloadManager.shared.resumeDownload(gid: task.gallery.gid)
-            }
-            // 强制尝试处理队列 (防止 isRunning 残留为 true 导致队列卡死)
-            await DownloadManager.shared.kickQueue()
+            await DownloadManager.shared.resumeBatch(ascending: AppSettings.shared.downloadOrderAscending)
             await loadTasks()
         }
     }

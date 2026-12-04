@@ -1006,6 +1006,15 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            Toggle("正序下载", isOn: Binding(
+                get: { AppSettings.shared.downloadOrderAscending },
+                set: { AppSettings.shared.downloadOrderAscending = $0 }
+            ))
+            .accessibilityIdentifier("settings-download-order")
+            Text("适用于全部开始和批量开始。关闭后按反向顺序启动，不中断正在下载的任务。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
             // 下载延迟 (对齐 Android Settings.KEY_DOWNLOAD_DELAY)
             Stepper("下载延迟: \(vm.downloadDelay) ms", value: $vm.downloadDelay, in: 0...2000, step: 100)
 

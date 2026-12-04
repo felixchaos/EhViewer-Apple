@@ -54,6 +54,29 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(reads(timeout, as: "不设时限"))
     }
 
+    @MainActor func testBatchDownloadOrderPersistsAfterReopening() {
+        let app = launch()
+        let entry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        let order = app.switches["settings-download-order"].firstMatch
+        for _ in 0..<4 where !order.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(order.isHittable, app.debugDescription)
+        let original = order.value as? String
+        XCTAssertNotNil(original)
+        order.tap()
+        let changed = order.value as? String
+        XCTAssertNotEqual(original, changed)
+        back(in: app)
+        entry.tap()
+        for _ in 0..<4 where !order.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(order.isHittable)
+        XCTAssertEqual(order.value as? String, changed)
+        order.tap()
+        XCTAssertEqual(order.value as? String, original)
+    }
+
     @MainActor func testPreloadChangesEffectiveLimitAndPersistsOnLowMemoryDevice() {
         let app = launch(lowMemoryPreload: true)
         let entry = app.buttons["settings-downloads-entry"].firstMatch

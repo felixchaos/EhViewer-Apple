@@ -52,6 +52,9 @@ public actor DownloadManager {
         let confirmedDirectory: URL?
     }
 
+    // Batch execution order is independent of display and persisted metadata.
+    // The identities prevent a removed record from giving its slot to a replacement.
+    private var batchWaitingOrder: [UUID] = []
     private var activeAttempt: Attempt?
     private var notificationBatchID: UUID?
     // A retired attempt no longer accepts updates, but keeps the transfer
@@ -315,6 +318,8 @@ public actor DownloadManager {
         guard let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }),
               downloadQueue[index].canPause else { return }
         let wasActive = activeAttempt?.gid == gid
+        let identity = downloadQueue[index].recordIdentity
+        batchWaitingOrder.removeAll { $0 == identity }
         if wasActive { retireActiveAttempt() }
         downloadQueue[index].state = Self.stateNone
         downloadQueue[index].spider = nil
@@ -328,6 +333,7 @@ public actor DownloadManager {
         retireActiveAttempt()
         startQueueAfterDrain = false
         recoverForegroundAfterDrain = false
+        batchWaitingOrder.removeAll()
 
         // 暂停队列中所有等待/下载中的任务
         for i in downloadQueue.indices {
@@ -347,8 +353,36 @@ public actor DownloadManager {
         resumeDownload(at: index)
     }
 
+    /// Re-evaluate all targets in one actor turn. A selected batch follows the
+    /// provided visible order; all-start follows the manager's normal order.
+    /// Global reverse-start puts the new batch ahead of existing waiters,
+    /// as on Android. The running transfer never changes.
+    public func resumeBatch(gids: [Int64]? = nil, ascending: Bool) {
+        let existingOrder = orderedWaitingIndices().map { downloadQueue[$0].recordIdentity }
+        let chosen: [Int]
+        if let gids {
+            let byID = Dictionary(downloadQueue.enumerated().map { ($0.element.gallery.gid, $0.offset) },
+                                  uniquingKeysWith: { first, _ in first })
+            var seen = Set<Int64>()
+            chosen = gids.compactMap { gid in
+                guard seen.insert(gid).inserted else { return nil }
+                return byID[gid]
+            }
+        } else {
+            chosen = Array(downloadQueue.indices)
+        }
+        let order = ascending ? chosen : Array(chosen.reversed())
+        let added = order.compactMap { index in
+            resumeDownload(at: index, startImmediately: false) ? downloadQueue[index].recordIdentity : nil
+        }
+        if !added.isEmpty {
+            batchWaitingOrder = gids == nil && !ascending ? added + existingOrder : existingOrder + added
+        }
+        processQueue()
+    }
+
     @discardableResult
-    private func resumeDownload(at index: Int) -> Bool {
+    private func resumeDownload(at index: Int, startImmediately: Bool = true) -> Bool {
         guard downloadQueue[index].canResume else { return false }
         let gid = downloadQueue[index].gallery.gid
         do {
@@ -357,7 +391,7 @@ public actor DownloadManager {
             return false
         }
         downloadQueue[index].state = Self.stateWait
-        processQueue()
+        if startImmediately { processQueue() }
         return true
     }
 
@@ -373,6 +407,7 @@ public actor DownloadManager {
 
     private func deleteDownload(gid: Int64, deleteFiles: Bool, confirmedDirectory: URL?) {
         let task = downloadQueue.first(where: { $0.gallery.gid == gid })
+        if let identity = task?.recordIdentity { batchWaitingOrder.removeAll { $0 == identity } }
         if activeAttempt?.gid == gid { retireActiveAttempt() }
         downloadQueue.removeAll { $0.gallery.gid == gid }
         try? database.deleteDownload(gid: gid)
@@ -503,6 +538,9 @@ public actor DownloadManager {
         startQueueAfterDrain = false
         recoverForegroundAfterDrain = false
         if let index = downloadQueue.firstIndex(where: { $0.gallery.gid == attempt.gid }) {
+            if !batchWaitingOrder.isEmpty {
+                batchWaitingOrder.insert(downloadQueue[index].recordIdentity, at: 0)
+            }
             downloadQueue[index].state = Self.stateWait
             downloadQueue[index].spider = nil
             try? database.updateDownloadState(gid: attempt.gid, state: Self.stateWait)
@@ -545,11 +583,25 @@ public actor DownloadManager {
         return true
     }
 
+    private func orderedWaitingIndices() -> [Int] {
+        let indices = downloadQueue.indices.filter {
+            downloadQueue[$0].state == Self.stateWait && Self.isRunnable(downloadQueue[$0])
+        }
+        guard !batchWaitingOrder.isEmpty else { return indices }
+        let indexForIdentity = Dictionary(uniqueKeysWithValues: indices.map { (downloadQueue[$0].recordIdentity, $0) })
+        let scheduled = batchWaitingOrder.compactMap { indexForIdentity[$0] }
+        let prioritized = Set(scheduled)
+        return scheduled + indices.filter { !prioritized.contains($0) }
+    }
+
     private func processQueue(foregroundOnly: Bool = false) {
         guard activeAttempt == nil else { return }
-        guard let index = downloadQueue.firstIndex(where: {
-            $0.state == Self.stateWait && Self.isRunnable($0)
-        }) else { return }
+        let next = if batchWaitingOrder.isEmpty {
+            downloadQueue.firstIndex { $0.state == Self.stateWait && Self.isRunnable($0) }
+        } else {
+            orderedWaitingIndices().first
+        }
+        guard let index = next else { batchWaitingOrder.removeAll(); return }
         guard runner == nil else {
             if foregroundOnly {
                 recoverForegroundAfterDrain = true
@@ -559,6 +611,8 @@ public actor DownloadManager {
             return
         }
 
+        let identity = downloadQueue[index].recordIdentity
+        batchWaitingOrder.removeAll { $0 == identity }
         let batchID = notificationBatchID ?? UUID()
         notificationBatchID = batchID
         let attempt = Attempt(gid: downloadQueue[index].gallery.gid, batchID: batchID)

@@ -86,6 +86,11 @@ public final class AppSettings: @unchecked Sendable {
         set { _defaults.set(newValue, forKey: "preload_image") }
     }
 
+    public var downloadOrderAscending: Bool {
+        get { readPreference(\.downloadOrderAscending) { _defaults.object(forKey: "download_order_asc") as? Bool ?? true } }
+        set { updatePreference(\.downloadOrderAscending) { _defaults.set(newValue, forKey: "download_order_asc") } }
+    }
+
     @ObservationIgnored
     public var downloadDelay: Int {
         get { _defaults.integer(forKey: "download_delay") }
@@ -720,6 +725,7 @@ public final class AppSettings: @unchecked Sendable {
             "built_in_hosts": false,    // iOS URLSession 域名前置不可靠，默认禁用
             "multi_thread_download": 3,
             "preload_image": 5,
+            "download_order_asc": true,
             "download_timeout": 60,
             "read_cache_size": 320,
             // 新增默认值

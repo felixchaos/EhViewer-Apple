@@ -27,6 +27,16 @@ import Testing
         #expect(AppSettings(defaults: defaults).downloadTimeout == 0)
     }
 
+    @Test func batchOrderDefaultsToForwardAndPreservesReverseChoice() throws {
+        let suite = "EhDownloadOrderTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.downloadOrderAscending)
+        settings.downloadOrderAscending = false
+        #expect(!AppSettings(defaults: defaults).downloadOrderAscending)
+    }
+
     @Test func cancelledWaiterQuitsBeforeActiveImagesReleaseSlots() async throws {
         let limiter = EhRateLimiter()
         for _ in 0..<5 { try await limiter.acquireImageSlot() }
