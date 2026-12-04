@@ -190,8 +190,16 @@ final class FavoritesOfflineUITests: XCTestCase {
         let clear = app.buttons["清空当前已完成"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
         clear.tap()
-        XCTAssertTrue(app.staticTexts["删除 1 个已完成的下载？"].waitForExistence(timeout: 5))
-        app.buttons["取消"].tap()
+        let confirmation = app.staticTexts["删除 1 个已完成的下载？"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.isHittable {
+            cancel.tap()
+        } else {
+            // The anchored confirmation can omit its Cancel button.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.85)).tap()
+        }
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         XCTAssertTrue(match.exists)
 
         let back = app.buttons["workspace-back"].firstMatch
