@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import EhModels
 import EhSettings
 import EhDownload
@@ -6,6 +7,40 @@ import EhDownload
 /// Query syntax shared by browsing interfaces. Focus, token appearance and the
 /// decision to submit stay with the caller.
 nonisolated enum GallerySearchQuery {
+    static let suggestionHistoryLimit = 100
+
+    static func matchingSuggestionHistory(_ history: [String], query: String) -> [String] {
+        guard !query.isEmpty else { return Array(history.prefix(suggestionHistoryLimit)) }
+        let pattern = query + "%"
+        return history.prefix(suggestionHistoryLimit).filter {
+            !$0.utf8.elementsEqual(query.utf8) && sqlite3_strlike(pattern, $0, 0) == 0
+        }
+    }
+
+    /// Lookup spans the plain words after the last qualified/completed term.
+    /// Its range intentionally differs from the single-word insertion range.
+    static func suggestionLookup(_ text: String) -> String? {
+        let fromEnd = text.split(separator: " ", omittingEmptySubsequences: false)
+            .reversed().drop(while: \.isEmpty)
+        let suffix = fromEnd.prefix { !$0.contains(":") && !$0.contains("$") }
+        let phrase = suffix.reversed().joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return phrase.isEmpty ? nil : phrase
+    }
+
+    static func insertingSuggestion(_ suggestion: String, into draft: String) -> String {
+        let parts = suggestion.split(separator: ":", omittingEmptySubsequences: false)
+        let token: String
+        if parts.count == 2, !parts[1].isEmpty,
+           let prefix = parts[0] == "location" ? "loc:" : EhTagDatabase.namespaceToPrefix[String(parts[0])] {
+            token = prefix + "\"" + parts[1] + "$\""
+        } else {
+            token = suggestion
+        }
+        guard let separator = draft.lastIndex(of: " ") else { return token }
+        let retained = String(draft[..<separator].reversed().drop(while: { $0 == " " }).reversed())
+        return retained.isEmpty ? token : retained + "  " + token
+    }
+
     static func fieldQuery(tokens: [String], text: String) -> String {
         let typed = text.trimmingCharacters(in: .whitespaces)
         return (tokens + (typed.isEmpty ? [] : [typed])).joined(separator: " ")
@@ -52,25 +87,6 @@ nonisolated enum GallerySearchQuery {
             return Field(tokens: tokens + [literal, tag], text: "").submittedQuery
         }
 
-        /// The suggestion replaces only the unfinished suffix, never an
-        /// unchanged applied title. A fresh draft keeps the prior chip behavior.
-        func queryPickingSuggestion(_ tag: String, lastApplied: Field?, unfinishedPrefix: String?) -> String? {
-            guard !tag.isEmpty, !tokens.contains(tag) else { return nil }
-            let applied = lastApplied?.text.trimmingCharacters(in: .whitespaces) ?? ""
-            let literal = text.trimmingCharacters(in: .whitespaces)
-            let retained: String
-            if applied.isEmpty {
-                retained = ""
-            } else if literal == applied {
-                retained = literal
-            } else {
-                retained = unfinishedPrefix?.trimmingCharacters(in: .whitespaces) ?? literal
-            }
-
-            guard !GallerySearchQuery.containsTerm(tag, in: retained) else { return nil }
-            let terms = retained.isEmpty ? tokens + [tag] : tokens + [retained, tag]
-            return Field(tokens: terms, text: "").submittedQuery
-        }
     }
 
     fileprivate static func firstTerm(in text: Substring) -> (end: String.Index, complete: Bool) {

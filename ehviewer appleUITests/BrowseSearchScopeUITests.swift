@@ -145,22 +145,56 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(removed.waitForNonExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "draft")
 
-        rows["draft-kept"].firstMatch.tap()
-        XCTAssertEqual(field.value as? String, "draft-kept")
+        let history = #"draft-kept l:"english$""#
+        rows[history].firstMatch.tap()
+        XCTAssertEqual(field.value as? String, history)
+        XCTAssertTrue(rows[history].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(options.isHittable)
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
-        field.typeText(" fixt")
+        field.typeText(" ice cr")
         let tag = app.buttons["advanced-query-tag"].firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 5))
         tag.tap()
-        XCTAssertEqual((field.value as? String)?.trimmingCharacters(in: .whitespaces), "draft-kept f:fixturetag$")
+        let expected = #"draft-kept l:"english$" ice  c:"ice crown$""#
+        XCTAssertEqual(field.value as? String, expected)
         options.buttons["advanced-search-back"].tap()
-        XCTAssertEqual(entry.label.trimmingCharacters(in: .whitespaces), "draft-kept f:fixturetag$")
+        XCTAssertEqual(entry.label, expected)
         XCTAssertEqual(from.value as? String, "17")
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
         options.buttons["应用"].tap()
         XCTAssertTrue(app.staticTexts["Only one watched draft request"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
+    }
+
+    @MainActor func testOrdinaryHistoryAndTrailingBlankTagWaitForSubmit() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ADVANCED_DRAFT"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        app.textFields.firstMatch.tap()
+        let field = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("l:")
+        let history = #"l:"english$" ice"#
+        let row = app.buttons.matching(identifier: "browse-query-history")[history].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertEqual(field.value as? String, history)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
+        field.typeText(" cr ")
+        let tag = app.buttons["browse-query-tag"].firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5))
+        tag.tap()
+        XCTAssertEqual(field.value as? String, #"l:"english$" ice cr  c:"ice crown$""#)
+        XCTAssertFalse(app.staticTexts["Confirmed ordinary draft request"].exists)
+        XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
+        field.typeText("\n")
+        XCTAssertTrue(app.staticTexts["Confirmed ordinary draft request"].waitForExistence(timeout: 8))
     }
 
     @MainActor func testAdvancedLinkOpensDetailAndBackKeepsWatchedDraft() throws {

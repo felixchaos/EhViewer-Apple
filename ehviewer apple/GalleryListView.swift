@@ -1184,8 +1184,8 @@ struct GalleryListView: View {
         .onChange(of: browsePageVisible) { _, visible in
             if !visible { isSearchFocused = false }
         }
-        .onChange(of: searchFieldText) { _, text in
-            viewModel.updateSuggestions(for: text)
+        .onChange(of: isSearchFocused) { _, focused in
+            if focused { viewModel.loadSearchHistory() }
         }
         .onChange(of: searchTokens) { _, tokens in
             let isProgrammatic = programmaticTokens == tokens
@@ -1387,6 +1387,7 @@ struct GalleryListView: View {
     }
 
     private func openAdvancedSearch() {
+        viewModel.loadSearchHistory()
         #if os(iOS)
         if onSearchSubmit != nil {
             browseAdvancedQuery = searchField.submittedQuery
@@ -1466,20 +1467,13 @@ struct GalleryListView: View {
         }
     }
 
-    private func pickSearchSuggestion(_ tag: String) {
-        let prefix = EhTagDatabase.extractLastKeyword(from: searchFieldText)?.prefix
-        if let query = searchField.queryPickingSuggestion(tag, lastApplied: lastAppliedField,
-                                                         unfinishedPrefix: prefix) {
-            submitSearch(query)
-        }
-    }
-
     private func submitSearch() {
         submitSearch(searchField.submittedQuery)
     }
 
     private func submitSearch(_ query: String, fullSite: Bool = false) {
         isSearchFocused = false
+        viewModel.addSearchToHistory(query)
         if workspaceRoute != nil {
             syncField(from: query)
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: viewModel.appliedFilters))
@@ -1487,7 +1481,6 @@ struct GalleryListView: View {
             // The retained source belongs to its prior editing state. The
             // results list will fill its field from the submitted snapshot.
             restoreAppliedSearchField()
-            viewModel.addSearchToHistory(query)
             if fullSite {
                 var filters = initialSavedSearch?.initialFilters ?? .init()
                 filters.mode = .normal
@@ -1595,16 +1588,14 @@ struct GalleryListView: View {
         if isSearchFocused {
             SearchFocusPanel(
                 text: searchFieldText,
-                tokens: $searchTokens,
-                suggestions: viewModel.suggestions,
+                query: searchTokens.isEmpty ? searchFieldText : searchTokens.joined(separator: " ") +
+                    (searchFieldText.isEmpty ? "" : " " + searchFieldText),
                 history: viewModel.searchHistory,
-                onPickSuggestion: { pickSearchSuggestion($0) },
-                onClearHistory: { viewModel.clearSearchHistory() },
-                onPickHistory: { term in
-                    // Restore the selected query for editing, but submit the
-                    // original term exactly once rather than rebuilding it.
-                    submitSearch(term)
+                onPickSuggestion: {
+                    searchFieldText = GallerySearchQuery.insertingSuggestion($0, into: searchFieldText)
                 },
+                onRemoveHistory: { viewModel.removeSearchHistory($0) },
+                onPickHistory: { setSearchField(.init(tokens: [], text: $0)) },
                 onOpenTagSelector: { showTagSelector = true },
                 onOpenAdvancedSearch: {
                     if workspaceRoute?.origin.cloudSlot != nil {
@@ -1625,36 +1616,6 @@ struct GalleryListView: View {
                 }
             )
             .transition(.opacity)
-        }
-    }
-
-    // MARK: - 统一搜索建议 (已废弃，保留兼容)
-
-    @ViewBuilder
-    private var searchSuggestionsBlock: some View {
-        // 搜索历史 (搜索框为空时显示)
-        if viewModel.searchText.isEmpty && !viewModel.searchHistory.isEmpty {
-            Section {
-                ForEach(viewModel.searchHistory, id: \.self) { term in
-                    Button {
-                        viewModel.searchText = term
-                        viewModel.searchWithAdvanced(advancedSearch.appliedListFilters)
-                    } label: {
-                        Label(term, systemImage: "clock")
-                    }
-                }
-                Button(role: .destructive) {
-                    viewModel.clearSearchHistory()
-                } label: {
-                    Label("清除搜索历史", systemImage: "trash")
-                }
-            } header: {
-                Text("搜索历史")
-            }
-        }
-        // 标签建议
-        if !viewModel.suggestions.isEmpty {
-            searchSuggestionsContent
         }
     }
 
@@ -1838,34 +1799,6 @@ struct GalleryListView: View {
             }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    // MARK: - 搜索建议内容 (对齐 Android SearchBar.updateSuggestions)
-
-    @ViewBuilder
-    private var searchSuggestionsContent: some View {
-        ForEach(viewModel.suggestions) { suggestion in
-            Button {
-                viewModel.applySuggestion(suggestion.english)
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(suggestion.chinese)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Text(suggestion.english)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Divider().padding(.leading, 16)
-        }
     }
 
     /// 当前错误是不是 IP 封禁 (issue #1: 以前这种情况只显示一片空白)
@@ -2302,7 +2235,7 @@ class GalleryListViewModel {
     var searchHistory: [String] = []
 
     private static let searchHistoryKey = "ehSearchHistory"
-    private static let maxHistoryCount = 50
+    private static let maxHistoryCount = GallerySearchQuery.suggestionHistoryLimit
 
     func loadSearchHistory() {
         searchHistory = UserDefaults.standard.stringArray(forKey: Self.searchHistoryKey) ?? []
@@ -2328,57 +2261,12 @@ class GalleryListViewModel {
         searchHistory = history
     }
 
-    func clearSearchHistory() {
-        UserDefaults.standard.removeObject(forKey: Self.searchHistoryKey)
-        searchHistory = []
-    }
-
     // MARK: - 搜索建议 (对齐 Android SearchBar.updateSuggestions)
     struct TagSuggestionItem: Identifiable {
         let chinese: String
         let english: String
         var id: String { english }
     }
-    var suggestions: [TagSuggestionItem] = []
-    private var suggestionTask: Task<Void, Never>?
-
-    /// 更新搜索建议 (对齐 Android SearchBar.updateSuggestions)
-    /// 按输入框里正在打的文字更新建议。
-    ///
-    /// 参数取自输入框而非 `searchText`：后者保存的是「已提交的完整查询」，
-    /// 包含已经变成 token 的标签，拿它算建议会一直命中已选过的标签。
-    func updateSuggestions(for text: String) {
-        suggestionTask?.cancel()
-        suggestionTask = Task { @MainActor in
-            // 防抖 200ms
-            try? await Task.sleep(nanoseconds: 200_000_000)
-            guard !Task.isCancelled else { return }
-
-            guard let extracted = EhTagDatabase.extractLastKeyword(from: text) else {
-                suggestions = []
-                return
-            }
-            let results = EhTagDatabase.shared.suggest(extracted.keyword)
-            if !Task.isCancelled {
-                suggestions = results.map { TagSuggestionItem(chinese: $0.chinese, english: $0.english) }
-            }
-        }
-    }
-
-    /// 应用搜索建议到搜索文本
-    /// 把标签选择器选中的关键词接到搜索框末尾
-    func appendSearchKeyword(_ keyword: String) {
-        let trimmed = searchText.trimmingCharacters(in: .whitespaces)
-        // 已经有这个标签就不重复追加
-        guard !trimmed.contains(keyword) else { return }
-        searchText = trimmed.isEmpty ? keyword : trimmed + " " + keyword
-    }
-
-    func applySuggestion(_ suggestion: String) {
-        searchText = EhTagDatabase.applySuggestion(to: searchText, suggestion: suggestion)
-        suggestions = []
-    }
-
     private var currentPage = 0
     private var currentCacheKey: String?
     private var currentMode: GalleryListRequest.Source?

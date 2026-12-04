@@ -230,15 +230,30 @@ struct AdvancedSearchView: View {
                 .accessibilityHidden(isEditingQuery)
                 .overlay {
                     if isEditingQuery, let query {
-                        AdvancedQuerySuggestions(
-                            query: query, history: queryHistory, onRemoveHistory: onRemoveHistory,
-                            onReplaceDraft: { query.wrappedValue = $0; focusedField = .query },
-                            onOpenLink: linkDestination == nil ? nil : { link in
-                                focusedField = nil
-                                isEditingQuery = false
-                                selectedLink = link
-                            }
-                        )
+                        ScrollView {
+                            GalleryQuerySuggestionRows(
+                                query: query.wrappedValue, completionText: query.wrappedValue,
+                                history: queryHistory, identifierPrefix: "advanced-query",
+                                onRemoveHistory: onRemoveHistory,
+                                onPickHistory: { query.wrappedValue = $0; focusedField = .query },
+                                onPickTag: {
+                                    query.wrappedValue = GallerySearchQuery.insertingSuggestion($0, into: query.wrappedValue)
+                                    focusedField = .query
+                                },
+                                onOpenLink: linkDestination == nil ? nil : { link in
+                                    focusedField = nil
+                                    isEditingQuery = false
+                                    selectedLink = link
+                                }
+                            )
+                        }
+                        .scrollDismissesKeyboard(.never)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        #if os(iOS)
+                        .background(Color(.systemBackground))
+                        #else
+                        .background(EhColor.background)
+                        #endif
                     }
                 }
             }
@@ -579,87 +594,81 @@ extension NSColor {
 
 
 /// History and tag rows edit only the draft. Link rows navigate without submitting it.
-private struct AdvancedQuerySuggestions: View {
-    @Binding var query: String
+struct GalleryQuerySuggestionRows: View {
+    let query: String
+    let completionText: String
     let history: [String]
+    let identifierPrefix: String
     let onRemoveHistory: ((String) -> Void)?
-    let onReplaceDraft: (String) -> Void
+    let onPickHistory: (String) -> Void
+    let onPickTag: (String) -> Void
     let onOpenLink: ((GallerySearchLink) -> Void)?
 
     @State private var match: (query: String, rows: [GalleryListViewModel.TagSuggestionItem])?
 
     private var matchingHistory: [String] {
-        guard !query.isEmpty else { return history }
-        return history.filter { $0.range(of: query, options: [.anchored, .caseInsensitive]) != nil }
+        GallerySearchQuery.matchingSuggestionHistory(history, query: query)
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if let onOpenLink, let link = GallerySearchLink(query) {
-                    Button { onOpenLink(link) } label: {
-                        row(symbol: "book", title: "打开画廊")
+        LazyVStack(spacing: 0) {
+            if let onOpenLink, let link = GallerySearchLink(query) {
+                Button { onOpenLink(link) } label: {
+                    row(symbol: "book", title: "打开画廊")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(identifierPrefix + "-link")
+                Divider().padding(.leading, 48)
+            }
+            ForEach(matchingHistory, id: \.self) { term in
+                row(symbol: "clock", title: term)
+                    .contentShape(Rectangle())
+                    .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
+                        switch result {
+                        case .first: onRemoveHistory?(term)
+                        case .second: onPickHistory(term)
+                        }
+                    })
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier(identifierPrefix + "-history")
+                    .accessibilityAction { onPickHistory(term) }
+                    .accessibilityAction(named: Text("删除搜索记录")) { onRemoveHistory?(term) }
+                Divider().padding(.leading, 48)
+            }
+
+            if let match, match.query == completionText {
+                ForEach(match.rows) { item in
+                    Button {
+                        guard match.query == completionText else { return }
+                        onPickTag(item.english)
+                    } label: {
+                        row(symbol: "tag", title: item.english,
+                            translation: AppSettings.shared.showTagTranslations ? item.chinese : nil)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("advanced-query-link")
+                    .accessibilityIdentifier(identifierPrefix + "-tag")
                     Divider().padding(.leading, 48)
-                }
-                ForEach(matchingHistory, id: \.self) { term in
-                    row(symbol: "clock", title: term)
-                        .contentShape(Rectangle())
-                        .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
-                            switch result {
-                            case .first: onRemoveHistory?(term)
-                            case .second: onReplaceDraft(term)
-                            }
-                        })
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("advanced-query-history")
-                        .accessibilityAction { onReplaceDraft(term) }
-                        .accessibilityAction(named: Text("删除搜索记录")) { onRemoveHistory?(term) }
-                    Divider().padding(.leading, 48)
-                }
-
-                if let match, match.query == query {
-                    ForEach(match.rows) { item in
-                        Button {
-                            guard match.query == query else { return }
-                            onReplaceDraft(EhTagDatabase.applySuggestion(to: query, suggestion: item.english))
-                        } label: {
-                            row(symbol: "tag", title: item.english, translation: item.chinese)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("advanced-query-tag")
-                        Divider().padding(.leading, 48)
-                    }
                 }
             }
         }
-        .scrollDismissesKeyboard(.never)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        #if os(iOS)
-        .background(Color(.systemBackground))
-        #else
-        .background(EhColor.background)
-        #endif
-        .task(id: query) { [query] in
-            guard let suffix = EhTagDatabase.extractLastKeyword(from: query) else {
+        .task(id: completionText) { [completionText] in
+            guard let suffix = GallerySearchQuery.suggestionLookup(completionText) else {
                 match = nil
                 return
             }
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             guard !Task.isCancelled else { return }
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if let rows = EhOfflineUIFixture.advancedDraftTagSuggestions(for: suffix.keyword) {
-                match = (query, rows)
+            if let rows = EhOfflineUIFixture.advancedDraftTagSuggestions(for: suffix) {
+                match = (completionText, rows)
                 return
             }
             #endif
-            let rows = EhTagDatabase.shared.suggest(suffix.keyword).map {
+            let rows = EhTagDatabase.shared.suggest(suffix).map {
                 GalleryListViewModel.TagSuggestionItem(chinese: $0.chinese, english: $0.english)
             }
             guard !Task.isCancelled else { return }
-            match = (query, rows)
+            match = (completionText, rows)
         }
     }
 

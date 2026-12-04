@@ -199,6 +199,8 @@ struct EhTokenSearchField: UIViewRepresentable {
 
         if field.text != text {
             field.text = text
+            let end = field.endOfDocument
+            field.selectedTextRange = field.textRange(from: end, to: end)
         }
 
         // 只在内容真的不同时重建 token，否则每次 body 求值都会打断输入

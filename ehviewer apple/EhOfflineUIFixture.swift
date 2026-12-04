@@ -148,7 +148,7 @@ enum EhOfflineUIFixture {
             )))
         }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1" {
-            UserDefaults.standard.set(["draft-kept", "draft-remove", "unrelated-history"], forKey: "ehSearchHistory")
+            UserDefaults.standard.set(["draft-kept l:\"english$\"", "draft-remove", "unrelated-history", "l:\"english$\" ice"], forKey: "ehSearchHistory")
         }
 
         if ProcessInfo.processInfo.environment["EH_FIXTURE_SETTINGS_BACKUP"] == "1" {
@@ -512,7 +512,7 @@ enum EhOfflineUIFixture {
 
     static func advancedDraftTagSuggestions(for keyword: String) -> [GalleryListViewModel.TagSuggestionItem]? {
         guard ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1" else { return nil }
-        return keyword == "fixt" ? [.init(chinese: "", english: "female:fixturetag")] : []
+        return keyword == "ice cr" ? [.init(chinese: "", english: "character:ice crown")] : []
     }
 
     private static var homeReselectRequests = 0
@@ -538,10 +538,16 @@ enum EhOfflineUIFixture {
            let request = URLComponents(string: url) {
             let values = request.queryItems ?? []
             func value(_ name: String) -> String? { values.first { $0.name == name }?.value }
-            if let query = value("f_search"), query.hasPrefix("draft-") {
+            if let query = value("f_search"), query.hasPrefix("l:") || query.hasPrefix("draft-") {
                 advancedDraftRequests += 1
+                if query.hasPrefix("l:") {
+                    let correct = advancedDraftRequests == 1 && query == #"l:"english$" ice cr  c:"ice crown$""# &&
+                        request.path == "/"
+                    return GalleryListResult(galleries: [.init(gid: 900010015002, token: "fixture",
+                        title: correct ? "Confirmed ordinary draft request" : "Unexpected draft request")])
+                }
                 let correct = advancedDraftRequests == 1 && request.path == "/watched" &&
-                    query == "draft-kept f:fixturetag$" && value("advsearch") == "1" &&
+                    query == #"draft-kept l:"english$" ice  c:"ice crown$""# && value("advsearch") == "1" &&
                     value("f_sp") == "on" && value("f_spf") == "17"
                 return GalleryListResult(galleries: [.init(
                     gid: 900010015001, token: "fixture",

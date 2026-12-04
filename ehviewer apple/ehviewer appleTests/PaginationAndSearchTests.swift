@@ -361,18 +361,24 @@ struct GallerySearchEditingTests {
     private let title = "A title with spaces"
     private let picked = "artist:\"fixture name$\""
 
-    @Test func suggestionKeepsAppliedTitleAndOnlyReplacesAnUnfinishedDraft() {
-        let applied = GallerySearchQuery.restoredField(title, knownQualifiers: qualifiers)
-        // Restoration can produce suggestions without any edit. The last
-        // word of an unchanged applied title is not a draft to replace.
-        #expect(applied.queryPickingSuggestion(picked, lastApplied: applied,
-                                               unfinishedPrefix: "A title with ") == "\(title) \(picked)")
-        let edited = GallerySearchQuery.Field(tokens: [], text: "\(title) a:fix")
-        #expect(edited.queryPickingSuggestion(picked, lastApplied: applied,
-                                              unfinishedPrefix: "\(title) ") == "\(title) \(picked)")
-        let fresh = GallerySearchQuery.Field(tokens: ["l:chinese"], text: "incomplete draft")
-        #expect(fresh.queryPickingSuggestion(picked, lastApplied: nil,
-                                             unfinishedPrefix: "incomplete ") == "l:chinese \(picked)")
+    @Test func multiwordLookupAndInsertionHaveDifferentBoundaries() {
+        let draft = #"l:"english$" ice cr"#
+        let tag = "character:ice crown"
+        #expect(GallerySearchQuery.suggestionLookup(draft) == "ice cr")
+        #expect(GallerySearchQuery.suggestionLookup(draft + " ") == "ice cr")
+        #expect(GallerySearchQuery.suggestionLookup("ice  cr ") == "ice  cr")
+        #expect(GallerySearchQuery.suggestionLookup(#"l:"english$""#) == nil)
+        #expect(GallerySearchQuery.insertingSuggestion(tag, into: draft) == #"l:"english$" ice  c:"ice crown$""#)
+        #expect(GallerySearchQuery.insertingSuggestion(tag, into: draft + " ") == #"l:"english$" ice cr  c:"ice crown$""#)
+    }
+
+    @Test func suggestionHistoryIsNewestFirstAndOmitsTheExactDraft() {
+        let rows = ["Draft another", "draft", "draft suffix", "unrelated"]
+        #expect(GallerySearchQuery.matchingSuggestionHistory(rows, query: "draft") ==
+                ["Draft another", "draft suffix"])
+        #expect(GallerySearchQuery.matchingSuggestionHistory(rows, query: "dr_ft") ==
+                ["Draft another", "draft", "draft suffix"])
+        #expect(GallerySearchQuery.matchingSuggestionHistory((0..<103).map { String($0) }, query: "").count == 100)
     }
 
     @Test func pickerKeepsAppliedTermsBeforeNewTagAndFreshDraftAfterIt() {
