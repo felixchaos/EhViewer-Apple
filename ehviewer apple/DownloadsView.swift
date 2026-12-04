@@ -85,6 +85,27 @@ struct DownloadsView: View {
     @State private var statusFilter: DownloadStatusFilter = .all
     @State private var categoryFilter: DownloadListCategory = .all
     @State private var listOrder = DownloadListOrder()
+    @State private var requestedDownloadPage = 0
+    @State private var localDownloadPageSize: Int?
+
+    private var downloadPageSize: Int { localDownloadPageSize ?? AppSettings.shared.downloadPageSize }
+
+    private func downloadPage(count: Int) -> DownloadPagination {
+        DownloadPagination(count: count, requestedPage: requestedDownloadPage, pageSize: downloadPageSize,
+                           enabled: AppSettings.shared.downloadListPagination)
+    }
+
+    private struct PageScope: Equatable {
+        let label: String?
+        let status: DownloadStatusFilter
+        let category: DownloadListCategory
+        let search: String
+        let order: DownloadListOrder
+    }
+
+    private var pageScope: PageScope {
+        .init(label: selectedLabel, status: statusFilter, category: categoryFilter, search: searchText, order: listOrder)
+    }
 
     // MARK: - 批量操作
     @State private var isSelectMode = false
@@ -159,7 +180,9 @@ struct DownloadsView: View {
 
     var body: some View {
         let base = tasksMatchingLabelCategoryAndSearch
-        let visible = shownTasks(in: base)
+        let all = shownTasks(in: base)
+        let page = downloadPage(count: all.count)
+        let visible = Array(all[page.range])
         let orderedGids = visible.map(\.gallery.gid)
         let visibleGids = Set(orderedGids)
         let selected = selectedGids.intersection(visibleGids)
@@ -194,6 +217,8 @@ struct DownloadsView: View {
                     storageOverview
                 }
 
+                if page.isPaginated { downloadPageBar(page) }
+
                 // 内容
                 if visible.isEmpty {
                     EhStateView(kind: .empty(
@@ -203,7 +228,8 @@ struct DownloadsView: View {
                     ))
                     .frame(maxHeight: .infinity)
                 } else {
-                    downloadList(visible)
+                    downloadList(visible, scope: all)
+                        .id(page.index)
                 }
 
                 // 批量操作底栏
@@ -304,6 +330,10 @@ struct DownloadsView: View {
                     }
                 }
             }
+        }
+        .onChange(of: pageScope) { requestedDownloadPage = 0 }
+        .onChange(of: page.index) {
+            if requestedDownloadPage != page.index { requestedDownloadPage = page.index }
         }
         .onChange(of: visibleGids) { _, current in
             // Bulk actions must never pick up hidden rows after a scope change.
@@ -591,6 +621,9 @@ struct DownloadsView: View {
     private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
         var tasks = vm.tasks
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.downloadPaginationFixture {
+            tasks = tasks.filter { EhOfflineUIFixture.downloadPaginationIDs.contains($0.gallery.gid) }
+        }
         if let ids = EhOfflineUIFixture.downloadSearchIDs {
             tasks = tasks.filter { ids.contains($0.gallery.gid) }
         }
@@ -1026,7 +1059,50 @@ struct DownloadsView: View {
         return origin.selecting(tag)
     }
 
-    private func downloadList(_ visible: [DownloadTask]) -> some View {
+    private func downloadPageBar(_ page: DownloadPagination) -> some View {
+        HStack(spacing: 10) {
+            Button { requestedDownloadPage = page.index - 1 } label: {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("上一页")
+            .accessibilityIdentifier("downloads-page-previous")
+            .disabled(page.index == 0 || isSelectMode)
+
+            Text("第 \(page.index + 1) / \(page.pageCount) 页")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("downloads-page-indicator")
+
+            Button { requestedDownloadPage = page.index + 1 } label: {
+                Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("下一页")
+            .accessibilityIdentifier("downloads-page-next")
+            .disabled(page.index + 1 >= page.pageCount || isSelectMode)
+
+            Spacer(minLength: 2)
+
+            Menu {
+                ForEach(AppSettings.downloadPageSizes, id: \.self) { size in
+                    Button("每页 \(size) 本") {
+                        guard size != downloadPageSize else { return }
+                        requestedDownloadPage = page.range.lowerBound / size
+                        if persistsPreferences { AppSettings.shared.downloadPageSize = size }
+                        else { localDownloadPageSize = size }
+                    }
+                }
+            } label: {
+                Label("每页 \(downloadPageSize) 本", systemImage: "chevron.down")
+                    .font(.subheadline)
+            }
+            .accessibilityIdentifier("downloads-page-size")
+            .disabled(isSelectMode)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, EhSpacing.page)
+    }
+
+    private func downloadList(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
         List {
             ForEach(visible, id: \.gallery.gid) { task in
                 if isSelectMode {
@@ -1050,7 +1126,7 @@ struct DownloadsView: View {
                     let open: () -> Void = { readerGallery = task.gallery }
                     let tagTap: ((String) -> Void)? = task.gallery.simpleTags?.isEmpty == false
                         ? workspaceNavigation.map { navigation in
-                            { tag in navigation.open(downloadTagRoute(tag, visible: visible)) }
+                            { tag in navigation.open(downloadTagRoute(tag, visible: scope)) }
                         }
                         : nil
                     let row = DownloadTaskRow(
@@ -1366,7 +1442,8 @@ struct DownloadsView: View {
     }
 
     private func batchChangeLabel(_ label: String?) {
-        let visibleGids = Set(shownTasks(in: tasksMatchingLabelCategoryAndSearch).map(\.gallery.gid))
+        let matches = shownTasks(in: tasksMatchingLabelCategoryAndSearch)
+        let visibleGids = Set(matches[downloadPage(count: matches.count).range].map(\.gallery.gid))
         let targets = selectedGids.intersection(visibleGids)
         Task {
             await DownloadManager.shared.changeLabel(gids: Array(targets), label: label)

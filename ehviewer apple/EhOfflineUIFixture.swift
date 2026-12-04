@@ -157,6 +157,24 @@ enum EhOfflineUIFixture {
         return true
     }
 
+    static var downloadPaginationFixture: Bool {
+        enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PAGINATION"] == "1"
+    }
+
+    static let downloadPaginationIDs: Range<Int64> = 900030000001..<900030000502
+
+    private static func seedDownloadPagination() {
+        AppSettings.shared.recentDownloadLabel = nil
+        for (offset, gid) in downloadPaginationIDs.enumerated() {
+            guard (try? EhDatabase.shared.getDownload(gid: gid)) == nil else { continue }
+            try? EhDatabase.shared.insertDownload(.init(
+                gid: gid, token: "fixture", title: "Pagination fixture \(offset + 1)",
+                pages: 1, state: DownloadManager.stateFinish,
+                date: Date(timeIntervalSince1970: 1_700_000_000 - Double(offset))
+            ))
+        }
+    }
+
     static var downloadSortIDs: Set<Int64>? {
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1" else { return nil }
         return [900010000025, 900010000026]
@@ -187,6 +205,7 @@ enum EhOfflineUIFixture {
     )
 
     static func seed() {
+        if downloadPaginationFixture { seedDownloadPagination() }
         if downloadSearchIDs != nil {
             AppSettings.shared.recentDownloadLabel = nil
             UserDefaults.standard.set([], forKey: "ehSearchHistory")

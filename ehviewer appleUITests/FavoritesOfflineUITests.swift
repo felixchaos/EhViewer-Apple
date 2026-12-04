@@ -20,6 +20,77 @@ final class FavoritesOfflineUITests: XCTestCase {
         return app
     }
 
+    @MainActor func testLargeDownloadsPageSizeAndSelectionOnlyAffectCurrentPage() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-download_list_pagination", "YES"]
+        app.launch()
+        let indicator = app.staticTexts["downloads-page-indicator"]
+        XCTAssertTrue(indicator.waitForExistence(timeout: 16), app.debugDescription)
+        let menu = app.buttons["downloads-page-size"]
+        menu.tap()
+        let fifty = app.buttons["每页 50 本"].firstMatch
+        XCTAssertTrue(fifty.waitForExistence(timeout: 5))
+        fifty.tap()
+        XCTAssertEqual(indicator.label, "第 1 / 11 页")
+        XCTAssertTrue(app.staticTexts["Pagination fixture 1"].isHittable)
+        let next = app.buttons["downloads-page-next"]
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Pagination fixture 51"].waitForExistence(timeout: 7))
+        XCTAssertEqual(indicator.label, "第 2 / 11 页")
+        XCTAssertFalse(app.staticTexts["Pagination fixture 1"].exists)
+
+        menu.tap()
+        let twoHundred = app.buttons["每页 200 本"].firstMatch
+        XCTAssertTrue(twoHundred.waitForExistence(timeout: 5))
+        twoHundred.tap()
+        XCTAssertEqual(indicator.label, "第 1 / 3 页")
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Pagination fixture 201"].waitForExistence(timeout: 7))
+        XCTAssertEqual(indicator.label, "第 2 / 3 页")
+
+        let actions = app.buttons["downloads-actions"].firstMatch
+        actions.tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let selection = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
+        XCTAssertTrue(selection.waitForExistence(timeout: 5))
+        XCTAssertFalse(next.isEnabled)
+        selection.buttons["全选"].firstMatch.tap()
+        actions.tap()
+        let delete = app.buttons["批量删除 (200)"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 6))
+        delete.tap()
+        let confirmation = app.staticTexts["确认删除 200 个下载？"].firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 6))
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.85)).tap() }
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        selection.buttons["完成"].firstMatch.tap()
+
+        // Restore the fixture's original page-size preference for later runs.
+        menu.tap()
+        app.buttons["每页 50 本"].firstMatch.tap()
+    }
+
+    @MainActor func testDisablingDownloadsPaginationShowsNoPageControls() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-download_list_pagination", "NO"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Pagination fixture 1"].waitForExistence(timeout: 16), app.debugDescription)
+        XCTAssertFalse(app.buttons["downloads-page-next"].exists)
+        XCTAssertFalse(app.staticTexts["downloads-page-indicator"].exists)
+    }
+
     @MainActor func testDownloadLocalSearchKeepsLabelAndUsesExplicitApply() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

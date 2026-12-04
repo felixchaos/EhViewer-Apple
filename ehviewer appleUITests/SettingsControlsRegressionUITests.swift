@@ -54,6 +54,28 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(reads(timeout, as: "不设时限"))
     }
 
+    @MainActor func testDownloadsPaginationSettingPersistsAfterReopening() {
+        let app = launch()
+        let entry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        let setting = app.switches["settings-download-pagination"].firstMatch
+        for _ in 0..<4 where !setting.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(setting.isHittable)
+        let original = setting.value as? String
+        setting.tap()
+        let changed = setting.value as? String
+        XCTAssertNotEqual(original, changed)
+        back(in: app)
+        entry.tap()
+        for _ in 0..<4 where !setting.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertEqual(setting.value as? String, changed)
+        XCTAssertTrue(setting.isHittable)
+        setting.tap()
+        XCTAssertEqual(setting.value as? String, original)
+    }
+
     @MainActor func testBatchDownloadOrderPersistsAfterReopening() {
         let app = launch()
         let entry = app.buttons["settings-downloads-entry"].firstMatch

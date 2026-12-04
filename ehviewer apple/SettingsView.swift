@@ -1006,6 +1006,12 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            Toggle("下载列表分页", isOn: Binding(
+                get: { AppSettings.shared.downloadListPagination },
+                set: { AppSettings.shared.downloadListPagination = $0 }
+            ))
+            .accessibilityIdentifier("settings-download-pagination")
+
             Toggle("正序下载", isOn: Binding(
                 get: { AppSettings.shared.downloadOrderAscending },
                 set: { AppSettings.shared.downloadOrderAscending = $0 }

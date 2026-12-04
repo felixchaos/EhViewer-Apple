@@ -86,6 +86,26 @@ public final class AppSettings: @unchecked Sendable {
         set { _defaults.set(newValue, forKey: "preload_image") }
     }
 
+    public var downloadListPagination: Bool {
+        get { readPreference(\.downloadListPagination) {
+            _defaults.object(forKey: "download_list_pagination") == nil || _defaults.bool(forKey: "download_list_pagination")
+        } }
+        set { updatePreference(\.downloadListPagination) { _defaults.set(newValue, forKey: "download_list_pagination") } }
+    }
+
+    public static let downloadPageSizes = [50, 100, 200, 300, 500]
+
+    public var downloadPageSize: Int {
+        get { readPreference(\.downloadPageSize) {
+            let size = _defaults.integer(forKey: "download_page_size")
+            return Self.downloadPageSizes.contains(size) ? size : Self.downloadPageSizes[0]
+        } }
+        set {
+            guard Self.downloadPageSizes.contains(newValue) else { return }
+            updatePreference(\.downloadPageSize) { _defaults.set(newValue, forKey: "download_page_size") }
+        }
+    }
+
     public var downloadOrderAscending: Bool {
         get { readPreference(\.downloadOrderAscending) { _defaults.object(forKey: "download_order_asc") as? Bool ?? true } }
         set { updatePreference(\.downloadOrderAscending) { _defaults.set(newValue, forKey: "download_order_asc") } }
@@ -726,6 +746,8 @@ public final class AppSettings: @unchecked Sendable {
             "multi_thread_download": 3,
             "preload_image": 5,
             "download_order_asc": true,
+            "download_list_pagination": true,
+            "download_page_size": 50,
             "download_timeout": 60,
             "read_cache_size": 320,
             // 新增默认值
