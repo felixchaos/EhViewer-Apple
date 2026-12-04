@@ -142,21 +142,6 @@ struct ProfileView: View {
                     ProgressView().controlSize(.small)
                     Text("读取配额…").foregroundStyle(.secondary)
                 }
-            } else if quota != nil {
-                // 请求成功但没有数字额度：这个账号用的是基于 IP 的限制，
-                // E-Hentai 本来就不给「已用 X / 上限 Y」，只有买了 Bronze Star
-                // 或 More Pages 的账号才有。
-                //
-                // 这里原本一律显示「读不到配额信息，可能未登录」——把一个
-                // 完全正常的状态说成登录出了问题，白白让人去排查登录。
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("当前无配额限制", systemImage: "checkmark.circle")
-                        .foregroundStyle(EhColor.success)
-                    Text("该账号按 IP 限额。E-Hentai 不提供具体用量。"
-                         + "Bronze Star 或 More Pages 可将配额与账号绑定，并显示用量。")
-                        .font(EhFont.caption)
-                        .foregroundStyle(EhColor.secondaryLabel)
-                }
             } else {
                 Text("读不到配额信息，检查网络后重试。")
                     .foregroundStyle(.secondary)
@@ -206,6 +191,11 @@ struct ProfileView: View {
         defer { isResetting = false }
         do {
             let updated = try await EhAPI.shared.resetLimit()
+            guard updated.totalLimit > 0 else {
+                quota = nil
+                errorMessage = "无法确认重置结果。请刷新配额后再操作。"
+                return
+            }
             quota = updated
             resetResult = "已重置，当前 \(updated.currentUsed) / \(updated.totalLimit)"
         } catch {

@@ -4,6 +4,78 @@ import UIKit
 #endif
 
 final class TabletSidebarUITests: XCTestCase {
+    @MainActor func testDrawerQuotaCachesRefreshAndRejectsUnavailable() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_QUOTA"] = "1"
+        app.launchArguments = ["-show_eh_limits", "YES"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        let anchor = gallery.frame
+        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let quota = app.buttons["android-drawer-quota"].firstMatch
+        let refresh = app.buttons["android-drawer-quota-refresh"].firstMatch
+        let cost = app.staticTexts["android-drawer-quota-reset-cost"].firstMatch
+        let theme = app.buttons["android-navigation-theme"].firstMatch
+        let close = app.buttons["android-navigation-scrim"].firstMatch
+        func expect(_ label: String) {
+            let predicate = NSPredicate(format: "exists == true AND label == %@", label)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: quota)],
+                                         timeout: 6), .completed)
+        }
+        try tapCenter(of: menu, in: app)
+        expect("图片配额 0 / 5000")
+        XCTAssertLessThan(quota.frame.midY, theme.frame.midY)
+        try tapCenter(of: quota, in: app)
+        XCTAssertTrue(cost.waitForExistence(timeout: 4))
+        XCTAssertEqual(cost.label, "重置费用：25 GP")
+        try tapCenter(of: close, in: app)
+        XCTAssertTrue(quota.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 2)
+        try tapCenter(of: menu, in: app)
+        expect("图片配额 0 / 5000")
+        XCTAssertFalse(cost.exists)
+        try tapCenter(of: refresh, in: app)
+        expect("图片配额 31 / 5000")
+        try tapCenter(of: refresh, in: app)
+        expect("图片配额暂不可用")
+        try tapCenter(of: close, in: app)
+        XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires wide iOS drawer")
+        #endif
+    }
+
+    @MainActor func testDrawerQuotaHiddenWhenDisabledOrSignedOut() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_QUOTA"] = "1"
+        for (account, setting) in [("1", "NO"), ("0", "YES")] {
+            app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = account
+            app.launchArguments = ["-show_eh_limits", setting]
+            app.launch()
+            try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+            try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+            XCTAssertTrue(app.buttons["android-navigation-theme"].firstMatch.waitForExistence(timeout: 6))
+            XCTAssertFalse(app.buttons["android-drawer-quota"].exists)
+            app.terminate()
+        }
+        #else
+        throw XCTSkip("Requires wide iOS drawer")
+        #endif
+    }
+
     @MainActor func testDrawerThemeCycleAndDownloadsPosition() throws {
         #if os(iOS)
         continueAfterFailure = false

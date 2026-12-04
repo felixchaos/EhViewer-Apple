@@ -22,6 +22,19 @@ enum EhOfflineUIFixture {
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
     static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
     static let deepReaderDirectory = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DEEP_READER_DIRECTORY"] == "1"
+    private static var drawerQuotaRequests = 0
+    static func drawerQuotaResponse() async -> HomeDetail? {
+        guard ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_QUOTA"] == "1" else { return nil }
+        drawerQuotaRequests += 1
+        let request = drawerQuotaRequests
+        try? await Task.sleep(for: .milliseconds(350))
+        switch request {
+        case 1: return HomeDetail(currentUsed: 0, totalLimit: 5_000, resetCost: 25)
+        case 2: return HomeDetail(currentUsed: 31, totalLimit: 5_000, resetCost: 30)
+        default: return nil
+        }
+    }
+
     private static var readerDirectoryRequests: [Int: Int] = [:]
 
     static func directoryPreviews(batch: Int) -> PreviewSet {

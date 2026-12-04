@@ -7,6 +7,7 @@
 
 import SwiftUI
 import EhModels
+import EhAPI
 import EhSettings
 
 private struct EhWorkspaceBatchSelectionKey: PreferenceKey {
@@ -36,6 +37,9 @@ struct MainTabView: View {
     @State private var directReaderGallery: GalleryInfo?
     @State private var isTabletSidebarPresented = false
     @State private var isDrawerSettingsPresented = false
+    @State private var drawerQuota = DrawerImageQuota()
+    @AppStorage("show_eh_limits") private var showDrawerQuota = true
+    private var accountProfile: AccountProfileStore { .shared }
     #endif
     private var isDirectReaderPresented: Bool {
         #if os(iOS)
@@ -91,6 +95,19 @@ struct MainTabView: View {
             }
             #endif
             #if os(iOS)
+            .onChange(of: showDrawerQuota) {
+                if !showDrawerQuota { drawerQuota.invalidate() }
+                else if isTabletSidebarPresented { refreshDrawerQuota() }
+            }
+            .onChange(of: accountProfile.memberID) {
+                if isTabletSidebarPresented { refreshDrawerQuota() }
+                else { drawerQuota.invalidate() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
+                accountProfile.synchronize()
+                drawerQuota.invalidate()
+                if isTabletSidebarPresented { refreshDrawerQuota() }
+            }
             .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented)
             .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented)
             .overlay {
@@ -267,6 +284,21 @@ struct MainTabView: View {
         }
     }
 
+    private func refreshDrawerQuota(force: Bool = false) {
+        guard showDrawerQuota else { return }
+        accountProfile.synchronize()
+        drawerQuota.refresh(member: accountProfile.memberID, force: force, currentMember: {
+            let profile = AccountProfileStore.shared
+            profile.synchronize()
+            return profile.memberID
+        }, fetch: {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.enabled { return await EhOfflineUIFixture.drawerQuotaResponse() }
+            #endif
+            return try? await EhAPI.shared.getHomeDetail()
+        })
+    }
+
     private var adaptiveSidebar: some View {
         let sidebarSelection = active.navigation.sidebarSelection
         return VStack(spacing: 0) {
@@ -282,6 +314,10 @@ struct MainTabView: View {
                 .padding(.vertical, 8)
             }
             .accessibilityIdentifier("adaptive-tab-sidebar")
+            if showDrawerQuota && accountProfile.isSignedIn {
+                Divider()
+                DrawerImageQuotaView(state: drawerQuota) { refreshDrawerQuota(force: true) }
+            }
             Divider()
             Button {
                 AppSettings.shared.theme = appearance.drawerSuccessor(visibleScheme: visibleScheme).rawValue
@@ -298,6 +334,7 @@ struct MainTabView: View {
         .frame(width: 280)
         .frame(maxHeight: .infinity)
         .background(appearance.windowBackground)
+        .onAppear { refreshDrawerQuota() }
     }
 
     private func drawerRow(_ tab: Tab, selected: Bool) -> some View {

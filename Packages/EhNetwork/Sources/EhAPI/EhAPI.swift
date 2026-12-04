@@ -1136,7 +1136,8 @@ public actor EhAPI {
         try checkResponse(response, data: data)
 
         let body = String(data: data, encoding: .utf8) ?? ""
-        return HomeParser.parse(body)
+        guard let quota = HomeParser.parse(body) else { throw EhError.parseError("无法读取图片配额。") }
+        return quota
     }
 
     /// 重置图片配额 (对应 Android resetLimit)
@@ -1155,7 +1156,9 @@ public actor EhAPI {
         try checkResponse(response, data: data)
 
         let body = String(data: data, encoding: .utf8) ?? ""
-        return HomeParser.parse(body)
+        // The POST has already run. An unrecognized result must not prompt
+        // callers to automatically retry a potentially charged operation.
+        return HomeParser.parse(body) ?? HomeDetail()
     }
 
     // MARK: - 用户标签 API (对应 Android getWatchedList / addTag / deleteWatchedTag)

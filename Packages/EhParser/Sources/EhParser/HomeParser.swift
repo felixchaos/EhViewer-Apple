@@ -2,54 +2,39 @@ import Foundation
 import EhModels
 import SwiftSoup
 
-// MARK: - 主页配额解析器 (对应 Android EhHomeParser.java)
-
 public enum HomeParser {
-
-    // MARK: 正则 — 图片配额 (新旧两种格式)
-
-    private static let imageLimitNewRegex = try! NSRegularExpression(
-        pattern: #"<p>You are currently at <strong>(.+?)</strong> towards your account limit of <strong>(.+?)</strong>.</p>\n<p>You can reset your image quota by spending <strong>(.+?)</strong> GP.</p>"#,
-        options: .dotMatchesLineSeparators
+    private static let number = #"([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)"#
+    private static let quota = try! NSRegularExpression(
+        pattern: "^You are currently at " + number + " towards (?:your account limit|a limit) of " + number + #"\.$"#
+    )
+    private static let reset = try! NSRegularExpression(
+        pattern: "^(?:You can reset your image quota by spending |Reset Cost: )" + number + #" GP\.?$"#
     )
 
-    private static let imageLimitOldRegex = try! NSRegularExpression(
-        pattern: #"<p>You are currently at <strong>(\d+)</strong> towards a limit of <strong>(\d+)</strong>.</p>.+?<p>Reset Cost: <strong>(\d+)</strong> GP</p>"#,
-        options: .dotMatchesLineSeparators
-    )
-
-    // MARK: - 解析 (对应 Android EhHomeParser.parse)
-
-    public static func parse(_ body: String) -> HomeDetail {
-        var detail = HomeDetail()
-
-        let nsBody = body as NSString
-        let fullRange = NSRange(location: 0, length: nsBody.length)
-
-        // 先尝试新格式，再尝试旧格式
-        let match: NSTextCheckingResult?
-        if let m = imageLimitNewRegex.firstMatch(in: body, range: fullRange) {
-            match = m
-        } else {
-            match = imageLimitOldRegex.firstMatch(in: body, range: fullRange)
+    /// No numeric snapshot is distinct from zero used. No assumptions about
+    /// IP-based limits are made when the server provides no recognizable data.
+    public static func parse(_ body: String) -> HomeDetail? {
+        guard let document = try? SwiftSoup.parse(body),
+              let paragraphs = try? document.select("p") else { return nil }
+        var counts: [[Int]] = []
+        var costs: [Int] = []
+        for paragraph in paragraphs {
+            guard let text = try? paragraph.text() else { continue }
+            if let values = captures(quota, in: text, groups: 2) { counts.append(values) }
+            if let cost = captures(reset, in: text, groups: 1)?.first { costs.append(cost) }
         }
-
-        if let match = match {
-            let usedStr = extractGroupClean(match: match, group: 1, in: body)
-            let totalStr = extractGroupClean(match: match, group: 2, in: body)
-            let costStr = extractGroupClean(match: match, group: 3, in: body)
-
-            detail.currentUsed = Int(usedStr) ?? 0
-            detail.totalLimit = Int(totalStr) ?? 0
-            detail.resetCost = Int(costStr) ?? 0
-        }
-
-        return detail
+        guard counts.count == 1, costs.count == 1, counts[0][1] > 0 else { return nil }
+        return HomeDetail(currentUsed: counts[0][0], totalLimit: counts[0][1], resetCost: costs[0])
     }
 
-    /// 提取正则分组并去除逗号 (对应 Android getGroupIntString)
-    private static func extractGroupClean(match: NSTextCheckingResult, group: Int, in body: String) -> String {
-        guard let range = Range(match.range(at: group), in: body) else { return "0" }
-        return String(body[range]).replacingOccurrences(of: ",", with: "")
+    private static func captures(_ regex: NSRegularExpression, in text: String, groups: Int) -> [Int]? {
+        guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        var values: [Int] = []
+        for group in 1...groups {
+            guard let range = Range(match.range(at: group), in: text),
+                  let value = Int(text[range].replacingOccurrences(of: ",", with: "")) else { return nil }
+            values.append(value)
+        }
+        return values
     }
 }
