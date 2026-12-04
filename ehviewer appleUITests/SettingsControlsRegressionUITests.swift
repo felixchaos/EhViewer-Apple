@@ -38,6 +38,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(entry.isHittable)
         entry.tap()
         let timeout = picker("download-timeout", in: app)
+        for _ in 0..<4 where !timeout.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(timeout.isHittable)
         timeout.tap()
         choose("200 秒", in: app)
@@ -51,6 +52,30 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         back(in: app)
         entry.tap()
         XCTAssertTrue(reads(timeout, as: "不设时限"))
+    }
+
+    @MainActor func testPreloadChangesEffectiveLimitAndPersistsOnLowMemoryDevice() {
+        let app = launch(lowMemoryPreload: true)
+        let entry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        let pages = picker("preload-pages", in: app)
+        XCTAssertTrue(pages.isHittable)
+        let summary = app.staticTexts["settings-preload-effective"].firstMatch
+        pages.tap()
+        XCTAssertFalse(app.buttons["7 页"].exists)
+        choose("3 页", in: app)
+        XCTAssertTrue(reads(pages, as: "3 页"))
+        XCTAssertEqual(summary.label, "沿阅读方向预加载 3 页，设备上限 4 页。")
+
+        pages.tap()
+        choose("4 页", in: app)
+        XCTAssertEqual(summary.label, "沿阅读方向预加载 4 页，设备上限 4 页。")
+        back(in: app)
+        entry.tap()
+        XCTAssertTrue(reads(pages, as: "4 页"))
+        XCTAssertEqual(summary.label, "沿阅读方向预加载 4 页，设备上限 4 页。")
     }
 
     @MainActor func testPrivacySwitchChangesImmediatelyAndPersistsAfterReopening() {
@@ -278,10 +303,11 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["跟随系统"].firstMatch.isSelected)
     }
 
-    @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        if lowMemoryPreload { app.launchEnvironment["EH_FIXTURE_LOW_MEMORY_PRELOAD"] = "1" }
         if localReader { app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1" }
         if layoutFixture { app.launchEnvironment["EH_FIXTURE_LIST_PRESENTATION"] = "1" }
         app.launch()

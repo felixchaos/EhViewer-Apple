@@ -880,8 +880,6 @@ struct SettingsView: View {
                 Text("横屏锁定").tag(2)
             }
 
-            Stepper("预加载页数: \(vm.preloadImage)", value: $vm.preloadImage, in: 1...10)
-
             Toggle("保持屏幕常亮", isOn: $vm.keepScreenOn)
 
             Toggle("全屏阅读", isOn: Binding(
@@ -982,6 +980,21 @@ struct SettingsView: View {
             #endif
 
             Stepper("并发线程: \(vm.multiThread)", value: $vm.multiThread, in: 1...5)
+
+            let preloadLimit = ReaderViewModel.platformPreloadBudget
+            let preloadEffective = ReaderPreloadPolicy.effectiveCount(requested: vm.preloadImage,
+                                                                       deviceLimit: preloadLimit)
+            Picker("预加载页数", selection: $vm.preloadImage) {
+                ForEach(ReaderPreloadPolicy.choices(requested: vm.preloadImage, deviceLimit: preloadLimit), id: \.self) { pages in
+                    Text("\(pages) 页").tag(pages)
+                }
+            }
+            .accessibilityIdentifier("settings-picker-preload-pages")
+
+            Text("沿阅读方向预加载 \(preloadEffective) 页，设备上限 \(preloadLimit) 页。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("settings-preload-effective")
 
             Picker("单张下载时限", selection: $vm.downloadTimeout) {
                 ForEach(AppSettings.downloadTimeoutChoices(current: vm.downloadTimeout), id: \.self) { seconds in

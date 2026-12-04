@@ -250,7 +250,10 @@ class ReaderViewModel {
 
     private static var readerMemoryBytes: UInt64 {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.largeReaderPages { return 3_750 * 1024 * 1024 }
+        if EhOfflineUIFixture.largeReaderPages
+            || (EhOfflineUIFixture.enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LOW_MEMORY_PRELOAD"] == "1") {
+            return 3_750 * 1024 * 1024
+        }
         #endif
         return ProcessInfo.processInfo.physicalMemory
     }
@@ -1853,7 +1856,8 @@ class ReaderViewModel {
 
     /// 实际生效的预加载页数 = 用户设置与设备预算取较小值
     private var effectivePreloadCount: Int {
-        max(1, min(AppSettings.shared.preloadImage, Self.platformPreloadBudget))
+        ReaderPreloadPolicy.effectiveCount(requested: AppSettings.shared.preloadImage,
+                                           deviceLimit: Self.platformPreloadBudget)
     }
 
     /// 需要常驻 Observable 层的页数 —— 必须 ≥ 预加载窗口，
@@ -1929,13 +1933,8 @@ class ReaderViewModel {
         let forward = lastPreloadAnchor.map { page >= $0 } ?? true
         lastPreloadAnchor = page
 
-        // 顺着阅读方向多铺，逆向只留少量回看余量
-        let ahead = forward ? budget : max(1, budget / 3)
-        let behind = forward ? max(1, budget / 4) : budget
-
-        let lo = max(0, page - behind)
-        let hi = min(totalPages - 1, page + ahead)
-        guard lo <= hi else { return }
+        guard let window = ReaderPreloadPolicy.window(page: page, totalPages: totalPages,
+                                                      forward: forward, count: budget) else { return }
 
         // 判据是「图片数据到没到」，不是「URL 解析没解析」。
         //
@@ -1943,7 +1942,7 @@ class ReaderViewModel {
         // 它就永远进不了候选，于是 downloadImageData 再也不会为它跑。
         // 结果就是翻到那一页才开始现场下载——左右翻页模式下每翻一页都要等，
         // 预加载看起来完全没生效。
-        let candidates = (lo...hi)
+        let candidates = window
             .filter { p in
                 p != page
                     && !isImageReady(p)
