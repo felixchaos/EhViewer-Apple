@@ -13,6 +13,7 @@ import SQLite3
 @MainActor
 enum EhOfflineUIFixture {
     static let enabled = ProcessInfo.processInfo.environment["EH_OFFLINE_UI_FIXTURE"] == "1"
+    static let autoPageFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_AUTO_PAGE"] != nil
     static let volumePagingFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_VOLUME_PAGING"] == "1"
     static let readerPhaseFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_PHASE"] == "1"
     static let tallVolumeFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_TALL_VOLUME"] == "1"
@@ -45,12 +46,12 @@ enum EhOfflineUIFixture {
         return mode
     }()
     static let synthetic = GalleryInfo(
-        gid: largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
-        pages: largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
+        pages: autoPageFixture ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
     private static let secondLayoutGallery = GalleryInfo(
         gid: 900010000145, token: "fixture", title: "Second layout fixture", pages: 3
@@ -461,6 +462,10 @@ enum EhOfflineUIFixture {
             AppSettings.shared.reverseVolumePage = false
         }
         if readerPhaseFixture { AppSettings.shared.autoPageInterval = 3 }
+        if autoPageFixture {
+            AppSettings.shared.readingDirection = ReadingDirection.rightToLeft.rawValue
+            AppSettings.shared.autoPageInterval = ProcessInfo.processInfo.environment["EH_FIXTURE_AUTO_PAGE"] == "legacy" ? 45 : 2
+        }
         UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
         let progressKey = "reading_progress_\(synthetic.gid)"
         if deepReaderDirectory {

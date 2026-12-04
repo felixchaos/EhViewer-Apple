@@ -1,6 +1,78 @@
 import XCTest
 
 final class ReaderLoadingIndicatorUITests: XCTestCase {
+    @MainActor func testAutomaticRTLPageTurnsUseInitialAndRecurringDelayAndPause() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", autoPage: "cadence")
+        let first = app.staticTexts["Fixture page 1"]
+        let second = app.staticTexts["Fixture page 2"]
+        let third = app.staticTexts["Fixture page 3"]
+        let fourth = app.staticTexts["Fixture page 4"]
+        let toggle = app.buttons["reader-auto-page-toggle"]
+        let close = app.buttons["reader-close"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let clock = ContinuousClock()
+        let started = clock.now
+        toggle.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 4.5))
+        let firstArrival = started.duration(to: clock.now)
+        XCTAssertGreaterThan(firstArrival, .seconds(1.3))
+        XCTAssertLessThan(firstArrival, .seconds(4.5))
+        XCTAssertTrue(third.waitForExistence(timeout: 5.5))
+        let secondArrival = started.duration(to: clock.now)
+        XCTAssertGreaterThan(secondArrival, .seconds(5.3))
+        XCTAssertLessThan(secondArrival, .seconds(9))
+        XCTAssertTrue(toggle.isHittable, "Automatic turns must not dismiss the pause control.")
+        toggle.tap()
+        XCTAssertFalse(fourth.waitForExistence(timeout: 4.6))
+        XCTAssertTrue(third.exists)
+
+        toggle.tap()
+        close.tap()
+        let read = app.buttons["gallery-detail-read"]
+        XCTAssertTrue(read.waitForExistence(timeout: 5))
+        XCTAssertFalse(fourth.waitForExistence(timeout: 2.3))
+        read.tap()
+        XCTAssertTrue(third.waitForExistence(timeout: 5))
+        if !toggle.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.label, "开始自动翻页")
+    }
+
+    @MainActor func testReaderIntervalPreservesAndExplicitlyReplacesLegacyValue() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", autoPage: "legacy")
+        let settings = app.buttons["reader-settings"]
+        let done = app.buttons["reader-settings-done"]
+        let value = app.staticTexts["reader-auto-page-interval-label"]
+        let resetLegacy = app.buttons["reader-auto-page-interval-reset-legacy"]
+        let slider = app.sliders["reader-auto-page-interval"]
+        func scrollToInterval() {
+            for _ in 0..<6 where !slider.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(slider.isHittable, app.debugDescription)
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 4))
+        scrollToInterval()
+        XCTAssertTrue(value.label.contains("45"))
+        done.tap()
+        settings.tap()
+        scrollToInterval()
+        XCTAssertTrue(value.label.contains("45"))
+        if !resetLegacy.isHittable { app.swipeUp(velocity: .slow) }
+        resetLegacy.tap()
+        XCTAssertTrue(value.label.contains("15"))
+        XCTAssertFalse(resetLegacy.exists)
+        slider.adjust(toNormalizedSliderPosition: 0)
+        XCTAssertTrue(value.label.contains("1 秒"))
+        done.tap()
+        settings.tap()
+        scrollToInterval()
+        XCTAssertTrue(value.label.contains("1 秒"))
+    }
+
     /// Exercise the tablet-only tap map on an offline landscape simulator.
     @MainActor func testTabletCenterSeparatesSettingsFromSeekAndKeepsBackReachable() throws {
         try checkSplitTabletCenter(legacy: false)
@@ -287,15 +359,19 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false) throws -> XCUIApplication {
-        if !splitCenter {
+    @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false, autoPage: String? = nil) throws -> XCUIApplication {
+        if !splitCenter && autoPage == nil {
             try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
         }
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
-        app.launchEnvironment["EH_FIXTURE_READER_LOADING"] = mode
+        if let autoPage {
+            app.launchEnvironment["EH_FIXTURE_AUTO_PAGE"] = autoPage
+        } else {
+            app.launchEnvironment["EH_FIXTURE_READER_LOADING"] = mode
+        }
         if splitCenter { app.launchEnvironment["EH_FIXTURE_SPLIT_READER_CENTER"] = "1" }
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launch()

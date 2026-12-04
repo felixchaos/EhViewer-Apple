@@ -498,19 +498,25 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.screenRotation) { _defaults.set(newValue, forKey: "screen_rotation") } }
     }
 
+    // Preserve intervals from existing Apple installs and backup archives.
     public static let autoPageIntervalRange = 1...60
+    public static let autoPageSliderRange = 1...15
+    public static let defaultAutoPageInterval = 2
     static let autoPageIntervalKey = "auto_page_interval"
 
     static func validAutoPageInterval(_ value: Int?) -> Int {
-        guard let value, autoPageIntervalRange.contains(value) else { return 5 }
+        guard let value, autoPageIntervalRange.contains(value) else { return defaultAutoPageInterval }
         return value
     }
 
     /// 自动翻页延迟 (秒)。旧版导入可能已存入不安全的值，读取时也校验。
-    @ObservationIgnored
     public var autoPageInterval: Int {
-        get { Self.validAutoPageInterval(_defaults.object(forKey: Self.autoPageIntervalKey) as? Int) }
-        set { _defaults.set(Self.validAutoPageInterval(newValue), forKey: Self.autoPageIntervalKey) }
+        get { readPreference(\.autoPageInterval) {
+            Self.validAutoPageInterval(_defaults.object(forKey: Self.autoPageIntervalKey) as? Int)
+        } }
+        set { updatePreference(\.autoPageInterval) {
+            _defaults.set(Self.validAutoPageInterval(newValue), forKey: Self.autoPageIntervalKey)
+        } }
     }
 
     /// 色彩滤镜 (护眼模式)

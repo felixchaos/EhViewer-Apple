@@ -31,6 +31,27 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(reads(scale, as: option))
     }
 
+    @MainActor func testAutomaticPageIntervalSliderPersistsInReadingSettings() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch()
+        let slider = app.sliders["settings-auto-page-interval"]
+        let value = app.staticTexts["settings-auto-page-interval-label"]
+        func reveal() {
+            open("阅读", in: app)
+            for _ in 0..<7 where !slider.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(slider.isHittable, app.debugDescription)
+        }
+        reveal()
+        slider.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertTrue(value.label.contains("15 秒"))
+        back(in: app)
+        reveal()
+        XCTAssertTrue(value.label.contains("15 秒"))
+        slider.adjust(toNormalizedSliderPosition: 0)
+        XCTAssertTrue(value.label.contains("1 秒"))
+        slider.adjust(toNormalizedSliderPosition: 1.0 / 14.0)
+    }
+
     @MainActor func testDownloadTimeoutChoicesPersistAndCanDisableTheAppLimit() {
         let app = launch()
         let entry = app.buttons["settings-downloads-entry"].firstMatch

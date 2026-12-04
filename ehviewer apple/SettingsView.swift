@@ -937,8 +937,7 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings-reading-brightness")
             }
 
-            // 自动翻页间隔 (对齐 Android Settings.KEY_AUTO_PAGE_INTERVAL)
-            Stepper("自动翻页间隔: \(vm.autoPageInterval)s", value: $vm.autoPageInterval, in: AppSettings.autoPageIntervalRange)
+            AutoPageIntervalControl(accessibilityID: "settings-auto-page-interval")
 
             // 色彩滤镜 (对齐 Android Settings.KEY_COLOR_FILTER)
             Toggle("色彩滤镜 (护眼)", isOn: Binding(
@@ -1958,9 +1957,6 @@ class SettingsViewModel {
     var downloadDelay: Int = 0 {
         didSet { AppSettings.shared.downloadDelay = downloadDelay }
     }
-    var autoPageInterval: Int = 5 {
-        didSet { AppSettings.shared.autoPageInterval = autoPageInterval }
-    }
     var historyInfoSize: Int = 100 {
         didSet { AppSettings.shared.historyInfoSize = historyInfoSize }
     }
@@ -2064,7 +2060,6 @@ class SettingsViewModel {
         multiThread = AppSettings.shared.multiThreadDownload
         downloadTimeout = AppSettings.shared.downloadTimeout
         downloadDelay = AppSettings.shared.downloadDelay
-        autoPageInterval = AppSettings.shared.autoPageInterval
         historyInfoSize = AppSettings.shared.historyInfoSize
         
         checkLoginState()
@@ -2405,11 +2400,40 @@ class SettingsViewModel {
         multiThread = AppSettings.shared.multiThreadDownload
         downloadTimeout = AppSettings.shared.downloadTimeout
         downloadDelay = AppSettings.shared.downloadDelay
-        autoPageInterval = AppSettings.shared.autoPageInterval
         historyInfoSize = AppSettings.shared.historyInfoSize
     }
 }
 
 #Preview {
     SettingsView()
+}
+
+
+/// Android offers up to 15 seconds. Legacy Apple intervals stay visible
+/// and effective until the user deliberately changes them.
+struct AutoPageIntervalControl: View {
+    let accessibilityID: String
+    private var seconds: Int { AppSettings.shared.autoPageInterval }
+
+    var body: some View {
+        let range = AppSettings.autoPageSliderRange
+        VStack(alignment: .leading, spacing: 8) {
+            Text("自动翻页间隔：\(seconds) 秒")
+                .accessibilityIdentifier(accessibilityID + "-label")
+            Slider(value: Binding(
+                get: { Double(min(seconds, range.upperBound)) },
+                set: { AppSettings.shared.autoPageInterval = Int($0) }
+            ), in: Double(range.lowerBound)...Double(range.upperBound), step: 1) {
+                Text("自动翻页间隔")
+            }
+            .accessibilityIdentifier(accessibilityID)
+            .accessibilityValue("\(seconds) 秒")
+            if seconds > range.upperBound {
+                Button("设为 \(range.upperBound) 秒") {
+                    AppSettings.shared.autoPageInterval = range.upperBound
+                }
+                .accessibilityIdentifier(accessibilityID + "-reset-legacy")
+            }
+        }
+    }
 }

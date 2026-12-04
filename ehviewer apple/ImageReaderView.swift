@@ -94,6 +94,7 @@ struct ImageReaderView: View {
 
     // 自动翻页
     @State private var autoPageEnabled = false
+    @State private var automaticAdvancePage: Int?
     private var isReaderSceneActive: Bool {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if fixtureReaderInactive { return false }
@@ -295,7 +296,9 @@ struct ImageReaderView: View {
         // Only logical page changes affect progress. A resize can remap both
         // scroll anchors without being a page turn.
         .onChange(of: vm.currentPage) { oldPage, newPage in
-            if readingDirection != .topToBottom {
+            let automatic = automaticAdvancePage == newPage
+            automaticAdvancePage = nil
+            if readingDirection != .topToBottom && !automatic {
                 enterFullscreenOnAdvance(from: oldPage, to: newPage)
             }
             vm.saveReadingProgress(for: gid)
@@ -325,7 +328,11 @@ struct ImageReaderView: View {
         }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         .overlay(alignment: .trailing) {
-            if EhOfflineUIFixture.largeReaderPages {
+            if EhOfflineUIFixture.autoPageFixture {
+                Text("Fixture page \(vm.currentPage + 1)")
+                    .padding(6).background(.black).foregroundStyle(.white)
+                    .allowsHitTesting(false)
+            } else if EhOfflineUIFixture.largeReaderPages {
                 VStack {
                     let index = vm.currentPage
                     let bitmap = vm.image(at: index)?.cgImage
@@ -396,8 +403,7 @@ struct ImageReaderView: View {
             ReaderSettingsSheet(
                 readingDirection: $readingDirection,
                 scaleMode: $scaleMode,
-                startPosition: $startPosition,
-                autoPageEnabled: $autoPageEnabled
+                startPosition: $startPosition
             )
         }
         .fileExporter(isPresented: $isExportingPageFile,
@@ -768,19 +774,21 @@ struct ImageReaderView: View {
         if forward { goToNextPage() } else { goToPreviousPage() }
     }
 
-    private func goToNextPage() {
+    private func goToNextPage(automatically: Bool = false) {
         if vm.isDoublePageEnabled {
             // 双页模式: 按 spread 翻页
             guard let currentIdx = vm.currentSpreadIndex else { return }
             let nextSpread = currentIdx + 1
             guard nextSpread < vm.spreads.count else { return }
             let nextPage = vm.pageForSpread(nextSpread)
+            if automatically { automaticAdvancePage = nextPage }
             // 不使用 withAnimation: ScrollView 自带翻页动画，额外动画会导致闪烁
             vm.currentPage = nextPage
             vm.currentSpreadIndex = nextSpread
             Task { await vm.onPageChange(nextPage) }
         } else {
             guard vm.currentPage < vm.totalPages - 1 else { return }
+            if automatically { automaticAdvancePage = vm.currentPage + 1 }
             vm.currentPage += 1
             Task { await vm.onPageChange(vm.currentPage) }
         }
@@ -819,16 +827,19 @@ struct ImageReaderView: View {
 
     @MainActor
     private func runAutoPage() async {
+        let initialDelay = AppSettings.shared.autoPageInterval
+        var delay = initialDelay
         while !Task.isCancelled && canAutoPage {
             do {
-                try await Task.sleep(for: .seconds(AppSettings.shared.autoPageInterval))
+                try await Task.sleep(for: .seconds(delay))
             } catch {
                 return
             }
             // A scene transition, a toggle change, or a manual move to the
             // final page can invalidate the tick while it was suspended.
             guard !Task.isCancelled, canAutoPage else { return }
-            goToNextPage()
+            goToNextPage(automatically: true)
+            delay = initialDelay * 2
         }
     }
 
@@ -1849,6 +1860,8 @@ struct ImageReaderView: View {
                     AppSettings.shared.readingDirection = readingDirection.rawValue
                 }
                 modeBlock("自动", isOn: autoPageEnabled) { toggleAutoPage() }
+                    .accessibilityIdentifier("reader-auto-page-toggle")
+                    .accessibilityLabel(autoPageEnabled ? "暂停自动翻页" : "开始自动翻页")
                 // 护眼滤镜留在设置面板里。它是「设一次就不动」的偏好，
                 // 不该和翻页方向这类阅读中随时要改的东西抢同一排位置。
             }
@@ -1999,7 +2012,6 @@ struct ReaderSettingsSheet: View {
     @Binding var readingDirection: ReadingDirection
     @Binding var scaleMode: ScaleMode
     @Binding var startPosition: StartPosition
-    @Binding var autoPageEnabled: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -2145,14 +2157,7 @@ struct ReaderSettingsSheet: View {
                 }
 
                 Section("自动翻页") {
-                    Stepper(
-                        "间隔: \(AppSettings.shared.autoPageInterval) 秒",
-                        value: Binding(
-                            get: { AppSettings.shared.autoPageInterval },
-                            set: { AppSettings.shared.autoPageInterval = $0 }
-                        ),
-                        in: AppSettings.autoPageIntervalRange
-                    )
+                    AutoPageIntervalControl(accessibilityID: "reader-auto-page-interval")
                 }
             }
             .navigationTitle("阅读设置")

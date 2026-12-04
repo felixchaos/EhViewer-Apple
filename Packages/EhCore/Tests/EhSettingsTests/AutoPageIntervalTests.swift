@@ -10,7 +10,7 @@ import Testing
         try body(defaults)
     }
 
-    @Test(arguments: [1, 5, 60])
+    @Test(arguments: [1, 2, 15, 16, 60])
     func stockValuesSurviveBackupAndSettingsAccessor(_ interval: Int) throws {
         try withIsolatedDefaults { defaults in
             let archive = Data("{\"auto_page_interval\":\(interval),\"show_read_progress\":true}".utf8)
@@ -40,18 +40,18 @@ import Testing
     @Test func alreadyPersistedBadValuesUseAndExportTheDefault() throws {
         try withIsolatedDefaults { defaults in
             let settings = AppSettings(defaults: defaults)
-            #expect(settings.autoPageInterval == 5)
+            #expect(settings.autoPageInterval == 2)
             for invalid in [Int.min, -1, 0, 61, Int.max] {
                 defaults.set(invalid, forKey: AppSettings.autoPageIntervalKey)
-                #expect(settings.autoPageInterval == 5)
+                #expect(settings.autoPageInterval == 2)
             }
             let archive = try SettingsBackup.exportJSON(from: defaults)
             let exported = try #require(try JSONSerialization.jsonObject(with: archive) as? [String: Any])
-            #expect(exported["auto_page_interval"] as? Int == 5)
+            #expect(exported["auto_page_interval"] as? Int == 2)
             _ = try SettingsBackup.restoreJSON(archive, into: defaults)
-            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 5)
+            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 2)
             settings.autoPageInterval = -8
-            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 5)
+            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 2)
             settings.autoPageInterval = 60
             #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 60)
         }
