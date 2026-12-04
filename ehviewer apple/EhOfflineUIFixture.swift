@@ -109,6 +109,49 @@ enum EhOfflineUIFixture {
     }
 
     // Keep this UI test independent of other synthetic scenarios on a reused simulator.
+    private static var downloadSearchBase: Int64? {
+        guard enabled, let input = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SEARCH"],
+              UUID(uuidString: input) != nil, let offset = Int64(input.prefix(8), radix: 16) else { return nil }
+        return 900020000000 + offset * 10
+    }
+
+    static var downloadSearchIDs: Set<Int64>? {
+        downloadSearchBase.map { base in Set((0..<5).map { base + Int64($0) }) }
+    }
+
+    private static func seedDownloadSearch() async -> Bool {
+        guard let base = downloadSearchBase else { return false }
+        let manager = DownloadManager.shared
+        let values: [(String, String?, [String])] = [
+            ("Crown Match", nil, ["character:ice crown", "language:english"]),
+            ("Crown Wrong Namespace", nil, ["artist:ice crown", "language:english"]),
+            ("Crown Missing Language", nil, ["character:ice crown", "language:french"]),
+            ("Crown Other Label", nil, ["character:ice crown", "language:english"]),
+            ("Exact Title", "Joined", ["character:solar wing"])
+        ]
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 24)).image { ctx in
+            UIColor.blue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 24))
+        }.pngData()
+        guard let data else { return false }
+        try? EhDatabase.shared.insertDownloadLabel("Other Fixture Label")
+        for (index, value) in values.enumerated() {
+            let gid = base + Int64(index)
+            let gallery = GalleryInfo(gid: gid, token: "fixture", title: value.0, titleJpn: value.1, pages: 1,
+                                      simpleTags: index == 0 ? nil : value.2)
+            if index == 0 {
+                try? EhDatabase.shared.saveGalleryTags(gid: gid, groups: [
+                    .init(groupName: "character", tags: ["ice crown"]),
+                    .init(groupName: "language", tags: ["english"])
+                ])
+            }
+            await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: data, extension: ".png")
+            await manager.changeLabel(gids: [gid], label: index == 3 ? "Other Fixture Label" : nil)
+            guard await manager.getDownloadedPageCount(gid: gid) == 1 else { return false }
+        }
+        return true
+    }
+
     static var downloadSortIDs: Set<Int64>? {
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1" else { return nil }
         return [900010000025, 900010000026]
@@ -139,6 +182,10 @@ enum EhOfflineUIFixture {
     )
 
     static func seed() {
+        if downloadSearchIDs != nil {
+            AppSettings.shared.recentDownloadLabel = nil
+            UserDefaults.standard.set([], forKey: "ehSearchHistory")
+        }
         if advancedLinkFixture {
             GalleryCache.shared.putDetail(.init(info: .init(
                 gid: 900010015101, token: "a1b2c3d4e5", title: "Direct link fixture", pages: 20
@@ -327,6 +374,7 @@ enum EhOfflineUIFixture {
     }
 
     static func seedReaderFiles() async -> Bool {
+        if downloadSearchIDs != nil { return await seedDownloadSearch() }
         if largeReaderPages {
             AppSettings.shared.preloadImage = 5
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
@@ -511,6 +559,9 @@ enum EhOfflineUIFixture {
     private static var advancedDraftRequests = 0
 
     static func advancedDraftTagSuggestions(for keyword: String) -> [GalleryListViewModel.TagSuggestionItem]? {
+        if downloadSearchIDs != nil {
+            return keyword == "ice cr" ? [.init(chinese: "", english: "character:ice crown")] : []
+        }
         guard ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1" else { return nil }
         return keyword == "ice cr" ? [.init(chinese: "", english: "character:ice crown")] : []
     }

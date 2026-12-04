@@ -163,12 +163,26 @@ struct DownloadsView: View {
             VStack(spacing: 0) {
                 // 紧凑页头：标题与动作同一行，避免系统大标题那条空导航栏带
                 EhPageHeader(title: "下载") {
-                    EhSearchToggleButton(isActive: $isSearching)
+                    Button { isSearching = true } label: {
+                        Label("搜索下载", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                    }
+                    .accessibilityIdentifier("downloads-search-open")
                     mainToolbarMenu(base: base, visibleGids: visibleGids, selected: selected)
                 }
 
                 // 标签选择栏
                 labelPicker(base: base)
+                if !searchText.isEmpty {
+                    Button { isSearching = true } label: {
+                        Label(searchText, systemImage: "magnifyingglass")
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, EhSpacing.page)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("downloads-search-current")
+                }
 
                 // 存储空间概览
                 if !vm.tasks.isEmpty {
@@ -197,10 +211,13 @@ struct DownloadsView: View {
             #if os(iOS)
             .ehHidesTabBar(isSelectMode)
             #endif
-            // 搜索改为按钮形态：设计稿的默认状态顶部只有标题与过滤胶囊，
-            // 点放大镜才展开统一搜索框。此前用 .searchable，iOS 26 会把它
-            // 渲染在屏幕底部，与浮起导航条重叠。
-            .ehPageSearch(isActive: $isSearching, text: $searchText, placeholder: "搜索标题或标签")
+            .sheet(isPresented: $isSearching) {
+                DownloadSearchEditor(initialQuery: searchText) { query in
+                    guard searchText != query else { return }
+                    searchText = query
+                    exitSelectMode()
+                }
+            }
             // 批量移动标签 Sheet
             .sheet(isPresented: $showMoveLabelSheet) {
                 batchMoveLabelSheet
@@ -568,6 +585,9 @@ struct DownloadsView: View {
     private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
         var tasks = vm.tasks
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if let ids = EhOfflineUIFixture.downloadSearchIDs {
+            tasks = tasks.filter { ids.contains($0.gallery.gid) }
+        }
         if let ids = EhOfflineUIFixture.downloadSortIDs {
             let archiveTitle = EhOfflineUIFixture.downloadSortArchiveTitle
             tasks = tasks.filter { ids.contains($0.gallery.gid) ||
@@ -598,25 +618,24 @@ struct DownloadsView: View {
                 return gallery
             }
             let filter = workspaceRoute.retargeted(to: .downloads, candidates: candidates)
-            let ids = Set(filter.localList(extra: searchText, filters: filter.origin.filters).galleries.map(\.gid))
-            return tasks.filter { ids.contains($0.gallery.gid) }
+            let ids = Set(filter.localList(extra: "", filters: filter.origin.filters).galleries.map(\.gid))
+            tasks = tasks.filter { ids.contains($0.gallery.gid) }
         }
 
-        // 搜索过滤 —— 标题 + 标签，多个词按 AND
-        // (对齐上游 2026-04-20「修复了已下载项目的按标签搜索功能」:
-        //  以空格拆词，每个词都要命中，标签支持 `female:xxx` 这种带命名空间的写法)
-        let terms = searchText
-            .split(whereSeparator: { $0 == " " || $0 == "\u{3000}" })
-            .map { String($0).lowercased() }
-            .filter { !$0.isEmpty }
-
-        if !terms.isEmpty {
+        let queries = (workspaceRoute?.origin.downloadQueries ?? []) + [searchText]
+        let criteria = queries.map(DownloadLocalSearch.init).filter { !$0.query.isEmpty }
+        if !criteria.isEmpty {
             tasks = tasks.filter { task in
-                let title = task.gallery.bestTitle.lowercased()
-                let tags = EhDatabase.shared.searchableTags(gid: task.gallery.gid)
-                    .map { $0.lowercased() }
-                return terms.allSatisfy { term in
-                    title.contains(term) || tags.contains { $0.contains(term) }
+                // Avoid a second database read for a nested workspace's
+                // inherited queries on the same record.
+                var stored: [String]?
+                return criteria.allSatisfy { criterion in
+                    criterion.matches(task.gallery) {
+                        if let stored { return stored }
+                        let tags = EhDatabase.shared.searchableTags(gid: task.gallery.gid)
+                        stored = tags
+                        return tags
+                    }
                 }
             }
         }
@@ -968,12 +987,16 @@ struct DownloadsView: View {
             label: selectedLabel, status: statusFilter.rawValue, category: categoryFilter,
             order: listOrder.key.rawValue, ascending: listOrder.ascending
         )
-        var origin = TagWorkspaceOrigin(scope: .downloads, query: workspaceRoute?.origin.query ?? searchText,
+        var origin = TagWorkspaceOrigin(scope: .downloads, query: workspaceRoute?.origin.query ?? "",
                                        candidates: visible.map(\.gallery), downloadControls: controls)
+        origin.downloadQueries = workspaceRoute?.origin.downloadQueries ?? []
+        if !searchText.isEmpty, !origin.downloadQueries.contains(searchText) {
+            origin.downloadQueries.append(searchText)
+        }
         if let workspaceRoute {
             origin.filters = workspaceRoute.origin.filters
-            return TagWorkspaceRoute(origin: origin, tags: workspaceRoute.tags)
-                .descending(into: tag, extra: searchText, filters: origin.filters)
+            let tags = workspaceRoute.tags
+            return TagWorkspaceRoute(origin: origin, tags: tags.contains(tag) ? tags : tags + [tag])
         }
         return origin.selecting(tag)
     }
@@ -1702,4 +1725,83 @@ enum StorageUtils: Sendable {
 
 #Preview {
     DownloadsView()
+}
+
+private struct DownloadSearchEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var query: String
+    @State private var history = GallerySearchHistory.load()
+    let onApply: (String) -> Void
+
+    init(initialQuery: String, onApply: @escaping (String) -> Void) {
+        _query = State(initialValue: initialQuery)
+        self.onApply = onApply
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack {
+                    TextField("搜索标题或标签", text: $query)
+                        .focused($focused)
+                        .submitLabel(.search)
+                        .onSubmit(apply)
+                        .accessibilityIdentifier("downloads-search-field")
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            focused = true
+                        } label: {
+                            Label("清除输入", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }
+                        .accessibilityIdentifier("downloads-search-clear-draft")
+                    }
+                }
+                .padding(16)
+                Divider()
+                ScrollView {
+                    GalleryQuerySuggestionRows(
+                        query: query, completionText: query, history: history,
+                        identifierPrefix: "downloads-query",
+                        onRemoveHistory: { history = GallerySearchHistory.remove($0) },
+                        onPickHistory: { query = $0; focused = true },
+                        onPickTag: {
+                            query = GallerySearchQuery.insertingSuggestion($0, into: query, localDownload: true)
+                            focused = true
+                        },
+                        onOpenLink: nil
+                    )
+                }
+                .scrollDismissesKeyboard(.never)
+            }
+            .navigationTitle("搜索下载")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { finish("") }
+                        .accessibilityIdentifier("downloads-search-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("搜索", action: apply)
+                        .accessibilityIdentifier("downloads-search-apply")
+                }
+            }
+            .onAppear { focused = true }
+        }
+    }
+
+    private func apply() {
+        let value = DownloadLocalSearch(query).query
+        _ = GallerySearchHistory.record(value)
+        finish(value)
+    }
+
+    private func finish(_ value: String) {
+        focused = false
+        onApply(value)
+        dismiss()
+    }
 }

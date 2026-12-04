@@ -27,10 +27,10 @@ nonisolated enum GallerySearchQuery {
         return phrase.isEmpty ? nil : phrase
     }
 
-    static func insertingSuggestion(_ suggestion: String, into draft: String) -> String {
+    static func insertingSuggestion(_ suggestion: String, into draft: String, localDownload: Bool = false) -> String {
         let parts = suggestion.split(separator: ":", omittingEmptySubsequences: false)
         let token: String
-        if parts.count == 2, !parts[1].isEmpty,
+        if !localDownload, parts.count == 2, !parts[1].isEmpty,
            let prefix = parts[0] == "location" ? "loc:" : EhTagDatabase.namespaceToPrefix[String(parts[0])] {
             token = prefix + "\"" + parts[1] + "$\""
         } else {
@@ -394,6 +394,71 @@ extension GalleryListRequest.Source {
 
 /// A frozen source for a new workspace. Browsing state is private to the new
 /// shell, while actual downloads, favorites and history continue to share data.
+@MainActor enum GallerySearchHistory {
+    private static let key = "ehSearchHistory"
+    static func load() -> [String] {
+        UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+
+    static func record(_ raw: String) -> [String] {
+        let query = ListUrlBuilder.sanitizeKeyword(raw)
+        guard !query.isEmpty else { return load() }
+        let retained = load().filter { $0 != query }
+        let rows = Array(([query] + retained).prefix(GallerySearchQuery.suggestionHistoryLimit))
+        UserDefaults.standard.set(rows, forKey: key)
+        return rows
+    }
+
+    static func remove(_ query: String) -> [String] {
+        let rows = load().filter { $0 != query }
+        UserDefaults.standard.set(rows, forKey: key)
+        return rows
+    }
+}
+
+/// Local download search is not online tag syntax. A single space may be
+/// part of a tag name; two consecutive whitespace characters separate tags.
+nonisolated struct DownloadLocalSearch {
+    let query: String
+    private let clauses: [TagClause]
+
+    init(_ input: String) {
+        query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let separated = query.replacingOccurrences(of: #"[ \t\r\n\u000B\u000C]{2,}"#,
+                                                    with: "\u{1F}", options: .regularExpression)
+        clauses = separated.split(separator: "\u{1F}").map { TagClause(String($0)) }
+    }
+
+    func matches(_ gallery: GalleryInfo, fallbackTags: () -> [String]) -> Bool {
+        if query.isEmpty { return true }
+        let title = (gallery.titleJpn ?? "") + (gallery.title ?? "")
+        if title.range(of: query, options: .literal) != nil { return true }
+        let suppliedTags = (gallery.simpleTags ?? []).filter { !$0.isEmpty }
+        let tags = (suppliedTags.isEmpty ? fallbackTags() : suppliedTags).map(TagClause.init)
+        return !clauses.isEmpty && clauses.allSatisfy { clause in
+            !clause.name.isEmpty && tags.contains { tag in
+                (clause.namespace == nil || clause.namespace == tag.namespace) && tag.name.contains(clause.name)
+            }
+        }
+    }
+
+    private struct TagClause {
+        let namespace: String?
+        let name: String
+
+        init(_ raw: String) {
+            let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let separator = tag.firstIndex(of: ":") {
+                namespace = String(tag[..<separator])
+                name = String(tag[tag.index(after: separator)...])
+            } else {
+                namespace = nil
+                name = tag
+            }
+        }
+    }
+}
+
 nonisolated struct TagWorkspaceOrigin: Hashable {
     nonisolated enum Scope: Hashable {
         case browse
@@ -434,6 +499,7 @@ nonisolated struct TagWorkspaceOrigin: Hashable {
     var filters = GalleryListRequest.Filters()
     var candidates: [GalleryInfo] = []
     var downloadControls: DownloadControls? = nil
+    var downloadQueries: [String] = []
     var toplistPeriod: Int? = nil
 
     static let browse = Self(scope: .browse)
@@ -500,7 +566,7 @@ nonisolated struct TagWorkspaceRoute: Hashable {
 
     func retargeted(to scope: TagWorkspaceOrigin.Scope, candidates: [GalleryInfo] = []) -> Self {
         .init(origin: .init(scope: scope, query: origin.query, filters: origin.filters, candidates: candidates,
-                            downloadControls: origin.downloadControls, toplistPeriod: origin.toplistPeriod),
+                            downloadControls: origin.downloadControls, downloadQueries: origin.downloadQueries, toplistPeriod: origin.toplistPeriod),
               tags: tags)
     }
 

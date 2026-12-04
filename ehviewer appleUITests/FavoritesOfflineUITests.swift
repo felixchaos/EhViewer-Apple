@@ -20,6 +20,71 @@ final class FavoritesOfflineUITests: XCTestCase {
         return app
     }
 
+    @MainActor func testDownloadLocalSearchKeepsLabelAndUsesExplicitApply() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let match = app.staticTexts["Crown Match"]
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Crown Other Label"].exists)
+        app.buttons["默认"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Crown Other Label"].waitForNonExistence(timeout: 5))
+        let open = app.buttons["downloads-search-open"]
+        let field = app.textFields["downloads-search-field"]
+        let apply = app.buttons["downloads-search-apply"]
+        let clear = app.buttons["downloads-search-clear-draft"]
+        let committed = app.buttons["downloads-search-current"]
+
+        open.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("ice cr")
+        let tag = app.buttons["downloads-query-tag"].firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5))
+        tag.tap()
+        XCTAssertEqual(field.value as? String, "ice  character:ice crown")
+        XCTAssertFalse(committed.exists)
+        clear.tap()
+        field.tap()
+        field.typeText("character:ICE crown  language:english")
+        apply.tap()
+        XCTAssertTrue(committed.waitForExistence(timeout: 5))
+        XCTAssertTrue(match.isHittable)
+        XCTAssertFalse(app.staticTexts["Crown Other Label"].exists)
+        XCTAssertFalse(app.staticTexts["Crown Wrong Namespace"].exists)
+        XCTAssertFalse(app.staticTexts["Crown Missing Language"].exists)
+
+        open.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "character:ICE crown  language:english")
+        clear.tap()
+        field.tap()
+        field.typeText("JoinedExact Title")
+        apply.tap()
+        let title = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Joined", "Exact Title"])).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        XCTAssertFalse(match.exists)
+
+        open.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        clear.tap()
+        field.tap()
+        field.typeText("joinedExact Title")
+        apply.tap()
+        XCTAssertTrue(app.staticTexts["无匹配下载"].waitForExistence(timeout: 6))
+
+        open.tap()
+        app.buttons["downloads-search-cancel"].tap()
+        XCTAssertTrue(match.waitForExistence(timeout: 6))
+        XCTAssertFalse(committed.exists)
+        XCTAssertFalse(app.staticTexts["Crown Other Label"].exists)
+    }
+
     @MainActor private func tab(_ name: String, in app: XCUIApplication) {
         // Both the floating tab bar and the expanded sidebar are actual production controls.
         let button = app.buttons[name].firstMatch

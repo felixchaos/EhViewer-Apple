@@ -2234,31 +2234,16 @@ class GalleryListViewModel {
     // MARK: - 搜索历史 (对齐 Android SearchBar 搜索历史)
     var searchHistory: [String] = []
 
-    private static let searchHistoryKey = "ehSearchHistory"
-    private static let maxHistoryCount = GallerySearchQuery.suggestionHistoryLimit
-
     func loadSearchHistory() {
-        searchHistory = UserDefaults.standard.stringArray(forKey: Self.searchHistoryKey) ?? []
+        searchHistory = GallerySearchHistory.load()
     }
 
-    func addSearchToHistory(_ rawText: String) {
-        let text = ListUrlBuilder.sanitizeKeyword(rawText)
-        guard !text.isEmpty else { return }
-        var history = UserDefaults.standard.stringArray(forKey: Self.searchHistoryKey) ?? []
-        history.removeAll { $0 == text }
-        history.insert(text, at: 0)
-        if history.count > Self.maxHistoryCount {
-            history = Array(history.prefix(Self.maxHistoryCount))
-        }
-        UserDefaults.standard.set(history, forKey: Self.searchHistoryKey)
-        searchHistory = history
+    func addSearchToHistory(_ query: String) {
+        searchHistory = GallerySearchHistory.record(query)
     }
 
-    func removeSearchHistory(_ text: String) {
-        var history = UserDefaults.standard.stringArray(forKey: Self.searchHistoryKey) ?? []
-        history.removeAll { $0 == text }
-        UserDefaults.standard.set(history, forKey: Self.searchHistoryKey)
-        searchHistory = history
+    func removeSearchHistory(_ query: String) {
+        searchHistory = GallerySearchHistory.remove(query)
     }
 
     // MARK: - 搜索建议 (对齐 Android SearchBar.updateSuggestions)
