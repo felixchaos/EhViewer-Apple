@@ -62,6 +62,13 @@ struct EhGalleryRow: View {
     var titleLineLimit: Int = 2
     var isCompact = false
 
+    struct CoverAction {
+        let title: String
+        let identifier: String
+        let perform: () -> Void
+    }
+    var coverAction: CoverAction? = nil
+
     /// 行右侧的按钮（续读、暂停/重试…）
     var accessory: AnyView? = nil
     /// 点标签 chip 的去向。nil = chip 只是展示，不可点。
@@ -160,16 +167,24 @@ struct EhGalleryRow: View {
     /// 状态标记要不要占一行
     private var hasStatusRow: Bool { isDownloaded || isFavorited || !meta.isEmpty }
 
+    private func coverThumbnail(size: CGSize) -> some View {
+        EhCoverThumbnail(url: cover, size: size, category: category,
+                         language: language, readProgress: readProgress)
+    }
+
     var body: some View {
         let thumb = resolvedThumbnailSize
         return HStack(alignment: .top, spacing: EhSpacing.row) {
-            EhCoverThumbnail(
-                url: cover,
-                size: thumb,
-                category: category,
-                language: language,
-                readProgress: readProgress
-            )
+            if let coverAction {
+                Button(action: coverAction.perform) {
+                    coverThumbnail(size: thumb).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(coverAction.title)
+                .accessibilityIdentifier(coverAction.identifier)
+            } else {
+                coverThumbnail(size: thumb)
+            }
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
@@ -298,6 +313,7 @@ extension EhGalleryRow {
         hidesPageCount: Bool = false,
         progress: Double? = nil,
         progressLabel: String? = nil,
+        coverAction: CoverAction? = nil,
         accessory: AnyView? = nil,
         onTagTap: ((String) -> Void)? = nil,
         highlightedTags: Set<String> = [],
@@ -330,6 +346,7 @@ extension EhGalleryRow {
             progress: progress,
             progressLabel: progressLabel,
             isCompact: isCompact,
+            coverAction: coverAction,
             accessory: accessory,
             onTagTap: onTagTap,
             highlightedTags: highlightedTags

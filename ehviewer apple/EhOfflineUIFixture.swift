@@ -181,6 +181,11 @@ enum EhOfflineUIFixture {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PAGINATION"] == "1"
     }
 
+    static var downloadCoverRouteFixture: Bool {
+        downloadPaginationFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_COVER_ROUTE"] == "1"
+    }
+    static let localDownloadCoverGID: Int64 = -900030000052
+
     static let downloadPaginationIDs: Range<Int64> = 900030000001..<900030000502
 
     static var downloadNotificationGID: Int64 {
@@ -260,6 +265,15 @@ enum EhOfflineUIFixture {
             AppSettings.shared.thumbSize = value
         }
         if downloadPaginationFixture { seedDownloadPagination() }
+        if downloadCoverRouteFixture {
+            let regular = GalleryInfo(gid: 900030000051, token: "fixture", title: "Pagination fixture 51", pages: 1)
+            let local = GalleryInfo(gid: localDownloadCoverGID, token: "offline-import-v1",
+                                    title: "Local cover fixture", pages: 1)
+            seedRetainedDownloadFiles(for: local)
+            try? EhDatabase.shared.insertDownload(.init(gid: local.gid, token: local.token, title: local.bestTitle,
+                pages: 1, state: DownloadManager.stateFinish, date: Date(timeIntervalSince1970: 1_700_000_000 - 51)))
+            GalleryCache.shared.putDetail(.init(info: regular))
+        }
         if downloadPaginationFixture {
             switch ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] {
             case "cold":

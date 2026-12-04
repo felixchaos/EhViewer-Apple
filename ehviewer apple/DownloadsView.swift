@@ -178,6 +178,8 @@ struct DownloadsView: View {
 
     // MARK: - 阅读器 (fullScreenCover 呈现，隐藏导航栏)
     @State private var readerGallery: GalleryInfo?
+    @State private var coverDetail: WorkspaceGalleryDestination?
+    @State private var localCoverInfo: GalleryInfo?
 
     // MARK: - 存储信息
     @State private var storage = DownloadStorageSnapshot()
@@ -345,6 +347,15 @@ struct DownloadsView: View {
                     }
                     deletingTaskGid = nil
                 }
+            }
+            .navigationDestination(item: $coverDetail) { $0.view() }
+            .alert("本地导入信息", isPresented: Binding(
+                get: { localCoverInfo != nil },
+                set: { if !$0 { localCoverInfo = nil } }
+            ), presenting: localCoverInfo) { _ in
+                Button("好", role: .cancel) { localCoverInfo = nil }
+            } message: { gallery in
+                Text("此项目从本地存储导入。\n\n\(gallery.bestTitle) · \(gallery.pages) 页")
             }
             // 新建标签
             .alert("新建标签", isPresented: $showNewLabelAlert) {
@@ -687,7 +698,11 @@ struct DownloadsView: View {
         var tasks = vm.tasks
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.downloadPaginationFixture {
-            tasks = tasks.filter { EhOfflineUIFixture.downloadPaginationIDs.contains($0.gallery.gid) }
+            tasks = tasks.filter { EhOfflineUIFixture.downloadPaginationIDs.contains($0.gallery.gid)
+                || (EhOfflineUIFixture.downloadCoverRouteFixture && $0.gallery.gid == EhOfflineUIFixture.localDownloadCoverGID) }
+            if EhOfflineUIFixture.downloadCoverRouteFixture {
+                tasks.removeAll { $0.gallery.gid == 900030000052 }
+            }
         }
         if let ids = EhOfflineUIFixture.downloadSearchIDs {
             tasks = tasks.filter { ids.contains($0.gallery.gid) }
@@ -1107,7 +1122,7 @@ struct DownloadsView: View {
 
     // MARK: - 下载列表
 
-    private func downloadTagRoute(_ tag: String, visible: [DownloadTask]) -> TagWorkspaceRoute {
+    private func downloadOrigin(visible: [DownloadTask]) -> TagWorkspaceOrigin {
         // Carry the effective constraint, not a child's "all" display choice.
         let inheritedStatus = inheritedControls.flatMap { DownloadStatusFilter(rawValue: $0.status) } ?? .all
         let effectiveStatus = (inheritedStatus == .all || (inheritedStatus == .active && statusFilter != .all))
@@ -1125,8 +1140,13 @@ struct DownloadsView: View {
         if !searchText.isEmpty, !origin.downloadQueries.contains(searchText) {
             origin.downloadQueries.append(searchText)
         }
+        if let workspaceRoute { origin.filters = workspaceRoute.origin.filters }
+        return origin
+    }
+
+    private func downloadTagRoute(_ tag: String, visible: [DownloadTask]) -> TagWorkspaceRoute {
+        let origin = downloadOrigin(visible: visible)
         if let workspaceRoute {
-            origin.filters = workspaceRoute.origin.filters
             let tags = workspaceRoute.tags
             return TagWorkspaceRoute(origin: origin, tags: tags.contains(tag) ? tags : tags + [tag])
         }
@@ -1235,7 +1255,7 @@ struct DownloadsView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                               count: metrics.columns), spacing: metrics.spacing) {
                         ForEach(visible, id: \.gallery.gid) { task in
-                            downloadCell(task, scope: scope, wide: true)
+                            downloadCell(task, scope: scope)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
                                 .overlay {
@@ -1263,7 +1283,7 @@ struct DownloadsView: View {
     }
 
     @ViewBuilder
-    private func downloadCell(_ task: DownloadTask, scope: [DownloadTask], wide: Bool) -> some View {
+    private func downloadCell(_ task: DownloadTask, scope: [DownloadTask]) -> some View {
         let gid = task.gallery.gid
         if isSelectMode {
             Button {
@@ -1285,8 +1305,23 @@ struct DownloadsView: View {
                     { tag in navigation.open(downloadTagRoute(tag, visible: scope)) }
                 }
                 : nil
-            let row = DownloadTaskRow(
-                task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid], onTagTap: tagTap,
+            let imported = OfflineGallery.isImported(gid: gid, token: task.gallery.token)
+            DownloadTaskRow(
+                task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid],
+                onTagTap: tagTap,
+                coverAction: .init(
+                    title: imported ? "本地导入信息" : "查看画廊详情",
+                    identifier: "download-cover-\(gid)",
+                    perform: {
+                        if imported { localCoverInfo = task.gallery }
+                        else {
+                            coverDetail = WorkspaceGalleryDestination(
+                                gallery: task.gallery, origin: downloadOrigin(visible: scope), route: workspaceRoute
+                            )
+                        }
+                    }
+                ),
+                onRead: open,
                 actions: .init(
                     pause: { vm.pauseTask(gid: gid) },
                     resume: { vm.resumeTask(gid: gid) },
@@ -1298,22 +1333,13 @@ struct DownloadsView: View {
                     airDrop: { Task { await shareGallery(task.gallery, via: .airDrop) } }
                 )
             )
-            if wide || tagTap != nil {
-                // The grid's pause/resume and tag controls are siblings of the
-                // cell tap, not child buttons of another Button.
-                row.contentShape(Rectangle())
-                    .onTapGesture(perform: open)
-                    .accessibilityAction(named: Text("阅读"), open)
-            } else {
-                Button(action: open) { row }.buttonStyle(.plain)
-            }
         }
     }
 
     private func downloadList(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
         List {
             ForEach(visible, id: \.gallery.gid) { task in
-                downloadCell(task, scope: scope, wide: false)
+                downloadCell(task, scope: scope)
             }
         }
         .listStyle(.plain)
@@ -1356,13 +1382,13 @@ struct DownloadsView: View {
         }
         #if os(iOS)
         .fullScreenCover(item: $readerGallery) { gallery in
-            ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages)
+            ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages, galleryHint: gallery)
                 .id(gallery.gid)
                 .presentationBackground(.clear)
         }
         #else
         .sheet(item: $readerGallery) { gallery in
-            ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages)
+            ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages, galleryHint: gallery)
                 .id(gallery.gid)
                 .frame(minWidth: 800, minHeight: 600)
         }
@@ -1622,6 +1648,8 @@ struct DownloadTaskRow: View {
     let readingPage: Int?      // 阅读进度 (当前页索引)
     let storageSize: Int64?    // 画廊占用空间 (字节)
     var onTagTap: ((String) -> Void)? = nil
+    var coverAction: EhGalleryRow.CoverAction? = nil
+    var onRead: (() -> Void)? = nil
     // Without actions the row is a passive label inside the selection button.
     var actions: Actions? = nil
 
@@ -1665,8 +1693,10 @@ struct DownloadTaskRow: View {
 
     @ViewBuilder
     var body: some View {
-        if let actions {
+        if let actions, let onRead {
             rowContent
+                .onTapGesture(perform: onRead)
+                .accessibilityAction(named: Text("阅读"), onRead)
                 .contextMenu { contextActions(actions) }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive, action: actions.requestDelete) {
@@ -1691,6 +1721,7 @@ struct DownloadTaskRow: View {
             progress: isActive ? downloadProgress : nil,
             progressLabel: isActive ? "\(Int(downloadProgress * 100))%" : nil,
             // 暂停/继续是这一行最常按的东西，此前只能长按出上下文菜单
+            coverAction: coverAction,
             accessory: AnyView(
                 Group {
                     if let actions {

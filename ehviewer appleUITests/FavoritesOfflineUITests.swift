@@ -84,6 +84,87 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testWideDownloadsCoversUseIndependentRoutes() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        checkDownloadCoverRoutes(wide: true)
+    }
+
+    @MainActor func testCompactDownloadsCoversUseIndependentRoutes() {
+        XCUIDevice.shared.orientation = .portrait
+        checkDownloadCoverRoutes(wide: false)
+    }
+
+    @MainActor private func checkDownloadCoverRoutes(wide: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOADS_WIDE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_COVER_ROUTE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-detail_card_width", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        XCTAssertTrue(indicator.waitForExistence(timeout: 16), app.debugDescription)
+        app.buttons["downloads-page-number-2"].firstMatch.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 7))
+        let plain = app.staticTexts["Pagination fixture 51"].firstMatch
+        let cover = app.buttons["download-cover-900030000051"].firstMatch
+        let local = app.buttons["download-cover--900030000052"].firstMatch
+        let readerBack = app.buttons["reader-close"].firstMatch
+        let detailRead = app.buttons["gallery-detail-read"].firstMatch
+        func tapPosition(of element: XCUIElement) {
+            XCTAssertTrue(element.isHittable)
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: element.frame.midX - app.frame.minX,
+                                     dy: element.frame.midY - app.frame.minY)).tap()
+        }
+        XCTAssertTrue(cover.waitForExistence(timeout: 6))
+        let anchor = plain.frame
+        let coverFrame = cover.frame
+        tapPosition(of: cover)
+        XCTAssertTrue(detailRead.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(readerBack.exists)
+        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        if detailBack.isHittable { detailBack.tap() }
+        else { app.navigationBars.firstMatch.buttons.firstMatch.tap() }
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
+        XCTAssertEqual(plain.frame.minY, anchor.minY, accuracy: 3)
+        XCTAssertEqual(plain.frame.minX, anchor.minX, accuracy: 3)
+
+        tapPosition(of: local)
+        let info = app.alerts["本地导入信息"].firstMatch
+        XCTAssertTrue(info.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(info.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Local cover fixture")).firstMatch.exists)
+        XCTAssertFalse(detailRead.exists)
+        XCTAssertFalse(readerBack.exists)
+        info.buttons["好"].tap()
+
+        tapPosition(of: plain)
+        XCTAssertTrue(readerBack.waitForExistence(timeout: 6))
+        let page = app.buttons["reader-pages"].firstMatch
+        XCTAssertTrue(page.isHittable)
+        readerBack.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
+        XCTAssertEqual(plain.frame.minY, anchor.minY, accuracy: 3)
+
+        if wide {
+            app.buttons["downloads-select-wide"].firstMatch.tap()
+            let bar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            XCTAssertFalse(cover.exists)
+            // Selection adds a checkmark where the cover used to start.
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: coverFrame.midX + 24 - app.frame.minX, dy: coverFrame.midY - app.frame.minY)).tap()
+            XCTAssertTrue(bar.buttons["删除"].firstMatch.isEnabled)
+            XCTAssertFalse(detailRead.exists)
+            XCTAssertFalse(readerBack.exists)
+            bar.buttons["完成"].firstMatch.tap()
+            XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
+        }
+    }
+
     @MainActor func testWideDownloadsKeepsCardActionsAndPageScope() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
