@@ -248,12 +248,36 @@ class ReaderViewModel {
         return max(screenMax * 3, 4096) // 至少 4096px，最大约 3× 屏幕
     }()
 
+    private static var readerMemoryBytes: UInt64 {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.largeReaderPages { return 3_750 * 1024 * 1024 }
+        #endif
+        return ProcessInfo.processInfo.physicalMemory
+    }
+
+    // The first tuning pass is deliberately confined to decoded, locally
+    // available pages on older iOS hardware; network caching remains unchanged.
+    private var restrictsLargeLocalPages: Bool {
+        #if os(iOS)
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.largeReaderPages,
+           ProcessInfo.processInfo.environment["EH_FIXTURE_READER_CACHE_VARIANT"] == "baseline" { return false }
+        #endif
+        return Self.readerMemoryBytes <= 4 * 1024 * 1024 * 1024 && downloadDir != nil
+        #else
+        return false
+        #endif
+    }
+
+    private static let largePageCost = 32 * 1024 * 1024
+    private static let retainedDecodedLimit = 384 * 1024 * 1024
+
     /// NSCache 后端: 根据设备物理内存动态调整
     /// 审计修复 M-1: iPhone SE (3GB) → 80MB; iPhone 15 Pro (6GB) → 200MB; Mac → 400MB
     /// cost 使用解码后像素字节数而非压缩数据大小
     private static let imageCache: NSCache<NSString, PlatformImage> = {
         let cache = NSCache<NSString, PlatformImage>()
-        let physicalMemory = ProcessInfo.processInfo.physicalMemory // bytes
+        let physicalMemory = readerMemoryBytes // bytes
         let memoryGB = Double(physicalMemory) / (1024 * 1024 * 1024)
         
         let cacheLimitMB: Int
@@ -681,11 +705,7 @@ class ReaderViewModel {
         let hi = min(max(0, totalPages - 1), page + radius)
         let keepRange = lo...hi
 
-        // Publish one observation for the whole eviction. A large jump can
-        // retire many decoded pages at once, and each write invalidates the reader.
-        if cachedImages.keys.contains(where: { !keepRange.contains($0) }) {
-            cachedImages = cachedImages.filter { keepRange.contains($0.key) }
-        }
+        trimLocalPixelRetention(around: page, within: keepRange)
 
         // 真正离得远的页，把还在跑的下载停掉。
         //
@@ -697,6 +717,47 @@ class ReaderViewModel {
         let cancelHi = min(max(0, totalPages - 1), page + radius * 2)
         for p in activeDownloadPages() where p < cancelLo || p > cancelHi {
             cancelDownload(p)
+        }
+    }
+
+    private func trimLocalPixelRetention(around page: Int, within keepRange: ClosedRange<Int>) {
+        let limitsDecodedBytes = restrictsLargeLocalPages
+        guard limitsDecodedBytes || cachedImages.keys.contains(where: { !keepRange.contains($0) }) else { return }
+        var kept = cachedImages.filter { keepRange.contains($0.key) }
+        if limitsDecodedBytes {
+            let costs = kept.mapValues(Self.decodedCost(of:))
+            var remaining = Self.retainedDecodedLimit
+            // Visible pages are never reduced or discarded to satisfy the budget.
+            let active = protectedVisiblePages(at: page)
+            for p in active { remaining = max(0, remaining - (costs[p] ?? 0)) }
+            // The neighbor we just left wins ties; a rapid reversal can reuse it.
+            let forward = lastPreloadAnchor.map { page >= $0 } ?? true
+            for p in kept.keys.filter({ !active.contains($0) }).sorted(by: {
+                let lhs = abs($0 - page), rhs = abs($1 - page)
+                return lhs == rhs ? (forward ? $0 < $1 : $0 > $1) : lhs < rhs
+            }) {
+                let cost = costs[p] ?? 0
+                if cost <= remaining { remaining -= cost }
+                else { kept.removeValue(forKey: p) }
+            }
+        }
+        // Publish one observation for the whole eviction, and none if unchanged.
+        if kept.count != cachedImages.count { cachedImages = kept }
+    }
+
+    private func protectedVisiblePages(at page: Int) -> Set<Int> {
+        let index = spreadIndex(for: page)
+        if isDoublePageEnabled && spreads.indices.contains(index) {
+            return Set(spreads[index].pages)
+        }
+        return [page]
+    }
+
+    private func restrictsSpeculativeLocalDecodes(at page: Int) -> Bool {
+        guard restrictsLargeLocalPages else { return false }
+        return protectedVisiblePages(at: page).contains { index in
+            guard let image = image(at: index) else { return false }
+            return Self.decodedCost(of: image) >= Self.largePageCost
         }
     }
 
@@ -734,6 +795,7 @@ class ReaderViewModel {
             }
         }
         if restored {
+            trimLocalPixelRetention(around: page, within: lo...hi)
             debugLog("[Reader] Restored cached images around page \(page)")
         }
     }
@@ -1092,6 +1154,15 @@ class ReaderViewModel {
         _ index: Int, owner: ImageDownloadOwner, cacheLookup: (@Sendable (Int64, Int) async -> Data?)?
     ) async {
         guard ownsDownload(index, owner) else { return }
+        // A large current bitmap can outlive its entry in the shared NSCache.
+        // Its session-owned strong reference is enough; don't decode it again.
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        let usesOldCacheLookup = EhOfflineUIFixture.largeReaderPages
+            && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_CACHE_VARIANT"] == "baseline"
+        #else
+        let usesOldCacheLookup = false
+        #endif
+        if !usesOldCacheLookup && cachedImages[index] != nil { return }
         // 已缓存 → 直接提升到 Observable 层 (使用 gid:page 复合 key)
         let key = cacheKey(for: index)
         if let cached = Self.imageCache.object(forKey: key) {
@@ -1411,6 +1482,29 @@ class ReaderViewModel {
             && retryGeneration[index, default: 0] == retry
     }
 
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    private func traceFixtureDecode(_ page: Int, phase: String, duration: TimeInterval? = nil) {
+        guard EhOfflineUIFixture.largeReaderPages else { return }
+        var vmInfo = task_vm_info_data_t()
+        let countCapacity = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+        var count = mach_msg_type_number_t(countCapacity)
+        let kr = withUnsafeMutablePointer(to: &vmInfo) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: countCapacity) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        let cpu = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) +
+            Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+        let footprint = kr == KERN_SUCCESS ? vmInfo.phys_footprint : 0
+        let peak = kr == KERN_SUCCESS ? vmInfo.ledger_phys_footprint_peak : 0
+        let retained = cachedImages.values.reduce(0) { $0 + Self.decodedCost(of: $1) }
+        NSLog("EHReaderBudget %@ page=%d duration=%.4f cpu=%.4f physical=%llu peak=%lld retained=%lld",
+              phase, page + 1, duration ?? 0, cpu, footprint, peak, Int64(retained))
+    }
+    #endif
+
     /// A read from a known downloaded page does not occupy the main actor.
     /// Keep ownership checks around publication because reading/decoding can
     /// outlive an explicit cancellation, a retry, or a gallery replacement.
@@ -1445,6 +1539,10 @@ class ReaderViewModel {
         }
         #endif
 
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        let start = ProcessInfo.processInfo.systemUptime
+        traceFixtureDecode(index, phase: "start")
+        #endif
         let worker = Task.detached(priority: .userInitiated) {
             guard !Task.isCancelled else { return nil as PlatformImage? }
             if let decode { return decode(url) }
@@ -1467,6 +1565,9 @@ class ReaderViewModel {
             errorPages.insert(index)
             errorMessages[index] = "本地文件读取失败"
         }
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        traceFixtureDecode(index, phase: "done", duration: ProcessInfo.processInfo.systemUptime - start)
+        #endif
     }
 
     nonisolated private static func readAndDecodeDownloadedPage(_ url: URL) -> PlatformImage? {
@@ -1744,7 +1845,7 @@ class ReaderViewModel {
         #if os(macOS)
         return 12
         #else
-        let memoryGB = Double(ProcessInfo.processInfo.physicalMemory) / (1024 * 1024 * 1024)
+        let memoryGB = Double(readerMemoryBytes) / (1024 * 1024 * 1024)
         if UIDevice.current.userInterfaceIdiom == .pad { return memoryGB >= 8 ? 10 : 7 }
         return memoryGB >= 6 ? 6 : 4
         #endif
@@ -1823,6 +1924,8 @@ class ReaderViewModel {
     ///   3. 每批之间检查取消，快速连翻时上一轮会被立刻中止
     func preload(around page: Int) async {
         let budget = effectivePreloadCount
+        let restrictLocalDecodes = restrictsSpeculativeLocalDecodes(at: page)
+        let visible = restrictLocalDecodes ? protectedVisiblePages(at: page) : []
         let forward = lastPreloadAnchor.map { page >= $0 } ?? true
         lastPreloadAnchor = page
 
@@ -1867,6 +1970,11 @@ class ReaderViewModel {
                         guard let self, !Task.isCancelled else { return }
                         await self.loadPage(p)
                         guard !Task.isCancelled else { return }
+                        if restrictLocalDecodes,
+                           let source = await self.imageURLs[p], URL(string: source)?.isFileURL == true,
+                           visible.allSatisfy({ abs($0 - p) > 1 }) {
+                            return
+                        }
                         await self.downloadImageData(p)
                     }
                 }

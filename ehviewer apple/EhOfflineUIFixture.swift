@@ -36,6 +36,7 @@ enum EhOfflineUIFixture {
         return (directoryPreviews(batch: batch), 5)
     }
 
+    static let largeReaderPages = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
     static let readerLoadingMode: String? = {
@@ -44,12 +45,12 @@ enum EhOfflineUIFixture {
         return mode
     }()
     static let synthetic = GalleryInfo(
-        gid: deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
-        pages: deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
+        pages: largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
     private static let secondLayoutGallery = GalleryInfo(
         gid: 900010000145, token: "fixture", title: "Second layout fixture", pages: 3
@@ -318,6 +319,21 @@ enum EhOfflineUIFixture {
     }
 
     static func seedReaderFiles() async -> Bool {
+        if largeReaderPages {
+            AppSettings.shared.preloadImage = 5
+            UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
+            UserDefaults.standard.removeObject(forKey: "reading_progress_\(synthetic.gid)")
+            guard let fixturePath = ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER_PATH"],
+                  fixturePath.hasPrefix("/tmp/eh-reader-large-pages.") else { return false }
+            let directory = URL(fileURLWithPath: fixturePath, isDirectory: true)
+            let manager = DownloadManager.shared
+            for page in 0..<synthetic.pages {
+                let url = directory.appendingPathComponent(String(format: "%03d.png", page + 1))
+                guard let data = try? Data(contentsOf: url) else { return false }
+                await manager.saveWhileReading(gallery: synthetic, pageIndex: page, data: data, extension: ".png")
+            }
+            return await manager.getDownloadedPageCount(gid: synthetic.gid) == synthetic.pages
+        }
         if encodedExportFixture || volumePagingFixture || readerGestureFixture || deepReaderDirectory { AppSettings.shared.volumePage = false }
         if volumePagingFixture {
             AppSettings.shared.reverseVolumePage = false

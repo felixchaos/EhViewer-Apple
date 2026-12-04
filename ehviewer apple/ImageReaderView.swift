@@ -8,6 +8,10 @@
 //
 
 import SwiftUI
+#if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+import CryptoKit
+#endif
+
 import EhModels
 import EhSpider
 import EhSettings
@@ -120,6 +124,7 @@ struct ImageReaderView: View {
     /// Perf P0-2: 一次性缓存 showPageInterval 设置，避免滚动路径上读 UserDefaults
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
     @State private var fixtureScrollMetrics = FixtureScrollMetrics()
+    @State private var fixtureExportDigest = ""
     @State private var fixturePinchTrace = ""
     @State private var fixturePinchBegins = 0
     @State private var fixtureReaderInactive = false
@@ -320,7 +325,27 @@ struct ImageReaderView: View {
         }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         .overlay(alignment: .trailing) {
-            if EhOfflineUIFixture.volumePagingFixture {
+            if EhOfflineUIFixture.largeReaderPages {
+                VStack {
+                    let index = vm.currentPage
+                    let bitmap = vm.image(at: index)?.cgImage
+                    Text("Fixture Reader Budget")
+                        .accessibilityIdentifier("fixture-reader-budget")
+                        .accessibilityValue(Text(verbatim: "\(index + 1)|\(bitmap?.width ?? 0)|\(bitmap?.height ?? 0)"))
+                    Button("Fixture Reader Next") { goToNextPage() }
+                    Button("Fixture Reader Previous") { goToPreviousPage() }
+                    Button("Fixture Reader Digest") {
+                        Task {
+                            if let page = await vm.pageExport(index) {
+                                fixtureExportDigest = SHA256.hash(data: page.bytes)
+                                    .map { String(format: "%02x", $0) }.joined()
+                            }
+                        }
+                    }
+                    Text(verbatim: fixtureExportDigest).accessibilityIdentifier("fixture-reader-digest")
+                }
+                .padding(8).foregroundStyle(.white).background(.black)
+            } else if EhOfflineUIFixture.volumePagingFixture {
                 VStack {
                     Button("Fixture volume down") { volumePageTurner.sendFixtureVolume(0.4) }
                     Button("Fixture volume up") { volumePageTurner.sendFixtureVolume(0.6) }
@@ -535,6 +560,7 @@ struct ImageReaderView: View {
     private func setupReader() {
         readingDirection = ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.largeReaderPages { readingDirection = .leftToRight }
         if EhOfflineUIFixture.tallVolumeFixture { readingDirection = .topToBottom }
         if EhOfflineUIFixture.readerGestureFixture {
             readingDirection = EhOfflineUIFixture.verticalGestureFixture ? .topToBottom : .leftToRight
