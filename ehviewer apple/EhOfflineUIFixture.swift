@@ -163,6 +163,14 @@ enum EhOfflineUIFixture {
 
     static let downloadPaginationIDs: Range<Int64> = 900030000001..<900030000502
 
+    static var downloadNotificationGID: Int64 {
+        ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] == "warm"
+            ? 900030000294 : 900030000255
+    }
+    static var downloadNotificationTrigger: Bool {
+        downloadPaginationFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] == "warm"
+    }
+
     private static func seedDownloadPagination() {
         AppSettings.shared.recentDownloadLabel = nil
         for (offset, gid) in downloadPaginationIDs.enumerated() {
@@ -206,6 +214,19 @@ enum EhOfflineUIFixture {
 
     static func seed() {
         if downloadPaginationFixture { seedDownloadPagination() }
+        if downloadPaginationFixture {
+            switch ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] {
+            case "cold":
+                DownloadNotificationInbox.shared.receive(category: "DOWNLOADING", userInfo: ["gid": downloadNotificationGID])
+            case "completed":
+                DownloadNotificationInbox.shared.receive(category: "DOWNLOADED", userInfo: ["action": "open_downloads"])
+            case "removed":
+                DownloadNotificationInbox.shared.receive(category: "DOWNLOADING", userInfo: ["gid": Int64.max])
+            default:
+                break
+            }
+        }
+
         if downloadSearchIDs != nil {
             AppSettings.shared.recentDownloadLabel = nil
             UserDefaults.standard.set([], forKey: "ehSearchHistory")

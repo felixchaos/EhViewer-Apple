@@ -27,6 +27,7 @@ extension View {
 struct MainTabView: View {
     typealias Tab = MainTab
     @State private var workspaces = [WorkspaceLayer()]
+    private let notificationInbox = DownloadNotificationInbox.shared
     @State private var outgoingLayer: UUID?
     @State private var downloadSetup: DownloadSetupRequest?
     #if os(iOS)
@@ -45,8 +46,42 @@ struct MainTabView: View {
 
     private var active: WorkspaceLayer { workspaces.last! }
 
+    private var canOpenDownloadNotification: Bool {
+        #if os(iOS)
+        !isDirectReaderPresented && !isDrawerSettingsPresented && downloadSetup == nil
+        #else
+        downloadSetup == nil
+        #endif
+    }
+
+    private func openDownloadNotification() {
+        guard canOpenDownloadNotification, let destination = notificationInbox.take() else { return }
+        let visit = WorkspaceLayer(drawerVisit: .downloads, downloadNotification: destination)
+        outgoingLayer = nil
+        if active.downloadNotification != nil {
+            workspaces[workspaces.count - 1] = visit
+        } else {
+            workspaces.append(visit)
+        }
+        #if os(iOS)
+        setDrawerPresented(false)
+        #endif
+    }
+
     var body: some View {
         workspaceSurface
+            .onChange(of: notificationInbox.pending, initial: true) { openDownloadNotification() }
+            .onChange(of: canOpenDownloadNotification) { openDownloadNotification() }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            .overlay(alignment: .topTrailing) {
+                if EhOfflineUIFixture.downloadNotificationTrigger {
+                    Button("测试通知") {
+                        notificationInbox.receive(category: "DOWNLOADING", userInfo: ["gid": EhOfflineUIFixture.downloadNotificationGID])
+                    }
+                    .accessibilityIdentifier("offline-download-notification-trigger")
+                }
+            }
+            #endif
             #if os(iOS)
             .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented)
             .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented)
@@ -93,11 +128,11 @@ struct MainTabView: View {
                                 Divider().hidden()
                             }
                         }
-                        #if os(iOS)
                         if let destination = workspace.drawerVisit {
                             drawerVisitHeader(destination, canGoBack: current && workspace.canGoBack)
                                 .accessibilityHidden(!current)
                         }
+                        #if os(iOS)
                         MainTabWorkspace(workspace: workspace, isTabletSidebarPresented: $isTabletSidebarPresented) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
                                   directReaderGallery == nil else { return }
@@ -289,6 +324,8 @@ struct MainTabView: View {
         }
     }
 
+    #endif
+
     private func drawerVisitHeader(_ destination: Tab, canGoBack: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
@@ -314,8 +351,6 @@ struct MainTabView: View {
         }
         .background(EhColor.background)
     }
-
-    #endif
 
     private func popWorkspace() {
         guard workspaces.count > 1, active.canGoBack else { return }
@@ -387,15 +422,18 @@ private final class WorkspaceLayer: Identifiable {
     let route: TagWorkspaceRoute?
     let entryTab: MainTab?
     let drawerVisit: MainTab?
+    let downloadNotification: DownloadNotificationDestination?
     var navigation: MainTabNavigation
     var canGoBack = true
     #if os(iOS)
     var homeReselect: UUID?
     #endif
 
-    init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil, drawerVisit: MainTab? = nil) {
+    init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil, drawerVisit: MainTab? = nil,
+         downloadNotification: DownloadNotificationDestination? = nil) {
         self.route = route
         self.drawerVisit = drawerVisit
+        self.downloadNotification = downloadNotification
         #if os(macOS)
         var initialNavigation = MainTabNavigation(launchPage: AppSettings.shared.launchPage, usesHomeBrowseContainer: false)
         #else
@@ -614,7 +652,8 @@ private struct MainTabWorkspace: View {
         case .favorites:
             FavoritesView(selection: selection, selectedOrigin: selectOrigin)
         case .downloads:
-            DownloadsView(persistsPreferences: workspace.route == nil)
+            DownloadsView(persistsPreferences: workspace.route == nil && workspace.downloadNotification == nil,
+                          notification: workspace.downloadNotification)
         case .history:
             HistoryView()
         case .settings:
@@ -710,7 +749,8 @@ private struct MainTabWorkspace: View {
         case .favorites:
             FavoritesView()
         case .downloads:
-            DownloadsView(persistsPreferences: workspace.route == nil)
+            DownloadsView(persistsPreferences: workspace.route == nil && workspace.downloadNotification == nil,
+                          notification: workspace.downloadNotification)
         case .history:
             HistoryView()
         case .settings:

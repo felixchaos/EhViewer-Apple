@@ -7,12 +7,48 @@
 //
 
 import Foundation
+import Observation
 import UserNotifications
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
 import AppKit
 #endif
+
+enum DownloadNotificationDestination: Equatable {
+    case list
+    case task(Int64)
+
+    init?(category: String, userInfo: [AnyHashable: Any]) {
+        switch category {
+        case "DOWNLOADING":
+            guard let gid = userInfo["gid"] as? Int64, gid > 0 else { return nil }
+            self = .task(gid)
+        case "DOWNLOADED":
+            guard userInfo["action"] as? String == "open_downloads" else { return nil }
+            self = .list
+        default:
+            return nil
+        }
+    }
+}
+
+// A cold notification response can precede creation of the first workspace.
+@MainActor @Observable
+final class DownloadNotificationInbox {
+    static let shared = DownloadNotificationInbox()
+    private(set) var pending: DownloadNotificationDestination?
+
+    func receive(category: String, userInfo: [AnyHashable: Any]) {
+        guard let destination = DownloadNotificationDestination(category: category, userInfo: userInfo) else { return }
+        pending = destination
+    }
+
+    func take() -> DownloadNotificationDestination? {
+        defer { pending = nil }
+        return pending
+    }
+}
 
 /// 下载通知服务
 /// 管理下载过程中的所有通知（进度、完成、509错误等）
@@ -351,18 +387,10 @@ extension DownloadNotificationService: UNUserNotificationCenterDelegate {
             clearCompletedItems()
 
         case UNNotificationDefaultActionIdentifier:
-            // 用户点击通知本身
-            if let gid = userInfo["gid"] as? Int64 {
-                // 打开对应的下载详情
-                NotificationCenter.default.post(
-                    name: .openDownloadDetail,
-                    object: nil,
-                    userInfo: ["gid": gid]
-                )
-            } else if userInfo["action"] as? String == "open_downloads" {
-                // 打开下载列表
-                NotificationCenter.default.post(name: .openDownloads, object: nil)
-            }
+            DownloadNotificationInbox.shared.receive(
+                category: response.notification.request.content.categoryIdentifier,
+                userInfo: userInfo
+            )
 
         default:
             break
@@ -374,8 +402,6 @@ extension DownloadNotificationService: UNUserNotificationCenterDelegate {
 
 extension Notification.Name {
     static let stopAllDownloads = Notification.Name("stopAllDownloads")
-    static let openDownloadDetail = Notification.Name("openDownloadDetail")
-    static let openDownloads = Notification.Name("openDownloads")
 }
 
 // MARK: - 下载中信息

@@ -70,6 +70,10 @@ struct DownloadsView: View {
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     private let workspaceRoute: TagWorkspaceRoute?
     private let persistsPreferences: Bool
+    private let notification: DownloadNotificationDestination?
+    @State private var didResolveNotification = false
+    @State private var notificationScrollGID: Int64?
+    @State private var notificationPageScope: PageScope?
     private var inheritedControls: TagWorkspaceOrigin.DownloadControls? { workspaceRoute?.origin.downloadControls }
     @State private var vm = DownloadsViewModel()
 
@@ -164,8 +168,10 @@ struct DownloadsView: View {
     @State private var storage = DownloadStorageSnapshot()
     @State private var readingProgress: [Int64: Int] = [:]  // gid -> page index
 
-    init(workspaceRoute: TagWorkspaceRoute? = nil, persistsPreferences: Bool = true) {
+    init(workspaceRoute: TagWorkspaceRoute? = nil, persistsPreferences: Bool = true,
+         notification: DownloadNotificationDestination? = nil) {
         self.workspaceRoute = workspaceRoute
+        self.notification = notification
         self.persistsPreferences = persistsPreferences && workspaceRoute == nil
         if let controls = workspaceRoute?.origin.downloadControls {
             _selectedLabel = State(initialValue: controls.label)
@@ -226,13 +232,22 @@ struct DownloadsView: View {
                     ))
                     .frame(maxHeight: .infinity)
                 } else {
-                    downloadList(visible, scope: all)
-                        .id(page.index)
+                    ScrollViewReader { proxy in
+                        downloadList(visible, scope: all)
+                            .task(id: notificationScrollGID) {
+                                guard let gid = notificationScrollGID,
+                                      visible.contains(where: { $0.gallery.gid == gid }) else { return }
+                                proxy.scrollTo(gid, anchor: .center)
+                                notificationScrollGID = nil
+                            }
+                    }
+                    .id(page.index)
                 }
 
                 if page.isPaginated {
                     Divider()
                     downloadPageBar(page, count: all.count)
+                        .accessibilityHidden(!workspaceIsActive)
                 }
 
                 // 批量操作底栏
@@ -334,7 +349,12 @@ struct DownloadsView: View {
                 }
             }
         }
-        .onChange(of: pageScope) { requestedDownloadPage = 0 }
+        .onChange(of: pageScope) { _, scope in
+            // Initial notification positioning sets the group and page together.
+            let isNotificationScope = scope == notificationPageScope
+            notificationPageScope = nil
+            if !isNotificationScope { requestedDownloadPage = 0 }
+        }
         .onChange(of: page.index) {
             if requestedDownloadPage != page.index { requestedDownloadPage = page.index }
         }
@@ -363,6 +383,7 @@ struct DownloadsView: View {
         }
         .task {
             await vm.loadTasks()
+            resolveNotification()
             loadLabels()
             await loadReadingProgress()
             await calculateStorageSizes()
@@ -621,7 +642,22 @@ struct DownloadsView: View {
         }
     }
 
-    private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
+    private func resolveNotification() {
+        guard !didResolveNotification, case let .task(gid) = notification else { return }
+        didResolveNotification = true
+        guard let target = availableTasks.first(where: { $0.gallery.gid == gid }) else { return }
+        let targetLabel = target.label ?? ""
+        if selectedLabel != targetLabel {
+            selectedLabel = targetLabel
+            notificationPageScope = pageScope
+        }
+        let group = shownTasks(in: tasksMatchingLabelCategoryAndSearch)
+        guard let index = group.firstIndex(where: { $0.gallery.gid == gid }) else { return }
+        requestedDownloadPage = downloadPage(count: group.count).isPaginated ? index / downloadPageSize : 0
+        notificationScrollGID = gid
+    }
+
+    private var availableTasks: [DownloadTask] {
         var tasks = vm.tasks
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.downloadPaginationFixture {
@@ -637,6 +673,11 @@ struct DownloadsView: View {
         }
         #endif
 
+        return tasks
+    }
+
+    private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
+        var tasks = availableTasks
         // 标签过滤
         if let label = inheritedControls?.label ?? selectedLabel {
             if label.isEmpty {
@@ -1067,7 +1108,7 @@ struct DownloadsView: View {
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
             .accessibilityValue("第 \(page.index + 1) / \(page.pageCount) 页")
-            .accessibilityIdentifier("downloads-page-indicator")
+            .accessibilityIdentifier(workspaceIsActive ? "downloads-page-indicator" : "downloads-inactive-page-indicator")
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {

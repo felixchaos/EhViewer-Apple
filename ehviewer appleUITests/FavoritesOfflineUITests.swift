@@ -20,6 +20,70 @@ final class FavoritesOfflineUITests: XCTestCase {
         return app
     }
 
+    @MainActor private func launchDownloadNotificationFixture(_ delivery: String) -> XCUIApplication {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] = delivery
+        app.launchArguments = ["-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+        return app
+    }
+
+    @MainActor private func waitForPage(_ element: XCUIElement, _ value: String, timeout: TimeInterval) -> Bool {
+        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == YES AND value == %@", value), object: element)
+        return XCTWaiter.wait(for: [match], timeout: timeout) == .completed
+    }
+
+    @MainActor func testColdDownloadNotificationOpensRequestedPageAndTask() {
+        let app = launchDownloadNotificationFixture("cold")
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        let back = app.buttons["drawer-visit-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 16), app.debugDescription)
+        XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7), app.debugDescription)
+        let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 255"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 7))
+        XCTAssertTrue(target.isHittable, app.debugDescription)
+        back.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 1 / 11 页", timeout: 5))
+    }
+
+    @MainActor func testWarmDownloadNotificationKeepsPreviousPageOnBack() {
+        let app = launchDownloadNotificationFixture("warm")
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        XCTAssertTrue(indicator.waitForExistence(timeout: 16))
+        app.buttons["downloads-page-number-2"].firstMatch.tap()
+        XCTAssertEqual(indicator.value as? String, "第 2 / 11 页")
+        app.buttons["offline-download-notification-trigger"].firstMatch.tap()
+        let back = app.buttons["drawer-visit-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 7))
+        XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7), app.debugDescription)
+        let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 294"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 7))
+        XCTAssertTrue(target.isHittable)
+        back.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
+        XCTAssertTrue(app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 51"].firstMatch.isHittable)
+    }
+
+    @MainActor func testCompletedAndStaleDownloadNotificationsOpenList() {
+        for delivery in ["completed", "removed"] {
+            let app = launchDownloadNotificationFixture(delivery)
+            let back = app.buttons["drawer-visit-back"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 12), app.debugDescription)
+            let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+            XCTAssertTrue(indicator.waitForExistence(timeout: 7))
+            XCTAssertEqual(indicator.value as? String, "第 1 / 11 页")
+            let first = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 1"].firstMatch
+            XCTAssertTrue(first.waitForExistence(timeout: 5), delivery)
+            XCTAssertTrue(first.isHittable, delivery)
+            app.terminate()
+        }
+    }
+
     @MainActor func testLargeDownloadsPageSizeAndSelectionOnlyAffectCurrentPage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
