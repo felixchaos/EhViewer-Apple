@@ -63,6 +63,43 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
     }
 
+    @MainActor func testLandscapeEdgeBackWorksWithHiddenChromeAndPendingArtwork() throws {
+        try checkPendingArtworkEdgeBack(orientation: .landscapeLeft, legacy: false)
+    }
+
+    @MainActor func testOppositeLandscapeEdgeBackWorksWithHiddenChromeAndPendingArtwork() throws {
+        try checkPendingArtworkEdgeBack(orientation: .landscapeRight, legacy: false)
+    }
+
+    @MainActor func testLegacyLandscapeEdgeBackWorksWithHiddenChromeAndPendingArtwork() throws {
+        try checkPendingArtworkEdgeBack(orientation: .landscapeRight, legacy: true)
+    }
+
+    @MainActor private func checkPendingArtworkEdgeBack(orientation: UIDeviceOrientation, legacy: Bool) throws {
+        XCUIDevice.shared.orientation = orientation
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread", splitCenter: true, legacy: legacy)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        let loading = app.descendants(matching: .any)["reader-image-loading"].firstMatch
+        XCTAssertTrue(loading.waitForExistence(timeout: 6))
+        let close = app.buttons["reader-close"]
+        XCTAssertFalse(close.isHittable)
+
+        // Start at the window's physical edge, outside the landscape safe inset.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.021, dy: 0.31))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.065, dy: 0.31))
+        let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.31))
+        start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.35)
+        XCTAssertTrue(loading.exists)
+        XCTAssertFalse(close.isHittable, "A cancelled swipe cannot toggle the toolbar.")
+        start.press(forDuration: 0.05, thenDragTo: full, withVelocity: .fast, thenHoldForDuration: 0)
+        let detail = app.buttons["gallery-detail-read"].firstMatch
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: detail)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 6), .completed,
+                       "A full edge swipe must close the reader without needing the toolbar or a decoded image.")
+        XCTAssertFalse(loading.exists)
+    }
+
     @MainActor func testTabletSeekStaysOpenDuringLongDragAndHidesAfterRelease() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
