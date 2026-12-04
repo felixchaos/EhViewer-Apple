@@ -129,6 +129,7 @@ struct EhGalleryRow: View {
             } label: { label }
             // .plain 之外的样式会让 List 把整行的点击也算进来
             .buttonStyle(.plain)
+            .accessibilityIdentifier("gallery-row-tag-" + tag)
         } else {
             label
         }

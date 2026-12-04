@@ -67,7 +67,10 @@ private extension DownloadListCategory {
 
 struct DownloadsView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     private let workspaceRoute: TagWorkspaceRoute?
+    private let persistsPreferences: Bool
+    private var inheritedControls: TagWorkspaceOrigin.DownloadControls? { workspaceRoute?.origin.downloadControls }
     @State private var vm = DownloadsViewModel()
 
     // MARK: - 标签/搜索/过滤
@@ -140,8 +143,9 @@ struct DownloadsView: View {
     @State private var storage = DownloadStorageSnapshot()
     @State private var readingProgress: [Int64: Int] = [:]  // gid -> page index
 
-    init(workspaceRoute: TagWorkspaceRoute? = nil) {
+    init(workspaceRoute: TagWorkspaceRoute? = nil, persistsPreferences: Bool = true) {
         self.workspaceRoute = workspaceRoute
+        self.persistsPreferences = persistsPreferences && workspaceRoute == nil
         if let controls = workspaceRoute?.origin.downloadControls {
             _selectedLabel = State(initialValue: controls.label)
             _statusFilter = State(initialValue: DownloadStatusFilter(rawValue: controls.status) ?? .all)
@@ -207,6 +211,7 @@ struct DownloadsView: View {
                 }
             }
             .ehCompactHeader()
+            .accessibilityHidden(!workspaceIsActive)
             .ehWorkspaceBatchSelection(isSelectMode)
             #if os(iOS)
             .ehHidesTabBar(isSelectMode)
@@ -320,7 +325,7 @@ struct DownloadsView: View {
             Text(offlineImportError ?? "")
         }
         .onChange(of: selectedLabel) { _, newValue in
-            AppSettings.shared.recentDownloadLabel = newValue
+            if persistsPreferences { AppSettings.shared.recentDownloadLabel = newValue }
         }
         .task {
             await vm.loadTasks()
@@ -596,7 +601,7 @@ struct DownloadsView: View {
         #endif
 
         // 标签过滤
-        if let label = selectedLabel {
+        if let label = inheritedControls?.label ?? selectedLabel {
             if label.isEmpty {
                 // "默认" = 无标签
                 tasks = tasks.filter { $0.label == nil || $0.label?.isEmpty == true }
@@ -605,6 +610,10 @@ struct DownloadsView: View {
             }
         }
 
+        if let controls = inheritedControls {
+            let status = DownloadStatusFilter(rawValue: controls.status) ?? .all
+            tasks = tasks.filter { controls.category.includes($0.gallery.category) && status.includes($0) }
+        }
         if categoryFilter != .all {
             tasks = tasks.filter { categoryFilter.includes($0.gallery.category) }
         }
@@ -648,14 +657,14 @@ struct DownloadsView: View {
     }
 
     private var emptyTitle: String {
-        if selectedLabel != nil || statusFilter != .all || categoryFilter != .all || !searchText.isEmpty {
+        if workspaceRoute != nil || selectedLabel != nil || statusFilter != .all || categoryFilter != .all || !searchText.isEmpty {
             return "无匹配下载"
         }
         return "暂无下载"
     }
 
     private var emptyDescription: String {
-        if selectedLabel != nil || statusFilter != .all || categoryFilter != .all || !searchText.isEmpty {
+        if workspaceRoute != nil || selectedLabel != nil || statusFilter != .all || categoryFilter != .all || !searchText.isEmpty {
             return "试试更换筛选条件"
         }
         return "在画廊详情页点击下载按钮"
@@ -682,14 +691,20 @@ struct DownloadsView: View {
                         .padding(.horizontal, 2)
                 }
 
-                labelChip(title: "默认", isSelected: selectedLabel == "") {
-                    selectedLabel = selectedLabel == "" ? nil : ""
-                    exitSelectMode()
-                }
-                ForEach(labels, id: \.id) { label in
-                    labelChip(title: label.label, isSelected: selectedLabel == label.label) {
-                        selectedLabel = selectedLabel == label.label ? nil : label.label
+                if let inherited = inheritedControls?.label {
+                    labelChip(title: inherited.isEmpty ? "默认" : inherited, isSelected: true) {}
+                        .disabled(true)
+                        .accessibilityIdentifier("downloads-pinned-label")
+                } else {
+                    labelChip(title: "默认", isSelected: selectedLabel == "") {
+                        selectedLabel = selectedLabel == "" ? nil : ""
                         exitSelectMode()
+                    }
+                    ForEach(labels, id: \.id) { label in
+                        labelChip(title: label.label, isSelected: selectedLabel == label.label) {
+                            selectedLabel = selectedLabel == label.label ? nil : label.label
+                            exitSelectMode()
+                        }
                     }
                 }
             }
@@ -941,38 +956,40 @@ struct DownloadsView: View {
                     Label("管理下载标签", systemImage: "tag")
                 }
 
-                // 批量重置阅读进度 (对齐 Android action_reset_reading_progress)
-                Button {
-                    showResetProgressConfirm = true
-                } label: {
-                    Label("重置全部阅读进度", systemImage: "arrow.counterclockwise")
+                if workspaceRoute == nil {
+                    // 批量重置阅读进度 (对齐 Android action_reset_reading_progress)
+                    Button {
+                        showResetProgressConfirm = true
+                    } label: {
+                        Label("重置全部阅读进度", systemImage: "arrow.counterclockwise")
+                    }
+
+                    Divider()
+
+                    Button {
+                        vm.resumeAll()
+                    } label: {
+                        Label("全部开始", systemImage: "play.fill")
+                    }
+
+                    Button {
+                        vm.pauseAll()
+                    } label: {
+                        Label("全部暂停", systemImage: "pause.fill")
+                    }
+
+                    Divider()
                 }
 
-                Divider()
-
-                Button {
-                    vm.resumeAll()
-                } label: {
-                    Label("全部开始", systemImage: "play.fill")
-                }
-
-                Button {
-                    vm.pauseAll()
-                } label: {
-                    Label("全部暂停", systemImage: "pause.fill")
-                }
-
-                Divider()
-
+                let completed = vm.finishedDeletionSnapshot.filter { workspaceRoute == nil || visibleGids.contains($0.key) }
                 Button(role: .destructive) {
-                    let targets = vm.finishedDeletionSnapshot
-                    guard !targets.isEmpty else { return }
-                    finishedDeletionRequest = .init(targets: targets, root: DownloadManager.shared.finishedDeletionRoot)
+                    guard !completed.isEmpty else { return }
+                    finishedDeletionRequest = .init(targets: completed, root: DownloadManager.shared.finishedDeletionRoot)
                     showClearFinishedConfirm = true
                 } label: {
-                    Label("清空已完成", systemImage: "trash")
+                    Label(workspaceRoute == nil ? "清空已完成" : "清空当前已完成", systemImage: "trash")
                 }
-                .disabled(!vm.tasks.contains { $0.state == DownloadManager.stateFinish })
+                .disabled(completed.isEmpty)
             }
         } label: {
             Image(systemName: isSelectMode ? "checkmark.circle.fill" : "ellipsis.circle")
@@ -983,8 +1000,15 @@ struct DownloadsView: View {
     // MARK: - 下载列表
 
     private func downloadTagRoute(_ tag: String, visible: [DownloadTask]) -> TagWorkspaceRoute {
+        // Carry the effective constraint, not a child's "all" display choice.
+        let inheritedStatus = inheritedControls.flatMap { DownloadStatusFilter(rawValue: $0.status) } ?? .all
+        let effectiveStatus = (inheritedStatus == .all || (inheritedStatus == .active && statusFilter != .all))
+            ? statusFilter : inheritedStatus
+        let inheritedCategory = inheritedControls?.category ?? .all
         let controls = TagWorkspaceOrigin.DownloadControls(
-            label: selectedLabel, status: statusFilter.rawValue, category: categoryFilter,
+            label: inheritedControls?.label ?? selectedLabel,
+            status: effectiveStatus.rawValue,
+            category: inheritedCategory == .all ? categoryFilter : inheritedCategory,
             order: listOrder.key.rawValue, ascending: listOrder.ascending
         )
         var origin = TagWorkspaceOrigin(scope: .downloads, query: workspaceRoute?.origin.query ?? "",
@@ -1058,6 +1082,7 @@ struct DownloadsView: View {
             }
         }
         .listStyle(.plain)
+        .accessibilityIdentifier(workspaceIsActive ? "downloads-active-list" : "downloads-inactive-list")
         #if os(iOS)
         .ehTabBarAutoHide(enabled: !isSelectMode)
         #endif

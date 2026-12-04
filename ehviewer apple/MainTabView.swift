@@ -614,7 +614,7 @@ private struct MainTabWorkspace: View {
         case .favorites:
             FavoritesView(selection: selection, selectedOrigin: selectOrigin)
         case .downloads:
-            DownloadsView()
+            DownloadsView(persistsPreferences: workspace.route == nil)
         case .history:
             HistoryView()
         case .settings:
@@ -710,7 +710,7 @@ private struct MainTabWorkspace: View {
         case .favorites:
             FavoritesView()
         case .downloads:
-            DownloadsView()
+            DownloadsView(persistsPreferences: workspace.route == nil)
         case .history:
             HistoryView()
         case .settings:

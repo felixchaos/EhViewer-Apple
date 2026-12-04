@@ -115,6 +115,101 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["reader-close"].waitForExistence(timeout: 8))
     }
 
+    @MainActor func testNestedDownloadTagsPreserveSearchLabelAndReturn() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_WORKSPACES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let list = app.collectionViews["downloads-active-list"]
+        let match = list.staticTexts["Crown Match"].firstMatch
+        let other = list.staticTexts["Crown Other Label"].firstMatch
+        let wrongNamespace = list.staticTexts["Crown Wrong Namespace"].firstMatch
+        let missingLanguage = list.staticTexts["Crown Missing Language"].firstMatch
+        let second = list.staticTexts["Crown Second Match"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        app.buttons["默认"].firstMatch.tap()
+
+        func actionable(_ id: String) -> XCUIElement {
+            let results = app.buttons.matching(identifier: id)
+            return results.allElementsBoundByIndex.first(where: \.isHittable) ?? results.firstMatch
+        }
+        func apply(_ query: String) {
+            actionable("downloads-search-open").tap()
+            let field = app.textFields["downloads-search-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText(query)
+            app.buttons["downloads-search-apply"].tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        }
+        func chip(_ tag: String) -> XCUIElement {
+            list.cells.containing(.staticText, identifier: "Crown Match").firstMatch
+                .buttons["gallery-row-tag-" + tag]
+        }
+
+        apply("language:english")
+        XCTAssertTrue(wrongNamespace.isHittable)
+        XCTAssertFalse(other.exists)
+        let bar = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        XCTAssertTrue(bar.isHittable)
+        let barFrame = bar.frame
+        let first = chip("character:ice crown")
+        XCTAssertTrue(first.isHittable)
+        first.tap()
+        let pinned = app.buttons["downloads-pinned-label"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 6))
+        XCTAssertFalse(pinned.isEnabled)
+        XCTAssertTrue(second.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.frame.intersects(second.frame))
+        XCTAssertFalse(wrongNamespace.exists)
+        XCTAssertFalse(missingLanguage.exists)
+        XCTAssertFalse(other.exists)
+        XCTAssertEqual(bar.frame.midY, barFrame.midY, accuracy: 1)
+        XCTAssertEqual(bar.frame.minX, barFrame.minX, accuracy: 1)
+
+        apply("Crown Match")
+        XCTAssertFalse(second.exists)
+        let secondTag = chip("language:english")
+        XCTAssertTrue(secondTag.isHittable)
+        secondTag.tap()
+        let tags = app.staticTexts["workspace-tags"].firstMatch
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        XCTAssertTrue(tags.label.contains("language:english"))
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.frame.intersects(match.frame))
+        XCTAssertFalse(second.exists)
+        XCTAssertTrue(pinned.exists)
+        XCTAssertEqual(bar.frame.midY, barFrame.midY, accuracy: 1)
+
+        actionable("downloads-actions").tap()
+        let clear = app.buttons["清空当前已完成"].firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertTrue(app.staticTexts["删除 1 个已完成的下载？"].waitForExistence(timeout: 5))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(match.exists)
+
+        let back = app.buttons["workspace-back"].firstMatch
+        back.tap()
+        let current = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                       "downloads-search-current", "Crown Match")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        XCTAssertTrue(current.isHittable)
+        XCTAssertFalse(second.exists)
+        back.tap()
+        XCTAssertTrue(wrongNamespace.waitForExistence(timeout: 6))
+        XCTAssertTrue(second.exists)
+        XCTAssertFalse(other.exists)
+        XCTAssertFalse(back.exists)
+        XCTAssertEqual(actionable("downloads-search-current").label, "language:english")
+        XCTAssertEqual(bar.frame.minX, barFrame.minX, accuracy: 1)
+    }
+
     @MainActor private func tab(_ name: String, in app: XCUIApplication) {
         // Both the floating tab bar and the expanded sidebar are actual production controls.
         let button = app.buttons[name].firstMatch

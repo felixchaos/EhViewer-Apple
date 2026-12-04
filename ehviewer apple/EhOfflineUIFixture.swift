@@ -115,20 +115,25 @@ enum EhOfflineUIFixture {
         return 900020000000 + offset * 10
     }
 
+    private static let downloadWorkspaceFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_WORKSPACES"] == "1"
+
     static var downloadSearchIDs: Set<Int64>? {
-        downloadSearchBase.map { base in Set((0..<5).map { base + Int64($0) }) }
+        downloadSearchBase.map { base in Set((0..<(downloadWorkspaceFixture ? 6 : 5)).map { base + Int64($0) }) }
     }
 
     private static func seedDownloadSearch() async -> Bool {
         guard let base = downloadSearchBase else { return false }
         let manager = DownloadManager.shared
-        let values: [(String, String?, [String])] = [
+        var values: [(String, String?, [String])] = [
             ("Crown Match", nil, ["character:ice crown", "language:english"]),
             ("Crown Wrong Namespace", nil, ["artist:ice crown", "language:english"]),
             ("Crown Missing Language", nil, ["character:ice crown", "language:french"]),
             ("Crown Other Label", nil, ["character:ice crown", "language:english"]),
             ("Exact Title", "Joined", ["character:solar wing"])
         ]
+        if downloadWorkspaceFixture {
+            values.append(("Crown Second Match", nil, ["character:ice crown", "language:english"]))
+        }
         let data = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 24)).image { ctx in
             UIColor.blue.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 24))
@@ -138,7 +143,7 @@ enum EhOfflineUIFixture {
         for (index, value) in values.enumerated() {
             let gid = base + Int64(index)
             let gallery = GalleryInfo(gid: gid, token: "fixture", title: value.0, titleJpn: value.1, pages: 1,
-                                      simpleTags: index == 0 ? nil : value.2)
+                                      simpleTags: index == 0 && !downloadWorkspaceFixture ? nil : value.2)
             if index == 0 {
                 try? EhDatabase.shared.saveGalleryTags(gid: gid, groups: [
                     .init(groupName: "character", tags: ["ice crown"]),
