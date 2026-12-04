@@ -171,6 +171,12 @@ enum EhDatabaseSchema {
             }
         }
 
+        migrator.registerMigration("v6") { db in
+            try db.alter(table: "download") { t in
+                t.add(column: "originalTitle", .text)
+            }
+        }
+
         return migrator
     }
 }

@@ -625,7 +625,17 @@ public final class EhDatabase: Sendable {
         let batchSize = 500
 
         // 分批导入各表, 避免一次性加载全部记录导致 OOM (V-06 修复)
-        try batchSave(DownloadRecord.self, from: srcQueue, batchSize: batchSize)
+        try batchSave(DownloadRecord.self, from: srcQueue, batchSize: batchSize) { incoming, db in
+            var record = incoming
+            if record.originalTitle == nil,
+               let existing = try DownloadRecord.fetchOne(db, key: record.gid),
+               existing.token == record.token {
+                // A legacy backup has no standalone regular-title column.
+                // Do not replace a known title with the backup's absence.
+                record.originalTitle = existing.originalTitle
+            }
+            return record
+        }
         try batchSave(HistoryRecord.self, from: srcQueue, batchSize: batchSize)
         try batchSave(LocalFavoriteRecord.self, from: srcQueue, batchSize: batchSize)
         // QuickSearch/Filter 使用 insert (生成新 autoincrement ID)
@@ -635,7 +645,8 @@ public final class EhDatabase: Sendable {
 
     /// 分批导入 (save = INSERT OR REPLACE)
     private func batchSave<T: FetchableRecord & PersistableRecord>(
-        _ type: T.Type, from source: DatabaseQueue, batchSize: Int
+        _ type: T.Type, from source: DatabaseQueue, batchSize: Int,
+        merging: (T, Database) throws -> T = { record, _ in record }
     ) throws {
         var offset = 0
         while true {
@@ -645,7 +656,7 @@ public final class EhDatabase: Sendable {
             guard !batch.isEmpty else { break }
             try dbQueue.write { db in
                 for record in batch {
-                    try record.save(db)
+                    try merging(record, db).save(db)
                 }
             }
             if batch.count < batchSize { break }
@@ -721,6 +732,9 @@ public struct DownloadRecord: Codable, FetchableRecord, PersistableRecord, Senda
     public var gid: Int64
     public var token: String
     public var title: String
+    /// The regular title, when separately known. The legacy title remains
+    /// the canonical identifier used to locate already-downloaded files.
+    public var originalTitle: String?
     public var titleJpn: String?
     public var thumb: String?
     public var category: Int

@@ -92,6 +92,45 @@ import Testing
         }
     }
 
+    @Test func legacyBackupCanUpgradeOrImportWithoutInventingOrErasingDownloadTitles() throws {
+        try withDiskDatabase { oldURL in
+            let backupFile = oldURL.deletingLastPathComponent().appendingPathComponent("untouched-backup.sqlite")
+            do {
+                let queue = try DatabaseQueue(path: oldURL.path)
+                try EhDatabaseSchema.makeMigrator().migrate(queue, upTo: "v5")
+                try queue.write { db in
+                    for (gid, token) in [(41, "same"), (42, "new"), (43, "new")] {
+                        try db.execute(sql: """
+                            INSERT INTO download (gid, token, title, titleJpn, pages, state, date)
+                            VALUES (?, ?, '原題', '原題', 1, 3, ?)
+                            """, arguments: [gid, token, originalDate])
+                    }
+                }
+            }
+            try FileManager.default.copyItem(at: oldURL, to: backupFile)
+            let bytes = try Data(contentsOf: backupFile)
+
+            let upgraded = try EhDatabase(storageURL: oldURL)
+            let migrated = try #require(try upgraded.getDownload(gid: 41))
+            #expect(migrated.title == "原題")
+            #expect(migrated.originalTitle == nil)
+
+            let destination = try EhDatabase(inMemory: true)
+            var existing = DownloadRecord(gid: 41, token: "same", title: "原題", titleJpn: "原題", pages: 1)
+            existing.originalTitle = "Known regular title"
+            try destination.insertDownload(existing)
+            var replaced = DownloadRecord(gid: 43, token: "different", title: "Unrelated")
+            replaced.originalTitle = "Wrong identity"
+            try destination.insertDownload(replaced)
+            try destination.importDatabase(from: backupFile)
+            #expect(try destination.getDownload(gid: 41)?.originalTitle == "Known regular title")
+            #expect(try destination.getDownload(gid: 42)?.originalTitle == nil)
+            #expect(try destination.getDownload(gid: 43)?.originalTitle == nil)
+            #expect(try destination.getDownload(gid: 43)?.token == "new")
+            #expect(try Data(contentsOf: backupFile) == bytes)
+        }
+    }
+
     @Test(arguments: [1, 2])
     func upgradeAndReopenExistingDisk(version: Int) throws {
         try withDiskDatabase { url in
@@ -145,7 +184,7 @@ import Testing
             }
             let inspection = try DatabaseQueue(path: url.path)
             try inspection.read { db throws -> Void in
-                #expect(try String.fetchSet(db, sql: "SELECT identifier FROM grdb_migrations") == ["v1", "v2", "v3", "v4", "v5"])
+                #expect(try String.fetchSet(db, sql: "SELECT identifier FROM grdb_migrations") == ["v1", "v2", "v3", "v4", "v5", "v6"])
                 #expect(try db.columns(in: "quickSearch").contains { $0.name == "browseSnapshotVersion" && !$0.isNotNull })
                 #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM quickSearch WHERE browseSnapshotVersion IS NOT NULL") == 0)
                 #expect(try String.fetchOne(db, sql: "PRAGMA quick_check") == "ok")

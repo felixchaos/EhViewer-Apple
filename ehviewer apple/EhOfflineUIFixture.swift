@@ -374,7 +374,10 @@ enum EhOfflineUIFixture {
     }
 
     static func seedReaderFiles() async -> Bool {
-        if downloadSearchIDs != nil { return await seedDownloadSearch() }
+        if downloadSearchIDs != nil {
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SEARCH_REOPEN"] == "1" { return true }
+            return await seedDownloadSearch()
+        }
         if largeReaderPages {
             AppSettings.shared.preloadImage = 5
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")

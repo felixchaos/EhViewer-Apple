@@ -85,6 +85,36 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Crown Other Label"].exists)
     }
 
+    @MainActor func testDownloadBilingualTitleSearchSurvivesRelaunch() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Crown Match"].waitForExistence(timeout: 8))
+        app.terminate()
+        // No fixture rows or files are rewritten on the second launch.
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH_REOPEN"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Crown Match"].waitForExistence(timeout: 8))
+        app.buttons["downloads-search-open"].tap()
+        let field = app.textFields["downloads-search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Exact Title")
+        app.buttons["downloads-search-apply"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        let title = app.collectionViews.cells.staticTexts
+            .matching(NSPredicate(format: "label IN %@", ["Joined", "Exact Title"])).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["Crown Match"].exists)
+        title.tap()
+        XCTAssertTrue(app.buttons["reader-close"].waitForExistence(timeout: 8))
+    }
+
     @MainActor private func tab(_ name: String, in app: XCUIApplication) {
         // Both the floating tab bar and the expanded sidebar are actual production controls.
         let button = app.buttons[name].firstMatch

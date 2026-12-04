@@ -1,3 +1,4 @@
+import CryptoKit
 import EhModels
 import Foundation
 import Testing
@@ -45,6 +46,8 @@ import Testing
         #expect(restored.gallery.token == queued.token)
         #expect(restored.gallery.bestTitle == queued.bestTitle)
         #expect(restored.gallery.titleJpn == queued.titleJpn)
+        #expect(restored.gallery.title == queued.title)
+        #expect(persisted.originalTitle == queued.title)
         #expect(restored.gallery.thumb == queued.thumb)
         #expect(restored.gallery.category == queued.category)
         #expect(restored.gallery.posted == queued.posted)
@@ -68,6 +71,53 @@ import Testing
         #expect(scanned == [queued.gid, reading.gid])
         #expect(DownloadManager.galleryDirectoryName(gid: restored.gallery.gid, title: restored.gallery.bestTitle)
                 == DownloadManager.galleryDirectoryName(gid: queued.gid, title: queued.bestTitle))
+    }
+
+    @Test func legacyTitlesStayUnknownAndCanonicalFolderIdentityDoesNotChange() {
+        let canonicalOnly = DownloadRecord(gid: 8, token: "fixture", title: "原題", titleJpn: "原題")
+        let unknown = DownloadTaskPersistence.restore(canonicalOnly) { _ in 0 }
+        #expect(unknown.gallery.title == nil)
+        #expect(unknown.gallery.bestTitle == "原題")
+        #expect(DownloadTaskPersistence.record(for: unknown).originalTitle == nil)
+
+        var pathConflict = DownloadRecord(gid: 9, token: "fixture", title: "Existing Folder")
+        pathConflict.originalTitle = "Metadata from another snapshot"
+        let restored = DownloadTaskPersistence.restore(pathConflict) { _ in 0 }
+        #expect(restored.gallery.bestTitle == "Existing Folder")
+    }
+
+    @Test func bilingualTitlesSurviveBackupAndOpenTheExistingOfflineImage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let live = root.appendingPathComponent("live.sqlite")
+        let transfer = root.appendingPathComponent("backup.sqlite")
+        let restoredURL = root.appendingPathComponent("restored.sqlite")
+        let files = root.appendingPathComponent("downloads", isDirectory: true)
+        let gallery = GalleryInfo(gid: 111, token: "fixture", title: "Offline Title", titleJpn: "原題", pages: 1)
+        let image = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRmgAAAAASUVORK5CYII="))
+        let digest = SHA256.hash(data: image)
+        let expected = files.appendingPathComponent("111-原題", isDirectory: true)
+        let page = expected.appendingPathComponent("00000001.png")
+        do {
+            let database = try EhDatabase(storageURL: live)
+            let manager = DownloadManager(database: database, directory: files)
+            #expect(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: image, extension: ".png"))
+            #expect(try database.exportDatabase(to: transfer))
+            #expect(SHA256.hash(data: try Data(contentsOf: page)) == digest)
+        }
+        let destination = try EhDatabase(storageURL: restoredURL)
+        try destination.importDatabase(from: transfer)
+        let reopened = DownloadManager(database: try EhDatabase(storageURL: restoredURL), directory: files)
+        let row = try #require(await reopened.getAllTasks().first)
+        #expect(row.gallery.title == gallery.title)
+        #expect(row.gallery.titleJpn == gallery.titleJpn)
+        #expect(row.gallery.bestTitle == gallery.bestTitle)
+        #expect(await reopened.localGalleryDirectory(gid: gallery.gid)?.path == expected.path)
+        #expect(await reopened.getDownloadedPageCount(gid: gallery.gid) == 1)
+        #expect(SHA256.hash(data: try Data(contentsOf: page)) == digest)
+        #expect(!FileManager.default.fileExists(atPath: files.appendingPathComponent("111-Offline Title").path))
     }
 
     @Test func readingSyncKeepsRegisteredFolderWhenTitleIsEnriched() async throws {
