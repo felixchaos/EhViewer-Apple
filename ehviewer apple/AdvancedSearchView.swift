@@ -7,6 +7,7 @@
 
 import SwiftUI
 import EhModels
+import EhSettings
 
 // MARK: - 搜索模式
 
@@ -196,10 +197,13 @@ struct AdvancedSearchView: View {
     @Binding var state: AdvancedSearchState
     var allowsApply: Bool = true
     var query: Binding<String>? = nil
+    var queryHistory: [String] = []
+    var onRemoveHistory: ((String) -> Void)? = nil
     var onApply: (AdvancedSearchState) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var isEditingQuery = false
-    @FocusState private var queryFocused: Bool
+    private enum FocusedField: Hashable { case query, pageFrom, pageTo }
+    @FocusState private var focusedField: FocusedField?
 
     var body: some View {
         NavigationStack {
@@ -207,7 +211,7 @@ struct AdvancedSearchView: View {
                 if let query {
                     queryBar(query)
                 }
-                // Keep the form's scroll position while editing the query.
+                // Keep the form's height and scroll position while editing the query.
                 ScrollView {
                     VStack(spacing: 16) {
                         normalSearchCard
@@ -220,6 +224,14 @@ struct AdvancedSearchView: View {
                 .opacity(isEditingQuery ? 0 : 1)
                 .allowsHitTesting(!isEditingQuery)
                 .accessibilityHidden(isEditingQuery)
+                .overlay {
+                    if isEditingQuery, let query {
+                        AdvancedQuerySuggestions(
+                            query: query, history: queryHistory, onRemoveHistory: onRemoveHistory,
+                            onReplaceDraft: { query.wrappedValue = $0; focusedField = .query }
+                        )
+                    }
+                }
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("搜索选项")
@@ -266,14 +278,15 @@ struct AdvancedSearchView: View {
         HStack(spacing: 4) {
             if isEditingQuery {
                 TextField("搜索标签或标题", text: query)
-                    .focused($queryFocused)
+                    .focused($focusedField, equals: .query)
                     .submitLabel(.search)
                     .onSubmit(apply)
-                    .onAppear { queryFocused = true }
+                    .onAppear { focusedField = .query }
                     .accessibilityIdentifier("advanced-search-query-field")
                     .frame(minHeight: 44)
             } else {
                 Button {
+                    focusedField = nil
                     isEditingQuery = true
                 } label: {
                     Text(query.wrappedValue.isEmpty ? "搜索标签或标题" : query.wrappedValue)
@@ -302,7 +315,7 @@ struct AdvancedSearchView: View {
 
     private func goBack() {
         if isEditingQuery {
-            queryFocused = false
+            focusedField = nil
             isEditingQuery = false
         } else {
             dismiss()
@@ -311,7 +324,7 @@ struct AdvancedSearchView: View {
 
     private func apply() {
         guard allowsApply else { return }
-        queryFocused = false
+        focusedField = nil
         onApply(state)
         dismiss()
     }
@@ -465,6 +478,7 @@ struct AdvancedSearchView: View {
                     if state.enablePageRange {
                         Spacer(minLength: 8)
                         TextField("from", text: $state.pageFrom)
+                            .focused($focusedField, equals: .pageFrom)
                             #if os(iOS)
                             .keyboardType(.numberPad)
                             #endif
@@ -474,6 +488,7 @@ struct AdvancedSearchView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         TextField("to", text: $state.pageTo)
+                            .focused($focusedField, equals: .pageTo)
                             #if os(iOS)
                             .keyboardType(.numberPad)
                             #endif
@@ -544,4 +559,100 @@ extension NSColor {
 
 #Preview {
     AdvancedSearchView(state: .constant(AdvancedSearchState()), onApply: { _ in })
+}
+
+
+/// Rows edit only the advanced form's value draft; they cannot start a request.
+private struct AdvancedQuerySuggestions: View {
+    @Binding var query: String
+    let history: [String]
+    let onRemoveHistory: ((String) -> Void)?
+    let onReplaceDraft: (String) -> Void
+
+    @State private var match: (query: String, rows: [GalleryListViewModel.TagSuggestionItem])?
+
+    private var matchingHistory: [String] {
+        guard !query.isEmpty else { return history }
+        return history.filter { $0.range(of: query, options: [.anchored, .caseInsensitive]) != nil }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(matchingHistory, id: \.self) { term in
+                    row(symbol: "clock", title: term)
+                        .contentShape(Rectangle())
+                        .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
+                            switch result {
+                            case .first: onRemoveHistory?(term)
+                            case .second: onReplaceDraft(term)
+                            }
+                        })
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("advanced-query-history")
+                        .accessibilityAction { onReplaceDraft(term) }
+                        .accessibilityAction(named: Text("删除搜索记录")) { onRemoveHistory?(term) }
+                    Divider().padding(.leading, 48)
+                }
+
+                if let match, match.query == query {
+                    ForEach(match.rows) { item in
+                        Button {
+                            guard match.query == query else { return }
+                            onReplaceDraft(EhTagDatabase.applySuggestion(to: query, suggestion: item.english))
+                        } label: {
+                            row(symbol: "tag", title: item.english, translation: item.chinese)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("advanced-query-tag")
+                        Divider().padding(.leading, 48)
+                    }
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.never)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(iOS)
+        .background(Color(.systemBackground))
+        #else
+        .background(EhColor.background)
+        #endif
+        .task(id: query) { [query] in
+            guard let suffix = EhTagDatabase.extractLastKeyword(from: query) else {
+                match = nil
+                return
+            }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            guard !Task.isCancelled else { return }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if let rows = EhOfflineUIFixture.advancedDraftTagSuggestions(for: suffix.keyword) {
+                match = (query, rows)
+                return
+            }
+            #endif
+            let rows = EhTagDatabase.shared.suggest(suffix.keyword).map {
+                GalleryListViewModel.TagSuggestionItem(chinese: $0.chinese, english: $0.english)
+            }
+            guard !Task.isCancelled else { return }
+            match = (query, rows)
+        }
+    }
+
+    private func row(symbol: String, title: String, translation: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let translation, !translation.isEmpty, translation != title {
+                    Text(translation).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
 }

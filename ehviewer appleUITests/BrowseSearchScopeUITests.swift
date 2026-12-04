@@ -108,6 +108,61 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Watched open-ended page range"].waitForExistence(timeout: 8))
     }
 
+    @MainActor func testAdvancedHistoryAndTagEditDraftWithoutSubmitting() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ADVANCED_DRAFT"] = "1"
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
+        try XCTUnwrap(tabs.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
+        let options = openAdvanced(in: app)
+        app.switches["Enable advance options"].firstMatch.tap()
+        let pages = app.buttons["Pages:"].firstMatch
+        reveal(pages, in: app)
+        pages.tap()
+        let from = app.textFields["from"].firstMatch
+        reveal(from, in: app)
+        from.tap()
+        from.typeText("17")
+
+        let entry = app.buttons["advanced-search-query-open"]
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        let field = app.textFields["advanced-search-query-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let rows = app.buttons.matching(identifier: "advanced-query-history")
+        XCTAssertTrue(rows["unrelated-history"].firstMatch.waitForExistence(timeout: 5))
+        field.typeText("draft")
+        XCTAssertFalse(rows["unrelated-history"].firstMatch.exists)
+        let removed = rows["draft-remove"].firstMatch
+        XCTAssertTrue(removed.isHittable)
+        removed.press(forDuration: 0.8)
+        XCTAssertTrue(removed.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "draft")
+
+        rows["draft-kept"].firstMatch.tap()
+        XCTAssertEqual(field.value as? String, "draft-kept")
+        XCTAssertTrue(options.isHittable)
+        XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
+        field.typeText(" fixt")
+        let tag = app.buttons["advanced-query-tag"].firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5))
+        tag.tap()
+        XCTAssertEqual((field.value as? String)?.trimmingCharacters(in: .whitespaces), "draft-kept f:fixturetag$")
+        options.buttons["advanced-search-back"].tap()
+        XCTAssertEqual(entry.label.trimmingCharacters(in: .whitespaces), "draft-kept f:fixturetag$")
+        XCTAssertEqual(from.value as? String, "17")
+        XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
+        options.buttons["应用"].tap()
+        XCTAssertTrue(app.staticTexts["Only one watched draft request"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
+    }
+
     @MainActor @discardableResult private func openAdvanced(in app: XCUIApplication) -> XCUIElement {
         let advanced = app.buttons.matching(identifier: "gallery-advanced-options")
             .allElementsBoundByIndex.first(where: \.isHittable) ?? app.buttons["gallery-advanced-options"].firstMatch

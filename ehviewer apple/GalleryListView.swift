@@ -1402,7 +1402,8 @@ struct GalleryListView: View {
     private var browseAdvancedSearchPage: some View {
         GalleryAdvancedSearchSheet(initialState: .init(filters: initialSavedSearch?.initialFilters
                                           ?? (searchesSubscriptions ? .subscriptionSearch : .init())),
-                                   validatingQuery: browseAdvancedQuery, editsQuery: true) { applied, query in
+                                   validatingQuery: browseAdvancedQuery, editsQuery: true, historyModel: viewModel) { applied, query in
+            viewModel.addSearchToHistory(query)
             onSearchSubmit?(GalleryBrowseSearch(query: query, applying: applied.appliedListFilters))
         }
     }
@@ -1484,6 +1485,7 @@ struct GalleryListView: View {
             // The retained source belongs to its prior editing state. The
             // results list will fill its field from the submitted snapshot.
             restoreAppliedSearchField()
+            viewModel.addSearchToHistory(query)
             if fullSite {
                 var filters = initialSavedSearch?.initialFilters ?? .init()
                 filters.mode = .normal
@@ -2161,14 +2163,16 @@ private struct GalleryAdvancedSearchSheet: View {
     @State private var draftQuery: String
     private let validatesQuery: Bool
     private let editsQuery: Bool
+    private let historyModel: GalleryListViewModel?
     let onApply: (AdvancedSearchState, String) -> Void
 
     init(initialState: AdvancedSearchState, validatingQuery: String? = nil, editsQuery: Bool = false,
-         onApply: @escaping (AdvancedSearchState, String) -> Void) {
+         historyModel: GalleryListViewModel? = nil, onApply: @escaping (AdvancedSearchState, String) -> Void) {
         _draft = State(initialValue: initialState)
         _draftQuery = State(initialValue: validatingQuery ?? "")
         validatesQuery = validatingQuery != nil
         self.editsQuery = editsQuery
+        self.historyModel = historyModel
         self.onApply = onApply
     }
 
@@ -2176,7 +2180,8 @@ private struct GalleryAdvancedSearchSheet: View {
         let needsKeyword = draft.searchMode == .uploader || draft.searchMode == .tag
         let sanitizedQuery = ListUrlBuilder.sanitizeKeyword(draftQuery)
         AdvancedSearchView(state: $draft, allowsApply: !needsKeyword || !validatesQuery || !sanitizedQuery.isEmpty,
-                           query: editsQuery ? $draftQuery : nil) { applied in
+                           query: editsQuery ? $draftQuery : nil, queryHistory: historyModel?.searchHistory ?? [],
+                           onRemoveHistory: historyModel?.removeSearchHistory) { applied in
             onApply(applied, sanitizedQuery)
         }
     }

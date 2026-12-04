@@ -138,6 +138,10 @@ enum EhOfflineUIFixture {
     )
 
     static func seed() {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1" {
+            UserDefaults.standard.set(["draft-kept", "draft-remove", "unrelated-history"], forKey: "ehSearchHistory")
+        }
+
         if ProcessInfo.processInfo.environment["EH_FIXTURE_SETTINGS_BACKUP"] == "1" {
             // Set a typed preference rather than a UserDefaults argument string.
             AppSettings.shared.historyInfoSize = 731
@@ -468,6 +472,13 @@ enum EhOfflineUIFixture {
         }
     }
 
+    private static var advancedDraftRequests = 0
+
+    static func advancedDraftTagSuggestions(for keyword: String) -> [GalleryListViewModel.TagSuggestionItem]? {
+        guard ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1" else { return nil }
+        return keyword == "fixt" ? [.init(chinese: "", english: "female:fixturetag")] : []
+    }
+
     private static var homeReselectRequests = 0
 
     private static var shortWatchedRequests = 0
@@ -487,6 +498,22 @@ enum EhOfflineUIFixture {
     }
 
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1",
+           let request = URLComponents(string: url) {
+            let values = request.queryItems ?? []
+            func value(_ name: String) -> String? { values.first { $0.name == name }?.value }
+            if let query = value("f_search"), query.hasPrefix("draft-") {
+                advancedDraftRequests += 1
+                let correct = advancedDraftRequests == 1 && request.path == "/watched" &&
+                    query == "draft-kept f:fixturetag$" && value("advsearch") == "1" &&
+                    value("f_sp") == "on" && value("f_spf") == "17"
+                return GalleryListResult(galleries: [.init(
+                    gid: 900010015001, token: "fixture",
+                    title: correct ? "Only one watched draft request" : "Unexpected draft request"
+                )])
+            }
+        }
+
         if ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1",
            let parts = URLComponents(string: url) {
             if parts.path == "/uploader/Fixture Artist" {
