@@ -74,6 +74,66 @@ final class GalleryRightDrawerUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testLandscapeContentDragOpensDrawerWithoutStealingScrollOrTap() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")
+        let waterfall = app.scrollViews["gallery-waterfall-scroll"].firstMatch
+        XCTAssertTrue(waterfall.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["gallery-grid-900010000152"].firstMatch.waitForExistence(timeout: 6))
+        let drawer = app.buttons["gallery-right-drawer-close"].firstMatch
+        let scrim = app.buttons["gallery-right-drawer-scrim"].firstMatch
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+        }
+        func drag(from x: CGFloat, y: CGFloat, dx: CGFloat, dy: CGFloat) {
+            at(x, y).press(forDuration: 0.05, thenDragTo: at(x + dx, y + dy),
+                          withVelocity: .slow, thenHoldForDuration: 0.06)
+        }
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "gallery-grid-"))
+        let view = waterfall.frame.insetBy(dx: 0, dy: 20)
+        let cell = try XCTUnwrap(cards.allElementsBoundByIndex.filter {
+            $0.isHittable && view.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+                && $0.frame.midY > waterfall.frame.minY + 60
+        }.max(by: { $0.frame.maxX < $1.frame.maxX }))
+        let right = cell.frame.maxX
+        let x = right - 12
+        let y = cell.frame.midY
+        drag(from: x, y: y, dx: -18, dy: 0)
+        XCTAssertFalse(drawer.isHittable, "A drag below the open threshold must not settle open.")
+        drag(from: x, y: y, dx: -155, dy: 0)
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["gallery-detail-read"].exists)
+        scrim.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.5)).tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(cell.frame.midY, y, accuracy: 2)
+
+        drag(from: waterfall.frame.midX, y: y, dx: -150, dy: 0)
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5), app.debugDescription)
+        scrim.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.5)).tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        let distance = min(130, y - waterfall.frame.minY - 22)
+        XCTAssertGreaterThan(distance, 30)
+        drag(from: x, y: y, dx: -6, dy: -distance)
+        XCTAssertFalse(drawer.isHittable)
+        XCTAssertTrue(!cell.isHittable || abs(cell.frame.midY - y) > 20,
+                      "The same edge-adjacent column must yield to vertical scrolling.")
+        let next = try XCTUnwrap(cards.allElementsBoundByIndex.first {
+            $0.isHittable && abs($0.frame.maxX - right) < 5 &&
+                view.contains(CGPoint(x: x, y: $0.frame.midY))
+        })
+        at(x, next.frame.midY).tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(drawer.isHittable)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
