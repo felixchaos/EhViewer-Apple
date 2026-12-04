@@ -1,6 +1,95 @@
 import XCTest
 
 final class TabletSidebarUITests: XCTestCase {
+    @MainActor func testCardWidthPickerAndBackupKeepOpenWorkspaces() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DETAIL_CARD_WIDTH"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DETAIL_COVER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_WIDE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchArguments = ["-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        try selectDrawerDestination("history", in: app)
+
+        let history = app.scrollViews["history-wide-grid"].firstMatch
+        func historyTitle(_ index: Int) -> XCUIElement { history.staticTexts["Wide history fixture \(index)"].firstMatch }
+        let h0 = historyTitle(0)
+        let h1 = historyTitle(1)
+        XCTAssertTrue(h0.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(h0.frame.minX, h1.frame.minX, accuracy: 3)
+        h0.tap()
+        let cover = app.buttons["gallery-detail-open-cover"].firstMatch
+        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+        let originalCoverWidth = cover.frame.width
+        XCTAssertGreaterThanOrEqual(originalCoverWidth, 155, "Legacy large cover remains selected.")
+        detailBack.tap()
+
+        try selectDrawerDestination("settings", in: app)
+        app.buttons["drawer-settings-eh"].firstMatch.tap()
+        let density = app.descendants(matching: .any)["settings-picker-detail-card-width"].firstMatch
+        let coverSize = app.descendants(matching: .any)["settings-picker-detail-cover-size"].firstMatch
+        let settingsFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.82))
+        let settingsTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.47))
+        for _ in 0..<10 where !density.isHittable {
+            settingsFrom.press(forDuration: 0.06, thenDragTo: settingsTo, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(density.isHittable, app.debugDescription)
+        XCTAssertTrue(coverSize.exists)
+        density.tap()
+        let compact = app.buttons.matching(NSPredicate(format: "label == %@", "短")).firstMatch
+        XCTAssertTrue(compact.waitForExistence(timeout: 6), app.debugDescription)
+        compact.tap()
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.buttons["drawer-settings-back"].tap()
+        XCTAssertTrue(h0.waitForExistence(timeout: 7))
+        XCTAssertGreaterThan(h1.frame.minX, h0.frame.maxX)
+        XCTAssertEqual(h0.frame.minY, h1.frame.minY, accuracy: 3)
+
+        let start = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        for _ in 0..<5 where h0.isHittable {
+            start.press(forDuration: 0.03, thenDragTo: history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37)),
+                        withVelocity: .slow, thenHoldForDuration: 0.4)
+        }
+        XCTAssertFalse(h0.isHittable)
+        let index = try XCTUnwrap((2..<10).first { n in
+            let title = historyTitle(n)
+            return title.isHittable && history.frame.insetBy(dx: 0, dy: 12).contains(title.frame)
+        })
+
+        try selectDrawerDestination("downloads", in: app)
+        let page2 = app.buttons["downloads-page-number-2"].firstMatch
+        XCTAssertTrue(page2.waitForExistence(timeout: 14), app.debugDescription)
+        page2.tap()
+        let downloads = app.scrollViews["downloads-active-grid"].firstMatch
+        let d1 = downloads.staticTexts["Pagination fixture 51"].firstMatch
+        let d2 = downloads.staticTexts["Pagination fixture 52"].firstMatch
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        XCTAssertTrue(d1.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(d2.frame.minX, d1.frame.maxX)
+        XCTAssertEqual(indicator.value as? String, "第 2 / 11 页")
+
+        app.buttons["offline-restore-detail-card-width"].firstMatch.tap()
+        let reflow = NSPredicate { _, _ in d1.isHittable && d2.exists && abs(d2.frame.minX - d1.frame.minX) < 3 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: reflow, object: nil)], timeout: 6), .completed)
+        XCTAssertEqual(indicator.value as? String, "第 2 / 11 页")
+        try popDrawerVisit(in: app)
+
+        let retained = historyTitle(index)
+        XCTAssertTrue(retained.isHittable, app.debugDescription)
+        XCTAssertFalse(h0.isHittable, "The restored density must not reopen History at the beginning.")
+        retained.tap()
+        XCTAssertTrue(cover.waitForExistence(timeout: 8))
+        XCTAssertEqual(cover.frame.width, originalCoverWidth, accuracy: 2)
+        #endif
+    }
+
     @MainActor func testWideHistoryUsesDetailSizeAndReturnsToSameCard() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -12,7 +101,7 @@ final class TabletSidebarUITests: XCTestCase {
 
         func title(_ index: Int) -> XCUIElement { app.staticTexts["Wide history fixture \(index)"].firstMatch }
         func launch(_ size: String) {
-            app.launchArguments = ["-detail_size", size]
+            app.launchArguments = ["-detail_card_width", size]
             app.launch()
             XCTAssertTrue(title(0).waitForExistence(timeout: 8), app.debugDescription)
             XCTAssertTrue(title(1).isHittable, app.debugDescription)

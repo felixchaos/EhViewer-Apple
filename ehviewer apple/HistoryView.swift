@@ -16,6 +16,7 @@ struct HistoryView: View {
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     #if os(iOS)
     @Environment(\.displayScale) private var displayScale
+    @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @Environment(\.galleryViewportSize) private var viewport
     @State private var paneWidth: CGFloat = 0
     @State private var gridAnchor: Int64?
@@ -176,7 +177,7 @@ struct HistoryView: View {
             if paneWidth >= 600 {
                 let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
                     viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
-                    scale: displayScale, detailSize: AppSettings.shared.detailSize)
+                    scale: displayScale, detailSize: detailCardWidth)
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                              count: metrics.columns), spacing: metrics.spacing) {

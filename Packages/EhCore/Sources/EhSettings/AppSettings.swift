@@ -665,10 +665,14 @@ public final class AppSettings: @unchecked Sendable {
 
     // MARK: - Android 对齐: 附加设置
 
-    /// 详情页信息大小 (对齐 Android Settings.KEY_DETAIL_SIZE; 0=normal, 1=large)
+    /// Keep the Apple cover key and its historical backup values independent of list density.
+    public static let detailCoverSizeKey = "detail_size"
+    public static let detailCardWidthKey = "detail_card_width"
+    public static let detailCardWidthRange = 0...1
+
     public var detailSize: Int {
-        get { readPreference(\.detailSize) { _defaults.integer(forKey: "detail_size") } }
-        set { updatePreference(\.detailSize) { _defaults.set(newValue, forKey: "detail_size") } }
+        get { readPreference(\.detailSize) { _defaults.integer(forKey: Self.detailCoverSizeKey) } }
+        set { updatePreference(\.detailSize) { _defaults.set(newValue, forKey: Self.detailCoverSizeKey) } }
     }
 
     /// 缩略图分辨率 (对齐 Android Settings.KEY_THUMB_RESOLUTION; 0=normal, 1=large)

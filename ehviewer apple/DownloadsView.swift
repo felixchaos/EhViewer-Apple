@@ -71,6 +71,7 @@ struct DownloadsView: View {
     #if os(iOS)
     @Environment(\.galleryViewportSize) private var viewport
     @Environment(\.displayScale) private var displayScale
+    @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var paneWidth: CGFloat = 0
     #endif
 
@@ -1228,7 +1229,7 @@ struct DownloadsView: View {
             if width >= 600 {
                 let metrics = GalleryDetailGridMetrics(paneWidth: width,
                     viewport: viewport ?? CGSize(width: width, height: geometry.size.height),
-                    scale: displayScale, detailSize: AppSettings.shared.detailSize)
+                    scale: displayScale, detailSize: detailCardWidth)
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                               count: metrics.columns), spacing: metrics.spacing) {

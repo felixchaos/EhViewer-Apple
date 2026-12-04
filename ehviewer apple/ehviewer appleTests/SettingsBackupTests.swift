@@ -63,7 +63,9 @@ struct SettingsBackupTests {
             var expected: [String: Any] = [
                 "gallery_site": 1, "domain_fronting": true, "dns_over_https": false, "built_in_hosts": false,
                 "multi_thread_download": 3, "preload_image": 2, "download_delay": 1, "download_timeout": 45,
-                "download_origin_image": false, "image_resolution": "auto", "read_cache_size": 256,
+                "download_origin_image": false, "download_order_asc": false,
+                "download_list_pagination": true, "download_page_size": 200,
+                "image_resolution": "auto", "read_cache_size": 256,
                 "list_mode": 1, "show_jpn_title": true, "show_tag_translations": false,
                 "show_gallery_comment": true, "show_gallery_rating": false, "show_read_progress": true,
                 "wide_screen_list_mode": 0, "show_eh_events": false, "show_eh_limits": true,
@@ -73,6 +75,7 @@ struct SettingsBackupTests {
                 "gallery_show_battery": false, "show_page_interval": true, "volume_page": false,
                 "reverse_volume_page": false, "screen_rotation": 0, "auto_page_interval": 6,
                 "color_filter": false, "default_favorite_2": -2, "thumb_size": 1, "detail_size": 2,
+                "detail_card_width": 1,
                 "thumb_resolution": 1, "fix_thumb_url": true, "enable_secure": false, "security_delay": 30,
                 "save_parse_error_body": false, "history_info_size": 200, "theme": 2, "launch_page": 1,
                 "show_gallery_pages": true, "cellular_network_warning": false,
@@ -107,6 +110,50 @@ struct SettingsBackupTests {
                 let roundTripJSON = try JSONSerialization.data(withJSONObject: roundTripObject, options: .sortedKeys)
                 #expect(roundTripJSON == expectedJSON)
             }
+        }
+    }
+
+    @Test func cardWidthAndLegacyCoverImportIndependently() throws {
+        try withIsolatedDefaults { defaults in
+            let cover = AppSettings.detailCoverSizeKey
+            let width = AppSettings.detailCardWidthKey
+            defaults.set(1, forKey: cover)
+            #expect(defaults.object(forKey: width) == nil)
+            let densityOnly = try SettingsBackup.restoreJSON(Data(#"{"detail_card_width":1}"#.utf8), into: defaults)
+            #expect(densityOnly.appliedCount == 1)
+            #expect(defaults.integer(forKey: cover) == 1)
+            #expect(defaults.integer(forKey: width) == 1)
+
+            let legacy = try SettingsBackup.restoreJSON(Data(#"{"detail_size":2}"#.utf8), into: defaults)
+            #expect(legacy.appliedCount == 1)
+            #expect(defaults.integer(forKey: cover) == 2)
+            #expect(defaults.integer(forKey: width) == 1)
+
+            let archive = try SettingsBackup.exportJSON(from: defaults)
+            let payload = try #require(JSONSerialization.jsonObject(with: archive) as? [String: Any])
+            #expect(payload[cover] as? Int == 2)
+            #expect(payload[width] as? Int == 1)
+            try withIsolatedDefaults { destination in
+                let result = try SettingsBackup.restoreJSON(archive, into: destination)
+                // Registration defaults are shared across suites in the app host.
+                #expect(result.appliedCount == payload.count)
+                #expect(destination.integer(forKey: cover) == 2)
+                #expect(destination.integer(forKey: width) == 1)
+            }
+        }
+    }
+
+    @Test(arguments: ["2", "true", "0.5", #""1""#])
+    func invalidCardWidthRejectsAnOtherwiseValidCoverOverlay(_ invalid: String) throws {
+        try withIsolatedDefaults { defaults in
+            defaults.set(1, forKey: AppSettings.detailCoverSizeKey)
+            defaults.set(0, forKey: AppSettings.detailCardWidthKey)
+            let archive = Data("{\"detail_size\":0,\"detail_card_width\":\(invalid)}".utf8)
+            #expect(throws: SettingsBackup.RestoreError.invalidValue(key: AppSettings.detailCardWidthKey)) {
+                _ = try SettingsBackup.restoreJSON(archive, into: defaults)
+            }
+            #expect(defaults.integer(forKey: AppSettings.detailCoverSizeKey) == 1)
+            #expect(defaults.integer(forKey: AppSettings.detailCardWidthKey) == 0)
         }
     }
 

@@ -142,6 +142,7 @@ struct GalleryDetailView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
 
+    @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     @State private var vm = GalleryDetailViewModel()
     @State private var relatedList: RelatedList?
     @State private var coverPreview: CoverPreview?
@@ -566,7 +567,7 @@ struct GalleryDetailView: View {
     }
 
     private var coverSize: CGSize {
-        AppSettings.shared.detailSize == 1
+        detailCoverSize == 1
             ? CGSize(width: 160, height: 224)
             : CGSize(width: 120, height: 168)
     }

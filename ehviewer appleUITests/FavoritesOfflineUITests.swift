@@ -94,7 +94,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_DOWNLOADS_WIDE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] = "warm"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
-        app.launchArguments = ["-detail_size", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launchArguments = ["-detail_card_width", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
         app.launch()
 
         let indicator = app.staticTexts["downloads-page-indicator"].firstMatch

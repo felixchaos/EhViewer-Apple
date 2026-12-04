@@ -140,6 +140,10 @@ struct SettingsView: View {
     private var profile: AccountProfileStore { .shared }
     private var updateChecker: AppUpdateChecker { .shared }
     @AppStorage(AppUpdateChecker.automaticCheckKey) private var automaticallyChecksForUpdates = true
+    @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
+    #if os(iOS)
+    @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
+    #endif
 
     /// 被推入父导航栈时，不创建自己的 NavigationStack，避免嵌套
     private var isPushed: Bool = false
@@ -462,14 +466,19 @@ struct SettingsView: View {
                 EhNewsView()
             }
 
-            // 详情页封面大小 (对齐 Android Settings.KEY_DETAIL_SIZE)
-            Picker("详情页封面", selection: Binding(
-                get: { AppSettings.shared.detailSize },
-                set: { AppSettings.shared.detailSize = $0 }
-            )) {
+            Picker("详情页封面", selection: $detailCoverSize) {
                 Text("常规").tag(0)
                 Text("大号").tag(1)
             }
+            .accessibilityIdentifier("settings-picker-detail-cover-size")
+
+            #if os(iOS)
+            Picker("宽屏卡片宽度", selection: $detailCardWidth) {
+                Text("长").tag(0)
+                Text("短").tag(1)
+            }
+            .accessibilityIdentifier("settings-picker-detail-card-width")
+            #endif
 
             Toggle("显示日文标题", isOn: $vm.showJpnTitle)
 

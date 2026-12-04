@@ -243,7 +243,14 @@ enum EhOfflineUIFixture {
         gid: 900010000009, token: "fixture", title: "Synthetic history tag result"
     )
 
+    static let detailCardWidthFixture =
+        enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
+
     static func seed() {
+        if detailCardWidthFixture {
+            UserDefaults.standard.set(0, forKey: AppSettings.detailCardWidthKey)
+            UserDefaults.standard.set(1, forKey: AppSettings.detailCoverSizeKey)
+        }
         if let value = ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_THUMB_SIZE"].flatMap(Int.init),
            (0...2).contains(value) {
             AppSettings.shared.thumbSize = value
@@ -322,7 +329,9 @@ enum EhOfflineUIFixture {
             let gid = 900010019000 + Int64(offset)
             if ProcessInfo.processInfo.environment["EH_FIXTURE_HISTORY_WIDE"] == "1" {
                 let record = HistoryRecord(gid: gid, token: "fixture",
-                    title: "Wide history fixture \(offset)", category: EhCategory.manga.rawValue,
+                    title: "Wide history fixture \(offset)",
+                    thumb: detailCardWidthFixture ? coverPreviewFixtureURL.absoluteString : nil,
+                    category: EhCategory.manga.rawValue,
                     posted: "2026-12-01", uploader: "Neutral Uploader \(offset)", rating: 4,
                     simpleLanguage: "EN", pages: 3,
                     date: Date().addingTimeInterval(-Double(offset + 1)))

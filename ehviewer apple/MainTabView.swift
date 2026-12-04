@@ -80,6 +80,12 @@ struct MainTabView: View {
                     }
                     .accessibilityIdentifier("offline-download-notification-trigger")
                 }
+                if EhOfflineUIFixture.detailCardWidthFixture {
+                    Button("导入测试设置") {
+                        _ = try? SettingsBackup.restoreAppJSON(Data(#"{"detail_card_width":0}"#.utf8))
+                    }
+                    .accessibilityIdentifier("offline-restore-detail-card-width")
+                }
             }
             #endif
             #if os(iOS)
