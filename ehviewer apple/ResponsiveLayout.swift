@@ -251,6 +251,21 @@ nonisolated struct GalleryGridMetrics: Equatable, Sendable {
     }
 }
 
+/// History uses Android's detail-card minimum width, not thumbnail rounding.
+nonisolated struct GalleryDetailGridMetrics: Equatable, Sendable {
+    let columns: Int
+    let inset: CGFloat
+    let spacing: CGFloat
+
+    init(paneWidth: CGFloat, viewport: CGSize, scale: CGFloat, detailSize: Int) {
+        let shortSide = min(viewport.width, viewport.height)
+        inset = shortSide >= 720 && viewport.width > viewport.height ? 76 : shortSide >= 600 ? 20 : 4
+        spacing = shortSide >= 600 ? 4 : 0
+        let target: CGFloat = detailSize == 1 ? 320 : 480
+        columns = max(1, (Int(max(0, paneWidth) * scale) - 2 * Int(inset * scale)) / max(1, Int(target * scale)))
+    }
+}
+
 /// Android uses two distinct measurements for its two preview grids.
 nonisolated enum GalleryPreviewGridSurface {
     case detail, full

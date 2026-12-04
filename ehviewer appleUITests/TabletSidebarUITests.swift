@@ -1,6 +1,90 @@
 import XCTest
 
 final class TabletSidebarUITests: XCTestCase {
+    @MainActor func testWideHistoryUsesDetailSizeAndReturnsToSameCard() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_WIDE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+
+        func title(_ index: Int) -> XCUIElement { app.staticTexts["Wide history fixture \(index)"].firstMatch }
+        func launch(_ size: String) {
+            app.launchArguments = ["-detail_size", size]
+            app.launch()
+            XCTAssertTrue(title(0).waitForExistence(timeout: 8), app.debugDescription)
+            XCTAssertTrue(title(1).isHittable, app.debugDescription)
+        }
+
+        launch("0")
+        XCTAssertEqual(title(0).frame.minX, title(1).frame.minX, accuracy: 3)
+        XCTAssertGreaterThan(title(1).frame.minY, title(0).frame.maxY)
+        launch("1")
+        XCTAssertGreaterThan(title(1).frame.minX, title(0).frame.maxX)
+        XCTAssertEqual(title(1).frame.minY, title(0).frame.minY, accuracy: 3)
+        XCTAssertTrue(app.staticTexts["Neutral Uploader 0"].firstMatch.isHittable)
+
+        let anchor = title(1).frame
+        title(1).tap()
+        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(detailBack.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["gallery-detail-copy-title"].firstMatch.label.contains("fixture 1"))
+        detailBack.tap()
+        XCTAssertTrue(title(1).isHittable)
+        XCTAssertEqual(title(1).frame.minX, anchor.minX, accuracy: 3)
+        XCTAssertEqual(title(1).frame.minY, anchor.minY, accuracy: 3)
+
+        let resume = app.buttons["history-resume-900010019001"].firstMatch
+        XCTAssertTrue(resume.isHittable)
+        resume.tap()
+        let closeReader = app.buttons["reader-close"].firstMatch
+        XCTAssertTrue(closeReader.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(detailBack.exists, "Resume must not also navigate to detail.")
+        for _ in 0..<2 where !closeReader.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+        }
+        closeReader.tap()
+        XCTAssertTrue(title(1).waitForExistence(timeout: 8))
+        XCTAssertFalse(detailBack.exists)
+
+        let card = app.descendants(matching: .any)["history-card-900010019001"].firstMatch
+        XCTAssertTrue(card.exists, app.debugDescription)
+        let y = min(0.23, 23 / card.frame.height)
+        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: y))
+        start.press(forDuration: 0.03, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: y)))
+        XCTAssertTrue(title(1).waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(title(0).isHittable)
+        XCTAssertTrue(title(2).isHittable)
+
+        let grid = app.scrollViews["history-wide-grid"].firstMatch
+        XCTAssertTrue(grid.exists)
+        let touch = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83))
+        for _ in 0..<4 where title(0).isHittable {
+            touch.press(forDuration: 0.03,
+                        thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)),
+                        withVelocity: .slow, thenHoldForDuration: 0.4)
+        }
+        XCTAssertFalse(title(0).isHittable, "Vertical scrolling must move past the first history row.")
+        let cardID = (4..<12).first { index in
+            let item = title(index)
+            return item.exists && item.isHittable && grid.frame.insetBy(dx: 0, dy: 16).contains(item.frame)
+        }
+        guard let cardID else {
+            XCTFail("Expected a visible later card after scrolling: \(app.debugDescription)")
+            return
+        }
+        let laterCard = title(cardID)
+        let scrolled = laterCard.frame
+        laterCard.tap()
+        XCTAssertTrue(detailBack.waitForExistence(timeout: 8))
+        detailBack.tap()
+        XCTAssertTrue(laterCard.isHittable)
+        XCTAssertEqual(laterCard.frame.minY, scrolled.minY, accuracy: 4)
+        XCTAssertFalse(title(0).isHittable)
+    }
+
     @MainActor func testNavigationDrawerOverlaysPageAndDismissesAfterSelection() throws {
         #if os(iOS)
         continueAfterFailure = false

@@ -14,6 +14,13 @@ import EhSettings
 struct HistoryView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
+    #if os(iOS)
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.galleryViewportSize) private var viewport
+    @State private var paneWidth: CGFloat = 0
+    @State private var gridAnchor: Int64?
+    @State private var wideDestination: WorkspaceGalleryDestination?
+    #endif
     private let workspaceRoute: TagWorkspaceRoute?
     @State private var vm = HistoryViewModel()
     @State private var searchText = ""
@@ -61,7 +68,8 @@ struct HistoryView: View {
     }
 
     private var historyInnerContent: some View {
-        VStack(spacing: 0) {
+        let records = filteredRecords
+        return VStack(spacing: 0) {
             // 紧凑页头：标题与动作同一行。系统大标题会先留一条空导航栏带
             // 再放标题，两处加起来白白吃掉近百点垂直空间。
             EhPageHeader(title: "阅读历史") {
@@ -74,7 +82,7 @@ struct HistoryView: View {
             }
 
             Group {
-                if filteredRecords.isEmpty {
+                if records.isEmpty {
                     if searchText.isEmpty {
                         EhStateView(kind: .empty(
                             symbol: "clock",
@@ -89,7 +97,7 @@ struct HistoryView: View {
                         ))
                     }
                 } else {
-                    historyList
+                    historyList(records)
                 }
             }
         }
@@ -97,6 +105,10 @@ struct HistoryView: View {
             // 于是它和浮起导航条重叠，键盘弹出后也没有收起的落点。
             .ehPageSearch(isActive: $isSearching, text: $searchText, placeholder: "搜索历史")
             .ehCompactHeader()
+            #if os(iOS)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
+            .navigationDestination(item: $wideDestination) { $0.view() }
+            #endif
             .confirmationDialog("确认清空所有历史记录？", isPresented: $vm.showClearConfirm, titleVisibility: .visible) {
                 Button("清空", role: .destructive) {
                     vm.clearAll()
@@ -134,12 +146,12 @@ struct HistoryView: View {
     ///
     /// 历史页去掉了搜索框（见 body 处的说明），检索改由时间分组承担——
     /// 找一本刚看过的书，「今天」这一段比在搜索框里回忆标题快。
-    private var groupedRecords: [(title: String, records: [HistoryRecord])] {
+    private func groupedRecords(_ records: [HistoryRecord]) -> [(title: String, records: [HistoryRecord])] {
         let cal = Calendar.current
         var today: [HistoryRecord] = []
         var yesterday: [HistoryRecord] = []
         var earlier: [HistoryRecord] = []
-        for r in filteredRecords {
+        for r in records {
             if cal.isDateInToday(r.date) { today.append(r) }
             else if cal.isDateInYesterday(r.date) { yesterday.append(r) }
             else { earlier.append(r) }
@@ -148,17 +160,47 @@ struct HistoryView: View {
             .filter { !$0.1.isEmpty }
     }
 
-    private var historyList: some View {
-        List {
-            ForEach(groupedRecords, id: \.title) { group in
-                Section {
-                    historyRows(group.records)
-                } header: {
-                    Text(group.title).ehSectionHeader()
-                }
+    private func historyList(_ records: [HistoryRecord]) -> some View {
+        let origin = TagWorkspaceOrigin(scope: .history, query: workspaceRoute?.origin.query ?? searchText,
+                                        candidates: records.map { $0.toGalleryInfo() })
+        let route = workspaceRoute?.retargeted(to: .history, candidates: origin.candidates)
+        let filters = route?.origin.filters ?? .init()
+        let tagTap: ((String) -> Void)? = workspaceNavigation.map { navigation in
+            { tag in
+                navigation.open(route?.descending(into: tag, extra: searchText, filters: filters)
+                                ?? origin.selecting(tag))
             }
         }
-        .listStyle(.plain)
+        return Group {
+            #if os(iOS)
+            if paneWidth >= 600 {
+                let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
+                    viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
+                    scale: displayScale, detailSize: AppSettings.shared.detailSize)
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
+                                             count: metrics.columns), spacing: metrics.spacing) {
+                        ForEach(records, id: \.gid) { record in
+                            let destination = WorkspaceGalleryDestination(gallery: record.toGalleryInfo(),
+                                origin: origin, route: route, extra: searchText, filters: filters)
+                            wideHistoryCard(record, destination: destination, tagTap: tagTap)
+                                .padding(2)
+                                .id(record.gid)
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.horizontal, metrics.inset)
+                    .padding(.vertical, 4)
+                }
+                .scrollPosition(id: $gridAnchor)
+                .accessibilityIdentifier("history-wide-grid")
+            } else {
+                compactList(records, origin: origin, route: route, filters: filters, tagTap: tagTap)
+            }
+            #else
+            compactList(records, origin: origin, route: route, filters: filters, tagTap: tagTap)
+            #endif
+        }
         #if os(iOS)
         .ehTabBarAutoHide()
         #endif
@@ -196,103 +238,109 @@ struct HistoryView: View {
         #endif
     }
 
-    private var historyTagOrigin: TagWorkspaceOrigin {
-        .init(scope: .history, query: workspaceRoute?.origin.query ?? searchText,
-              candidates: filteredRecords.map { $0.toGalleryInfo() })
+    private func compactList(_ records: [HistoryRecord], origin: TagWorkspaceOrigin,
+                             route: TagWorkspaceRoute?, filters: GalleryListRequest.Filters,
+                             tagTap: ((String) -> Void)?) -> some View {
+        List {
+            ForEach(groupedRecords(records), id: \.title) { group in
+                Section {
+                    ForEach(group.records, id: \.gid) { record in
+                        let local = OfflineGallery.isImported(gid: record.gid, token: record.token)
+                        let gallery = record.toGalleryInfo()
+                        Group {
+                            if local {
+                                Button { resumeReading(record) } label: {
+                                    historyRow(record, gallery: gallery, local: true, showsUploader: false, tagTap: tagTap)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                ZStack {
+                                    NavigationLink(value: WorkspaceGalleryDestination(gallery: gallery, origin: origin,
+                                        route: route, extra: searchText, filters: filters)) { EmptyView() }
+                                        .opacity(0)
+                                    historyRow(record, gallery: gallery, local: false, showsUploader: false, tagTap: tagTap)
+                                }
+                            }
+                        }
+                        .overlay(alignment: .bottom) { EhHairline() }
+                        .contextMenu { historyActions(record, gallery: gallery, local: local) }
+                    }
+                    .onDelete { indices in
+                        for index in indices { vm.deleteByGid(group.records[index].gid) }
+                    }
+                } header: {
+                    Text(group.title).ehSectionHeader()
+                }
+            }
+        }
+        .listStyle(.plain)
+    }
+
+    #if os(iOS)
+    private func wideHistoryCard(_ record: HistoryRecord, destination: WorkspaceGalleryDestination,
+                                 tagTap: ((String) -> Void)?) -> some View {
+        let local = OfflineGallery.isImported(gid: record.gid, token: record.token)
+        let gallery = destination.gallery
+        return historyRow(record, gallery: gallery, local: local, showsUploader: true, tagTap: tagTap)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke).allowsHitTesting(false) }
+            .contentShape(Rectangle())
+            .onTapGesture { openWideRecord(record, destination: destination, local: local) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("history-card-\(record.gid)")
+            .accessibilityAction(named: Text(local ? "阅读" : "查看详情")) {
+                openWideRecord(record, destination: destination, local: local)
+            }
+            .contextMenu { historyActions(record, gallery: gallery, local: local) }
+            .background {
+                HistoryCardDismissGesture { vm.deleteByGid(record.gid) }
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private func openWideRecord(_ record: HistoryRecord, destination: WorkspaceGalleryDestination, local: Bool) {
+        if local { resumeReading(record) }
+        else { wideDestination = destination }
+    }
+    #endif
+
+    private func historyRow(_ record: HistoryRecord, gallery: GalleryInfo, local: Bool,
+                            showsUploader: Bool, tagTap: ((String) -> Void)?) -> some View {
+        EhGalleryRow(gallery: gallery,
+                     subtitleOverride: local ? "本地图片 · \(formattedTime(record.date))"
+                        : showsUploader ? nil : formattedTime(record.date),
+                     accessory: local ? nil : AnyView(EhRowActionButton(symbol: "play.fill") {
+                        resumeReading(record)
+                     }
+                     .accessibilityLabel("继续阅读")
+                     .accessibilityIdentifier("history-resume-\(record.gid)")),
+                     onTagTap: tagTap)
     }
 
     @ViewBuilder
-    private func historyRows(_ records: [HistoryRecord]) -> some View {
-        // One frozen source per rendered group, not a fresh full history
-        // projection for each row in the group.
-        let origin = historyTagOrigin
-        let route = workspaceRoute?.retargeted(to: .history, candidates: origin.candidates)
-        let filters = route?.origin.filters ?? .init()
-        let tagTap: ((String) -> Void)? = workspaceNavigation.map { navigation in
-            { tag in
-                navigation.open(route?.descending(into: tag, extra: searchText, filters: filters)
-                                ?? origin.selecting(tag))
+    private func historyActions(_ record: HistoryRecord, gallery: GalleryInfo, local: Bool) -> some View {
+        if !local {
+            Button {
+                downloadSetup?(DownloadSetupRequest(galleries: [gallery]) { quality, _ in
+                    Task { await GalleryActionService.shared.startDownload(gallery: gallery, quality: quality) }
+                })
+            } label: {
+                Label("下载", systemImage: "arrow.down.circle")
             }
-        }
-        Group {
-            ForEach(records, id: \.gid) { record in
-                if OfflineGallery.isImported(gid: record.gid, token: record.token) {
-                    Button { resumeReading(record) } label: {
-                        EhGalleryRow(gallery: record.toGalleryInfo(),
-                                     subtitleOverride: "本地图片 · \(formattedTime(record.date))", onTagTap: tagTap)
-                    }
-                    .buttonStyle(.plain)
-                    .overlay(alignment: .bottom) { EhHairline() }
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            vm.deleteByGid(record.gid)
-                        } label: {
-                            Label("删除阅读记录", systemImage: "trash")
-                        }
-                    }
-                } else {
-                    // 零透明链接垫底，避免 List 给 NavigationLink 自动补 disclosure 箭头
-                    ZStack {
-                        NavigationLink(value: WorkspaceGalleryDestination(
-                            gallery: record.toGalleryInfo(), origin: origin, route: route, extra: searchText, filters: filters
-                        )) { EmptyView() }
-                            .opacity(0)
-
-                        EhGalleryRow(
-                            gallery: record.toGalleryInfo(),
-                            // 历史页的第二行放「什么时候看的」而不是上传者——
-                            // 这一页是按时间组织的，上传者在这里没有导航价值
-                            subtitleOverride: formattedTime(record.date),
-                            // 历史页最主要的动作就是接着上次读，
-                            // 让它有个独立落点而不是只能整行点进详情
-                            accessory: AnyView(
-                                EhRowActionButton(symbol: "play.fill") {
-                                    resumeReading(record)
-                                }
-                            ),
-                            onTagTap: tagTap
-                        )
-                    }
-                    .overlay(alignment: .bottom) { EhHairline() }
-                    .contextMenu {
-                        // 对齐 Android HistoryScene 长按菜单
-                        Button {
-                            let gallery = record.toGalleryInfo()
-                            downloadSetup?(DownloadSetupRequest(galleries: [gallery]) { quality, _ in
-                                Task { await GalleryActionService.shared.startDownload(gallery: gallery, quality: quality) }
-                            })
-                        } label: {
-                            Label("下载", systemImage: "arrow.down.circle")
-                        }
-
-                        Button {
-                            // 没设默认收藏夹时要弹选择器——此前这里丢掉了返回值，
-                            // 历史页长按「收藏」和列表页一样毫无反应
-                            let gallery = record.toGalleryInfo()
-                            Task {
-                                if await GalleryActionService.shared.quickFavorite(gallery: gallery) == .needsPicker {
-                                    pendingFavorite = gallery
-                                }
-                            }
-                        } label: {
-                            Label("收藏", systemImage: "heart")
-                        }
-
-                        Divider()
-
-                        Button(role: .destructive) {
-                            vm.deleteByGid(record.gid)
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
+            Button {
+                Task {
+                    if await GalleryActionService.shared.quickFavorite(gallery: gallery) == .needsPicker {
+                        pendingFavorite = gallery
                     }
                 }
+            } label: {
+                Label("收藏", systemImage: "heart")
             }
-            .onDelete { indexSet in
-                // indexSet 是分组内的下标，删除前换算回全局记录
-                let gids = indexSet.map { records[$0].gid }
-                for gid in gids { vm.deleteByGid(gid) }
-            }
+            Divider()
+        }
+        Button(role: .destructive) { vm.deleteByGid(record.gid) } label: {
+            Label(local ? "删除阅读记录" : "删除", systemImage: "trash")
         }
     }
 
@@ -318,6 +366,102 @@ struct HistoryView: View {
         return formatter.localizedString(for: date, relativeTo: Date())
     }
 }
+
+#if os(iOS)
+/// Attach one directional recognizer to the scroll view. SwiftUI DragGesture
+/// on each card can monopolize a vertical scroll before establishing its axis.
+private struct HistoryCardDismissGesture: UIViewRepresentable {
+    let delete: () -> Void
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.delete = delete
+        anchor.attach()
+    }
+    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
+
+    final class Anchor: UIView {
+        var delete: () -> Void = {}
+        private weak var swipe: Swipe?
+
+        override init(frame: CGRect = .zero) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() { super.didMoveToWindow(); attach() }
+        override func layoutSubviews() { super.layoutSubviews(); attach() }
+
+        func attach() {
+            guard window != nil else { detach(); return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    guard swipe?.view !== scroll else { return }
+                    detach()
+                    let recognizer = scroll.gestureRecognizers?.compactMap { $0 as? Swipe }.first ?? Swipe(scroll: scroll)
+                    recognizer.anchors.add(self)
+                    swipe = recognizer
+                    return
+                }
+                ancestor = view.superview
+            }
+            detach()
+        }
+
+        func detach() {
+            guard let swipe else { return }
+            self.swipe = nil
+            swipe.anchors.remove(self)
+            if swipe.anchors.allObjects.isEmpty { swipe.view?.removeGestureRecognizer(swipe) }
+        }
+    }
+
+    final class Swipe: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+        let anchors = NSHashTable<Anchor>.weakObjects()
+        private weak var targetCard: Anchor?
+
+        init(scroll: UIScrollView) {
+            super.init(target: nil, action: nil)
+            maximumNumberOfTouches = 1
+            delegate = self
+            addTarget(self, action: #selector(finish(_:)))
+            scroll.addGestureRecognizer(self)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            targetCard = anchors.allObjects.first { anchor in
+                guard anchor.window != nil else { return false }
+                let point = touch.location(in: anchor)
+                return anchor.bounds.contains(point) && point.y < 42
+            }
+            return targetCard != nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard targetCard != nil else { return false }
+            let speed = velocity(in: view)
+            return -speed.x > 2 * abs(speed.y)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let scroll = view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
+        }
+
+        @objc private func finish(_ sender: UIPanGestureRecognizer) {
+            guard sender.state == .ended else { return }
+            let distance = translation(in: view)
+            if -distance.x >= 100 && -distance.x >= 2 * abs(distance.y) {
+                targetCard?.delete()
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - HistoryRecord Extension
 

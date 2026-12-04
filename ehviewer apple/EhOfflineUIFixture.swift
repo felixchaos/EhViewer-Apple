@@ -306,6 +306,20 @@ enum EhOfflineUIFixture {
         if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_PRESENTATION"] == "1" {
             GalleryCache.shared.putDetail(.init(info: secondLayoutGallery))
         }
+        for offset in 0..<12 {
+            let gid = 900010019000 + Int64(offset)
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_HISTORY_WIDE"] == "1" {
+                let record = HistoryRecord(gid: gid, token: "fixture",
+                    title: "Wide history fixture \(offset)", category: EhCategory.manga.rawValue,
+                    posted: "2026-12-01", uploader: "Neutral Uploader \(offset)", rating: 4,
+                    simpleLanguage: "EN", pages: 3,
+                    date: Date().addingTimeInterval(-Double(offset + 1)))
+                try? EhDatabase.shared.insertHistory(record)
+                GalleryCache.shared.putDetail(.init(info: record.toGalleryInfo()))
+            } else {
+                try? EhDatabase.shared.deleteHistory(gid: gid)
+            }
+        }
         if historyTagFixtureEnabled {
             try? EhDatabase.shared.insertHistory(.init(gid: historyGallery.gid, token: historyGallery.token,
                                                        title: historyGallery.title ?? "", date: Date()))

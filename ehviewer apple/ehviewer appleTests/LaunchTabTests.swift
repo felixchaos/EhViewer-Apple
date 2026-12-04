@@ -284,6 +284,18 @@ struct RetainedTabBarTests {
 #endif
 
 struct GalleryWaterfallGeometryTests {
+    @Test func historyDensityFloorsActualPaneAfterAndroidInsets() {
+        let phone = CGSize(width: 852, height: 393)
+        #expect(GalleryDetailGridMetrics(paneWidth: 648, viewport: phone, scale: 3, detailSize: 1).columns == 2)
+        #expect(GalleryDetailGridMetrics(paneWidth: 647, viewport: phone, scale: 3, detailSize: 1).columns == 1)
+        #expect(GalleryDetailGridMetrics(paneWidth: 967, viewport: phone, scale: 3, detailSize: 0).columns == 1)
+        let tablet = CGSize(width: 1194, height: 834)
+        let metrics = GalleryDetailGridMetrics(paneWidth: 1018, viewport: tablet, scale: 2, detailSize: 1)
+        #expect(metrics.inset == 76)
+        #expect(metrics.columns == 2)
+        #expect(metrics.spacing == 4)
+    }
+
     private let covers = [(100, 200), (200, 100), (100, 1000), (0, 0), (150, 100), (100, 200)]
 
     @Test func androidReferenceUsesShortestColumnAndIntegerImageHeights() {
