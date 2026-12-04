@@ -957,6 +957,7 @@ struct GalleryDetailView: View {
                         Text("查看全部 (\(vm.detail?.info.pages ?? gallery.pages)张)")
                             .font(.subheadline)
                     }
+                    .accessibilityIdentifier("gallery-detail-all-previews")
                 }
             }
             .padding(.horizontal)

@@ -71,6 +71,57 @@ struct GalleryAuxiliaryRecoveryTests {
         #expect(requests == [8, 8])
     }
 
+    @Test func distantPreviewBatchFetchesDirectlyAndEarlierImagesRemainReachable() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews([0, 1]), totalPages: 5)
+        var pages: [Int] = []
+        let fetch: @MainActor (Int) async throws -> PreviewSet = { page in
+            pages.append(page)
+            return self.previews([page * 2, page * 2 + 1])
+        }
+        #expect(try await model.jumpToBatch(4, fetch: fetch) == 8)
+        #expect(pages == [4])
+        #expect(model.allPreviews.map(\.position) == [8, 9])
+        #expect(model.batchForPosition(9) == 4)
+        #expect(!model.hasNextPage)
+        #expect(try await model.loadPreviousPage(fetch: fetch))
+        #expect(model.allPreviews.map(\.position) == [6, 7, 8, 9])
+        #expect(try await model.loadUpTo(position: 4, fetch: fetch))
+        #expect(pages == [4, 3, 2])
+        #expect(try await model.jumpToBatch(0, fetch: fetch) == 0)
+        #expect(pages == [4, 3, 2])
+        #expect(model.allPreviews.map(\.position) == [0, 1])
+    }
+
+    @Test func failedOrCancelledBatchLeavesCurrentPreviewGridUntouched() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews([0, 1]), totalPages: 5)
+        do {
+            _ = try await model.jumpToBatch(4) { _ in throw Failure.offline }
+            Issue.record("Expected a failed batch request")
+        } catch Failure.offline {}
+        #expect(model.firstPage == 0)
+        #expect(model.allPreviews.map(\.position) == [0, 1])
+        #expect(try await model.jumpToBatch(3) { _ in self.previews([]) } == nil)
+        #expect(model.allPreviews.map(\.position) == [0, 1])
+
+        let started = Gate(), release = Gate()
+        let pending = Task {
+            try await model.jumpToBatch(4) { _ in
+                started.open()
+                await release.wait()
+                return self.previews([8, 9])
+            }
+        }
+        await started.wait()
+        #expect(try await model.jumpToBatch(2) { _ in self.previews([4, 5]) } == 4)
+        release.open()
+        do {
+            _ = try await pending.value
+            Issue.record("A late cancelled batch must not be accepted")
+        } catch is CancellationError {}
+        #expect(model.firstPage == 2)
+        #expect(model.allPreviews.map(\.position) == [4, 5])
+    }
+
     @Test func previewJumpFindsOnlyTheExactPositionAndStopsAtTheLastPage() async throws {
         let model = GalleryPreviewsViewModel(seed: previews([0, 4]), totalPages: 3)
         var pages: [Int] = []

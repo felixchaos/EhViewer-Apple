@@ -22,14 +22,24 @@ struct GalleryPreviewsView: View {
     @State private var jumpRequest: JumpRequest?
     @State private var jumpFailed = false
     @State private var retryPage: UUID?
+    @State private var previousPageRequest: UUID?
+    @State private var showBatchPicker = false
+    @State private var batchDraft = 1
 
     private struct JumpRequest: Equatable {
-        let position: Int
+        enum Target: Equatable { case image(Int), batch(Int) }
+        let target: Target
         let id = UUID()
+
+        var label: String {
+            switch target {
+            case .image(let position): return "第 \(position + 1) 页"
+            case .batch(let index): return "第 \(index + 1) 批"
+            }
+        }
     }
     @State private var readerTarget: ReaderTarget? = nil
-    /// 跳到指定预览页（对齐 Android scene_gallery_previews.xml 的 action_go_to）。
-    /// 几百页的本子靠滚是找不到某一页的。
+    /// Keep exact image-number jumps distinct from Android's preview-batch picker.
     @State private var showJumpSheet = false
     @State private var jumpText = ""
     
@@ -48,16 +58,24 @@ struct GalleryPreviewsView: View {
     
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: previewWidth, maximum: previewWidth + 20), spacing: 8)], spacing: 16) {
-                ForEach(vm.allPreviews, id: \.position) { preview in
-                    previewItem(preview: preview)
+            LazyVStack(spacing: 0) {
+                if vm.firstPage > 0 {
+                    Button("加载上一批") { previousPageRequest = UUID() }
+                        .disabled(vm.isLoadingMore || jumpRequest != nil)
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("gallery-preview-previous")
                 }
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 8)
-            .padding(.vertical)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: previewWidth, maximum: previewWidth + 20), spacing: 8)], spacing: 16) {
+                    ForEach(vm.allPreviews, id: \.position) { preview in
+                        previewItem(preview: preview)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 8)
+                .padding(.vertical)
 
-            previewFooter
+                previewFooter
+            }
         }
         .scrollPosition(id: $scrollPosition, anchor: .top)
         // Keep the viewport unchanged on failure or cancellation.
@@ -65,14 +83,31 @@ struct GalleryPreviewsView: View {
         .task(id: retryPage) {
             if retryPage != nil { await loadNextPage() }
         }
+        .task(id: previousPageRequest) {
+            guard previousPageRequest != nil, jumpRequest == nil else { return }
+            let anchor = scrollPosition
+            do {
+                if try await vm.loadPreviousPage(fetch: fetchPreview), let anchor, !Task.isCancelled {
+                    scrollPosition = anchor
+                }
+            } catch {
+                if !Task.isCancelled { EhToast.failure("上一批预览加载失败。") }
+            }
+        }
         .task(id: jumpRequest) {
             guard let request = jumpRequest else { return }
             do {
-                let found = try await vm.loadUpTo(position: request.position, fetch: fetchPreview)
+                let destination: Int?
+                switch request.target {
+                case .image(let position):
+                    destination = try await vm.loadUpTo(position: position, fetch: fetchPreview) ? position : nil
+                case .batch(let page):
+                    destination = try await vm.jumpToBatch(page, fetch: fetchPreview)
+                }
                 guard !Task.isCancelled, request == jumpRequest else { return }
-                if found {
+                if let destination {
                     jumpRequest = nil
-                    withAnimation { scrollPosition = request.position }
+                    withAnimation { scrollPosition = destination }
                 } else {
                     jumpFailed = true
                 }
@@ -85,6 +120,7 @@ struct GalleryPreviewsView: View {
             jumpRequest = nil
             jumpFailed = false
             retryPage = nil
+            previousPageRequest = nil
             vm.cancelPageRequest()
         }
         .navigationTitle("预览 (\(galleryPages)张)")
@@ -94,13 +130,57 @@ struct GalleryPreviewsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    jumpText = ""
-                    showJumpSheet = true
+                    batchDraft = vm.batchForPosition(scrollPosition) + 1
+                    showBatchPicker = true
                 } label: {
                     Image(systemName: "arrow.right.to.line")
                 }
-                .accessibilityLabel("跳转到页码")
+                .disabled(totalPages <= 1)
+                .accessibilityLabel("跳转预览批次")
+                .accessibilityIdentifier("gallery-preview-batch-open")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    jumpText = ""
+                    showJumpSheet = true
+                } label: {
+                    Image(systemName: "number")
+                }
+                .accessibilityLabel("跳转到图片页码")
+                .accessibilityIdentifier("gallery-preview-image-open")
+            }
+        }
+        .sheet(isPresented: $showBatchPicker) {
+            NavigationStack {
+                Form {
+                    Slider(value: Binding(
+                        get: { Double(batchDraft) },
+                        set: { batchDraft = Int($0) }
+                    ), in: 1...Double(max(2, totalPages)), step: 1) {
+                        Text("第 \(batchDraft) 批，共 \(totalPages) 批")
+                            .accessibilityIdentifier("gallery-preview-batch-draft")
+                    }
+                    .accessibilityIdentifier("gallery-preview-batch-slider")
+                    .accessibilityValue("第 \(batchDraft) 批")
+                }
+                .navigationTitle("跳转预览批次")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showBatchPicker = false }
+                            .accessibilityIdentifier("gallery-preview-batch-cancel")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("跳转") {
+                            showBatchPicker = false
+                            beginJump(.batch(batchDraft - 1))
+                        }
+                        .accessibilityIdentifier("gallery-preview-batch-apply")
+                    }
+                }
+            }
+            #if os(iOS)
+            .presentationDetents([.medium])
+            #endif
         }
         .alert("跳转至预览页", isPresented: $showJumpSheet) {
             TextField("1 - \(galleryPages)", text: $jumpText)
@@ -109,8 +189,7 @@ struct GalleryPreviewsView: View {
                 #endif
             Button("跳转") {
                 guard let page = validJumpPage else { return }
-                jumpFailed = false
-                jumpRequest = JumpRequest(position: page - 1)
+                beginJump(.image(page - 1))
             }
             .disabled(validJumpPage == nil)
             Button("取消", role: .cancel) {}
@@ -155,7 +234,7 @@ struct GalleryPreviewsView: View {
             ProgressView().padding()
         } else if vm.hasNextPage && !vm.allPreviews.isEmpty {
             Color.clear.frame(height: 1)
-                .task(id: vm.nextPage) {
+                .task(id: jumpRequest == nil ? vm.nextPage : nil) {
                     guard jumpRequest == nil else { return }
                     await loadNextPage()
                 }
@@ -165,30 +244,41 @@ struct GalleryPreviewsView: View {
     @ViewBuilder
     private var jumpStatus: some View {
         if let jump = jumpRequest {
-            let page = jump.position + 1
             HStack {
                 if jumpFailed {
-                    Text("第 \(page) 页预览不可用。")
+                    Text("\(jump.label)预览不可用。")
                 } else {
-                    ProgressView("正在查找第 \(page) 页")
+                    ProgressView("正在加载\(jump.label)")
                 }
                 Spacer()
-                if jumpFailed && vm.hasNextPage {
-                    Button("重试") {
-                        jumpFailed = false
-                        jumpRequest = JumpRequest(position: jump.position)
-                    }
+                if jumpFailed && canRetryJump(jump) {
+                    Button("重试") { beginJump(jump.target) }
                 }
                 Button(jumpFailed ? "关闭" : "取消") { cancelJump() }
+                    .accessibilityIdentifier("gallery-preview-jump-dismiss")
             }
             .padding()
             .background(.regularMaterial)
         }
     }
 
+    private func canRetryJump(_ jump: JumpRequest) -> Bool {
+        switch jump.target {
+        case .batch: return true
+        case .image: return vm.hasNextPage || vm.firstPage > 0
+        }
+    }
+
     private var validJumpPage: Int? {
         guard let page = Int(jumpText), page >= 1, page <= galleryPages else { return nil }
         return page
+    }
+
+    private func beginJump(_ target: JumpRequest.Target) {
+        if jumpRequest != nil { vm.cancelPageRequest() }
+        previousPageRequest = nil
+        jumpFailed = false
+        jumpRequest = JumpRequest(target: target)
     }
 
     private func cancelJump() {
@@ -198,6 +288,11 @@ struct GalleryPreviewsView: View {
     }
 
     private func fetchPreview(_ page: Int) async throws -> PreviewSet {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.deepReaderDirectory {
+            return try await EhOfflineUIFixture.fetchDirectoryPreviews(batch: page).0
+        }
+        #endif
         let site = GalleryActionService.siteBaseURL
         let (previews, _) = try await EhAPI.shared.getPreviewSet(url: "\(site)g/\(gid)/\(token)/?p=\(page)")
         return previews
@@ -250,6 +345,7 @@ struct GalleryPreviewsView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("gallery-preview-image-\(preview.position + 1)")
     }
 }
 
@@ -301,27 +397,61 @@ struct GalleryPreviewThumbnail: View {
 @Observable
 final class GalleryPreviewsViewModel {
     private(set) var allPreviews: [PreviewItem] = []
+    private(set) var firstPage = 0
     private(set) var nextPage = 1
     private(set) var isLoadingMore = false
     private(set) var pageFailed = false
     private var positions: Set<Int> = []
     private let totalPages: Int
-    private var request: (id: UUID, task: Task<Bool, Error>)?
+    private var batches: [Int: PreviewSet] = [:]
+    private var batchByPosition: [Int: Int] = [:]
+    private var request: (id: UUID, page: Int, action: LoadAction, task: Task<Bool, Error>)?
+
+    private enum LoadAction { case append, prepend, replace }
 
     var hasNextPage: Bool { nextPage < totalPages }
 
     init(seed: PreviewSet, totalPages: Int) {
         self.totalPages = totalPages
-        appendPreviews(from: seed)
+        batches[0] = seed
+        appendPreviews(from: seed, batch: 0)
     }
 
-    // The grid sentinel and jump action share a single request and its commit.
-    func loadNextPage(fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
-        try Task.checkCancellation()
-        if let request { return try await request.task.value }
-        guard hasNextPage else { return false }
+    func batchForPosition(_ position: Int?) -> Int {
+        position.flatMap { batchByPosition[$0] } ?? firstPage
+    }
 
-        let page = nextPage
+    // The grid sentinel and exact-image jump share the same incremental request.
+    func loadNextPage(fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
+        guard hasNextPage else { return false }
+        return try await loadBatch(nextPage, action: .append, fetch: fetch)
+    }
+
+    func loadPreviousPage(fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
+        guard firstPage > 0 else { return false }
+        if request != nil { cancelPageRequest() }
+        return try await loadBatch(firstPage - 1, action: .prepend, fetch: fetch)
+    }
+
+    func jumpToBatch(_ page: Int, fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Int? {
+        guard (0..<totalPages).contains(page) else { return nil }
+        cancelPageRequest()
+        if (firstPage..<nextPage).contains(page), let position = firstPosition(in: page) { return position }
+        guard try await loadBatch(page, action: .replace, fetch: fetch) else { return nil }
+        return firstPosition(in: page)
+    }
+
+    private func firstPosition(in page: Int) -> Int? {
+        allPreviews.first { batchByPosition[$0.position] == page }?.position
+    }
+
+    private func loadBatch(_ page: Int, action: LoadAction, fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
+        try Task.checkCancellation()
+        if let request {
+            guard request.page == page, request.action == action else { return false }
+            return try await request.task.value
+        }
+
         let id = UUID()
         isLoadingMore = true
         pageFailed = false
@@ -333,20 +463,41 @@ final class GalleryPreviewsViewModel {
                 }
             }
             do {
-                let previews = try await fetch(page)
+                let previews: PreviewSet
+                if let cached = batches[page] { previews = cached }
+                else { previews = try await fetch(page) }
                 try Task.checkCancellation()
                 guard request?.id == id else { throw CancellationError() }
-                appendPreviews(from: previews)
-                nextPage += 1
+                if action == .replace {
+                    switch previews {
+                    case .large(let items) where items.isEmpty: return false
+                    case .normal(let items) where items.isEmpty: return false
+                    default: break
+                    }
+                }
+                batches[page] = previews
+                switch action {
+                case .append:
+                    nextPage = page + 1
+                case .prepend:
+                    firstPage = page
+                case .replace:
+                    positions.removeAll()
+                    batchByPosition.removeAll()
+                    allPreviews.removeAll()
+                    firstPage = page
+                    nextPage = page + 1
+                }
+                appendPreviews(from: previews, batch: page)
                 return true
             } catch {
                 if request?.id == id, !Task.isCancelled, !(error is CancellationError) {
-                    pageFailed = true
+                    pageFailed = action == .append
                 }
                 throw error
             }
         }
-        request = (id, task)
+        request = (id, page, action, task)
         return try await task.value
     }
 
@@ -359,13 +510,17 @@ final class GalleryPreviewsViewModel {
     func loadUpTo(position: Int, fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
         while !positions.contains(position) {
             try Task.checkCancellation()
-            guard try await loadNextPage(fetch: fetch) else { return false }
+            if firstPage > 0, let first = allPreviews.first?.position, position < first {
+                guard try await loadPreviousPage(fetch: fetch) else { return false }
+            } else {
+                guard try await loadNextPage(fetch: fetch) else { return false }
+            }
         }
         try Task.checkCancellation()
         return true
     }
 
-    private func appendPreviews(from previewSet: PreviewSet) {
+    private func appendPreviews(from previewSet: PreviewSet, batch: Int) {
         let items: [PreviewItem]
         switch previewSet {
         case .large(let previews):
@@ -374,6 +529,7 @@ final class GalleryPreviewsViewModel {
             items = previews.map { PreviewItem(position: $0.position, type: .normal($0)) }
         }
         let newItems = items.filter { positions.insert($0.position).inserted }
+        for item in newItems { batchByPosition[item.position] = batch }
         if !newItems.isEmpty {
             allPreviews = (allPreviews + newItems).sorted { $0.position < $1.position }
         }
