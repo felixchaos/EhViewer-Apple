@@ -38,6 +38,7 @@ struct GalleryListView: View {
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     @State private var viewModel = GalleryListViewModel()
     @State private var showQuickSearch = false
+    @State private var quickSearchDragProgress: CGFloat = 0
     @State private var showAdvancedSearch = false
     #if os(iOS)
     @State private var showBrowseAdvancedSearch = false
@@ -570,7 +571,8 @@ struct GalleryListView: View {
             // 整屏覆盖而不是贴在搜索栏下方的小浮层：
             // 聚焦时列表内容与用户无关，让面板完全接管
 
-            .rightDrawer(isOpen: $showQuickSearch, allowsEdgeOpening: canSlideGalleryDrawer,
+            .rightDrawer(isOpen: $showQuickSearch, edgeDragProgress: $quickSearchDragProgress,
+                         allowsEdgeOpening: canSlideGalleryDrawer,
                          allowsContentOpening: usesGalleryContentDrawerSwipe) {
                 galleryRightDrawer
             }
@@ -642,7 +644,8 @@ struct GalleryListView: View {
         }
         #endif
 
-        .rightDrawer(isOpen: $showQuickSearch, allowsEdgeOpening: canSlideGalleryDrawer,
+        .rightDrawer(isOpen: $showQuickSearch, edgeDragProgress: $quickSearchDragProgress,
+                         allowsEdgeOpening: canSlideGalleryDrawer,
                          allowsContentOpening: usesGalleryContentDrawerSwipe) {
             galleryRightDrawer
         }
@@ -904,6 +907,13 @@ struct GalleryListView: View {
             // Gaps between covers are part of the scrolling surface too.
             .contentShape(Rectangle())
             .background(EhColor.background)
+            .background {
+                GalleryContentDrawerBridge(
+                    enabled: !showQuickSearch && canSlideGalleryDrawer,
+                    onChange: updateGalleryContentDrawer
+                )
+                .allowsHitTesting(false)
+            }
         }
         .accessibilityIdentifier("gallery-waterfall-scroll")
         .navigationDestination(item: $selectedGridDestination) { $0.view() }
@@ -912,6 +922,22 @@ struct GalleryListView: View {
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await viewModel.refreshAsync(mode: effectiveMode) }
         return scroll.modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
+    }
+
+    private func updateGalleryContentDrawer(_ recognizer: GalleryContentDrawerGesture) {
+        guard let view = recognizer.view else { return }
+        let width = ResponsiveLayout.quickSearchDrawerWidth(in: view.bounds.width)
+        let fraction = min(1, recognizer.distance / max(1, width))
+        switch recognizer.state {
+        case .began, .changed:
+            quickSearchDragProgress = fraction
+        case .ended, .cancelled:
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                if recognizer.state == .ended, fraction >= 0.1 { showQuickSearch = true }
+                quickSearchDragProgress = 0
+            }
+        default: break
+        }
     }
 
     private var waterfallPagination: some View {
@@ -1041,7 +1067,8 @@ struct GalleryListView: View {
         }
         #endif
 
-        .rightDrawer(isOpen: $showQuickSearch, allowsEdgeOpening: canSlideGalleryDrawer,
+        .rightDrawer(isOpen: $showQuickSearch, edgeDragProgress: $quickSearchDragProgress,
+                         allowsEdgeOpening: canSlideGalleryDrawer,
                          allowsContentOpening: usesGalleryContentDrawerSwipe) {
             galleryRightDrawer
         }
@@ -3175,24 +3202,25 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     let allowsEdgeOpening: Bool
     let allowsContentOpening: Bool
     let drawerContent: () -> DrawerContent
-    @State private var edgeDragProgress: CGFloat = 0
+    let progress: Binding<CGFloat>?
+    @State private var standaloneProgress: CGFloat = 0
+
+    private var dragProgress: Binding<CGFloat> { progress ?? $standaloneProgress }
 
     func body(content: Content) -> some View {
         drawerGesture(on: content)
             .overlay {
-                RightDrawerOverlay(isOpen: $isOpen, edgeDragProgress: $edgeDragProgress,
+                RightDrawerOverlay(isOpen: $isOpen, edgeDragProgress: dragProgress,
                                    allowsEdgeOpening: allowsEdgeOpening, drawerContent: drawerContent)
             }
     }
 
     @ViewBuilder private func drawerGesture(on content: Content) -> some View {
         #if os(iOS)
-        if #available(iOS 18, *) {
-            if allowsContentOpening {
-                content.gesture(GalleryContentDrawerPan(enabled: !isOpen && allowsEdgeOpening, onChange: updateContentDrag))
-            } else {
-                content.gesture(RightDrawerEdgePan(enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag))
-            }
+        if allowsContentOpening {
+            content
+        } else if #available(iOS 18, *) {
+            content.gesture(RightDrawerEdgePan(enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag))
         } else {
             content.background {
                 ReaderLegacyEdgePan(leading: false, edgeWidth: 30, enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag)
@@ -3205,38 +3233,22 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     }
 
     #if os(iOS)
-    private func updateContentDrag(_ recognizer: GalleryContentDrawerGesture) {
-        guard let view = recognizer.view else { return }
-        let width = ResponsiveLayout.quickSearchDrawerWidth(in: view.bounds.width)
-        let fraction = min(1, recognizer.distance / max(1, width))
-        switch recognizer.state {
-        case .began, .changed:
-            edgeDragProgress = fraction
-        case .ended, .cancelled:
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                if recognizer.state == .ended, fraction >= 0.1 { isOpen = true }
-                edgeDragProgress = 0
-            }
-        default: break
-        }
-    }
-
     private func updateDrag(_ recognizer: UIPanGestureRecognizer) {
         guard let view = recognizer.view else { return }
         let width = ResponsiveLayout.quickSearchDrawerWidth(in: view.bounds.width)
         let distance = max(0, -recognizer.translation(in: view).x)
         switch recognizer.state {
         case .began, .changed:
-            edgeDragProgress = min(1, distance / max(1, width))
+            dragProgress.wrappedValue = min(1, distance / max(1, width))
         case .ended:
             let projected = distance - recognizer.velocity(in: view).x * 0.2
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                 if distance > width * 0.3 || projected > 200 { isOpen = true }
-                edgeDragProgress = 0
+                dragProgress.wrappedValue = 0
             }
         case .cancelled, .failed:
             withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
-                edgeDragProgress = 0
+                dragProgress.wrappedValue = 0
             }
         default: break
         }
@@ -3245,48 +3257,72 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
 }
 
 #if os(iOS)
-/// The waterfall has no swipe-action rows. Like the Android gallery stage,
-/// it accepts a left drag from its content, but yields a vertical-first pan.
-@available(iOS 18, *)
-private struct GalleryContentDrawerPan: UIGestureRecognizerRepresentable {
-    var enabled: Bool
+/// Install on this waterfall's own scroll view, not on the window or a
+/// SwiftUI hosting ancestor. This is also available on iPadOS 17.
+private struct GalleryContentDrawerBridge: UIViewRepresentable {
+    let enabled: Bool
     let onChange: (GalleryContentDrawerGesture) -> Void
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> GalleryContentDrawerGesture {
-        let recognizer = GalleryContentDrawerGesture()
-        recognizer.delegate = context.coordinator
-        return recognizer
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.onChange = onChange
+        if anchor.pan.isEnabled != enabled { anchor.pan.isEnabled = enabled }
+        anchor.attach()
     }
 
-    func updateUIGestureRecognizer(_ recognizer: GalleryContentDrawerGesture, context: Context) {
-        if recognizer.isEnabled != enabled { recognizer.isEnabled = enabled }
-    }
+    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
 
-    func handleUIGestureRecognizerAction(_ recognizer: GalleryContentDrawerGesture, context: Context) {
-        onChange(recognizer)
-    }
+    @MainActor final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var onChange: (GalleryContentDrawerGesture) -> Void = { _ in }
+        lazy var pan: GalleryContentDrawerGesture = {
+            let recognizer = GalleryContentDrawerGesture(target: self, action: #selector(changed(_:)))
+            recognizer.delegate = self
+            return recognizer
+        }()
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let host = gesture.view else { return false }
-            var ancestor = touch.view
-            while let view = ancestor, view !== host {
-                if let scroll = view as? UIScrollView, scroll.isDescendant(of: host),
-                   scroll.bounds.contains(touch.location(in: scroll)) {
-                    return scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height
-                }
-                ancestor = view.superview
-            }
-            return false
+        override init(frame: CGRect = .zero) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
         }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            attach()
+        }
+
+        func attach() {
+            guard window != nil else { detach(); return }
+            var parent = superview
+            while let view = parent {
+                if let scroll = view as? UIScrollView {
+                    if pan.view !== scroll {
+                        detach()
+                        scroll.addGestureRecognizer(pan)
+                    }
+                    return
+                }
+                parent = view.superview
+            }
+            detach()
+        }
+
+        func detach() { pan.view?.removeGestureRecognizer(pan) }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = other.view as? UIScrollView, let host = gesture.view else { return false }
-            return other === scroll.panGestureRecognizer && scroll.isDescendant(of: host)
+            guard let scroll = gesture.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer
         }
+
+        @objc private func changed(_ gesture: GalleryContentDrawerGesture) { onChange(gesture) }
     }
 }
 
@@ -3382,10 +3418,12 @@ private struct RightDrawerEdgePan: UIGestureRecognizerRepresentable {
 
 extension View {
     /// 右侧抽屉修饰器 (对齐 Android EhDrawerLayout)
-    func rightDrawer<Content: View>(isOpen: Binding<Bool>, allowsEdgeOpening: Bool = true,
-                                   allowsContentOpening: Bool = false, @ViewBuilder content: @escaping () -> Content) -> some View {
+    func rightDrawer<Content: View>(isOpen: Binding<Bool>, edgeDragProgress: Binding<CGFloat>? = nil,
+                                   allowsEdgeOpening: Bool = true, allowsContentOpening: Bool = false,
+                                   @ViewBuilder content: @escaping () -> Content) -> some View {
         modifier(RightDrawerModifier(isOpen: isOpen, allowsEdgeOpening: allowsEdgeOpening,
-                                     allowsContentOpening: allowsContentOpening, drawerContent: content))
+                                     allowsContentOpening: allowsContentOpening, drawerContent: content,
+                                     progress: edgeDragProgress))
     }
 }
 

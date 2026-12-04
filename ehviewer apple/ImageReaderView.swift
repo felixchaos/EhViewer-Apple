@@ -1143,6 +1143,27 @@ struct ImageReaderView: View {
     // 原实现每个 page item 绑定 GeometryReader，滚动每帧触发 preference 级联
     // .scrollPosition 是 SwiftUI 原生 API，内部由 runtime 高效追踪
 
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    private struct FixtureScrollInstrumentation: ViewModifier {
+        @Binding var metrics: FixtureScrollMetrics
+
+        @ViewBuilder func body(content: Content) -> some View {
+            if #available(iOS 18, *) {
+                content
+                    .onScrollGeometryChange(for: FixtureScrollMetrics.self, of: { geometry in
+                        guard EhOfflineUIFixture.verticalGestureFixture || EhOfflineUIFixture.tallVolumeFixture
+                        else { return FixtureScrollMetrics() }
+                        return FixtureScrollMetrics(x: Int(geometry.visibleRect.minX.rounded()),
+                                                    y: Int(geometry.visibleRect.minY.rounded()),
+                                                    width: Int(geometry.contentSize.width.rounded()))
+                    }, action: { _, value in metrics = value })
+            } else {
+                content
+            }
+        }
+    }
+    #endif
+
     private func verticalScrollReader(geometry: GeometryProxy) -> some View {
         let viewportWidth = geometry.size.width
         #if os(iOS)
@@ -1186,13 +1207,7 @@ struct ImageReaderView: View {
             .scrollPosition(id: $vm.verticalScrollPage, anchor: .top)
             .scrollBounceBehavior(.basedOnSize, axes: axes)
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            .onScrollGeometryChange(for: FixtureScrollMetrics.self, of: { geometry in
-                guard EhOfflineUIFixture.verticalGestureFixture || EhOfflineUIFixture.tallVolumeFixture
-                else { return FixtureScrollMetrics() }
-                return FixtureScrollMetrics(x: Int(geometry.visibleRect.minX.rounded()),
-                                            y: Int(geometry.visibleRect.minY.rounded()),
-                                            width: Int(geometry.contentSize.width.rounded()))
-            }, action: { _, metrics in fixtureScrollMetrics = metrics })
+            .modifier(FixtureScrollInstrumentation(metrics: $fixtureScrollMetrics))
             #endif
             .contentShape(Rectangle())
             #if os(iOS)
