@@ -541,6 +541,17 @@ class ReaderViewModel {
         var displayedPage: Int? = nil // nil means a two-page composite
         /// The original iOS coordinate space, independently of the bounded raster.
         let logicalSize: CGSize?
+        var hitRegions: [PageHitRegion] = []
+
+        struct PageHitRegion {
+            let page: Int
+            let unitRect: CGRect
+        }
+
+        func page(at unitPoint: CGPoint) -> Int? {
+            guard CGRect(x: 0, y: 0, width: 1, height: 1).contains(unitPoint) else { return nil }
+            return displayedPage ?? hitRegions.first { $0.unitRect.contains(unitPoint) }?.page
+        }
     }
 
     #if os(iOS)
@@ -595,7 +606,7 @@ class ReaderViewModel {
         // a rapid return the observable window may not be restored yet.
         let primary = errorPages.contains(spread.primaryPage) ? nil : image(at: spread.primaryPage)
         let secondary = spread.secondaryPage.flatMap { errorPages.contains($0) ? nil : image(at: $0) }
-        guard let primary, let secondary else {
+        guard let primary, let secondary, let secondaryPage = spread.secondaryPage else {
             if let primary {
                 return SpreadPresentation(image: primary, displayedPage: spread.primaryPage, logicalSize: nil)
             }
@@ -632,7 +643,9 @@ class ReaderViewModel {
             left = primary
             right = secondary
         }
-        let presentation = compositeImages(left: left, right: right)
+        let leftIndex = direction == .rightToLeft ? secondaryPage : spread.primaryPage
+        let rightIndex = direction == .rightToLeft ? spread.primaryPage : secondaryPage
+        let presentation = compositeImages(left: left, right: right, leftIndex: leftIndex, rightIndex: rightIndex)
         #if os(iOS)
         lastSpread = SpreadReuse(pages: spread, direction: direction, primary: primary, secondary: secondary,
                                 presentation: presentation)
@@ -641,7 +654,8 @@ class ReaderViewModel {
     }
 
     /// 拼合保持原始布局比例，iOS 按实际输出像素而非设备点数限制位图。
-    private func compositeImages(left: PlatformImage, right: PlatformImage) -> SpreadPresentation {
+    private func compositeImages(left: PlatformImage, right: PlatformImage,
+                                 leftIndex: Int, rightIndex: Int) -> SpreadPresentation {
         let inputH = max(left.size.height, right.size.height)
         let inputW = left.size.width + right.size.width
         let maxDimension = max(inputW, inputH)
@@ -660,19 +674,24 @@ class ReaderViewModel {
         format.scale = 1
         format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: totalW, height: maxH), format: format)
+        let lw = left.size.width * layoutScale
+        let lh = left.size.height * layoutScale
+        let rw = right.size.width * layoutScale
+        let rh = right.size.height * layoutScale
+        let leftX = (totalW - lw - rw) / 2
+        let leftRect = CGRect(x: leftX, y: (maxH - lh) / 2, width: lw, height: lh)
+        let rightRect = CGRect(x: leftX + lw, y: (maxH - rh) / 2, width: rw, height: rh)
         let image = renderer.image { _ in
-            let lw = left.size.width * layoutScale
-            let lh = left.size.height * layoutScale
-            let rw = right.size.width * layoutScale
-            let rh = right.size.height * layoutScale
-            let leftX = (totalW - lw - rw) / 2
-            let leftY = (maxH - lh) / 2
-            left.draw(in: CGRect(x: leftX, y: leftY, width: lw, height: lh))
-            let rightY = (maxH - rh) / 2
-            right.draw(in: CGRect(x: leftX + lw, y: rightY, width: rw, height: rh))
+            left.draw(in: leftRect)
+            right.draw(in: rightRect)
         }
+        let toUnit = CGAffineTransform(scaleX: 1 / totalW, y: 1 / maxH)
         return SpreadPresentation(image: image, logicalSize: CGSize(width: inputW * dimensionScale,
-                                                                    height: inputH * dimensionScale))
+                                                                    height: inputH * dimensionScale),
+                                  hitRegions: [
+                                    .init(page: leftIndex, unitRect: leftRect.applying(toUnit)),
+                                    .init(page: rightIndex, unitRect: rightRect.applying(toUnit)),
+                                  ])
         #else
         let scale = dimensionScale
         let totalW = inputW * scale

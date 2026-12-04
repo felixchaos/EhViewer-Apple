@@ -1123,6 +1123,24 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         return pixel
     }
 
+    @Test func pressedPageUsesActualDrawnBoundsRatherThanCenterSplit() throws {
+        let primary = page(CGSize(width: 24, height: 80), color: .red)
+        let secondary = page(CGSize(width: 58, height: 100), color: .blue)
+        let model = spread(primary, secondary)
+        let ltr = try #require(model.spreadPresentation(at: 0, direction: .leftToRight))
+        #expect(ltr.page(at: CGPoint(x: 0.20, y: 0.5)) == 0)
+        #expect(ltr.page(at: CGPoint(x: 0.40, y: 0.5)) == 1)
+        #expect(ltr.page(at: CGPoint(x: 0.20, y: 0.02)) == nil)
+        let rtl = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft))
+        #expect(rtl.page(at: CGPoint(x: 0.65, y: 0.5)) == 1)
+        #expect(rtl.page(at: CGPoint(x: 0.85, y: 0.5)) == 0)
+        #expect(rtl.page(at: CGPoint(x: 0.85, y: 0.98)) == nil)
+        model.errorPages.insert(0)
+        let fallback = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft))
+        #expect(fallback.page(at: CGPoint(x: 0.5, y: 0.5)) == 1)
+        #expect(fallback.page(at: CGPoint(x: -0.1, y: 0.5)) == nil)
+    }
+
     @Test func originalVisualOrderMatchesBothReadingDirections() throws {
         let first = page(CGSize(width: 32, height: 32), color: .red)
         let second = page(CGSize(width: 32, height: 32), color: .blue)

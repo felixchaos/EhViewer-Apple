@@ -1,6 +1,65 @@
 import XCTest
 
 final class ReaderLoadingIndicatorUITests: XCTestCase {
+    @MainActor func testSpreadLongPressTargetsTheTouchedPage() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "horizontal", autoPage: "end-spread", fit: true)
+        let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
+        let currentPage = app.staticTexts["Fixture page 2"]
+        XCTAssertTrue(spread.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(currentPage.exists)
+        let refresh = app.buttons["刷新本页"].firstMatch
+        let file = app.buttons["存储到文件"].firstMatch
+        let cancel = app.buttons["取消"].firstMatch
+        func press(_ x: CGFloat) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.46)).press(forDuration: 0.75)
+        }
+        press(0.09)
+        XCTAssertFalse(refresh.exists, "Blank margin must not open either page.")
+        for (x, page) in [(0.35 as CGFloat, 3), (0.65 as CGFloat, 2)] {
+            press(x)
+            XCTAssertTrue(refresh.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(file.exists)
+            XCTAssertTrue(app.staticTexts["第 \(page) 页"].firstMatch.exists, app.debugDescription)
+            if cancel.isHittable { cancel.tap() }
+            else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.36)).tap() }
+            XCTAssertTrue(refresh.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(currentPage.exists)
+        }
+        press(0.35)
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        file.tap()
+        let filename = app.descendants(matching: .any).matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@", "900010000041-3", "900010000041-3"
+        )).firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 8), app.debugDescription)
+        let filesCancel = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
+        if filesCancel.exists {
+            let frame = filesCancel.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+                .tap()
+        } else if app.descendants(matching: .any)["PopoverDismissRegion"].firstMatch.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.44)).tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.08)).press(
+                forDuration: 0.05,
+                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.66)),
+                withVelocity: .fast, thenHoldForDuration: 0
+            )
+        }
+        XCTAssertTrue(filename.waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(spread.waitForExistence(timeout: 5))
+        XCTAssertTrue(currentPage.exists)
+        let close = app.buttons["reader-close"].firstMatch
+        if !close.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.67)).tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testAutomaticRTLPageTurnsUseInitialAndRecurringDelayAndPause() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openReader(mode: "horizontal", autoPage: "cadence")
@@ -439,7 +498,8 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
     }
 
     @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false,
-                                           autoPage: String? = nil, compactTapFixture: Bool = false) throws -> XCUIApplication {
+                                           autoPage: String? = nil, compactTapFixture: Bool = false,
+                                           fit: Bool = false) throws -> XCUIApplication {
         if !splitCenter && autoPage == nil && !compactTapFixture {
             try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
         }
@@ -457,6 +517,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
             app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
         }
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
+        if fit { app.launchArguments += ["-page_scaling", "3"] }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))

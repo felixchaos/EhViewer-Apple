@@ -69,6 +69,7 @@ struct ImageReaderView: View {
     @State private var pageExportTask: Task<Void, Never>?
     #if os(iOS)
     @State private var pageShare: ReaderPageExport?
+    @State private var pressedSpreadPage: Int?
     #endif
     @State private var hasAppliedInitialPage = false
     @State private var isZoomed = false
@@ -403,6 +404,14 @@ struct ImageReaderView: View {
             pageExport = nil
         }
         #if os(iOS)
+        .confirmationDialog(
+            pressedSpreadPage.map { "第 \($0 + 1) 页" } ?? "",
+            isPresented: Binding(get: { pressedSpreadPage != nil }, set: { if !$0 { pressedSpreadPage = nil } }),
+            titleVisibility: .visible, presenting: pressedSpreadPage
+        ) { page in
+            pageMenu(index: page)
+            Button("取消", role: .cancel) {}
+        }
         .sheet(item: $pageShare) { export in
             ReaderPageShareSheet(export: export)
         }
@@ -1032,13 +1041,24 @@ struct ImageReaderView: View {
         let ready = spread.pages.allSatisfy { vm.isImageReady($0) && !vm.errorPages.contains($0) }
         return ZStack(alignment: .bottom) {
             if let presentation {
-                spreadImageView(presentation)
+                spreadImageView(presentation, active: active)
                     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(presentation.displayedPage.map { "第 \($0 + 1) 页图片" } ?? "双页图片")
                     .accessibilityIdentifier(presentation.displayedPage.map { "reader-drawn-page-\($0 + 1)" }
                                              ?? "reader-drawn-spread")
                     #endif
+                    #if os(iOS)
+                    .accessibilityActions {
+                        if let page = presentation.displayedPage {
+                            Button("第 \(page + 1) 页操作") { pressedSpreadPage = page }
+                        } else {
+                            ForEach(spread.pages, id: \.self) { page in
+                                Button("第 \(page + 1) 页操作") { pressedSpreadPage = page }
+                            }
+                        }
+                    }
+                    #else
                     .contextMenu {
                         if let page = presentation.displayedPage {
                             pageMenu(index: page)
@@ -1050,6 +1070,7 @@ struct ImageReaderView: View {
                             pageMenu(index: spread.primaryPage)
                         }
                     }
+                    #endif
                 if !ready, active {
                     // Keep the first image readable while its partner loads.
                     pageLoadingIndicator(for: spread.pages, active: true)
@@ -1075,7 +1096,7 @@ struct ImageReaderView: View {
         }
     }
 
-    private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation) -> ZoomableImageView {
+    private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, active: Bool) -> ZoomableImageView {
         let view = ZoomableImageView(
             image: spread.image,
             scaleMode: scaleMode,
@@ -1091,6 +1112,9 @@ struct ImageReaderView: View {
         #if os(iOS)
         var sizedView = view
         sizedView.logicalImageSize = spread.logicalSize
+        sizedView.onImageLongPress = active ? { point in
+            if let page = spread.page(at: point) { pressedSpreadPage = page }
+        } : nil
         return sizedView
         #else
         return view

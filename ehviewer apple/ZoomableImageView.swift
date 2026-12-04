@@ -27,6 +27,8 @@ struct ZoomableImageView: UIViewRepresentable {
     /// 单击回调 — 传入点击位置(相对于视口)和视口尺寸，由调用方判断触发区域
     /// 对齐 Android GalleryView: 单击和双击互斥，双击优先 (require(toFail:))
     var onSingleTap: ((CGPoint, CGSize) -> Void)?
+    /// A stationary press in the image's normalized coordinates, after zoom.
+    var onImageLongPress: ((CGPoint) -> Void)?
     /// 缩放状态变化回调 — 通知外层当前是否处于放大状态
     var onZoomChanged: ((Bool) -> Void)?
 
@@ -75,6 +77,15 @@ struct ZoomableImageView: UIViewRepresentable {
         singleTap.require(toFail: doubleTap)  // 双击优先: 必须等双击失败后才触发单击
         scrollView.addGestureRecognizer(singleTap)
 
+        let imagePress = UILongPressGestureRecognizer(target: context.coordinator,
+                                                       action: #selector(Coordinator.handleImageLongPress(_:)))
+        imagePress.isEnabled = onImageLongPress != nil
+        singleTap.require(toFail: imagePress)
+        doubleTap.require(toFail: imagePress)
+        scrollView.addGestureRecognizer(imagePress)
+        context.coordinator.imagePress = imagePress
+        context.coordinator.onImageLongPress = onImageLongPress
+
         return scrollView
     }
 
@@ -118,6 +129,8 @@ struct ZoomableImageView: UIViewRepresentable {
 
         context.coordinator.allowsHorizontalScrollAtMinZoom = allowsHorizontalScrollAtMinZoom
         context.coordinator.onSingleTap = onSingleTap
+        context.coordinator.onImageLongPress = onImageLongPress
+        context.coordinator.imagePress?.isEnabled = onImageLongPress != nil
         context.coordinator.onZoomChanged = onZoomChanged
 
         // 同步 allowsHorizontalScrollAtMinZoom 到 ZoomableScrollView
@@ -134,6 +147,8 @@ struct ZoomableImageView: UIViewRepresentable {
     class Coordinator: NSObject, UIScrollViewDelegate {
         weak var imageView: UIImageView?
         weak var scrollView: ZoomableScrollView?
+        weak var imagePress: UILongPressGestureRecognizer?
+        var onImageLongPress: ((CGPoint) -> Void)?
         var onSingleTap: ((CGPoint, CGSize) -> Void)?
         var onZoomChanged: ((Bool) -> Void)?
         var allowsHorizontalScrollAtMinZoom: Bool = false
@@ -233,6 +248,17 @@ struct ZoomableImageView: UIViewRepresentable {
                 )
                 scrollView.zoom(to: zoomRect, animated: true)
             }
+        }
+
+        @objc func handleImageLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let imageView,
+                  let scrollView, !scrollView.isDragging,
+                  !scrollView.isZooming, !scrollView.isDecelerating else { return }
+            let point = gesture.location(in: imageView)
+            let bounds = imageView.bounds
+            guard bounds.width > 0, bounds.height > 0, bounds.contains(point) else { return }
+            onImageLongPress?(CGPoint(x: (point.x - bounds.minX) / bounds.width,
+                                      y: (point.y - bounds.minY) / bounds.height))
         }
 
         @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
