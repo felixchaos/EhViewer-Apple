@@ -102,16 +102,9 @@ struct ImageReaderView: View {
         return scenePhase == .active
     }
 
-    private var canAdvancePage: Bool {
-        if vm.isDoublePageEnabled {
-            guard let index = vm.currentSpreadIndex else { return false }
-            return index + 1 < vm.spreads.count
-        }
-        return vm.currentPage < vm.totalPages - 1
-    }
-
     private var canAutoPage: Bool {
-        autoPageEnabled && isReaderSceneActive && canAdvancePage
+        // The last page still needs one forward tick to finish auto-reading.
+        autoPageEnabled && isReaderSceneActive && vm.totalPages > 0
     }
 
     // 时间显示
@@ -560,6 +553,9 @@ struct ImageReaderView: View {
         readingDirection = ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.largeReaderPages { readingDirection = .leftToRight }
+        if EhOfflineUIFixture.autoPageScenario == "end-spread", !vm.isDoublePageEnabled {
+            vm.toggleDoublePage()
+        }
         if EhOfflineUIFixture.tallVolumeFixture { readingDirection = .topToBottom }
         if EhOfflineUIFixture.readerGestureFixture {
             readingDirection = EhOfflineUIFixture.verticalGestureFixture ? .topToBottom : .leftToRight
@@ -772,7 +768,11 @@ struct ImageReaderView: View {
             // 双页模式: 按 spread 翻页
             guard let currentIdx = vm.currentSpreadIndex else { return }
             let nextSpread = currentIdx + 1
-            guard nextSpread < vm.spreads.count else { return }
+            guard vm.spreads.indices.contains(currentIdx) else { return }
+            guard nextSpread < vm.spreads.count else {
+                autoPageEnabled = false
+                return
+            }
             let nextPage = vm.pageForSpread(nextSpread)
             if automatically { automaticAdvancePage = nextPage }
             // 不使用 withAnimation: ScrollView 自带翻页动画，额外动画会导致闪烁
@@ -780,7 +780,11 @@ struct ImageReaderView: View {
             vm.currentSpreadIndex = nextSpread
             Task { await vm.onPageChange(nextPage) }
         } else {
-            guard vm.currentPage < vm.totalPages - 1 else { return }
+            guard vm.totalPages > 0 else { return }
+            guard vm.currentPage < vm.totalPages - 1 else {
+                autoPageEnabled = false
+                return
+            }
             if automatically { automaticAdvancePage = vm.currentPage + 1 }
             vm.currentPage += 1
             Task { await vm.onPageChange(vm.currentPage) }
@@ -828,8 +832,8 @@ struct ImageReaderView: View {
             } catch {
                 return
             }
-            // A scene transition, a toggle change, or a manual move to the
-            // final page can invalidate the tick while it was suspended.
+            // A scene transition or toggle change can invalidate the tick
+            // while it was suspended.
             guard !Task.isCancelled, canAutoPage else { return }
             goToNextPage(automatically: true)
             delay = initialDelay * 2

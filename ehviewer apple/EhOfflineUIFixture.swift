@@ -13,7 +13,8 @@ import SQLite3
 @MainActor
 enum EhOfflineUIFixture {
     static let enabled = ProcessInfo.processInfo.environment["EH_OFFLINE_UI_FIXTURE"] == "1"
-    static let autoPageFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_AUTO_PAGE"] != nil
+    static let autoPageScenario = enabled ? ProcessInfo.processInfo.environment["EH_FIXTURE_AUTO_PAGE"] : nil
+    static let autoPageFixture = autoPageScenario != nil
     static let volumePagingFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_VOLUME_PAGING"] == "1"
     static let readerPhaseFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_PHASE"] == "1"
     static let tallVolumeFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_TALL_VOLUME"] == "1"
@@ -534,12 +535,16 @@ enum EhOfflineUIFixture {
         if readerPhaseFixture { AppSettings.shared.autoPageInterval = 3 }
         if autoPageFixture {
             AppSettings.shared.readingDirection = ReadingDirection.rightToLeft.rawValue
-            AppSettings.shared.autoPageInterval = ProcessInfo.processInfo.environment["EH_FIXTURE_AUTO_PAGE"] == "legacy" ? 45 : 2
+            AppSettings.shared.autoPageInterval = autoPageScenario == "legacy" ? 45 : 2
         }
         UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
         let progressKey = "reading_progress_\(synthetic.gid)"
         if deepReaderDirectory {
             UserDefaults.standard.set(28, forKey: progressKey)
+        } else if autoPageScenario == "end-single" {
+            UserDefaults.standard.set(3, forKey: progressKey)
+        } else if autoPageScenario == "end-spread" {
+            UserDefaults.standard.set(1, forKey: progressKey)
         } else if tallVolumeFixture {
             UserDefaults.standard.set(2, forKey: progressKey)
         } else if readerLoadingMode?.hasPrefix("spread") == true || ProcessInfo.processInfo.environment["EH_FIXTURE_SAVED_READER_PAGE"] == "1" {

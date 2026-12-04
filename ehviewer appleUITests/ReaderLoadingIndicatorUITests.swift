@@ -40,6 +40,46 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertEqual(toggle.label, "开始自动翻页")
     }
 
+    @MainActor func testAutomaticPageTurnsStopAtFinalSinglePage() throws {
+        XCUIDevice.shared.orientation = .portrait
+        try checkAutomaticEnd(mode: "end-single", previousPage: 4, endPage: 5)
+    }
+
+    @MainActor func testAutomaticPageTurnsStopAtFinalSpread() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try checkAutomaticEnd(mode: "end-spread", previousPage: 2, endPage: 4)
+    }
+
+    @MainActor private func checkAutomaticEnd(mode: String, previousPage: Int, endPage: Int) throws {
+        let app = try openReader(mode: "horizontal", autoPage: mode)
+        let previous = app.staticTexts["Fixture page \(previousPage)"]
+        let end = app.staticTexts["Fixture page \(endPage)"]
+        let toggle = app.buttons["reader-auto-page-toggle"]
+        let backward = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.40))
+        let controls = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.64))
+        func revealAutoPageControl() {
+            if !toggle.exists { controls.tap() }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 2))
+            XCTAssertTrue(toggle.isHittable)
+        }
+        XCTAssertTrue(previous.waitForExistence(timeout: 6))
+        revealAutoPageControl()
+        toggle.tap()
+        XCTAssertTrue(end.waitForExistence(timeout: 5))
+        // The seek bar auto-hides independently. Let the end tick elapse,
+        // reopen the bar if necessary, then inspect its actual play state.
+        XCTAssertFalse(previous.waitForExistence(timeout: 4.4))
+        revealAutoPageControl()
+        XCTAssertEqual(toggle.label, "开始自动翻页")
+        XCTAssertTrue(end.exists)
+
+        backward.tap()
+        XCTAssertTrue(previous.waitForExistence(timeout: 5))
+        XCTAssertFalse(end.waitForExistence(timeout: 3.3), "Going back must not restart the timer.")
+        XCTAssertTrue(previous.exists)
+    }
+
     @MainActor func testReaderIntervalPreservesAndExplicitlyReplacesLegacyValue() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openReader(mode: "horizontal", autoPage: "legacy")
