@@ -17,22 +17,32 @@ struct GalleryCommentsView: View {
     let apiUid: Int64
     let apiKey: String
     
+    let onChanged: (GalleryCommentList) -> Void
+
+    @Environment(\.dismiss) private var dismiss
     @State private var vm: GalleryCommentsViewModel
     @State private var loadRequest: UUID?
 
     @State private var composing: CommentComposeTarget?
 
     init(gid: Int64, token: String, apiUid: Int64, apiKey: String,
-         initialComments: [GalleryComment], hasMore: Bool) {
+         initialComments: [GalleryComment], hasMore: Bool,
+         onChanged: @escaping (GalleryCommentList) -> Void = { _ in }) {
         self.gid = gid
         self.token = token
         self.apiUid = apiUid
         self.apiKey = apiKey
+        self.onChanged = onChanged
         _vm = State(initialValue: GalleryCommentsViewModel(comments: initialComments, hasMore: hasMore))
     }
 
     /// 未登录时不显示发表入口 —— 点了也只会拿到服务端的拒绝
-    private var canComment: Bool { AppSettings.shared.isLogin }
+    private var canComment: Bool {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.commentsFixture(gid: gid) { return true }
+        #endif
+        return AppSettings.shared.isLogin
+    }
 
     private var galleryUrl: String {
         "\(GalleryActionService.siteBaseURL)g/\(gid)/\(token)/"
@@ -41,6 +51,12 @@ struct GalleryCommentsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if vm.comments.isEmpty && !vm.hasMore {
+                    Text("暂无评论")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
+                }
                 ForEach(Array(vm.comments.enumerated()), id: \.offset) { idx, comment in
                     commentRow(comment)
                     
@@ -70,6 +86,8 @@ struct GalleryCommentsView: View {
         .navigationTitle("评论 (\(vm.comments.count)\(vm.hasMore ? "+" : ""))")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .ehHidesTabBar()
         #endif
         .task(id: loadRequest) {
             guard loadRequest != nil else { return }
@@ -78,33 +96,67 @@ struct GalleryCommentsView: View {
             }
         }
         .onDisappear { cancelLoading() }
+        .navigationBarBackButtonHidden(composing != nil)
         .toolbar {
-            if canComment {
+            if composing != nil {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        composing = nil
+                    } label: {
+                        Label("返回", systemImage: "chevron.left")
+                    }
+                    .accessibilityIdentifier("gallery-comments-composer-back")
+                    .keyboardShortcut(.cancelAction)
+                }
+            }
+            if canComment && composing == nil {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         composing = CommentComposeTarget(comment: nil)
                     } label: {
                         Label("发表评论", systemImage: "square.and.pencil")
                     }
+                    .accessibilityIdentifier("gallery-comments-compose")
                 }
             }
         }
-        .sheet(item: $composing) { target in
-            CommentComposerView(
-                gid: gid,
-                token: token,
-                galleryUrl: galleryUrl,
-                editing: target.comment,
-                apiUid: apiUid,
-                apiKey: apiKey,
-                onPosted: { list in
-                    cancelLoading()
-                    vm.replaceComments(list)
-                }
-            )
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let target = composing {
+                CommentComposerView(
+                    isEditing: target.comment != nil,
+                    loadOriginal: {
+                        guard let id = target.comment?.id else { return "" }
+                        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                        if EhOfflineUIFixture.commentsFixture(gid: gid) { return "[b]Fixture original[/b]" }
+                        #endif
+                        return try await EhAPI.shared.getEditComment(
+                            apiUid: apiUid, apiKey: apiKey, gid: gid, token: token, commentId: id
+                        ).comment
+                    },
+                    post: { text in
+                        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                        if EhOfflineUIFixture.commentsFixture(gid: gid) {
+                            return GalleryCommentList(comments: [
+                                GalleryComment(id: 501, editable: true, user: "Fixture reader", comment: text)
+                            ])
+                        }
+                        #endif
+                        return try await EhAPI.shared.commentGallery(
+                            url: galleryUrl, comment: text, editId: target.comment.map { String($0.id) }
+                        )
+                    },
+                    onPosted: { list in
+                        cancelLoading()
+                        vm.replaceComments(list)
+                        onChanged(list)
+                        composing = nil
+                    }
+                )
+                .id(target.id)
+            }
         }
     }
-    
+
     private func cancelLoading() {
         loadRequest = nil
         vm.cancelLoading()
@@ -163,6 +215,7 @@ struct GalleryCommentsView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .accessibilityIdentifier("gallery-comment-edit-\(comment.id)")
                     }
 
                     if comment.voteUpAble {

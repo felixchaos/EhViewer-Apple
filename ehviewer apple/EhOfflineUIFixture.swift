@@ -378,6 +378,10 @@ enum EhOfflineUIFixture {
             && (0..<3).contains { previewFixtureURL($0) == url }
     }
 
+    static func commentsFixture(gid: Int64) -> Bool {
+        enabled && gid == synthetic.gid && ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENTS"] == "1"
+    }
+
     static func seedReaderFiles() async -> Bool {
         if downloadSearchIDs != nil {
             if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SEARCH_REOPEN"] == "1" { return true }

@@ -1050,65 +1050,61 @@ struct GalleryDetailView: View {
     private var commentSection: some View {
         let maxShowCount = 2 // Android: maxShowCount = 2
         let displayComments = Array(vm.processedComments.prefix(maxShowCount))
-        let hasMore = vm.processedComments.count > maxShowCount || vm.hasMoreComments
-        
         return VStack(alignment: .leading, spacing: 8) {
             Divider()
-            HStack {
-                Text("评论")
-                    .font(.headline)
-                Spacer()
-                // 超过2条时显示"更多评论"
-                if hasMore {
-                    NavigationLink {
-                        GalleryCommentsView(
-                            gid: gallery.gid,
-                            token: gallery.token,
-                            apiUid: vm.detail?.apiUid ?? -1,
-                            apiKey: vm.detail?.apiKey ?? "",
-                            initialComments: vm.comments,
-                            hasMore: vm.hasMoreComments
-                        )
-                    } label: {
-                        Text("更多评论")
-                            .font(.subheadline)
+            NavigationLink {
+                GalleryCommentsView(
+                    gid: gallery.gid,
+                    token: gallery.token,
+                    apiUid: vm.detail?.apiUid ?? -1,
+                    apiKey: vm.detail?.apiKey ?? "",
+                    initialComments: vm.comments,
+                    hasMore: vm.hasMoreComments,
+                    onChanged: { vm.updateComments($0, gid: gallery.gid, token: gallery.token) }
+                )
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("评论").font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
-                }
-            }
-            .padding(.horizontal)
-            .padding(.top, 8)
-
-            if displayComments.isEmpty {
-                Text("暂无评论")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
-            } else {
-                ForEach(displayComments) { comment in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(comment.user)
-                                .font(.subheadline.bold())
-                            Spacer()
-                            Text(comment.time, style: .date)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            if comment.score != 0 {
-                                Text(comment.score > 0 ? "+\(comment.score)" : "\(comment.score)")
-                                    .font(.caption2)
-                                    .foregroundStyle(comment.score > 0 ? .green : .red)
+                    if displayComments.isEmpty {
+                        Text("暂无评论")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(displayComments) { comment in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(comment.user).font(.subheadline.bold())
+                                    Spacer()
+                                    Text(comment.time, style: .date)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    if comment.score != 0 {
+                                        Text(comment.score > 0 ? "+\(comment.score)" : "\(comment.score)")
+                                            .font(.caption2)
+                                            .foregroundStyle(comment.score > 0 ? .green : .red)
+                                    }
+                                }
+                                Text(comment.strippedBody).font(.subheadline).lineLimit(5)
                             }
+                            .padding(.vertical, 4)
                         }
-                        // Perf P0-4: 使用预处理的纯文本，避免 body 内正则计算
-                        Text(comment.strippedBody)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                            .lineLimit(5) // Android: setMaxLines(5)
+                        if vm.processedComments.count > maxShowCount || vm.hasMoreComments {
+                            Text("更多评论").font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
-                    .padding(.horizontal)
-                    .padding(.vertical, 4)
                 }
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("gallery-detail-comments")
         }
         .padding(.bottom, 16)
     }
@@ -1361,6 +1357,17 @@ class GalleryDetailViewModel {
         } catch {
             // The shared service reports failure without changing the existing heart.
         }
+    }
+
+    func updateComments(_ list: GalleryCommentList, gid: Int64, token: String) {
+        guard var current = detail, current.info.gid == gid, current.info.token == token else { return }
+        current.comments = list
+        detail = current
+        if var cached = GalleryCache.shared.getDetail(gid: gid), cached.info.token == token {
+            cached.comments = list
+            GalleryCache.shared.putDetail(cached)
+        }
+        preprocessComments(list.comments)
     }
 
     // MARK: - Perf P0-4: 预处理评论 HTML

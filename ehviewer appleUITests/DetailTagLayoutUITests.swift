@@ -1,6 +1,67 @@
 import XCTest
 
 final class DetailTagLayoutUITests: XCTestCase {
+    @MainActor func testEmptyCommentsOpenAndInlineComposerReturnsToTheSameDetail() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_COMMENTS"] = "1"
+        app.launchArguments += ["-show_gallery_comment", "YES", "-list_mode", "0"]
+        app.launch()
+
+        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        gallery.tap()
+        let detail = app.buttons["gallery-detail-comments"].firstMatch
+        for _ in 0..<4 where !detail.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(detail.isHittable, app.debugDescription)
+        XCTAssertTrue(detail.label.contains("暂无评论"))
+        detail.tap()
+
+        let compose = app.buttons["gallery-comments-compose"].firstMatch
+        let composerBack = app.buttons["gallery-comments-composer-back"].firstMatch
+        let input = app.textViews["gallery-comment-input"].firstMatch
+        XCTAssertTrue(compose.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["暂无评论"].exists)
+
+        compose.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("Discarded neutral draft")
+        composerBack.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(compose.isHittable)
+        XCTAssertTrue(app.staticTexts["暂无评论"].exists)
+        XCTAssertFalse(detail.isHittable)
+
+        compose.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertFalse((input.value as? String ?? "").contains("Discarded"))
+        input.tap()
+        input.typeText("Fixture posted comment")
+        let submit = app.buttons["gallery-comment-submit"].firstMatch
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        let posted = app.staticTexts["Fixture posted comment"].firstMatch
+        XCTAssertTrue(posted.waitForExistence(timeout: 6))
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+        let edit = app.buttons["gallery-comment-edit-501"].firstMatch
+        XCTAssertTrue(edit.isHittable)
+        edit.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        let original = NSPredicate { _, _ in (input.value as? String) == "[b]Fixture original[/b]" }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: original, object: nil)], timeout: 6), .completed)
+        XCTAssertTrue(posted.exists, "Editing remains in the comments screen rather than opening a sheet.")
+        composerBack.tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(posted.exists)
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 6))
+        XCTAssertTrue(detail.isHittable)
+        XCTAssertTrue(detail.label.contains("Fixture posted comment"))
+        XCTAssertTrue(app.buttons["gallery-detail-back"].firstMatch.isHittable)
+    }
+
     @MainActor func testDetailCoverFitsScreenAndClosesFromImageOrBackground() throws {
         #if os(iOS)
         continueAfterFailure = false
