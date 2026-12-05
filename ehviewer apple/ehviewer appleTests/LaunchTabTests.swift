@@ -304,6 +304,22 @@ struct GalleryWaterfallGeometryTests {
         #expect(metrics.spacing == 4)
     }
 
+    @Test func browseListColumnsUseContentWidthNotDeviceIdentity() {
+        let split = CGSize(width: 540, height: 834)
+        let splitMetrics = GalleryDetailGridMetrics(paneWidth: 540, viewport: split, scale: 2, detailSize: 1)
+        #expect(splitMetrics.inset == 4)
+        #expect(splitMetrics.columns == 1)
+
+        let landscape = CGSize(width: 1000, height: 430)
+        for (usableWidth, short, long) in [(639, 1, 1), (640, 2, 1), (959, 2, 1), (960, 3, 2)] {
+            let paneWidth = CGFloat(usableWidth + 8)
+            #expect(GalleryDetailGridMetrics(paneWidth: paneWidth, viewport: landscape,
+                                            scale: 3, detailSize: 1).columns == short)
+            #expect(GalleryDetailGridMetrics(paneWidth: paneWidth, viewport: landscape,
+                                            scale: 3, detailSize: 0).columns == long)
+        }
+    }
+
     private let covers = [(100, 200), (200, 100), (100, 1000), (0, 0), (150, 100), (100, 200)]
 
     @Test func androidReferenceUsesShortestColumnAndIntegerImageHeights() {

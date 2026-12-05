@@ -199,6 +199,54 @@ final class TabletGalleryGridUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testResponsiveListKeepsReachedGalleryThroughDetailAndRotation() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        app.launchArguments = ["-list_mode", "0", "-detail_card_width", "1"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires a landscape iPhone viewport.")
+        let list = app.scrollViews["gallery-responsive-list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 8))
+
+        func card(_ index: Int) -> XCUIElement {
+            app.descendants(matching: .any)["gallery-list-card-\(900010000150 + index)"].firstMatch
+        }
+        let first = card(0), second = card(1)
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 3)
+        XCTAssertGreaterThan(second.frame.minX, first.frame.minX)
+        XCTAssertGreaterThan(first.frame.width, 300)
+
+        let tail = card(11)
+        for _ in 0..<7 where !tail.isHittable { list.swipeUp(velocity: .slow) }
+        XCTAssertTrue(tail.isHittable)
+        let title = app.staticTexts["Resume list filler 11"].firstMatch
+        XCTAssertTrue(title.isHittable)
+        title.tap()
+        let back = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts.matching(identifier: "Resume list filler 11")
+            .allElementsBoundByIndex.contains(where: \.isHittable))
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(list.waitForNonExistence(timeout: 6))
+        let restored = NSPredicate { _, _ in
+            app.staticTexts["Resume list filler 11"].firstMatch.isHittable
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)],
+                                      timeout: 7), .completed)
+        XCTAssertFalse(app.staticTexts["Resume list filler 0"].firstMatch.isHittable)
+        #else
+        throw XCTSkip("Requires iOS responsive browsing.")
+        #endif
+    }
+
     @MainActor func testWideGridFitsAnAdditionalCardAndOpensThatGallery() throws {
         #if os(iOS)
         continueAfterFailure = false

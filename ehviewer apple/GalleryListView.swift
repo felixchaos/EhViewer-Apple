@@ -31,6 +31,19 @@ struct GalleryListView: View {
     #if os(iOS)
     @Environment(\.ehTabBarScrollVisibility) private var compactScrollVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
+    @Environment(\.galleryViewportSize) private var galleryViewport
+    @Environment(\.displayScale) private var displayScale
+    @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
+    @State private var listPaneWidth: CGFloat = 0
+    @State private var listReflow = LibraryReflowPosition()
+    @State private var pendingListRestoration: LibraryReflowPosition.Restoration?
+    @State private var wideListDetail: WideListDetailAnchor?
+
+    private struct WideListDetailAnchor {
+        let gid: Int64
+        let originalColumns: Int
+        var dismissedAt: TimeInterval?
+    }
     #endif
     @State private var needsSiteRefresh = false
     private var workspaceRoute: TagWorkspaceRoute?
@@ -697,18 +710,151 @@ struct GalleryListView: View {
         let isBatchSelecting = selectionBindings?.isSelecting.wrappedValue == true
         let presentation = AppSettings.shared.listMode
         let thumbnailSize = AppSettings.shared.thumbSize
-        #if os(iOS)
-        if presentation == .grid && !isBatchSelecting {
-            waterfallList(thumbnailSize: thumbnailSize)
-        } else {
+        Group {
+            #if os(iOS)
+            if presentation == .grid && !isBatchSelecting {
+                waterfallList(thumbnailSize: thumbnailSize)
+            } else if !isBatchSelecting {
+                responsiveGalleryList(showJpn: showJpn, presentation: presentation)
+            } else {
+                standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: true)
+            }
+            #else
             standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)
+            #endif
         }
-        #else
-        standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)
-        #endif
+        .navigationDestination(item: $selectedGridDestination) { $0.view() }
     }
 
     #if os(iOS)
+    private func detailMetrics(width: CGFloat, size: Int) -> GalleryDetailGridMetrics {
+        GalleryDetailGridMetrics(paneWidth: width,
+            viewport: galleryViewport ?? CGSize(width: width, height: width),
+            scale: displayScale, detailSize: size)
+    }
+
+    private func responsiveGalleryList(showJpn: Bool, presentation: EhSettings.ListMode) -> some View {
+        let metrics = detailMetrics(width: listPaneWidth, size: detailCardWidth)
+        return ScrollViewReader { proxy in
+            Group {
+                if metrics.columns > 1 {
+                    wideGalleryList(showJpn: showJpn, presentation: presentation, metrics: metrics)
+                } else {
+                    standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: false)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+                            captureListViewport($0, wide: false)
+                        }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                guard width > 0, abs(width - listPaneWidth) >= 1 else { return }
+                let previous = detailMetrics(width: listPaneWidth, size: detailCardWidth).columns
+                let next = detailMetrics(width: width, size: detailCardWidth).columns
+                if listPaneWidth > 0, previous != next {
+                    retainListPosition(wasWide: previous > 1)
+                }
+                listPaneWidth = width
+            }
+            .onChange(of: detailCardWidth) { old, new in
+                let previous = detailMetrics(width: listPaneWidth, size: old).columns
+                let next = detailMetrics(width: listPaneWidth, size: new).columns
+                if previous != next { retainListPosition(wasWide: previous > 1) }
+            }
+            .onChange(of: viewModel.galleries.first?.gid) { _, _ in
+                pendingListRestoration = nil
+                listReflow.clearFallback()
+            }
+            .onChange(of: selectedGridDestination?.gallery.gid) { old, current in
+                guard current == nil, let old, var anchor = wideListDetail, anchor.gid == old else { return }
+                anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
+                wideListDetail = anchor
+                if metrics.columns != anchor.originalColumns {
+                    retainListPosition(wasWide: true)
+                }
+            }
+            .task(id: selectedGridDestination == nil ? pendingListRestoration?.id : nil) {
+                guard selectedGridDestination == nil, let request = pendingListRestoration else { return }
+                await Task.yield()
+                guard !Task.isCancelled, pendingListRestoration?.id == request.id else { return }
+                proxy.scrollTo(request.gid, anchor: request.anchor)
+                pendingListRestoration = nil
+            }
+        }
+    }
+
+    private func retainListPosition(wasWide: Bool) {
+        if let anchor = wideListDetail,
+           ProcessInfo.processInfo.systemUptime - (anchor.dismissedAt ?? .infinity) < 1.2,
+           viewModel.galleries.contains(where: { $0.gid == anchor.gid }) {
+            pendingListRestoration = .init(gid: anchor.gid, anchor: .center)
+        } else {
+            pendingListRestoration = listReflow.restore(fromWide: wasWide, orderedGids: viewModel.galleries.map(\.gid))
+        }
+    }
+
+    private func openWideListDetail(_ gallery: GalleryInfo, columns: Int) {
+        wideListDetail = .init(gid: gallery.gid, originalColumns: columns)
+        selectedGridDestination = galleryDestination(gallery)
+    }
+
+    private func captureListViewport(_ viewport: CGRect, wide: Bool) {
+        guard (detailMetrics(width: viewport.width, size: detailCardWidth).columns > 1) == wide else { return }
+        listReflow.setViewport(viewport, wide: wide, minimumWideWidth: nil)
+    }
+
+    private func wideGalleryList(showJpn: Bool, presentation: EhSettings.ListMode,
+                                 metrics: GalleryDetailGridMetrics) -> some View {
+        let canReselect = browseSource != nil && !isPushed
+        return ScrollView {
+            VStack(spacing: 0) {
+                if canReselect {
+                    Color.clear.frame(height: 0)
+                        .accessibilityHidden(true)
+                        .id(EhCompactHomeScrollOnReselect.topAnchor)
+                }
+                if case .home = mode, let continueReading {
+                    ContinueReadingCard(snapshot: continueReading).disabled(isRefreshingContinueReading)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
+                                         count: metrics.columns), alignment: .leading, spacing: metrics.spacing) {
+                    ForEach(viewModel.galleries, id: \.gid) { gallery in
+                        GalleryRow(gallery: gallery, showJpnTitle: showJpn, presentation: presentation,
+                                   onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
+                                   onRequestFavorite: toggleFavorite, onTagTap: searchTag,
+                                   highlightedTags: activeSearchTags)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke).allowsHitTesting(false) }
+                        .contentShape(Rectangle())
+                        .onTapGesture { openWideListDetail(gallery, columns: metrics.columns) }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("gallery-list-card-\(gallery.gid)")
+                        .accessibilityAction(named: Text("查看详情")) {
+                            openWideListDetail(gallery, columns: metrics.columns)
+                        }
+                        .padding(2)
+                        .modifier(LibraryReflowSample(gid: gallery.gid, wide: true, position: listReflow))
+                        .id(gallery.gid)
+                    }
+                }
+                .padding(.horizontal, metrics.inset)
+                .padding(.vertical, 4)
+                if viewModel.hasMore { waterfallPagination }
+            }
+            .background(appearance.windowBackground)
+        }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+            captureListViewport($0, wide: true)
+        }
+        .accessibilityIdentifier("gallery-responsive-list")
+        .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
+        .ehTabBarAutoHide(fillsWindow: browseSource != nil)
+        .scrollDismissesKeyboard(.immediately)
+        .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
+        .refreshable { await viewModel.refreshAsync(mode: effectiveMode) }
+        .modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
+    }
+
     private var canFastScrollFavorites: Bool {
         guard case .favorites = effectiveMode else { return false }
         return viewModel.galleries.count > 1 && !showQuickSearch
@@ -829,6 +975,10 @@ struct GalleryListView: View {
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
+                    #if os(iOS)
+                    .modifier(LibraryReflowSample(gid: gallery.gid, wide: false, position: listReflow))
+                    .id(gallery.gid)
+                    #endif
                 }
             }
 
@@ -845,7 +995,6 @@ struct GalleryListView: View {
         }
         .listStyle(.plain)
         .ehThemeListBackground(appearance)
-        .navigationDestination(item: $selectedGridDestination) { $0.view() }
         #if os(iOS)
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
@@ -916,7 +1065,6 @@ struct GalleryListView: View {
             }
         }
         .accessibilityIdentifier("gallery-waterfall-scroll")
-        .navigationDestination(item: $selectedGridDestination) { $0.view() }
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)

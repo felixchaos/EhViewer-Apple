@@ -251,7 +251,7 @@ nonisolated struct GalleryGridMetrics: Equatable, Sendable {
     }
 }
 
-/// History uses Android's detail-card minimum width, not thumbnail rounding.
+/// Gallery lists use Android’s detail-card minimum width, not thumbnail rounding.
 nonisolated struct GalleryDetailGridMetrics: Equatable, Sendable {
     let columns: Int
     let inset: CGFloat

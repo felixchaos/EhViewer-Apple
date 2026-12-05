@@ -21,9 +21,9 @@ final class LibraryReflowPosition {
     private var lastRestoredByLayout: [Bool: Restoration] = [:]
     private let resizeWindow: TimeInterval = 0.5
 
-    func setViewport(_ frame: CGRect, wide: Bool) {
-        guard frame.height > 0, frame.width > 0,
-              (frame.width >= 600) == wide else { return }
+    func setViewport(_ frame: CGRect, wide: Bool, minimumWideWidth: CGFloat? = 600) {
+        guard frame.height > 0, frame.width > 0 else { return }
+        if let minimumWideWidth, (frame.width >= minimumWideWidth) != wide { return }
         if let old = viewportByLayout[wide], abs(frame.width - old.width) >= 1 {
             let now = ProcessInfo.processInfo.systemUptime
             if now - (lastResize[wide] ?? -.infinity) > resizeWindow {
