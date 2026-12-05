@@ -1052,6 +1052,71 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testFavoritesSearchDraftAndAppliedFilterSurviveWidthChanges() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_WORKSPACES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchArguments = ["-launch_page", "0", "-list_mode", "0"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width < 500, "Requires an iPhone viewport.")
+        try selectDrawerDestination("favorites", in: app)
+
+        let row = app.staticTexts["Workspace local favorite"].firstMatch
+        let menu = app.buttons["favorites-main-menu"].firstMatch
+        let applied = app.buttons["favorites-applied-query"].firstMatch
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索收藏")).firstMatch
+        let search = app.buttons["favorites-search-apply"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        app.buttons["favorites-search-open"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Workspace")
+        search.tap()
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        XCTAssertEqual(applied.value as? String, "Workspace")
+
+        applied.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(" never-match")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > 800 }, object: nil)
+        wait(for: [wide], timeout: 8)
+        let wideEditor = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in menu.isHittable && search.isHittable }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [wideEditor], timeout: 8), .completed, app.debugDescription)
+        XCTAssertEqual(field.value as? String, "Workspace never-match")
+
+        menu.tap()
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        XCTAssertEqual(applied.value as? String, "Workspace")
+        XCTAssertTrue(row.isHittable)
+        applied.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(" local")
+        XCUIDevice.shared.orientation = .portrait
+        let narrow = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width < 500 }, object: nil)
+        wait(for: [narrow], timeout: 8)
+        let narrowEditor = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in search.isHittable }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [narrowEditor], timeout: 8), .completed, app.debugDescription)
+        XCTAssertEqual(field.value as? String, "Workspace local")
+        search.tap()
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        XCTAssertEqual(applied.value as? String, "Workspace local")
+        XCTAssertTrue(row.isHittable)
+        #else
+        throw XCTSkip("Requires iOS window resizing.")
+        #endif
+    }
+
     @MainActor func testNavigationDrawerOverlaysPageAndDismissesAfterSelection() throws {
         #if os(iOS)
         continueAfterFailure = false

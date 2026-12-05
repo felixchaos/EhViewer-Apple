@@ -39,9 +39,9 @@ struct FavoritesView: View {
     @State private var showsCategoryDrawer = false
     #if os(iOS)
     @State private var fastScrollCaptures: Set<UUID> = []
-    @State private var isEditingCompactQuery = false
-    @State private var compactQueryFocus = false
-    @State private var compactQueryDraft = ""
+    @State private var isEditingStagedQuery = false
+    @State private var stagedQueryFocus = false
+    @State private var stagedQueryDraft = ""
 
     private var usesCompactFavoriteNavigation: Bool { workspaceRoute == nil && openCompactDrawer != nil }
     #endif
@@ -121,30 +121,18 @@ struct FavoritesView: View {
             NavigationStack {
                 VStack(spacing: 0) {
                     #if os(iOS)
-                    if usesCompactFavoriteNavigation && isEditingCompactQuery {
-                        compactFavoriteQueryBar
-                    } else if usesCompactFavoriteNavigation {
+                    if isEditingStagedQuery {
+                        stagedFavoriteQueryBar
+                    } else {
                         HStack(spacing: 0) {
-                            compactFavoriteLeading
-                                .padding(.leading, 4)
+                            if usesCompactFavoriteNavigation {
+                                favoriteLeading.padding(.leading, 4)
+                            }
                             favoriteHeader
                         }
-                        if !searchText.isEmpty {
-                            Button(action: openCompactFavoriteSearch) {
-                                Label(searchText, systemImage: "magnifyingglass")
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, EhSpacing.page)
-                            .accessibilityLabel("已应用的收藏关键词")
-                            .accessibilityValue(searchText)
-                            .accessibilityIdentifier("favorites-applied-query")
-                            .disabled(isSelectingFavorites)
+                        if workspaceRoute == nil && !isSearching && !searchText.isEmpty {
+                            appliedFavoriteQuery
                         }
-                    } else {
-                        favoriteHeader
                     }
                     #else
                     favoriteHeader
@@ -152,15 +140,18 @@ struct FavoritesView: View {
 
                     if !usesCategoryDrawer { slotPicker }
                     Divider()
-                    if selectedSlot == -2 {
-                        localFavoritesContent
-                    } else if selectedSlot == -1 {
-                        // "全部": 合并本地收藏 + 在线收藏
-                        allFavoritesContent(embedded: false)
-                    } else {
-                        cloudFavoritesList(slot: selectedSlot)
-                        .id(selectedSlot)
+                    #if os(iOS)
+                    // Allow results to shrink below their intrinsic height while
+                    // the short landscape viewport is occupied by the keyboard.
+                    GeometryReader { resultsViewport in
+                        favoriteResults
+                            .frame(width: resultsViewport.size.width,
+                                   height: resultsViewport.size.height, alignment: .top)
                     }
+                    .clipped()
+                    #else
+                    favoriteResults
+                    #endif
                     #if os(iOS)
                     if isSelectMode || isCloudSelecting {
                         favoriteSelectionBar
@@ -169,7 +160,7 @@ struct FavoritesView: View {
                 }
                 #if os(iOS)
                 .ehHidesTabBar(isSelectMode || isCloudSelecting)
-                .ehWorkspaceLocalBack(isSelectMode || isCloudSelecting || showsCategoryDrawer || isEditingCompactQuery)
+                .ehWorkspaceLocalBack(isSelectMode || isCloudSelecting || showsCategoryDrawer || isEditingStagedQuery)
                 .onChange(of: backRequest) { _, _ in
                     guard workspaceIsActive else { return }
                     if showsCategoryDrawer { showsCategoryDrawer = false }
@@ -179,12 +170,9 @@ struct FavoritesView: View {
                     } else if isCloudSelecting {
                         isCloudSelecting = false
                         cloudSelection.removeAll()
-                    } else if isEditingCompactQuery {
-                        closeCompactFavoriteSearch()
+                    } else if isEditingStagedQuery {
+                        closeStagedFavoriteSearch()
                     }
-                }
-                .onChange(of: usesCompactFavoriteNavigation) { _, compact in
-                    if !compact { closeCompactFavoriteSearch() }
                 }
                 .ehFastScrollCapture(in: $fastScrollCaptures)
                 #endif
@@ -228,6 +216,17 @@ struct FavoritesView: View {
         }
     }
 
+    @ViewBuilder private var favoriteResults: some View {
+        if selectedSlot == -2 {
+            localFavoritesContent
+        } else if selectedSlot == -1 {
+            allFavoritesContent(embedded: false)
+        } else {
+            cloudFavoritesList(slot: selectedSlot)
+                .id(selectedSlot)
+        }
+    }
+
     private var favoriteHeader: some View {
         // 紧凑页头：标题与动作同一行。同步状态作为副标题挂在标题下方，
         // 它是对标题的注解，不该单独占一行。
@@ -237,7 +236,7 @@ struct FavoritesView: View {
         ) {
             #if os(iOS)
             if usesCompactFavoriteNavigation {
-                Button(action: openCompactFavoriteSearch) {
+                Button(action: openStagedFavoriteSearch) {
                     Label("搜索", systemImage: "magnifyingglass")
                         .labelStyle(.iconOnly)
                 }
@@ -280,53 +279,74 @@ struct FavoritesView: View {
     }
 
     #if os(iOS)
-    private var compactFavoriteLeading: some View {
+    private var appliedFavoriteQuery: some View {
+        Button(action: openStagedFavoriteSearch) {
+            Label(searchText, systemImage: "magnifyingglass")
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, EhSpacing.page)
+        .accessibilityLabel("已应用的收藏关键词")
+        .accessibilityValue(searchText)
+        .accessibilityIdentifier("favorites-applied-query")
+        .disabled(isSelectingFavorites)
+    }
+
+    private var favoriteLeading: some View {
         Button {
-            if isEditingCompactQuery { closeCompactFavoriteSearch() }
+            if isEditingStagedQuery { closeStagedFavoriteSearch() }
             else { openCompactDrawer?() }
         } label: {
-            Image(systemName: isEditingCompactQuery ? "chevron.backward" : "line.3.horizontal")
+            Image(systemName: isEditingStagedQuery ? "chevron.backward" : "line.3.horizontal")
                 .font(.title3)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(EhColor.accent)
-        .accessibilityLabel(isEditingCompactQuery ? "退出搜索编辑" : "打开导航菜单")
+        .accessibilityLabel(isEditingStagedQuery ? "退出搜索编辑" : "打开导航菜单")
         .accessibilityIdentifier("favorites-main-menu")
         .disabled(!workspaceIsActive || isSelectingFavorites || showsCategoryDrawer || !fastScrollCaptures.isEmpty)
     }
 
-    private var compactFavoriteQueryBar: some View {
+    private var stagedFavoriteQueryBar: some View {
         HStack(spacing: 0) {
-            compactFavoriteLeading.padding(.leading, 4)
-            EhSearchBar(text: $compactQueryDraft, tokens: .constant([]), placeholder: "搜索收藏",
-                        showsCancelButton: false, isFocused: $compactQueryFocus,
-                        onSubmit: applyCompactFavoriteSearch)
-            Button("搜索", action: applyCompactFavoriteSearch)
-                .frame(minWidth: 44, minHeight: 44)
-                .padding(.trailing, 8)
-                .accessibilityIdentifier("favorites-search-apply")
+            favoriteLeading.padding(.leading, 4)
+            EhSearchBar(text: $stagedQueryDraft, tokens: .constant([]), placeholder: "搜索收藏",
+                        showsCancelButton: false, isFocused: $stagedQueryFocus,
+                        onSubmit: applyStagedFavoriteSearch)
+            Button(action: applyStagedFavoriteSearch) {
+                Text("搜索")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(EhColor.accent)
+            .padding(.trailing, 8)
+            .accessibilityIdentifier("favorites-search-apply")
         }
+        .layoutPriority(1)
     }
 
-    private func openCompactFavoriteSearch() {
+    private func openStagedFavoriteSearch() {
         guard workspaceIsActive, !isSelectingFavorites else { return }
-        compactQueryDraft = searchText
-        isEditingCompactQuery = true
-        compactQueryFocus = true
+        stagedQueryDraft = searchText
+        isEditingStagedQuery = true
+        stagedQueryFocus = true
     }
 
-    private func closeCompactFavoriteSearch() {
-        compactQueryFocus = false
-        isEditingCompactQuery = false
-        compactQueryDraft = ""
+    private func closeStagedFavoriteSearch() {
+        stagedQueryFocus = false
+        isEditingStagedQuery = false
+        stagedQueryDraft = ""
     }
 
-    private func applyCompactFavoriteSearch() {
-        guard isEditingCompactQuery, !isSelectingFavorites else { return }
-        searchText = ListUrlBuilder.sanitizeKeyword(compactQueryDraft)
-        closeCompactFavoriteSearch()
+    private func applyStagedFavoriteSearch() {
+        guard isEditingStagedQuery, !isSelectingFavorites else { return }
+        searchText = ListUrlBuilder.sanitizeKeyword(stagedQueryDraft)
+        closeStagedFavoriteSearch()
     }
     #endif
 
