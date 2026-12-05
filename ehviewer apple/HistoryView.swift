@@ -20,8 +20,8 @@ struct HistoryView: View {
     @Environment(\.galleryViewportSize) private var viewport
     @State private var paneWidth: CGFloat = 0
     @State private var gridAnchor: Int64?
-    @State private var reflowPosition = HistoryReflowPosition()
-    @State private var pendingReflow: HistoryReflowPosition.Restoration?
+    @State private var reflowPosition = LibraryReflowPosition()
+    @State private var pendingReflow: LibraryReflowPosition.Restoration?
     @State private var wideDestination: WorkspaceGalleryDestination?
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
@@ -113,7 +113,7 @@ struct HistoryView: View {
                 let wasWide = paneWidth >= 600
                 let isWide = width >= 600
                 if paneWidth > 0, wasWide != isWide {
-                    pendingReflow = reflowPosition.restore(fromWide: wasWide, records: records)
+                    pendingReflow = reflowPosition.restore(fromWide: wasWide, orderedGids: records.map(\.gid))
                     if isWide { gridAnchor = nil }
                 }
                 paneWidth = width
@@ -198,7 +198,7 @@ struct HistoryView: View {
                                         origin: origin, route: route, extra: searchText, filters: filters)
                                     wideHistoryCard(record, destination: destination, tagTap: tagTap)
                                         .padding(2)
-                                        .modifier(HistoryReflowSample(gid: record.gid, wide: true, position: reflowPosition))
+                                        .modifier(LibraryReflowSample(gid: record.gid, wide: true, position: reflowPosition))
                                         .id(record.gid)
                                 }
                             }
@@ -293,7 +293,7 @@ struct HistoryView: View {
                         }
                         .overlay(alignment: .bottom) { EhHairline() }
                         #if os(iOS)
-                        .modifier(HistoryReflowSample(gid: record.gid, wide: false, position: reflowPosition))
+                        .modifier(LibraryReflowSample(gid: record.gid, wide: false, position: reflowPosition))
                         .id(record.gid)
                         #endif
                         .contextMenu { historyActions(record, gallery: gallery, local: local) }
@@ -406,99 +406,6 @@ struct HistoryView: View {
         return formatter.localizedString(for: date, relativeTo: Date())
     }
 }
-
-#if os(iOS)
-/// Plain storage: row geometry never invalidates the SwiftUI page while it scrolls.
-private final class HistoryReflowPosition {
-    struct Restoration {
-        let id = UUID()
-        let gid: Int64
-        let anchor: UnitPoint
-    }
-
-    private struct GeometrySnapshot {
-        let viewport: CGRect
-        let frames: [Int64: CGRect]
-    }
-
-    private var framesByLayout: [Bool: [Int64: CGRect]] = [:]
-    private var viewportByLayout: [Bool: CGRect] = [:]
-    private var snapshotsBeforeResize: [Bool: GeometrySnapshot] = [:]
-    private var lastResize: [Bool: TimeInterval] = [:]
-    private var lastRestoredByLayout: [Bool: Restoration] = [:]
-    private let resizeWindow: TimeInterval = 0.5
-
-    func setViewport(_ frame: CGRect, wide: Bool) {
-        guard frame.height > 0, frame.width > 0,
-              (frame.width >= 600) == wide else { return }
-        if let old = viewportByLayout[wide], abs(frame.width - old.width) >= 1 {
-            let now = ProcessInfo.processInfo.systemUptime
-            if now - (lastResize[wide] ?? -.infinity) > resizeWindow {
-                snapshotsBeforeResize[wide] = GeometrySnapshot(viewport: old,
-                    frames: framesByLayout[wide, default: [:]])
-            }
-            lastResize[wide] = now
-        }
-        viewportByLayout[wide] = frame
-    }
-
-    func update(_ frame: CGRect?, for gid: Int64, wide: Bool) {
-        framesByLayout[wide, default: [:]][gid] = frame
-    }
-
-    func restore(fromWide: Bool, records: [HistoryRecord]) -> Restoration? {
-        // SwiftUI animates through intermediate widths before switching
-        // between List and grid. Prefer geometry from before that animation.
-        let now = ProcessInfo.processInfo.systemUptime
-        let resizing = now - (lastResize[fromWide] ?? -.infinity) <= resizeWindow
-        let snapshot = resizing ? snapshotsBeforeResize[fromWide] : nil
-        let viewport = snapshot?.viewport ?? viewportByLayout[fromWide] ?? .zero
-        let frames = snapshot?.frames ?? framesByLayout[fromWide, default: [:]]
-        defer {
-            snapshotsBeforeResize[fromWide] = nil
-            lastResize[fromWide] = nil
-        }
-        let visible = records.compactMap { record -> (Int64, CGRect)? in
-            guard let rect = frames[record.gid], rect.intersection(viewport).height > 4 else { return nil }
-            return (record.gid, rect)
-        }
-        let request: Restoration
-        if let last = records.last?.gid, let tail = frames[last],
-           tail.minY < viewport.maxY + tail.height, tail.maxY > viewport.minY,
-           visible.first?.0 != records.first?.gid {
-            // During rotation the outgoing viewport can shrink before the
-            // layout switches. Keep its tail when it was within one row.
-            request = Restoration(gid: last, anchor: .bottom)
-        } else if let first = records.first?.gid, visible.first?.0 == first {
-            request = Restoration(gid: first, anchor: .top)
-        } else if let center = visible.min(by: {
-            abs($0.1.midY - viewport.midY) < abs($1.1.midY - viewport.midY)
-        })?.0 {
-            request = Restoration(gid: center, anchor: .center)
-        } else if let previous = lastRestoredByLayout[fromWide],
-                  records.contains(where: { $0.gid == previous.gid }) {
-            request = Restoration(gid: previous.gid, anchor: previous.anchor)
-        } else {
-            return nil
-        }
-        lastRestoredByLayout[!fromWide] = request
-        return request
-    }
-}
-
-private struct HistoryReflowSample: ViewModifier {
-    let gid: Int64
-    let wide: Bool
-    let position: HistoryReflowPosition
-
-    func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
-            position.update(frame, for: gid, wide: wide)
-        }
-        .onDisappear { position.update(nil, for: gid, wide: wide) }
-    }
-}
-#endif
 
 #if os(iOS)
 /// Attach one directional recognizer to the scroll view. SwiftUI DragGesture

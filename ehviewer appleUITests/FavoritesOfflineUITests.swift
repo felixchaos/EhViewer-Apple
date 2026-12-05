@@ -300,6 +300,111 @@ final class FavoritesOfflineUITests: XCTestCase {
         waitForHit(first)
     }
 
+    @MainActor func testFavoriteGridWidthChangeKeepsCategoryAndReachedCard() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_FAST_LIBRARY"] = "1"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
+        app.launchArguments = ["-list_mode", "2", "-thumb_size", "1"]
+        app.launch()
+
+        chooseCategory(0, in: app)
+        let drawer = app.buttons["favorites-category-open"].firstMatch
+        let expectedCategory = try XCTUnwrap(drawer.value as? String)
+        let scroll = app.scrollViews["gallery-waterfall-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8))
+        func card(_ offset: Int) -> XCUIElement {
+            app.buttons["gallery-grid-\(900010022000 + offset)"].firstMatch
+        }
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.88))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.40))
+        for _ in 0..<7 {
+            if card(16).isHittable { break }
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(card(16).isHittable)
+        let viewport = scroll.frame
+        let candidates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "gallery-grid-900010022"))
+        let visible = try XCTUnwrap(candidates.allElementsBoundByIndex.compactMap { item -> (String, CGRect)? in
+            let frame = item.frame
+            guard frame.minY >= viewport.minY + 1, frame.minY < viewport.maxY - 40 else { return nil }
+            return (item.identifier, frame)
+        }.min { lhs, rhs in
+            abs(lhs.1.minY - rhs.1.minY) < 1 ? lhs.0 < rhs.0 : lhs.1.minY < rhs.1.minY
+        })
+        let anchor = app.buttons[visible.0].firstMatch
+        let wide = visible.1.width
+        func assertSame(_ narrower: Bool) {
+            let ready = NSPredicate { _, _ in
+                guard anchor.exists, scroll.exists else { return false }
+                let frame = anchor.frame, viewport = scroll.frame
+                guard frame.midY > viewport.minY, frame.minY < viewport.maxY - 25 else { return false }
+                return anchor.isHittable && (narrower || abs(frame.width - wide) < 4)
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)],
+                                         timeout: 8), .completed, "The same favorite must still be visible after width reflow")
+            XCTAssertEqual(drawer.value as? String, expectedCategory)
+        }
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.frame.width < 600)
+        assertSame(true)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.frame.width >= 800)
+        assertSame(false)
+        anchor.tap()
+        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(detailBack.waitForExistence(timeout: 8))
+        detailBack.tap()
+        assertSame(false)
+    }
+
+    @MainActor func testDownloadsWidthChangeKeepsPageAndReachedCard() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOADS_WIDE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-detail_card_width", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+
+        let page = app.staticTexts["downloads-page-indicator"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 16))
+        app.buttons["downloads-label-open"].firstMatch.tap()
+        app.buttons["downloads-label-default"].firstMatch.tap()
+        XCTAssertTrue(waitForPage(page, "第 1 / 11 页", timeout: 7))
+        app.buttons["downloads-page-number-2"].firstMatch.tap()
+        let compact = app.collectionViews["downloads-active-list"].firstMatch
+        let grid = app.scrollViews["downloads-active-grid"].firstMatch
+        let thumb = app.descendants(matching: .any)["download-fast-scroll-thumb"].firstMatch
+        XCTAssertTrue(thumb.waitForExistence(timeout: 5))
+        thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1, thenDragTo: compact.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.98)),
+            withVelocity: .slow, thenHoldForDuration: 0.25
+        )
+
+        func assertReachedEnd(_ list: XCUIElement, _ phase: String) {
+            XCTAssertTrue(list.waitForExistence(timeout: 8))
+            let last = list.staticTexts["Pagination fixture 100"].firstMatch
+            let visible = NSPredicate { _, _ in last.exists && last.isHittable }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: nil)],
+                                         timeout: 7), .completed, phase)
+            XCTAssertTrue(waitForPage(page, "第 2 / 11 页", timeout: 5))
+            XCTAssertEqual(app.buttons["downloads-label-open"].firstMatch.value as? String, "默认")
+        }
+        assertReachedEnd(compact, "Compact page before the reflow")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        assertReachedEnd(grid, "Grid retains scroll and collection")
+        XCUIDevice.shared.orientation = .portrait
+        assertReachedEnd(compact, "List retains scroll and collection after return")
+    }
+
     @MainActor func testDownloadFastScrollStaysOnCompactPage() {
         checkFastScroll(wide: false)
     }

@@ -75,6 +75,8 @@ struct DownloadsView: View {
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var paneWidth: CGFloat = 0
+    @State private var reflowPosition = LibraryReflowPosition()
+    @State private var pendingReflow: LibraryReflowPosition.Restoration?
     @State private var fastScrollCaptures: Set<UUID> = []
     @State private var showsLabelDrawer = false
 
@@ -333,6 +335,17 @@ struct DownloadsView: View {
                             #if os(iOS)
                             .ehWorkspaceFastScroll(.downloads, enabled: visible.count > 1 && !isExporting)
                             #endif
+                            #if os(iOS)
+                            .task(id: pendingReflow?.id) {
+                                guard let request = pendingReflow else { return }
+                                await Task.yield()
+                                guard !Task.isCancelled, pendingReflow?.id == request.id else { return }
+                                if visibleGids.contains(request.gid), notificationScrollGID == nil {
+                                    proxy.scrollTo(request.gid, anchor: request.anchor)
+                                }
+                                pendingReflow = nil
+                            }
+                            #endif
                             .task(id: notificationScrollGID) {
                                 guard let gid = notificationScrollGID,
                                       visible.contains(where: { $0.gallery.gid == gid }) else { return }
@@ -359,7 +372,13 @@ struct DownloadsView: View {
             .onPreferenceChange(CoverDropFrames.self) { coverDropFrames = $0 }
             .onPreferenceChange(CoverDropViewport.self) { coverDropViewport = $0 }
             #if os(iOS)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                let wasWide = paneWidth >= 600
+                if paneWidth > 0, wasWide != (width >= 600), workspaceIsActive {
+                    pendingReflow = reflowPosition.restore(fromWide: wasWide, orderedGids: displayGids)
+                }
+                paneWidth = width
+            }
             #endif
             .accessibilityHidden(!workspaceIsActive)
             .ehWorkspaceBatchSelection(isSelectMode)
@@ -477,6 +496,10 @@ struct DownloadsView: View {
             }
         }
         .onChange(of: pageScope) { _, scope in
+            #if os(iOS)
+            pendingReflow = nil
+            reflowPosition.clearFallback()
+            #endif
             // Initial notification positioning sets the group and page together.
             let isNotificationScope = scope == notificationPageScope
             notificationPageScope = nil
@@ -484,6 +507,10 @@ struct DownloadsView: View {
             if !isNotificationScope { requestedDownloadPage = 0 }
         }
         .onChange(of: page.index) {
+            #if os(iOS)
+            pendingReflow = nil
+            reflowPosition.clearFallback()
+            #endif
             invalidateCoverDrag()
             if requestedDownloadPage != page.index { requestedDownloadPage = page.index }
         }
@@ -1528,11 +1555,15 @@ struct DownloadsView: View {
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("download-card-\(task.gallery.gid)")
                                 .padding(2)
+                                .modifier(LibraryReflowSample(gid: task.gallery.gid, wide: true, position: reflowPosition))
                                 .id(task.gallery.gid)
                         }
                     }
                     .padding(.horizontal, metrics.inset)
                     .padding(.vertical, 4)
+                }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+                    reflowPosition.setViewport($0, wide: true)
                 }
                 .accessibilityIdentifier(workspaceIsActive ? "downloads-active-grid" : "downloads-inactive-grid")
                 .ehTabBarAutoHide(enabled: !isSelectMode)
@@ -1610,11 +1641,18 @@ struct DownloadsView: View {
         List {
             ForEach(visible, id: \.gallery.gid) { task in
                 dropTarget(downloadCell(task, scope: scope), gid: task.gallery.gid)
+                    #if os(iOS)
+                    .modifier(LibraryReflowSample(gid: task.gallery.gid, wide: false, position: reflowPosition))
+                    .id(task.gallery.gid)
+                    #endif
             }
         }
         .listStyle(.plain)
         .accessibilityIdentifier(workspaceIsActive ? "downloads-active-list" : "downloads-inactive-list")
         #if os(iOS)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+            reflowPosition.setViewport($0, wide: false)
+        }
         .ehTabBarAutoHide(enabled: !isSelectMode)
         #endif
     }
