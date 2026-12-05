@@ -195,6 +195,7 @@ struct HistoryView: View {
                 }
                 .scrollPosition(id: $gridAnchor)
                 .accessibilityIdentifier("history-wide-grid")
+                .ehWorkspaceFastScroll(.history, enabled: records.count > 1)
             } else {
                 compactList(records, origin: origin, route: route, filters: filters, tagTap: tagTap)
             }
@@ -275,6 +276,10 @@ struct HistoryView: View {
             }
         }
         .listStyle(.plain)
+        .accessibilityIdentifier("history-compact-list")
+        #if os(iOS)
+        .ehWorkspaceFastScroll(.history, enabled: records.count > 1)
+        #endif
     }
 
     #if os(iOS)

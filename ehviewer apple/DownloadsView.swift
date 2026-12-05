@@ -307,11 +307,7 @@ struct DownloadsView: View {
                     ScrollViewReader { proxy in
                         downloadContent(visible, scope: all)
                             #if os(iOS)
-                            .overlay {
-                                if workspaceIsActive && visible.count > 1 && !isExporting {
-                                    DownloadFastScroller(accent: UIColor(EhColor.accent))
-                                }
-                            }
+                            .ehWorkspaceFastScroll(.downloads, enabled: visible.count > 1 && !isExporting)
                             #endif
                             .task(id: notificationScrollGID) {
                                 guard let gid = notificationScrollGID,

@@ -13,6 +13,9 @@ import EhDownload
 
 struct FavoritesView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
+    #if os(iOS)
+    @Environment(\.galleryViewportSize) private var viewport
+    #endif
     private let workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     /// selectedSlot: -2 = 本地收藏, -1 = 全部, 0-9 = 云收藏夹
@@ -412,8 +415,10 @@ struct FavoritesView: View {
                     }
                 }
                 .listStyle(.plain)
+                .accessibilityIdentifier("local-favorites-list")
                 #if os(iOS)
                 .ehTabBarAutoHide(enabled: !isSelectMode)
+                .ehWorkspaceFastScroll(.favorites, enabled: localFavorites.count > 1 && !isBatchProcessing)
                 #endif
             }
         }
@@ -445,6 +450,14 @@ struct FavoritesView: View {
     @ViewBuilder
     private func allFavoritesContent(embedded: Bool) -> some View {
         let origin = localTagOrigin
+        // The preview is above the cloud scroller, so cap its height before
+        // it can push the category header out of a short landscape window.
+        #if os(iOS)
+        let height = viewport?.height ?? 700
+        let previewLimit = height < 500 ? 1 : (height < 700 ? 3 : 5)
+        #else
+        let previewLimit = 5
+        #endif
         VStack(spacing: 0) {
             // 本地收藏区块 (折叠式, 对齐 Android: 全部分类下显示所有来源)
             if !localFavorites.isEmpty {
@@ -464,13 +477,13 @@ struct FavoritesView: View {
                     .padding(.top, 14)
                     .padding(.bottom, 8)
 
-                    ForEach(localFavorites.prefix(5), id: \.gid) { record in
+                    ForEach(localFavorites.prefix(previewLimit), id: \.gid) { record in
                         localFavoriteLink(record, origin: origin)
                             .padding(.horizontal, 16)
                         Divider().padding(.leading, 104)
                     }
 
-                    if localFavorites.count > 5 {
+                    if localFavorites.count > previewLimit {
                         Button {
                             selectedSlot = -2  // 切换到本地收藏查看全部
                         } label: {

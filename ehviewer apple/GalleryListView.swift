@@ -720,6 +720,13 @@ struct GalleryListView: View {
         #endif
     }
 
+    #if os(iOS)
+    private var canFastScrollFavorites: Bool {
+        guard case .favorites = effectiveMode else { return false }
+        return viewModel.galleries.count > 1 && !showQuickSearch
+    }
+    #endif
+
     @ViewBuilder private func standardGalleryList(showJpn: Bool, presentation: EhSettings.ListMode,
                                                   isBatchSelecting: Bool) -> some View {
         let list = List {
@@ -855,6 +862,7 @@ struct GalleryListView: View {
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
+        .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
         #endif
         .refreshable {
             await viewModel.refreshAsync(mode: effectiveMode)
@@ -923,6 +931,7 @@ struct GalleryListView: View {
         .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
+        .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
         .refreshable { await viewModel.refreshAsync(mode: effectiveMode) }
         return scroll.modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
     }

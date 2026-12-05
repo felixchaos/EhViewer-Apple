@@ -84,6 +84,90 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testWideHistoryFastScrollAndBackKeepTheReachedCard() {
+        checkLibraryFastScroll(source: "History", wide: true, launchPage: "5")
+    }
+
+    @MainActor func testCompactLocalFavoritesFastScrollAndBackKeepTheReachedItem() {
+        checkLibraryFastScroll(source: "Local Favorite", wide: false, launchPage: "3", category: -2)
+    }
+
+    @MainActor func testWideCloudFavoritesFastScrollAndBackKeepTheReachedCard() {
+        checkLibraryFastScroll(source: "Cloud Favorite", wide: true, launchPage: "3", category: 0)
+    }
+
+    @MainActor private func checkLibraryFastScroll(source: String, wide: Bool, launchPage: String,
+                                                    category: Int? = nil) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_FAST_LIBRARY"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = launchPage
+        app.launchArguments = ["-detail_card_width", "1"]
+        app.launch()
+        if let category {
+            let categoryButton = app.buttons["favorites-category-open"].firstMatch
+            XCTAssertTrue(categoryButton.waitForExistence(timeout: 8))
+            XCTAssertTrue(categoryButton.isHittable, "A long local preview must leave the category button reachable.")
+            if wide, categoryButton.value as? String == "全部" {
+                let allLocal = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "查看全部")).firstMatch
+                XCTAssertTrue(allLocal.isHittable, "Capping the preview must retain access to every local favorite.")
+            }
+            chooseCategory(category, in: app)
+            let close = app.buttons["favorites-category-close"].firstMatch
+            if close.isHittable { close.tap() }
+        } else {
+            let search = app.buttons["搜索"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 8))
+            search.tap()
+            let field = app.textFields.firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText("History route item\n")
+        }
+
+        let prefix = "\(source) route item "
+        let first = app.staticTexts[prefix + "0"].firstMatch
+        let last = app.staticTexts[prefix + "23"].firstMatch
+        let thumbID = category == nil ? "history-fast-scroll-thumb" : "favorites-fast-scroll-thumb"
+        let thumb = app.descendants(matching: .any)[thumbID].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(thumb.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(first.isHittable)
+        XCTAssertFalse(last.isHittable)
+
+        let targetX = (thumb.frame.midX - app.frame.minX) / app.frame.width
+        func drag(to y: CGFloat) {
+            thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: targetX, dy: y)),
+                       withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        func waitForHit(_ item: XCUIElement) {
+            let predicate = NSPredicate { _, _ in item.exists && item.isHittable }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)],
+                                         timeout: 7), .completed, app.debugDescription)
+        }
+        drag(to: 0.96)
+        waitForHit(last)
+        XCTAssertFalse(first.isHittable)
+        let anchor = last.frame
+        last.tap()
+        let back = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        XCTAssertTrue(title.label.contains(prefix + "23"), app.debugDescription)
+        back.tap()
+        waitForHit(last)
+        XCTAssertEqual(last.frame.minY, anchor.minY, accuracy: 5, "Back must retain the list position.")
+        if category == nil {
+            XCTAssertEqual(app.textFields.firstMatch.value as? String, "History route item")
+        }
+        XCTAssertTrue(thumb.isHittable)
+        drag(to: 0.10)
+        waitForHit(first)
+    }
+
     @MainActor func testDownloadFastScrollStaysOnCompactPage() {
         checkFastScroll(wide: false)
     }

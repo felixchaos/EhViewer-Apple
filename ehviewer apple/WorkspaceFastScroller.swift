@@ -2,15 +2,58 @@
 import SwiftUI
 import UIKit
 
-/// A right-side drag handle for the currently displayed download viewport.
+enum WorkspaceFastScrollSurface {
+    case downloads, history, favorites
+
+    var label: String {
+        switch self {
+        case .downloads: "快速滚动下载"
+        case .history: "快速滚动历史"
+        case .favorites: "快速滚动收藏"
+        }
+    }
+
+    var identifier: String {
+        switch self {
+        case .downloads: "download-fast-scroll-thumb"
+        case .history: "history-fast-scroll-thumb"
+        case .favorites: "favorites-fast-scroll-thumb"
+        }
+    }
+}
+
+private struct WorkspaceFastScrollModifier: ViewModifier {
+    @Environment(\.ehWorkspaceIsActive) private var isActive
+    let surface: WorkspaceFastScrollSurface
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isActive && enabled {
+                WorkspaceFastScroller(surface: surface, accent: UIColor(EhColor.accent))
+            }
+        }
+    }
+}
+
+extension View {
+    func ehWorkspaceFastScroll(_ surface: WorkspaceFastScrollSurface, enabled: Bool) -> some View {
+        modifier(WorkspaceFastScrollModifier(surface: surface, enabled: enabled))
+    }
+}
+
+/// A right-side drag handle for the currently displayed workspace viewport.
 /// The read/write authority is the one native scroll view beneath this overlay.
-struct DownloadFastScroller: UIViewRepresentable {
+private struct WorkspaceFastScroller: UIViewRepresentable {
+    let surface: WorkspaceFastScrollSurface
     let accent: UIColor
 
     func makeUIView(context: Context) -> Track { Track() }
 
     func updateUIView(_ track: Track, context: Context) {
         track.thumb.mark.backgroundColor = accent
+        track.thumb.accessibilityLabel = surface.label
+        track.thumb.accessibilityIdentifier = surface.identifier
         track.scheduleBinding()
     }
 
@@ -24,6 +67,7 @@ struct DownloadFastScroller: UIViewRepresentable {
         private var samples: [NSKeyValueObservation] = []
         private var bindingScheduled = false
         private var grabOffset: CGFloat?
+        private var announcedPercent: Int?
         private let edgeInset: CGFloat = 8
         private let hitHeight: CGFloat = 44
 
@@ -85,19 +129,7 @@ struct DownloadFastScroller: UIViewRepresentable {
                 // and require a geometric match. Never bind another retained tab.
                 for sibling in parent.subviews where sibling !== branch {
                     if let candidate = findViewport(in: sibling, matching: measured, window: window) {
-                        if scroll !== candidate {
-                            disconnect()
-                            scroll = candidate
-                            samples = [
-                                candidate.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
-                                    MainActor.assumeIsolated { self?.layoutThumb() }
-                                },
-                                candidate.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-                                    MainActor.assumeIsolated { self?.layoutThumb() }
-                                }
-                            ]
-                        }
-                        layoutThumb()
+                        connect(to: candidate)
                         return
                     }
                 }
@@ -106,17 +138,38 @@ struct DownloadFastScroller: UIViewRepresentable {
             disconnect()
         }
 
+        private func connect(to candidate: UIScrollView) {
+            if scroll !== candidate {
+                disconnect()
+                scroll = candidate
+                samples = [
+                    candidate.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.layoutThumb() }
+                    },
+                    candidate.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.layoutThumb() }
+                    }
+                ]
+            }
+            layoutThumb()
+        }
+
+        private func matches(_ candidate: UIScrollView, _ measured: CGRect, window: UIWindow) -> Bool {
+            guard candidate.isScrollEnabled else { return false }
+            let frame = candidate.convert(candidate.bounds, to: window)
+            let overlap = measured.intersection(frame)
+            // UIKit can extend under the safe insets while the thumb's SwiftUI
+            // overlay stops before them. Still reject another or nested viewport.
+            let insetAllowance = max(24, window.safeAreaInsets.top + window.safeAreaInsets.bottom + 2)
+            return !overlap.isNull && overlap.width >= measured.width * 0.85
+                && overlap.height >= measured.height * 0.96
+                && frame.height <= measured.height + insetAllowance
+        }
+
         private func findViewport(in node: UIView, matching measured: CGRect, window: UIWindow) -> UIScrollView? {
             guard !node.isHidden, node.alpha > 0.01 else { return nil }
-            if let candidate = node as? UIScrollView, candidate.isScrollEnabled {
-                let frame = candidate.convert(candidate.bounds, to: window)
-                let overlap = measured.intersection(frame)
-                if !overlap.isNull && overlap.width >= measured.width * 0.96
-                    && overlap.height >= measured.height * 0.96
-                    && frame.height <= measured.height * 1.06 {
-                    return candidate
-                }
-                return nil
+            if let candidate = node as? UIScrollView {
+                return matches(candidate, measured, window: window) ? candidate : nil
             }
             for child in node.subviews {
                 if let target = findViewport(in: child, matching: measured, window: window) { return target }
@@ -145,9 +198,15 @@ struct DownloadFastScroller: UIViewRepresentable {
                 thumb.isHidden = true
                 return
             }
-            let y = edgeInset + travel * fraction
-            thumb.frame = CGRect(x: bounds.width - 30, y: y, width: 30, height: hitHeight)
-            thumb.accessibilityValue = Double(fraction).formatted(.percent.precision(.fractionLength(0)))
+            let progress = fraction
+            let y = edgeInset + travel * progress
+            let right = scroll.map { min(bounds.maxX, $0.convert($0.bounds, to: self).maxX) } ?? bounds.maxX
+            thumb.frame = CGRect(x: right - 30, y: y, width: 30, height: hitHeight)
+            let percent = Int((progress * 100).rounded())
+            if announcedPercent != percent {
+                announcedPercent = percent
+                thumb.accessibilityValue = (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0)))
+            }
             thumb.isHidden = false
         }
 
@@ -181,8 +240,6 @@ struct DownloadFastScroller: UIViewRepresentable {
         override init(frame: CGRect) {
             super.init(frame: frame)
             isAccessibilityElement = true
-            accessibilityLabel = "快速滚动下载"
-            accessibilityIdentifier = "download-fast-scroll-thumb"
             accessibilityTraits = .adjustable
             mark.isUserInteractionEnabled = false
             mark.layer.cornerRadius = 3

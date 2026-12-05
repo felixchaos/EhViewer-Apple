@@ -290,6 +290,15 @@ enum EhOfflineUIFixture {
     private static let cleanFavorite = GalleryInfo(gid: 900010000111, token: "fixture",
                                                    title: "Clean favorite fixture", pages: 1, favoriteSlot: 0)
 
+    private static let fastLibraryFixture =
+        ProcessInfo.processInfo.environment["EH_FIXTURE_FAST_LIBRARY"] == "1"
+    private static let fastLibraryCount = 24
+
+    private static func fastLibraryGallery(index: Int, source: String, base: Int64) -> GalleryInfo {
+        .init(gid: base + Int64(index), token: "fixture", title: "\(source) route item \(index)",
+              category: .manga, pages: 3)
+    }
+
     private static let historyTagFixtureEnabled =
         ProcessInfo.processInfo.environment["EH_FIXTURE_HISTORY_TAG"] == "1"
     private static let historyTag = "route fixture"
@@ -414,6 +423,30 @@ enum EhOfflineUIFixture {
             } else {
                 try? EhDatabase.shared.deleteHistory(gid: gid)
             }
+        }
+        let libraryMarker = "eh_offline_fast_library_seeded"
+        if fastLibraryFixture || UserDefaults.standard.bool(forKey: libraryMarker) {
+            for index in 0..<fastLibraryCount {
+                let history = fastLibraryGallery(index: index, source: "History", base: 900010020000)
+                let local = fastLibraryGallery(index: index, source: "Local Favorite", base: 900010021000)
+                if fastLibraryFixture {
+                    let date = Date().addingTimeInterval(-Double(index + 1))
+                    try? EhDatabase.shared.insertHistory(.init(gid: history.gid, token: history.token,
+                                                                title: history.bestTitle, pages: history.pages,
+                                                                date: date))
+                    try? EhDatabase.shared.insertLocalFavorite(.init(gid: local.gid, token: local.token,
+                                                                      title: local.bestTitle, pages: local.pages,
+                                                                      date: date))
+                    let remote = fastLibraryGallery(index: index, source: "Cloud Favorite", base: 900010022000)
+                    for gallery in [history, local, remote] {
+                        GalleryCache.shared.putDetail(.init(info: gallery))
+                    }
+                } else {
+                    try? EhDatabase.shared.deleteHistory(gid: history.gid)
+                    try? EhDatabase.shared.deleteLocalFavorite(gid: local.gid)
+                }
+            }
+            UserDefaults.standard.set(fastLibraryFixture, forKey: libraryMarker)
         }
         if historyTagFixtureEnabled {
             try? EhDatabase.shared.insertHistory(.init(gid: historyGallery.gid, token: historyGallery.token,
@@ -919,6 +952,11 @@ enum EhOfflineUIFixture {
             }
         }
         if url.contains("favorites.php") {
+            if fastLibraryFixture {
+                return GalleryListResult(galleries: (0..<fastLibraryCount).map {
+                    fastLibraryGallery(index: $0, source: "Cloud Favorite", base: 900010022000)
+                })
+            }
             switch ProcessInfo.processInfo.environment["EH_FIXTURE_CLOUD"] {
             case "one": return GalleryListResult(galleries: [cloud])
             case "failure": throw URLError(.notConnectedToInternet)
