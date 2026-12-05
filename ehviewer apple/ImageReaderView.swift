@@ -572,7 +572,7 @@ struct ImageReaderView: View {
         }
         if let fixture = EhOfflineUIFixture.readerLoadingMode {
             readingDirection = fixture == "vertical" ? .topToBottom
-                : (fixture == "spread-error" ? .rightToLeft : .leftToRight)
+                : (fixture.hasPrefix("spread-error") ? .rightToLeft : .leftToRight)
             if fixture.hasPrefix("spread"), !vm.isDoublePageEnabled { vm.toggleDoublePage() }
         }
         #endif
@@ -1073,9 +1073,7 @@ struct ImageReaderView: View {
                     #endif
                 if !ready, active {
                     // Keep the first image readable while its partner loads.
-                    pageLoadingIndicator(for: spread.pages, active: true)
-                        .padding(10)
-                        .background(.black.opacity(0.78), in: .rect(cornerRadius: 12))
+                    pageLoadingIndicator(for: spread.pages, active: true, overImage: true)
                         .padding(.bottom, 100)
                 }
             } else {
@@ -1084,14 +1082,16 @@ struct ImageReaderView: View {
                     .background { unavailableArtworkTapTarget }
             }
         }
-        .task(id: spread.pages.map { "\($0)_\(vm.imageURLs[$0] ?? "")_\(vm.retryGeneration[$0, default: 0])" }
-                        .joined(separator: "|")) {
-            vm.learnCachedSpreadShapes(for: spread.pages)
-            // The secondary page must keep loading even if its partner already rendered.
-            await withTaskGroup(of: Void.self) { group in
-                for p in spread.pages {
-                    group.addTask { await vm.superviseLoading(of: p) }
-                }
+        .overlay {
+            // Retrying a page must not restart its neighbor's loading task.
+            ForEach(spread.pages, id: \.self) { page in
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .task(id: "\(vm.imageURLs[page] ?? "")_\(vm.retryGeneration[page, default: 0])") {
+                        vm.learnCachedSpreadShapes(for: [page])
+                        await vm.superviseLoading(of: page)
+                    }
             }
         }
     }
@@ -1124,31 +1124,29 @@ struct ImageReaderView: View {
     /// One status for the displayed image or spread. A prefetched placeholder
     /// may be partially visible, but must not start a second spinner.
     @ViewBuilder
-    private func pageLoadingIndicator(for pages: [Int], active: Bool) -> some View {
+    private func pageLoadingIndicator(for pages: [Int], active: Bool, overImage: Bool = false) -> some View {
         let failures = pages.filter { vm.errorPages.contains($0) }
-        if !failures.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.title3)
-                    .foregroundStyle(.white)
-                ForEach(failures, id: \.self) { index in
-                    let error = vm.errorMessages[index] ?? "加载失败"
-                    Text(pages.count > 1 ? "第 \(index + 1) 页：\(error)" : error)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                }
-                Button("重新加载") {
-                    Task {
-                        await withTaskGroup(of: Void.self) { group in
-                            for index in failures {
-                                group.addTask { await vm.retryLoadPage(index) }
+        if let first = failures.first {
+            if pages.count == 2 {
+                let leftToRight = readingDirection == .rightToLeft ? Array(pages.reversed()) : pages
+                HStack(spacing: 0) {
+                    ForEach(leftToRight, id: \.self) { index in
+                        Group {
+                            if failures.contains(index) {
+                                pageFailureButton(index: index)
+                            } else {
+                                Color.clear
+                                    .frame(height: 0)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                             }
                         }
+                        .frame(maxWidth: .infinity)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.white.opacity(0.9))
+                .environment(\.layoutDirection, .leftToRight)
+            } else {
+                pageFailureButton(index: first)
             }
         } else if active {
             let progress = loadingFraction(for: pages)
@@ -1176,6 +1174,8 @@ struct ImageReaderView: View {
                     }
                 }
             }
+            .padding(overImage ? 10 : 0)
+            .background(overImage ? .black.opacity(0.78) : .clear, in: .rect(cornerRadius: 12))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(pages.count > 1 ? "正在加载双页图片" : "正在加载图片")
             .accessibilityValue(progress.map { "\(min(99, Int($0 * 100)))%" } ?? "")
@@ -1185,6 +1185,34 @@ struct ImageReaderView: View {
                 .foregroundStyle(.white.opacity(0.32))
                 .accessibilityHidden(true)
         }
+    }
+
+    private func pageFailureButton(index: Int) -> some View {
+        let error = vm.errorMessages[index] ?? "加载失败"
+        return Button {
+            guard vm.errorPages.contains(index) else { return }
+            Task { await vm.retryLoadPage(index) }
+        } label: {
+            VStack(spacing: 5) {
+                Text("第 \(index + 1) 页")
+                    .font(.caption.weight(.semibold))
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.8))
+                Label("重新加载", systemImage: "arrow.clockwise")
+                    .font(.caption.weight(.medium))
+            }
+            .multilineTextAlignment(.center)
+            .padding(10)
+            .foregroundStyle(.white)
+            .background(.black.opacity(0.84), in: .rect(cornerRadius: 10))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .accessibilityLabel("重新加载第 \(index + 1) 页")
+        .accessibilityHint(error)
+        .accessibilityIdentifier("reader-retry-page-\(index + 1)")
     }
 
     private func loadingFraction(for pages: [Int]) -> Double? {

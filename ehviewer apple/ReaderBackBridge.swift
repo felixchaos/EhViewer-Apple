@@ -3,9 +3,9 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// iOS 17 lacks SwiftUI's recognizer bridge. Listen only inside this reader's
-/// scene and distinguish an inward swipe from a vertical pan before claiming it.
-struct ReaderLegacyBackBridge: UIViewRepresentable {
+/// Observe the physical window edge before either the pager or a loaded image
+/// can claim the drag. Scope the recognizer to this reader's presentation.
+struct ReaderBackBridge: UIViewRepresentable {
     let enabled: Bool
     let onProgress: (CGFloat) -> Void
     let onFinish: (Bool, CGFloat) -> Void
@@ -97,7 +97,8 @@ struct ReaderLegacyBackBridge: UIViewRepresentable {
         @objc private func changed(_ gesture: InwardEdgeGesture) {
             switch gesture.state {
             case .began, .changed: onProgress(min(bounds.width, gesture.distance))
-            case .ended: onFinish(gesture.distance > 80, bounds.width)
+            case .ended:
+                onFinish(gesture.distance > 80 || gesture.releaseVelocity > 500, bounds.width)
             case .cancelled: onFinish(false, bounds.width)
             default: break
             }
@@ -110,6 +111,9 @@ private final class InwardEdgeGesture: UIGestureRecognizer {
     private weak var tracked: UITouch?
     private var start: CGPoint = .zero
     private(set) var distance: CGFloat = 0
+    private(set) var releaseVelocity: CGFloat = 0
+    private var previousSample = CGPoint.zero
+    private var previousTimestamp: TimeInterval = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard tracked == nil, touches.count == 1, let touch = touches.first else {
@@ -118,6 +122,8 @@ private final class InwardEdgeGesture: UIGestureRecognizer {
         }
         tracked = touch
         start = touch.location(in: view)
+        previousSample = start
+        previousTimestamp = touch.timestamp
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -126,6 +132,12 @@ private final class InwardEdgeGesture: UIGestureRecognizer {
         let x = current.x - start.x
         let y = current.y - start.y
         distance = max(0, x)
+        let interval = tracked.timestamp - previousTimestamp
+        if interval > 0 {
+            releaseVelocity = interval <= 0.12 ? (current.x - previousSample.x) / interval : 0
+            previousSample = current
+            previousTimestamp = tracked.timestamp
+        }
         if state == .possible {
             guard max(abs(x), abs(y)) >= 8 else { return }
             state = x > abs(y) ? .began : .failed
@@ -137,6 +149,8 @@ private final class InwardEdgeGesture: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
         distance = max(0, tracked.location(in: view).x - start.x)
+        // A briefly moved and then held edge drag must still be cancellable.
+        if tracked.timestamp - previousTimestamp > 0.12 { releaseVelocity = 0 }
         state = state == .began || state == .changed ? .ended : .failed
     }
 
@@ -148,6 +162,9 @@ private final class InwardEdgeGesture: UIGestureRecognizer {
         super.reset()
         tracked = nil
         distance = 0
+        releaseVelocity = 0
+        previousSample = .zero
+        previousTimestamp = 0
     }
 
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }

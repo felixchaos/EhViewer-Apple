@@ -13,20 +13,13 @@ struct ReaderInteractiveBack: ViewModifier {
     @State private var finishing = false
 
     func body(content: Content) -> some View {
-        activeGesture(on: content.offset(x: offset).allowsHitTesting(!finishing))
-    }
-
-    @ViewBuilder private func activeGesture(on content: some View) -> some View {
-        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
-            content.gesture(ReaderBackEdgePan(onProgress: updateOffset, onFinish: finish))
-        } else {
-            content.background {
-                ReaderLegacyBackBridge(enabled: !finishing, onProgress: updateOffset, onFinish: finish)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea(.container)
-                .allowsHitTesting(false)
+        content.offset(x: offset).allowsHitTesting(!finishing)
+            .background {
+                ReaderBackBridge(enabled: !finishing, onProgress: updateOffset, onFinish: finish)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(.container)
+                    .allowsHitTesting(false)
             }
-        }
     }
 
     private func updateOffset(_ distance: CGFloat) {
@@ -67,57 +60,4 @@ struct ReaderInteractiveBack: ViewModifier {
     }
 }
 
-@available(iOS 18, *)
-private struct ReaderBackEdgePan: UIGestureRecognizerRepresentable {
-    let onProgress: (CGFloat) -> Void
-    let onFinish: (Bool, CGFloat) -> Void
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = context.coordinator
-        return pan
-    }
-
-    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
-        guard let view = pan.view else { return }
-        let distance = max(0, pan.translation(in: view).x)
-        switch pan.state {
-        case .began, .changed:
-            onProgress(min(distance, view.bounds.width))
-        case .ended:
-            let commit = distance > 80 || pan.velocity(in: view).x > 500
-            onFinish(commit, view.bounds.width)
-        case .cancelled, .failed:
-            onFinish(false, view.bounds.width)
-        default:
-            break
-        }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let view = gestureRecognizer.view else { return false }
-            let point = touch.location(in: view)
-            return view.bounds.contains(point) && point.x < view.bounds.minX + 24
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: pan.view)
-            return velocity.x > abs(velocity.y)
-        }
-
-        // For the same touch, page scrolling must wait for the edge pan to
-        // decide its direction. A recognized Back must not also turn a page.
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let reader = gestureRecognizer.view, let target = other.view,
-                  let scroll = target as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
-            return target.isDescendant(of: reader)
-        }
-    }
-}
 #endif

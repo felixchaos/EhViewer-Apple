@@ -90,7 +90,7 @@ enum EhOfflineUIFixture {
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
     static let readerLoadingMode: String? = {
         guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_LOADING"],
-              ["spread", "spread-reverse", "spread-error", "spread-wide-page", "vertical", "horizontal"].contains(mode) else { return nil }
+              ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "vertical", "horizontal"].contains(mode) else { return nil }
         return mode
     }()
     static let synthetic = GalleryInfo(

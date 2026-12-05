@@ -54,6 +54,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
     }
 
     @MainActor func testReaderBackWorksAfterAdvancingIntoFullscreen() throws {
+        XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         openReader(app, read: enterDetail(app))
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
@@ -79,9 +80,9 @@ final class ReaderBackNavigationUITests: XCTestCase {
         let artwork = app.descendants(matching: .any)["reader-drawn-page-1"].firstMatch
         XCTAssertTrue(artwork.waitForExistence(timeout: 8))
         let close = app.buttons["reader-close"]
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
         center.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "An artwork tap must hide the iOS 17 toolbar.")
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "The lower center must hide the iOS 17 toolbar.")
         edgeDrag(in: app, to: 0.065, atY: 0.30, fromX: 0.021, velocity: .slow, hold: 0.4)
         XCTAssertTrue(artwork.exists)
         center.tap()

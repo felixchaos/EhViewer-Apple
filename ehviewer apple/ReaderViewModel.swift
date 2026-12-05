@@ -1552,7 +1552,8 @@ class ReaderViewModel {
             let delay = retry == 0 && slowerPage == index ? 12 : 6
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return }
-            if EhOfflineUIFixture.readerLoadingMode == "spread-error", index == 1, retry == 0 {
+            if retry == 0, (mode == "spread-error" && index == 1)
+                || (mode == "spread-error-both" && (index == 1 || index == 2)) {
                 downloadProgress.removeValue(forKey: index)
                 errorPages.insert(index)
                 errorMessages[index] = "合成测试图片读取失败"

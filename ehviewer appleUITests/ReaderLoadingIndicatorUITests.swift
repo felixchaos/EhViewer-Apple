@@ -431,15 +431,16 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
     }
 
     @MainActor func testPrimaryFailureRetainsSecondImageAndOffersOneRetry() throws {
-        let app = try openReader(mode: "spread-error")
+        let app = try openReader(mode: "spread-error", splitCenter: true)
         let second = app.descendants(matching: .any)["reader-drawn-page-3"].firstMatch
-        let retry = app.buttons.matching(identifier: "重新加载")
+        let retry = app.buttons.matching(identifier: "reader-retry-page-2")
         XCTAssertTrue(second.waitForExistence(timeout: 18))
         XCTAssertTrue(retry.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(second.exists)
         XCTAssertEqual(retry.count, 1)
         XCTAssertFalse(app.descendants(matching: .any)["reader-image-loading"].exists)
-        XCTAssertTrue(app.staticTexts["第 2 页：合成测试图片读取失败"].exists)
+        XCTAssertEqual(retry.firstMatch.label, "重新加载第 2 页")
+        XCTAssertFalse(app.buttons["reader-retry-page-3"].exists)
         retry.firstMatch.tap()
         let loading = app.descendants(matching: .any).matching(identifier: "reader-image-loading")
         XCTAssertTrue(loading.firstMatch.waitForExistence(timeout: 5))
@@ -447,6 +448,50 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertEqual(loading.count, 1)
         XCTAssertTrue(app.descendants(matching: .any)["reader-drawn-spread"].firstMatch.waitForExistence(timeout: 16))
         XCTAssertTrue(loading.firstMatch.waitForNonExistence(timeout: 4))
+    }
+
+    @MainActor func testTwoFailedPagesRetryOnlyTheTappedPanel() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread-error-both", splitCenter: true)
+        let right = app.buttons["reader-retry-page-2"]
+        let left = app.buttons["reader-retry-page-3"]
+        XCTAssertTrue(right.waitForExistence(timeout: 24))
+        XCTAssertTrue(left.exists)
+        XCTAssertGreaterThan(right.frame.midX, app.frame.midX)
+        XCTAssertLessThan(left.frame.midX, app.frame.midX)
+
+        let seek = app.sliders["reader-seek-slider"]
+        let controls = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.75))
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 5))
+        controls.tap()
+        XCTAssertTrue(seek.waitForExistence(timeout: 4))
+        XCTAssertTrue(right.exists && left.exists)
+        controls.tap()
+        XCTAssertTrue(seek.waitForNonExistence(timeout: 4))
+
+        // Tap the information panel itself, not specifically the retry caption.
+        right.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(right.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(left.exists)
+        let recovered = app.descendants(matching: .any)["reader-drawn-page-2"].firstMatch
+        XCTAssertTrue(recovered.waitForExistence(timeout: 16))
+        XCTAssertTrue(left.exists, "The other page must stay failed until explicitly retried.")
+        XCTAssertFalse(app.descendants(matching: .any)["reader-drawn-page-3"].exists)
+
+        left.tap()
+        XCTAssertTrue(left.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(recovered.exists, "Keep the recovered page visible while its partner retries.")
+        let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
+        XCTAssertTrue(spread.waitForExistence(timeout: 16))
+
+        let detail = app.buttons["gallery-detail-read"].firstMatch
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.021, dy: 0.31))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.31))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(spread.waitForNonExistence(timeout: 6), app.debugDescription)
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: detail)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 6), .completed, app.debugDescription)
     }
 
     @MainActor func testVerticalHasOneIndicatorWhileAdjacentImagesLoad() throws {
