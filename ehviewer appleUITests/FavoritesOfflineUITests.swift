@@ -849,6 +849,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testDownloadLocalSearchKeepsLabelAndUsesExplicitApply() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
@@ -906,10 +907,34 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["无匹配下载"].waitForExistence(timeout: 6))
 
         open.tap()
-        app.buttons["downloads-search-cancel"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        clear.tap()
+        field.tap()
+        field.typeText("Crown Match")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let cancel = app.buttons["downloads-search-cancel"]
+        let wideEditor = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in app.frame.width > 800 && cancel.isHittable }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [wideEditor], timeout: 8), .completed)
+        XCTAssertEqual(field.value as? String, "Crown Match")
+        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["无匹配下载"].waitForExistence(timeout: 6))
+        XCTAssertEqual(committed.label, "joinedExact Title")
+        XCTAssertFalse(match.exists)
+
+        XCUIDevice.shared.orientation = .portrait
+        let clearApplied = app.buttons["downloads-search-clear-applied"]
+        let narrowList = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in app.frame.width < 500 && clearApplied.isHittable }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [narrowList], timeout: 8), .completed)
+        clearApplied.tap()
         XCTAssertTrue(match.waitForExistence(timeout: 6))
         XCTAssertFalse(committed.exists)
         XCTAssertFalse(app.staticTexts["Crown Other Label"].exists)
+        XCTAssertTrue(app.staticTexts["Crown Wrong Namespace"].exists)
     }
 
     @MainActor func testDownloadBilingualTitleSearchSurvivesRelaunch() {

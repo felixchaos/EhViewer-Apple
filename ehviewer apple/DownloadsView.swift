@@ -304,15 +304,27 @@ struct DownloadsView: View {
                 // 标签选择栏
                 labelPicker(base: base).disabled(isSelectMode)
                 if !searchText.isEmpty {
-                    Button { isSearching = true } label: {
-                        Label(searchText, systemImage: "magnifyingglass")
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) {
+                        Button { isSearching = true } label: {
+                            Label(searchText, systemImage: "magnifyingglass")
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("downloads-search-current")
+
+                        Button {
+                            applyDownloadSearch("")
+                        } label: {
+                            Label("清除筛选", systemImage: "xmark.circle.fill")
+                                .labelStyle(.iconOnly)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("downloads-search-clear-applied")
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, EhSpacing.page)
-                    .padding(.bottom, 8)
-                    .accessibilityIdentifier("downloads-search-current")
                     .disabled(isSelectMode)
                 }
 
@@ -399,11 +411,7 @@ struct DownloadsView: View {
             }
             #endif
             .sheet(isPresented: $isSearching) {
-                DownloadSearchEditor(initialQuery: searchText) { query in
-                    guard searchText != query else { return }
-                    searchText = query
-                    exitSelectMode()
-                }
+                DownloadSearchEditor(initialQuery: searchText, onApply: applyDownloadSearch)
             }
             // 批量移动标签 Sheet
             .sheet(isPresented: $showMoveLabelSheet) {
@@ -1127,6 +1135,12 @@ struct DownloadsView: View {
     }
 
     // MARK: - 主工具栏菜单
+
+    private func applyDownloadSearch(_ query: String) {
+        guard searchText != query else { return }
+        searchText = query
+        exitSelectMode()
+    }
 
     private func enterSelectMode() {
         isSelectMode = true
@@ -2392,7 +2406,7 @@ private struct DownloadSearchEditor: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { finish("") }
+                    Button("取消", action: close)
                         .accessibilityIdentifier("downloads-search-cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -2407,12 +2421,12 @@ private struct DownloadSearchEditor: View {
     private func apply() {
         let value = DownloadLocalSearch(query).query
         _ = GallerySearchHistory.record(value)
-        finish(value)
+        onApply(value)
+        close()
     }
 
-    private func finish(_ value: String) {
+    private func close() {
         focused = false
-        onApply(value)
         dismiss()
     }
 }
