@@ -381,6 +381,7 @@ struct AdvancedSearchView: View {
     private var normalSearchCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Normal Search")
+                .accessibilityIdentifier("advanced-search-normal-title")
                 .font(.subheadline.bold())
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -397,7 +398,8 @@ struct AdvancedSearchView: View {
 
             HStack {
                 Spacer()
-                Toggle("Enable advance options", isOn: $state.enableAdvance)
+                Toggle("Enable advanced options", isOn: $state.enableAdvance)
+                    .accessibilityIdentifier("advanced-search-enable")
                     .toggleStyle(.switch)
                     .font(.subheadline)
             }
@@ -461,20 +463,22 @@ struct AdvancedSearchView: View {
                 Image(systemName: state.searchMode == mode ? "largecircle.fill.circle" : "circle")
                     .font(.body)
                     .foregroundColor(state.searchMode == mode ? .accentColor : .secondary)
-                Text(mode.label)
+                Text(LocalizedStringKey(mode.label))
                     .font(.subheadline)
                     .foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("advanced-search-mode-\(mode.rawValue)")
+        .accessibilityAddTraits(state.searchMode == mode ? .isSelected : [])
     }
 
     // MARK: - Card 2: Advance Options
 
     private var advanceOptionsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Advance Options")
+            Text("Advanced Options")
                 .font(.subheadline.bold())
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -503,6 +507,7 @@ struct AdvancedSearchView: View {
 
                 HStack {
                     advCheck("Minimum Rating:", isOn: $state.enableMinRating)
+                        .accessibilityIdentifier("advanced-search-minimum-rating")
                     Spacer()
                     if state.enableMinRating {
                         Picker("", selection: $state.minRating) {
@@ -522,9 +527,11 @@ struct AdvancedSearchView: View {
 
                 HStack {
                     advCheck("Pages:", isOn: $state.enablePageRange)
+                        .accessibilityIdentifier("advanced-search-page-range")
                     if state.enablePageRange {
                         Spacer(minLength: 8)
-                        TextField("from", text: $state.pageFrom)
+                        TextField("Minimum pages", text: $state.pageFrom)
+                            .accessibilityIdentifier("advanced-search-page-from")
                             .focused($focusedField, equals: .pageFrom)
                             #if os(iOS)
                             .keyboardType(.numberPad)
@@ -534,7 +541,8 @@ struct AdvancedSearchView: View {
                         Text("to")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("to", text: $state.pageTo)
+                        TextField("Maximum pages", text: $state.pageTo)
+                            .accessibilityIdentifier("advanced-search-page-to")
                             .focused($focusedField, equals: .pageTo)
                             #if os(iOS)
                             .keyboardType(.numberPad)
@@ -576,7 +584,7 @@ struct AdvancedSearchView: View {
             .padding(.vertical, 3)
     }
 
-    private func advCheck(_ title: String, isOn: Binding<Bool>) -> some View {
+    private func advCheck(_ title: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
         Button { isOn.wrappedValue.toggle() } label: {
             HStack(spacing: 5) {
                 Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
@@ -591,6 +599,7 @@ struct AdvancedSearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
     }
 }
 

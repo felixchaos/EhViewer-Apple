@@ -9,11 +9,11 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         let sheet = app.navigationBars["搜索选项"]
 
         openOptions(in: app)
-        app.switches["Enable advance options"].firstMatch.tap()
-        let minimumRating = app.buttons["Minimum Rating:"].firstMatch
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        let minimumRating = app.buttons["advanced-search-minimum-rating"].firstMatch
         reveal(minimumRating, in: app)
         minimumRating.tap()
-        chooseRating("2 stars", next: "4 stars", in: app)
+        chooseRating(2, next: 4, in: app)
         sheet.buttons["应用"].tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         leaveSearchFocus(in: app)
@@ -23,7 +23,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertTrue(four.waitForExistence(timeout: 8))
 
         openOptions(in: app)
-        chooseRating("4 stars", next: "5 stars", in: app)
+        chooseRating(4, next: 5, in: app)
         sheet.buttons["取消"].tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         submit(in: app)
@@ -31,7 +31,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertFalse(five.exists)
 
         openOptions(in: app)
-        chooseRating("4 stars", next: "5 stars", in: app)
+        chooseRating(4, next: 5, in: app)
         let grabberArea = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.10))
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.92))
         grabberArea.press(forDuration: 0.05, thenDragTo: bottom)
@@ -40,8 +40,8 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertTrue(four.waitForExistence(timeout: 8))
         XCTAssertFalse(five.exists, "Swipe dismissal must not retain the draft.")
         openOptions(in: app)
-        reveal(app.buttons["4 stars"].firstMatch, in: app)
-        XCTAssertFalse(app.buttons["5 stars"].firstMatch.exists)
+        reveal(app.advancedRating(4), in: app)
+        XCTAssertFalse(app.advancedRating(5).exists)
         sheet.buttons["取消"].tap()
     }
 
@@ -97,11 +97,11 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
     }
 
-    @MainActor private func chooseRating(_ current: String, next: String, in app: XCUIApplication) {
-        let rating = app.buttons[current].firstMatch
+    @MainActor private func chooseRating(_ current: Int, next: Int, in app: XCUIApplication) {
+        let rating = app.advancedRating(current)
         reveal(rating, in: app)
         rating.tap()
-        app.buttons[next].firstMatch.tap()
+        app.advancedRating(next).tap()
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {

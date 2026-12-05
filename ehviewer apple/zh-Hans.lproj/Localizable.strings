@@ -2,3 +2,33 @@
 
 "Hide Sidebar" = "隐藏侧边栏";
 "Show Sidebar" = "显示侧边栏";
+
+/* Advanced gallery search */
+"Normal Search" = "搜索范围";
+"Normal search" = "全站搜索";
+"Subscription search" = "订阅搜索";
+"Specify uploader" = "按上传者搜索";
+"Specify tag" = "按标签搜索";
+"Enable advanced options" = "启用高级选项";
+"Advanced Options" = "高级选项";
+"Search Gallery Name" = "搜索画廊标题";
+"Search Gallery Tags" = "搜索画廊标签";
+"Search Gallery Description" = "搜索画廊描述";
+"Search Torrent Filenames" = "搜索种子文件名";
+"Only Show With Torrents" = "仅显示有种子的画廊";
+"Search Low-Power Tags" = "搜索低权重标签";
+"Search Downvoted Tags" = "搜索负票标签";
+"Search Expunged Galleries" = "仅显示已删除画廊";
+"Minimum Rating:" = "最低评分";
+"2 stars" = "2 星";
+"3 stars" = "3 星";
+"4 stars" = "4 星";
+"5 stars" = "5 星";
+"Pages:" = "页数范围";
+"Minimum pages" = "最少";
+"Maximum pages" = "最多";
+"to" = "至";
+"Disable default filters for:" = "停用默认筛选";
+"Language" = "语言";
+"Uploader" = "上传者";
+"Tags" = "标签";

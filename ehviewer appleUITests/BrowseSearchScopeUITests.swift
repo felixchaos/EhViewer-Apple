@@ -61,7 +61,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertEqual(entry.label, "kept")
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Normal Search"].isHittable)
+        XCTAssertTrue(app.staticTexts["advanced-search-normal-title"].isHittable)
         options.buttons["advanced-search-back"].tap()
         XCTAssertTrue(options.waitForNonExistence(timeout: 6))
         XCTAssertTrue(card.isHittable)
@@ -76,31 +76,39 @@ final class BrowseSearchScopeUITests: XCTestCase {
         continueAfterFailure = false
         let app = launch()
         let options = openAdvanced(in: app)
-        app.switches["Enable advance options"].firstMatch.tap()
-        let minimum = app.buttons["Minimum Rating:"].firstMatch
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        let minimum = app.buttons["advanced-search-minimum-rating"].firstMatch
         reveal(minimum, in: app)
         minimum.tap()
-        let current = app.buttons["2 stars"].firstMatch
+        let current = app.advancedRating(2)
         reveal(current, in: app)
         current.tap()
-        app.buttons["5 stars"].firstMatch.tap()
+        app.advancedRating(5).tap()
         options.buttons["应用"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic rating 5"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Synthetic rating 5 numbered page"].waitForExistence(timeout: 8))
     }
 
-    @MainActor func testAdvancedWatchedSearchUsesOnePageBoundWithoutKeyword() {
+    @MainActor func testChineseAdvancedWatchedSearchUsesOnePageBoundWithoutKeyword() {
         continueAfterFailure = false
-        let app = launch()
+        let app = launch(chinese: true)
         app.buttons["订阅"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
-        app.switches["Enable advance options"].firstMatch.tap()
-        let pages = app.buttons["Pages:"].firstMatch
+        XCTAssertEqual(app.staticTexts["advanced-search-normal-title"].label, "搜索范围")
+        let mode = app.buttons["advanced-search-mode-1"]
+        XCTAssertTrue(mode.isSelected)
+        XCTAssertEqual(mode.label, "订阅搜索")
+        let advanced = app.switches["advanced-search-enable"].firstMatch
+        XCTAssertEqual(advanced.label, "启用高级选项")
+        advanced.tap()
+        let pages = app.buttons["advanced-search-page-range"].firstMatch
         reveal(pages, in: app)
+        XCTAssertEqual(pages.label, "页数范围")
         pages.tap()
-        let from = app.textFields["from"].firstMatch
+        let from = app.textFields["advanced-search-page-from"].firstMatch
         reveal(from, in: app)
+        XCTAssertEqual(from.placeholderValue, "最少")
         from.tap()
         from.typeText("17")
         options.buttons["应用"].tap()
@@ -120,11 +128,11 @@ final class BrowseSearchScopeUITests: XCTestCase {
         try XCTUnwrap(tabs.allElementsBoundByIndex.first(where: \.isHittable)).tap()
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
-        app.switches["Enable advance options"].firstMatch.tap()
-        let pages = app.buttons["Pages:"].firstMatch
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        let pages = app.buttons["advanced-search-page-range"].firstMatch
         reveal(pages, in: app)
         pages.tap()
-        let from = app.textFields["from"].firstMatch
+        let from = app.textFields["advanced-search-page-from"].firstMatch
         reveal(from, in: app)
         from.tap()
         from.typeText("17")
@@ -210,11 +218,11 @@ final class BrowseSearchScopeUITests: XCTestCase {
         try XCTUnwrap(tabs.allElementsBoundByIndex.first(where: \.isHittable)).tap()
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
-        app.switches["Enable advance options"].firstMatch.tap()
-        let pages = app.buttons["Pages:"].firstMatch
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        let pages = app.buttons["advanced-search-page-range"].firstMatch
         reveal(pages, in: app)
         pages.tap()
-        let from = app.textFields["from"].firstMatch
+        let from = app.textFields["advanced-search-page-from"].firstMatch
         reveal(from, in: app)
         from.tap()
         from.typeText("17")
@@ -306,11 +314,14 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(element.isHittable, app.debugDescription)
     }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor private func launch(chinese: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
         app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
+        if chinese {
+            app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        }
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         return app
@@ -323,5 +334,11 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
         XCTAssertTrue(focused.waitForExistence(timeout: 5))
         focused.typeText(submit ? "offlineparity\n" : "offlineparity")
+    }
+}
+
+extension XCUIApplication {
+    @MainActor func advancedRating(_ value: Int) -> XCUIElement {
+        buttons.matching(NSPredicate(format: "label IN %@", ["\(value) stars", "\(value) 星"])).firstMatch
     }
 }

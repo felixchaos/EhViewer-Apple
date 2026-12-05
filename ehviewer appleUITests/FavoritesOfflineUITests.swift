@@ -1230,18 +1230,27 @@ final class FavoritesOfflineUITests: XCTestCase {
             let field = fields.min(by: { $0.frame.width < $1.frame.width })
             XCTAssertNotNil(field)
             field?.tap()
-            let advanced = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "高级搜索")).firstMatch
-            XCTAssertTrue(advanced.waitForExistence(timeout: 5))
-            if !advanced.isHittable { app.swipeUp() }
-            advanced.tap()
+            openFocusedAdvanced()
             XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 5))
         }
-        func chooseRating(_ current: String, _ next: String) {
-            let currentRating = app.buttons[current].firstMatch
+        func openFocusedAdvanced() {
+            let candidates = app.buttons.matching(identifier: "gallery-advanced-focus-entry")
+            XCTAssertTrue(candidates.firstMatch.waitForExistence(timeout: 5))
+            for _ in 0..<3 where !candidates.allElementsBoundByIndex.contains(where: \.isHittable) {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.52))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.26))
+                start.press(forDuration: 0.07, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+            }
+            let visible = candidates.allElementsBoundByIndex.first(where: \.isHittable)
+            XCTAssertNotNil(visible)
+            visible?.tap()
+        }
+        func chooseRating(_ current: Int, _ next: Int) {
+            let currentRating = app.advancedRating(current)
             if !currentRating.isHittable { app.swipeUp() }
             XCTAssertTrue(currentRating.waitForExistence(timeout: 5))
             currentRating.tap()
-            app.buttons[next].firstMatch.tap()
+            app.advancedRating(next).tap()
         }
         func apply() {
             let apply = app.buttons["应用"].firstMatch
@@ -1249,12 +1258,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openOptions()
-        app.switches["Enable advance options"].firstMatch.tap()
-        let rating = app.buttons["Minimum Rating:"].firstMatch
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        let rating = app.buttons["advanced-search-minimum-rating"].firstMatch
         if !rating.isHittable { app.swipeUp() }
         XCTAssertTrue(rating.waitForExistence(timeout: 5))
         rating.tap()
-        chooseRating("2 stars", "4 stars")
+        chooseRating(2, 4)
         apply()
         let four = app.staticTexts["Synthetic rating 4"].firstMatch
         let five = app.staticTexts["Synthetic rating 5"].firstMatch
@@ -1262,18 +1271,22 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic rating 4 cursor page"].waitForExistence(timeout: 8))
 
         openOptions()
-        chooseRating("4 stars", "5 stars")
+        chooseRating(4, 5)
         app.navigationBars["搜索选项"].buttons["取消"].tap()
         XCTAssertFalse(app.navigationBars["搜索选项"].exists)
         // The advanced form returns to search focus; leave the search panel
         // separately without submitting another query.
-        if !four.isHittable { app.buttons["取消"].firstMatch.tap() }
+        if !four.isHittable {
+            let exit = app.buttons.matching(NSPredicate(format: "label == %@", "退出搜索编辑")).firstMatch
+            if exit.isHittable { exit.tap() }
+            else if app.buttons["取消"].firstMatch.isHittable { app.buttons["取消"].firstMatch.tap() }
+        }
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: four)
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
         XCTAssertFalse(five.exists)
 
         openOptions()
-        chooseRating("4 stars", "5 stars")
+        chooseRating(4, 5)
         apply()
         XCTAssertTrue(five.waitForExistence(timeout: 8))
         XCTAssertFalse(four.exists)
@@ -1296,11 +1309,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("offline-filter-reset")
-        let advanced = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "高级搜索")).firstMatch
+        let advanced = app.buttons["gallery-advanced-focus-entry"].firstMatch
         XCTAssertTrue(advanced.waitForExistence(timeout: 5))
-        if !advanced.isHittable { app.swipeUp() }
         advanced.tap()
-        app.switches["Enable advance options"].firstMatch.tap()
+        app.switches["advanced-search-enable"].firstMatch.tap()
         app.buttons["应用"].firstMatch.tap()
 
         let relax = app.buttons["清除筛选条件"].firstMatch

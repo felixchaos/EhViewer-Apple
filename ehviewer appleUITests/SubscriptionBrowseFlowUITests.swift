@@ -53,7 +53,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         advancedEntry.tap()
         let optionsBar = app.navigationBars["搜索选项"]
         XCTAssertTrue(optionsBar.waitForExistence(timeout: 6))
-        let enable = app.switches["Enable advance options"].firstMatch
+        let enable = app.switches["advanced-search-enable"].firstMatch
         let initialFilter = enable.value as? String
         enable.tap()
         let draftFilter = enable.value as? String
@@ -101,15 +101,15 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         advanced.tap()
         XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
         XCTAssertEqual(app.buttons["advanced-search-query-open"].label, "fixtureflow")
-        app.switches["Enable advance options"].firstMatch.tap()
-        let rating = app.buttons["Minimum Rating:"].firstMatch
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        let rating = app.buttons["advanced-search-minimum-rating"].firstMatch
         if !rating.isHittable { app.swipeUp() }
         XCTAssertTrue(rating.waitForExistence(timeout: 5))
         rating.tap()
-        let stars = app.buttons["2 stars"].firstMatch
+        let stars = app.advancedRating(2)
         if !stars.isHittable { app.swipeUp() }
         stars.tap()
-        app.buttons["4 stars"].firstMatch.tap()
+        app.advancedRating(4).tap()
         app.buttons["应用"].firstMatch.tap()
         let relax = app.buttons["清除筛选条件"].firstMatch
         XCTAssertTrue(relax.waitForExistence(timeout: 8))
