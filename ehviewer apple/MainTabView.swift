@@ -41,6 +41,7 @@ struct MainTabView: View {
     @State private var drawerQuota = DrawerImageQuota()
     @AppStorage("show_eh_limits") private var showDrawerQuota = true
     private var accountProfile: AccountProfileStore { .shared }
+    private var drawerBackdrop: DrawerBackdrop { .shared }
     #endif
     private var isDirectReaderPresented: Bool {
         #if os(iOS)
@@ -110,7 +111,7 @@ struct MainTabView: View {
                 else if isTabletSidebarPresented { refreshDrawerQuota() }
             }
             .onChange(of: accountProfile.memberID) {
-                drawerAccountSheet = nil
+                if drawerAccountSheet?.id != DrawerAccountSheet.backdrop.id { drawerAccountSheet = nil }
                 if isTabletSidebarPresented { refreshDrawerQuota() }
                 else { drawerQuota.invalidate() }
             }
@@ -124,6 +125,9 @@ struct MainTabView: View {
                 case .login:
                     LoginView()
                         .presentationDragIndicator(.visible)
+                case .backdrop:
+                    DrawerBackdropEditor(backdrop: drawerBackdrop) { drawerAccountSheet = nil }
+                        .presentationDetents([.medium, .large])
                 case .avatar(let member):
                     NavigationStack {
                         ScrollView {
@@ -405,8 +409,24 @@ struct MainTabView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 160, alignment: .bottom)
         .background {
-            LinearGradient(colors: [Color.ehFixed(0x42352D), Color.ehFixed(0x26201C)],
-                           startPoint: .topTrailing, endPoint: .bottomLeading)
+            Button { drawerAccountSheet = .backdrop } label: {
+                GeometryReader { geometry in
+                    if let image = drawerBackdrop.image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                            .overlay(.black.opacity(0.48))
+                    } else {
+                        LinearGradient(colors: [Color.ehFixed(0x42352D), Color.ehFixed(0x26201C)],
+                                       startPoint: .topTrailing, endPoint: .bottomLeading)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更换侧栏背景")
+            .accessibilityValue(drawerBackdrop.image == nil ? "默认背景" : "本地背景")
+            .accessibilityIdentifier("android-drawer-background")
         }
         .task(id: accountProfile.memberID) {
             await accountProfile.refreshName()
@@ -414,10 +434,11 @@ struct MainTabView: View {
     }
 
     private enum DrawerAccountSheet: Identifiable {
-        case login, avatar(String)
+        case login, avatar(String), backdrop
         var id: String {
             switch self {
             case .login: "login"
+            case .backdrop: "backdrop"
             case .avatar(let member): "avatar-\(member)"
             }
         }

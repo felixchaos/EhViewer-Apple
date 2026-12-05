@@ -116,6 +116,27 @@ struct AccountProfileStoreTests {
         }
     }
 
+    #if os(iOS)
+    @Test func drawerBackdropPersistsSeparatelyAndRejectsBrokenReplacement() throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("DrawerBackdropTests.\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = DrawerBackdrop(directory: root.appendingPathComponent("backdrops"))
+        let avatarFiles = AccountAvatarFiles(directory: root.appendingPathComponent("avatars"))
+        let png = try AccountAvatarFiles.normalize(Self.samplePNG)
+        try store.replace(with: png)
+        try avatarFiles.save(png, for: "fixture")
+        #expect(store.image != nil)
+        #expect(throws: AccountAvatarFiles.ImportError.invalidImage) {
+            try store.replace(with: Data([0, 1, 2]))
+        }
+        let fresh = DrawerBackdrop(directory: root.appendingPathComponent("backdrops"))
+        #expect(fresh.image != nil)
+        try fresh.restoreDefault()
+        #expect(DrawerBackdrop(directory: root.appendingPathComponent("backdrops")).image == nil)
+        #expect(avatarFiles.load(for: "fixture") == png)
+    }
+    #endif
+
     private static let samplePNG = Data(base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")!
 }

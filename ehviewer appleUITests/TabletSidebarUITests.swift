@@ -4,6 +4,80 @@ import UIKit
 #endif
 
 final class TabletSidebarUITests: XCTestCase {
+    @MainActor func testDrawerBackgroundPersistsWithoutChangingAccountOrGallery() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_BACKDROP"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchArguments = ["-list_mode", "2"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        let tile = app.buttons["gallery-grid-900010000152"].firstMatch
+        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let background = app.buttons["android-drawer-background"].firstMatch
+        let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
+        let account = app.buttons["android-drawer-account-name"].firstMatch
+        let sample = app.buttons["drawer-background-sample"].firstMatch
+        let reset = app.buttons["drawer-background-reset"].firstMatch
+        let close = app.buttons["drawer-background-close"].firstMatch
+        let scrim = app.buttons["android-navigation-scrim"].firstMatch
+
+        func openEditor() throws {
+            let frame = background.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.minX + frame.width * 0.78 - app.frame.minX,
+                                     dy: frame.minY + frame.height * 0.31 - app.frame.minY)).tap()
+            XCTAssertTrue(sample.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertFalse(app.buttons["account-avatar-photo"].exists)
+        }
+        XCTAssertTrue(tile.waitForExistence(timeout: 8))
+        let anchor = tile.frame
+        try tapCenter(of: menu, in: app)
+        XCTAssertTrue(background.waitForExistence(timeout: 5))
+        try openEditor()
+        if reset.exists { reset.tap() }
+        close.tap()
+        XCTAssertEqual(background.value as? String, "默认背景")
+        let defaultPixels = background.screenshot().pngRepresentation
+        try openEditor()
+        sample.tap()
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        app.buttons["drawer-background-file"].firstMatch.tap()
+        let files = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.")).firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 8))
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertEqual(background.value as? String, "本地背景")
+        XCTAssertNotEqual(defaultPixels, background.screenshot().pngRepresentation)
+        XCTAssertEqual(account.label, "未登录")
+        XCTAssertEqual(avatar.value as? String, "默认头像")
+        try tapCenter(of: scrim, in: app)
+        XCTAssertEqual(tile.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(tile.frame.minY, anchor.minY, accuracy: 2)
+
+        app.terminate()
+        app.launch()
+        try tapCenter(of: menu, in: app)
+        XCTAssertTrue(background.waitForExistence(timeout: 5))
+        XCTAssertEqual(background.value as? String, "本地背景")
+        try openEditor()
+        reset.tap()
+        close.tap()
+        XCTAssertEqual(background.value as? String, "默认背景")
+        #else
+        throw XCTSkip("Requires wide iOS drawer")
+        #endif
+    }
+
     @MainActor func testDrawerAccountIdentityAndAvatarEditorKeepGallery() throws {
         #if os(iOS)
         continueAfterFailure = false

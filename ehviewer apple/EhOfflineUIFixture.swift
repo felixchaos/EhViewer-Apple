@@ -22,6 +22,20 @@ enum EhOfflineUIFixture {
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
     static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
     static let deepReaderDirectory = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DEEP_READER_DIRECTORY"] == "1"
+    static var drawerBackdropSample: URL? {
+        guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_BACKDROP"] == "1" else { return nil }
+        return URL.temporaryDirectory.appendingPathComponent("drawer-background-fixture.png")
+    }
+
+    private static func seedDrawerBackdropSample() {
+        guard let sample = drawerBackdropSample else { return }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 100)).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 240, height: 100))
+        }
+        try? png.write(to: sample, options: .atomic)
+    }
+
     static let drawerAccounts = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_ACCOUNTS"] == "1"
     static var drawerMember: String?
 
@@ -290,6 +304,7 @@ enum EhOfflineUIFixture {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
 
     static func seed() {
+        seedDrawerBackdropSample()
         if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] != "1" {
             UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.storageKey)
             UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.enabledKey)

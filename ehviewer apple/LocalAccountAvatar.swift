@@ -38,7 +38,7 @@ struct LocalAccountAvatar: View {
     }
 }
 
-private nonisolated struct PickedAccountAvatar: Transferable {
+nonisolated struct PickedLocalAppearanceImage: Transferable {
     let png: Data
 
     static var transferRepresentation: some TransferRepresentation {
@@ -140,7 +140,7 @@ struct LocalAccountAvatarEditor: View {
 
     private func importPhoto(_ selection: PhotosPickerItem) async {
         do {
-            let picked = try await selection.loadTransferable(type: PickedAccountAvatar.self)
+            let picked = try await selection.loadTransferable(type: PickedLocalAppearanceImage.self)
             guard photo == selection else { return }
             photo = nil
             guard let picked else {
