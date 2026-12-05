@@ -693,6 +693,83 @@ final class DetailTagLayoutUITests: XCTestCase {
         return entry
     }
 
+    @MainActor func testGalleryVersionSheetCancelAndOpenPreserveOriginal() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("gallery-versions")
+        let entry = openGalleryVersionDetail(app)
+        let entryY = entry.frame.minY
+        entry.tap()
+        let cancel = app.buttons["gallery-version-cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8), app.debugDescription)
+        let first = app.buttons["gallery-version-900010019005"].firstMatch
+        let second = app.buttons["gallery-version-900010019006"].firstMatch
+        XCTAssertTrue(first.label.contains("Atlas Revised"))
+        XCTAssertTrue(first.label.contains("2026-01-02 12:00"))
+        XCTAssertTrue(second.label.contains("Atlas Field Edition"))
+        XCTAssertTrue(second.label.contains("2026-03-04 13:00"))
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        XCTAssertFalse(app.buttons["gallery-version-900010019008"].exists)
+        XCTAssertFalse(app.buttons["gallery-version-900010019001"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "gallery-version-900010019006").count, 1)
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
+        XCTAssertEqual(entry.frame.minY, entryY, accuracy: 3)
+
+        entry.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        second.tap()
+        waitForLabel(title, fragment: "Atlas Field Edition")
+        XCTAssertFalse(entry.isHittable)
+        XCTAssertTrue(app.buttons["gallery-detail-read"].firstMatch.isHittable)
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
+        XCTAssertTrue(entry.isHittable)
+        XCTAssertEqual(entry.frame.minY, entryY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testWideGalleryVersionSelectionAndMissingVersionList() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchGalleryInformation("gallery-versions")
+        let entry = openGalleryVersionDetail(app)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        entry.tap()
+        let row = app.buttons["gallery-version-900010019005"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        waitForLabel(title, fragment: "Atlas Revised")
+        XCTAssertFalse(entry.exists)
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(entry.isHittable)
+        XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor private func openGalleryVersionDetail(_ app: XCUIApplication) -> XCUIElement {
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let entry = app.buttons["gallery-detail-new-versions"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
+        let scroll = app.scrollViews.firstMatch
+        for _ in 0..<4 where !entry.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(entry.isHittable, app.debugDescription)
+        return entry
+    }
+
     @MainActor private func launchGalleryInformation(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"

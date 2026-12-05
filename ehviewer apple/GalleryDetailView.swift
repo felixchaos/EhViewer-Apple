@@ -148,6 +148,9 @@ struct GalleryDetailView: View {
     @State private var coverPreview: CoverPreview?
     @State private var coverSearch: GalleryCoverSearchRoute?
     @State private var showGalleryInfo = false
+    @State private var showVersions = false
+    @State private var pendingVersion: WorkspaceGalleryDestination?
+    @State private var openVersion: WorkspaceGalleryDestination?
     @State private var showAllTags = false
     @State private var showRatingDialog = false
     @State private var showAllPreviews = false
@@ -192,6 +195,19 @@ struct GalleryDetailView: View {
                 headerSection
                     // The floating Back target is 44 pt tall; keep it above the cover.
                     .padding(.top, backButtonClearance)
+                if let versions = vm.detail?.newVersions, !versions.isEmpty {
+                    Button {
+                        showVersions = true
+                    } label: {
+                        Label("新版本", systemImage: "doc.on.doc")
+                            .font(EhFont.body)
+                            .foregroundStyle(EhColor.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("gallery-detail-new-versions")
+                }
                 Divider()
                 actionBar
                     .padding(.vertical, 10)
@@ -256,6 +272,14 @@ struct GalleryDetailView: View {
                 .frame(minWidth: 520, minHeight: 520)
         }
         #endif
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showVersions, onDismiss: openSelectedVersion) {
+            versionPicker.presentationBackground(.clear)
+        }
+        #else
+        .sheet(isPresented: $showVersions, onDismiss: openSelectedVersion) { versionPicker }
+        #endif
+        .navigationDestination(item: $openVersion) { AnyView($0.view()) }
         .navigationDestination(isPresented: $showGalleryInfo) {
             if let detail = vm.detail {
                 GalleryMetadataView(
@@ -616,6 +640,26 @@ struct GalleryDetailView: View {
             }
         }
         .padding(EhSpacing.page)
+    }
+
+    private var versionPicker: some View {
+        GalleryVersionPicker(versions: vm.detail?.newVersions ?? [], onSelect: { version in
+            guard showVersions else { return }
+            pendingVersion = WorkspaceGalleryDestination(
+                gallery: GalleryInfo(gid: version.gid, token: version.token, title: version.name,
+                                     posted: version.posted.isEmpty ? nil : version.posted),
+                origin: tagOrigin, route: tagRoute, extra: tagExtra, filters: tagFilters
+            )
+            showVersions = false
+        }, onCancel: {
+            pendingVersion = nil
+            showVersions = false
+        })
+    }
+
+    private func openSelectedVersion() {
+        openVersion = pendingVersion
+        pendingVersion = nil
     }
 
     private func detailMetadataSummary(_ detail: GalleryDetail) -> some View {

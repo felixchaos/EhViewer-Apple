@@ -131,7 +131,7 @@ public enum GalleryDetailParser {
         }
 
         // 11. NewVersions (对应 Android #gnd 解析)
-        detail.newVersions = parseNewVersions(doc)
+        detail.newVersions = parseNewVersions(doc, excluding: detail.info.gid)
 
         return detail
     }
@@ -283,35 +283,39 @@ public enum GalleryDetailParser {
 
     // MARK: - 解析新版本 (对应 Android #gnd 解析)
 
-    private static func parseNewVersions(_ doc: Document) -> [NewVersion] {
-        guard let gnd = try? doc.select("#gnd").first() else { return [] }
+    private static func parseNewVersions(_ doc: Document, excluding currentGID: Int64) -> [NewVersion] {
+        guard let block = try? doc.select("#gnd").first() else { return [] }
 
-        var versions: [NewVersion] = []
-        let textNodes = gnd.textNodes()
+        var seen = Set([currentGID])
+        return block.children().array().compactMap { link in
+            guard link.tagName() == "a",
+                  let href = try? link.attr("href"),
+                  let id = versionIdentity(href),
+                  let name = try? link.text(), !name.isEmpty,
+                  seen.insert(id.gid).inserted else { return nil }
 
-        for child in gnd.children().array() {
-            guard let href = try? child.attr("href"), !href.isEmpty else { continue }
-
-            let name = (try? child.text()) ?? ""
-            var posted = ""
-            // Android: textNodes.get(versionList.size()) — 每个成功版本对应一个文本节点
-            if versions.count < textNodes.count {
-                posted = textNodes[versions.count].text().trimmingCharacters(in: .whitespaces)
-            }
-
-            // 从 URL 提取 gid/token
-            var gid: Int64 = 0
-            var token = ""
-            let range = NSRange(href.startIndex..., in: href)
-            if let match = detailUrlRegex.firstMatch(in: href, range: range) {
-                if let r = Range(match.range(at: 1), in: href) { gid = Int64(href[r]) ?? 0 }
-                if let r = Range(match.range(at: 2), in: href) { token = String(href[r]) }
-            }
-
-            versions.append(NewVersion(gid: gid, token: token, name: name, posted: posted))
+            // Date text is local to this link, not an index into all sibling
+            // text nodes (which can also contain labels or malformed entries).
+            let adjacent = (link.nextSibling() as? TextNode)?.text() ?? ""
+            let posted = adjacent.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+            return NewVersion(gid: id.gid, token: id.token, name: name, posted: posted)
         }
+    }
 
-        return versions
+    private static func versionIdentity(_ raw: String) -> (gid: Int64, token: String)? {
+        guard let parts = URLComponents(string: raw) else { return nil }
+        if let host = parts.host?.lowercased() {
+            guard [EhURL.domainE, EhURL.domainEX].contains(host),
+                  let scheme = parts.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                  parts.port == nil, parts.user == nil, parts.password == nil else { return nil }
+        } else if parts.scheme != nil {
+            return nil
+        }
+        let path = parts.percentEncodedPath
+        guard path.range(of: #"\A/g/[0-9]+/[0-9a-f]{10}/?\z"#, options: .regularExpression) != nil else { return nil }
+        let segments = path.split(separator: "/")
+        guard let gid = Int64(segments[1]), gid > 0 else { return nil }
+        return (gid, String(segments[2]))
     }
 
     // MARK: - 解析预览页数 (对应 Android parsePreviewPages(Document, String))

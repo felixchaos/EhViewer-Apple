@@ -6,6 +6,7 @@ import UIKit
 import EhDownload
 import EhDatabase
 import EhModels
+import EhParser
 import EhSettings
 import EhSpider
 import SQLite3
@@ -125,6 +126,25 @@ enum EhOfflineUIFixture {
         guard enabled else { return nil }
         return ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_INFO"]
     }()
+
+    private static func seedGalleryVersions() -> [NewVersion] {
+        guard galleryInfoMode == "gallery-versions" else { return [] }
+        let first = GalleryInfo(gid: 900010019005, token: "aa22334455", title: "Atlas Revised", pages: 30)
+        let second = GalleryInfo(gid: 900010019006, token: "bb22334455", title: "Atlas Field Edition", pages: 36)
+        let html = """
+        <link rel="canonical" href="https://e-hentai.org/g/900010019001/aabbccddee/">
+        <h1 id="gn">Field Atlas</h1><div id="gnd">Newer versions:
+        <a href="https://e-hentai.org/g/900010019005/aa22334455/">Atlas Revised</a>, 2026-01-02 12:00<br>
+        <a href="https://fixture.invalid/?go=https://e-hentai.org/g/900010019008/dd22334455/">Foreign URL</a>, 2025-01-01<br>
+        <a href="/g/900010019006/bb22334455/">Atlas Field Edition</a>, 2026-03-04 13:00<br>
+        <a href="/g/900010019006/bb22334455/">Duplicate Field Edition</a><br>
+        <a href="/g/900010019001/aabbccddee/">Original Self Link</a><br>
+        </div>
+        """
+        GalleryCache.shared.putDetail(.init(info: first))
+        GalleryCache.shared.putDetail(.init(info: second))
+        return (try? GalleryDetailParser.parse(html).newVersions) ?? []
+    }
 
     private static var coverSearchFixtureURL: URL? {
         guard let galleryInfoMode, galleryInfoMode.hasPrefix("cover-search-") else { return nil }
@@ -575,7 +595,8 @@ enum EhOfflineUIFixture {
                 torrentUrl: noTorrents ? nil : "https://e-hentai.org/gallerytorrents.php?gid=900010019001&token=aabbccddee",
                 archiveUrl: galleryResourceFixture ? "https://fixture.invalid/archiver.php" : nil,
                 parent: parentLink, visible: "Yes", language: "Japanese", size: "12.50 MB",
-                favoriteCount: 6, isFavorited: true, ratingCount: 17))
+                favoriteCount: 6, isFavorited: true, ratingCount: 17,
+                newVersions: seedGalleryVersions()))
             GalleryCache.shared.putDetail(.init(info: galleryInfoParent))
         }
         GalleryCache.shared.putDetail(.init(info: cloud, isFavorited: true))
