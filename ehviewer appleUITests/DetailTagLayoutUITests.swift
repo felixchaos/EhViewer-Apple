@@ -604,6 +604,95 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testCoverSearchRetriesPaginatesAndReturnsToOriginalDetail() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("cover-search-retry")
+        let entry = try openCoverSearchDetail(app)
+        let anchor = entry.frame.minY
+        entry.tap()
+        let bar = app.navigationBars["封面搜索"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        let retry = app.buttons["cover-search-retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["封面搜索失败"].exists)
+        retry.tap()
+        let first = app.buttons["cover-search-result-900010019003"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8), app.debugDescription)
+        let next = app.buttons["cover-search-next"].firstMatch
+        XCTAssertTrue(next.isHittable)
+        next.tap()
+        XCTAssertTrue(app.staticTexts["无法加载下一页"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(first.isHittable)
+        next.tap()
+        let second = app.buttons["cover-search-result-900010019004"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        XCTAssertFalse(next.exists, "A returned repeat cursor must not loop.")
+        XCTAssertEqual(app.buttons.matching(identifier: "cover-search-result-900010019003").count, 1)
+
+        let resultAnchor = second.frame.minY
+        second.tap()
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(title.label, "Second botanical match")
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(second.isHittable)
+        XCTAssertEqual(second.frame.minY, resultAnchor, accuracy: 3)
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.isHittable)
+        XCTAssertEqual(entry.frame.minY, anchor, accuracy: 3)
+        XCTAssertEqual(app.buttons["gallery-detail-copy-title"].firstMatch.label, "Field Atlas [Spring] & Sky+")
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testWideCoverSearchRejectsForeignCursorAndHandlesMissingCache() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchGalleryInformation("cover-search-untrusted")
+        var entry = try openCoverSearchDetail(app)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        let selectedAnchor = entry.frame.minY
+        entry.tap()
+        let bar = app.navigationBars["封面搜索"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["cover-search-result-900010019003"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["cover-search-next"].exists)
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.isHittable, app.debugDescription)
+        XCTAssertEqual(entry.frame.minY, selectedAnchor, accuracy: 3)
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_GALLERY_INFO"] = "cover-search-missing"
+        app.launch()
+        entry = try openCoverSearchDetail(app)
+        entry.tap()
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["封面缓存不可用"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["cover-search-next"].exists)
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.isHittable, app.debugDescription)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor private func openCoverSearchDetail(_ app: XCUIApplication) throws -> XCUIElement {
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let entry = app.buttons["gallery-detail-cover-search"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        let scroll = app.scrollViews.firstMatch
+        for _ in 0..<6 where !entry.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(entry.isHittable, app.debugDescription)
+        return entry
+    }
+
     @MainActor private func launchGalleryInformation(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"

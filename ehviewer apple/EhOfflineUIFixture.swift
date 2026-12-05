@@ -126,6 +126,58 @@ enum EhOfflineUIFixture {
         return ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_INFO"]
     }()
 
+    private static var coverSearchFixtureURL: URL? {
+        guard let galleryInfoMode, galleryInfoMode.hasPrefix("cover-search-") else { return nil }
+        return URL(string: "https://eh-offline-fixture.invalid/\(galleryInfoMode).png")
+    }
+    private static let firstCoverMatch = GalleryInfo(
+        gid: 900010019003, token: "eeff112233", title: "First botanical match", pages: 7
+    )
+    private static let secondCoverMatch = GalleryInfo(
+        gid: 900010019004, token: "ff11223344", title: "Second botanical match", pages: 5
+    )
+    private enum CoverSearchFixtureError: Error { case rejected }
+    private static var coverSearchAttempts = 0
+    private static var coverAppendAttempts = 0
+
+    static func coverSearchFirstPage(image: Data) async throws -> GalleryListResult? {
+        guard enabled else { return nil }
+        guard coverSearchFixtureURL != nil, galleryInfoMode != "cover-search-missing",
+              image.starts(with: [0xff, 0xd8, 0xff]) else { throw CoverSearchFixtureError.rejected }
+        coverSearchAttempts += 1
+        let attempt = coverSearchAttempts
+        try await Task.sleep(for: .milliseconds(350))
+        if galleryInfoMode == "cover-search-retry", attempt == 1 { throw CoverSearchFixtureError.rejected }
+        let cursor = galleryInfoMode == "cover-search-untrusted"
+            ? "https://fixture.invalid/?f_shash=atlas&next=42" : "/?f_shash=atlas&next=42"
+        return GalleryListResult(galleries: [firstCoverMatch], pages: -1, nextHref: cursor)
+    }
+
+    static func coverSearchNextPage(url: URL) async throws -> GalleryListResult? {
+        guard enabled else { return nil }
+        guard galleryInfoMode == "cover-search-retry", url.absoluteString == "https://e-hentai.org/?f_shash=atlas&next=42" else {
+            throw CoverSearchFixtureError.rejected
+        }
+        coverAppendAttempts += 1
+        if coverAppendAttempts == 1 { throw CoverSearchFixtureError.rejected }
+        return GalleryListResult(galleries: [firstCoverMatch, secondCoverMatch], pages: -1,
+                                 nextHref: "/?f_shash=atlas&next=42")
+    }
+
+    private static func seedCoverSearch() {
+        guard let url = coverSearchFixtureURL, let data = coverImageData(for: url),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                             headerFields: ["Content-Type": "image/png"]) else { return }
+        var request = URLRequest(url: url)
+        request.setValue(EhURL.host(for: AppSettings.shared.gallerySite), forHTTPHeaderField: "Referer")
+        URLCache.shared.removeCachedResponse(for: request)
+        if galleryInfoMode != "cover-search-missing" {
+            URLCache.shared.storeCachedResponse(.init(response: response, data: data), for: request)
+        }
+        GalleryCache.shared.putDetail(.init(info: firstCoverMatch))
+        GalleryCache.shared.putDetail(.init(info: secondCoverMatch))
+    }
+
     static var usesRegularDetailToolbar: Bool { galleryInfoMode == "refresh-wide" }
     private enum GalleryRefreshFixtureError: Error { case rejected }
     private static var galleryRefreshRequests = 0
@@ -199,7 +251,7 @@ enum EhOfflineUIFixture {
 
     private static let galleryInfoChild = GalleryInfo(
         gid: 900010019001, token: "aabbccddee", title: "Field Atlas [Spring] & Sky+",
-        titleJpn: "野外図鑑", category: .misc, posted: "2025-05-06 07:08",
+        titleJpn: "野外図鑑", thumb: coverSearchFixtureURL?.absoluteString, category: .misc, posted: "2025-05-06 07:08",
         uploader: "Fixture Botanist", rating: 4.25, pages: 24, favoriteName: "Field Notes"
     )
     private static let galleryInfoParent = GalleryInfo(
@@ -511,6 +563,7 @@ enum EhOfflineUIFixture {
         }
         if let similarGalleryFixture { GalleryCache.shared.putDetail(similarGalleryFixture) }
         if let galleryInfoMode {
+            seedCoverSearch()
             let parentLink = galleryInfoMode == "unsafe"
                 ? "https://fixture.invalid/g/900010019002/112233aabb/"
                 : "https://e-hentai.org/g/900010019002/112233aabb/"
@@ -700,8 +753,9 @@ enum EhOfflineUIFixture {
                 ])
             }
         }
-        guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1",
-              url == coverPreviewFixtureURL else { return nil }
+        guard enabled, url == coverSearchFixtureURL
+                || (ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1"
+                    && url == coverPreviewFixtureURL) else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: CGSize(width: 120, height: 200), format: format).pngData { ctx in

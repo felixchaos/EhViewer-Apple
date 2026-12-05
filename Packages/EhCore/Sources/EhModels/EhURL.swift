@@ -92,6 +92,18 @@ public enum EhURL {
             : "https://upld.e-hentai.org/image_lookup.php"
     }
 
+    /// File-search pagination stays on its original gallery site, not the upload host.
+    public static func imageSearchNavigationURL(_ href: String, site: EhSite) -> URL? {
+        guard !href.isEmpty, let base = URL(string: host(for: site)),
+              let url = URL(string: href, relativeTo: base)?.absoluteURL,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.host == base.host,
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              (parts.path == "/" || parts.path == "/index.php" || parts.path.isEmpty),
+              let query = parts.percentEncodedQuery, !query.isEmpty else { return nil }
+        return url
+    }
+
     public static func uconfigUrl(for site: EhSite) -> String {
         "\(host(for: site))uconfig.php"
     }

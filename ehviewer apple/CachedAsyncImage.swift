@@ -232,13 +232,7 @@ enum ThumbnailImageLoader {
         fixCoverLink: Bool,
         fetch: Fetch = { try await EhAPI.shared.thumbnailData(for: $0) }
     ) async -> PlatformImage? {
-        let candidates = ThumbnailRequestPolicy.candidates(for: url, site: site, fixLink: fixCoverLink)
-        let referer = EhURL.host(for: site)
-        let requests = candidates.map { target in
-            var request = URLRequest(url: target, cachePolicy: .useProtocolCachePolicy)
-            request.setValue(referer, forHTTPHeaderField: "Referer")
-            return (target, request)
-        }
+        let requests = thumbnailRequests(url: url, site: site, fixCoverLink: fixCoverLink)
 
         for (target, request) in requests {
             guard !Task.isCancelled else { return nil }
@@ -260,6 +254,28 @@ enum ThumbnailImageLoader {
             }
         }
         return nil
+    }
+
+    /// Look up the same cached request used by the displayed cover; never fetch another image here.
+    static func cachedCoverData(url: URL, site: EhSite, fixCoverLink: Bool) -> Data? {
+        for (_, request) in thumbnailRequests(url: url, site: site, fixCoverLink: fixCoverLink) {
+            if let response = URLCache.shared.cachedResponse(for: request),
+               let http = response.response as? HTTPURLResponse,
+               (200...299).contains(http.statusCode), !response.data.isEmpty {
+                return response.data
+            }
+        }
+        return nil
+    }
+
+    private static func thumbnailRequests(url: URL, site: EhSite, fixCoverLink: Bool) -> [(URL, URLRequest)] {
+        let candidates = ThumbnailRequestPolicy.candidates(for: url, site: site, fixLink: fixCoverLink)
+        let referer = EhURL.host(for: site)
+        return candidates.map { target in
+            var request = URLRequest(url: target, cachePolicy: .useProtocolCachePolicy)
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+            return (target, request)
+        }
     }
 
     /// 网络下载单个 URL — 带重试

@@ -146,6 +146,7 @@ struct GalleryDetailView: View {
     @State private var vm = GalleryDetailViewModel()
     @State private var relatedList: RelatedList?
     @State private var coverPreview: CoverPreview?
+    @State private var coverSearch: GalleryCoverSearchRoute?
     @State private var showGalleryInfo = false
     @State private var showAllTags = false
     @State private var showRatingDialog = false
@@ -200,7 +201,25 @@ struct GalleryDetailView: View {
                     Divider()
                     detailMetadataSummary(detail)
                     Divider()
-                    similarityAction(GallerySimilarity.resolve(detail))
+                    HStack(spacing: 0) {
+                        similarityAction(GallerySimilarity.resolve(detail))
+                        if detail.info.gid > 0, let url = detailCoverURL {
+                            Button {
+                                coverSearch = .init(url: url, site: AppSettings.shared.gallerySite,
+                                                    fixCoverLink: AppSettings.shared.fixThumbUrl)
+                            } label: {
+                                Label("封面搜索", systemImage: "photo.badge.magnifyingglass")
+                                    .font(EhFont.body)
+                                    .frame(minHeight: 44)
+                                    .padding(.horizontal, 8)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(EhColor.accent)
+                            .accessibilityIdentifier("gallery-detail-cover-search")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Divider()
                 }
 
@@ -249,6 +268,12 @@ struct GalleryDetailView: View {
                                                     route: tagRoute, extra: tagExtra, filters: tagFilters)
                     }
                 )
+            }
+        }
+        .navigationDestination(item: $coverSearch) { route in
+            GalleryCoverSearchPage(route: route) { result in
+                WorkspaceGalleryDestination(gallery: result, origin: tagOrigin,
+                                            route: tagRoute, extra: tagExtra, filters: tagFilters)
             }
         }
         .navigationDestination(item: $relatedList) { route in
@@ -327,8 +352,10 @@ struct GalleryDetailView: View {
             }
         }
         #endif
-        .task(id: gallery.gid) {
-            // 画廊 ID 变更时重置 VM 状态并重新加载 (修复 SwiftUI 视图复用 bug)
+        .task(id: gallery) {
+            // Popping a child route is not a new gallery load. Removing and readding
+            // the detail sections can otherwise reset a scrolled parent on return.
+            guard !vm.hasCurrentDetail(gid: gallery.gid, token: gallery.token) else { return }
             vm.reset()
             await vm.loadDetail(gid: gallery.gid, token: gallery.token)
         }
@@ -1209,6 +1236,7 @@ struct ReaderLaunchItem: Identifiable {
 class GalleryDetailViewModel {
     private(set) var isLoading = false
     private var detailLoadID: UUID?
+    private var loadedDetailContext: CloudFavoriteContext?
     var errorMessage: String?
     var detail: GalleryDetail?
     private var favoriteMutationInFlight = false
@@ -1280,6 +1308,7 @@ class GalleryDetailViewModel {
         downloadPollingTask?.cancel()
         downloadPollingTask = nil
         detailLoadID = nil
+        loadedDetailContext = nil
         isLoading = false
         errorMessage = nil
         detail = nil
@@ -1354,6 +1383,7 @@ class GalleryDetailViewModel {
             self.detail = isCached ? GalleryCache.shared.getDetail(gid: gid).flatMap {
                 $0.info.token == token ? $0 : nil
             } ?? result : result
+            loadedDetailContext = context
             applyFavoriteState(gid: gid, cloud: self.detail?.isFavorited ?? result.isFavorited,
                                readLocal: readLocalFavorite)
             downloadState = dlState
@@ -1368,6 +1398,11 @@ class GalleryDetailViewModel {
                 errorMessage = EhError.localizedMessage(for: error)
             }
         }
+    }
+
+    func hasCurrentDetail(gid: Int64, token: String) -> Bool {
+        detail?.info.gid == gid && detail?.info.token == token
+            && loadedDetailContext == GalleryActionService.shared.cloudFavoriteContext
     }
 
     private func applyFavoriteState(gid: Int64, cloud: Bool, readLocal: (() throws -> Bool)?) {

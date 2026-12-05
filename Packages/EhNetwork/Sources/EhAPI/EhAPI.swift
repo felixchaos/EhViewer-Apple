@@ -914,9 +914,10 @@ public actor EhAPI {
         imageData: Data, filename: String,
         useSimilarity: Bool = true,
         onlyCovers: Bool = false,
-        searchExpunged: Bool = false
+        searchExpunged: Bool = false,
+        site explicitSite: EhSite? = nil
     ) async throws -> GalleryListResult {
-        let site = AppSettings.shared.gallerySite
+        let site = explicitSite ?? AppSettings.shared.gallerySite
         let urlString = EhURL.imageLookupUrl(for: site)
         guard let url = URL(string: urlString) else {
             throw EhError.invalidUrl
@@ -951,16 +952,17 @@ public actor EhAPI {
         let (data, response) = try await noRedirectData(for: request)
 
         // 处理 302 重定向 (对应 Android followRedirects=false + 手动跟随)
-        if let httpResponse = response as? HTTPURLResponse,
-           httpResponse.statusCode == 302,
-           let location = httpResponse.value(forHTTPHeaderField: "Location"),
-           let redirectUrl = URL(string: location) {
+        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 302 {
+            guard let location = httpResponse.value(forHTTPHeaderField: "Location"),
+                  let redirectUrl = EhURL.imageSearchNavigationURL(location, site: site) else {
+                throw EhError.invalidUrl
+            }
             let redirectRequest = EhRequestBuilder.buildGetRequest(url: redirectUrl, referer: referer)
             let (redirectData, redirectResponse) = try await sanitizedData(for: redirectRequest)
             try checkResponse(redirectResponse, data: redirectData)
             let body = String(data: redirectData, encoding: .utf8) ?? ""
             var result = try GalleryListParser.parse(body)
-            // 批量填充 API 数据
+            guard !Task.isCancelled, site == AppSettings.shared.gallerySite else { throw CancellationError() }
             try await fillGalleryListByApi(galleries: &result.galleries)
             return result
         }
@@ -968,6 +970,7 @@ public actor EhAPI {
         try checkResponse(response, data: data)
         let body = String(data: data, encoding: .utf8) ?? ""
         var result = try GalleryListParser.parse(body)
+        guard !Task.isCancelled, site == AppSettings.shared.gallerySite else { throw CancellationError() }
         try await fillGalleryListByApi(galleries: &result.galleries)
         return result
     }
