@@ -43,14 +43,16 @@ enum EhOfflineUIFixture {
     private static let startupSiteID = ProcessInfo.processInfo.environment["EH_FIXTURE_SITE_STARTUP"]
         .flatMap { UUID(uuidString: $0) }
     static let startupSiteFlow = inlineLoginFlow && startupSiteID != nil
+    static let startupAdmissionFlow = startupSiteFlow && ProcessInfo.processInfo.environment["EH_FIXTURE_ADMISSION"] == "1"
     static var drawerMember: String?
 
     private static func seedStartupSite() {
         guard startupSiteFlow, let id = startupSiteID?.uuidString else { return }
         let marker = "eh_offline_startup_site_fixture"
         guard UserDefaults.standard.string(forKey: marker) != id else { return }
-        AppSettings.shared.showWarning = false
-        AppSettings.shared.enableSecurity = false
+        AppSettings.shared.showWarning = startupAdmissionFlow
+        AppSettings.shared.enableSecurity = startupAdmissionFlow
+        if startupAdmissionFlow { AppSettings.shared.securityDelay = 0 }
         AppSettings.shared.skipSignIn = false
         AppSettings.shared.hasSelectedSite = false
         AppSettings.shared.gallerySite = .eHentai

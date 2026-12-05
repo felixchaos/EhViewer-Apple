@@ -78,6 +78,89 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testStartupWarningRejectionDoesNotAdvanceOrAcceptOnRelaunch() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchSiteStartupFixture(admission: true)
+        let warning = app.staticTexts["startup-warning-title"].firstMatch
+        let decline = app.buttons["startup-warning-reject"].firstMatch
+        let accept = app.buttons["startup-warning-accept"].firstMatch
+        let rejected = app.staticTexts["startup-warning-rejected"].firstMatch
+        let lock = app.staticTexts["startup-lock-title"].firstMatch
+        let site = app.staticTexts["select-site-title"].firstMatch
+        let login = app.textFields["account-login-username"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        XCTAssertTrue(decline.isHittable && accept.isHittable)
+        decline.tap()
+        XCTAssertTrue(rejected.waitForExistence(timeout: 6))
+        XCTAssertFalse(lock.exists || site.exists || login.exists)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        XCTAssertTrue(accept.isHittable)
+        XCTAssertFalse(rejected.exists || lock.exists)
+        #else
+        throw XCTSkip("Requires iOS startup")
+        #endif
+    }
+
+    @MainActor func testStartupWarningThenLockCancelAndSuccessfulAuthentication() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchSiteStartupFixture(admission: true)
+        let warning = app.staticTexts["startup-warning-title"].firstMatch
+        let lock = app.staticTexts["startup-lock-title"].firstMatch
+        let unlock = app.buttons["startup-lock-passcode"].firstMatch
+        let site = app.staticTexts["select-site-title"].firstMatch
+        let login = app.textFields["account-login-username"].firstMatch
+        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        app.buttons["startup-warning-accept"].firstMatch.tap()
+        XCTAssertTrue(lock.waitForExistence(timeout: 6))
+        XCTAssertFalse(site.exists || login.exists || tabs.exists)
+        XCTAssertTrue(unlock.isHittable)
+        unlock.tap()
+        let error = app.staticTexts["startup-lock-error"].firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertEqual(error.label, "认证已取消")
+        XCTAssertTrue(lock.isHittable)
+        XCTAssertFalse(site.exists || login.exists || tabs.exists)
+
+        XCUIDevice.shared.orientation = .portrait
+        let narrow = NSPredicate { _, _ in app.frame.width < 600 && unlock.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: narrow, object: nil)],
+                                     timeout: 6), .completed)
+        XCTAssertTrue(error.exists)
+        try tapCenter(of: unlock, in: app)
+        XCTAssertTrue(site.waitForExistence(timeout: 8))
+        XCTAssertFalse(warning.exists || lock.exists || login.exists || tabs.exists)
+        app.buttons["select-site-public"].firstMatch.tap()
+        app.buttons["select-site-confirm"].firstMatch.tap()
+        XCTAssertTrue(login.waitForExistence(timeout: 6))
+        XCTAssertFalse(tabs.exists)
+        app.buttons["account-login-guest"].firstMatch.tap()
+        XCTAssertTrue(tabs.waitForExistence(timeout: 8))
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(lock.waitForExistence(timeout: 8), "The zero-delay lock must return on foregrounding.")
+        XCTAssertFalse(tabs.exists)
+        XCTAssertTrue(unlock.isHittable)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(lock.waitForExistence(timeout: 8), "Acceptance persists; authentication does not.")
+        XCTAssertFalse(warning.exists || site.exists || login.exists || tabs.exists)
+        #else
+        throw XCTSkip("Requires iOS startup")
+        #endif
+    }
+
     @MainActor func testStartupSiteSelectionRequiresConfirmationAndPersistsThroughLogin() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -164,11 +247,12 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     #if os(iOS)
-    @MainActor private func launchSiteStartupFixture() -> XCUIApplication {
+    @MainActor private func launchSiteStartupFixture(admission: Bool = false) -> XCUIApplication {
         let app = launchDrawerStackFixture(launch: false)
         app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
         app.launchEnvironment["EH_FIXTURE_INLINE_LOGIN_FLOW"] = "1"
         app.launchEnvironment["EH_FIXTURE_SITE_STARTUP"] = UUID().uuidString
+        if admission { app.launchEnvironment["EH_FIXTURE_ADMISSION"] = "1" }
         app.launch()
         return app
     }

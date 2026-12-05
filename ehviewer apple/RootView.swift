@@ -280,8 +280,9 @@ struct RootView: View {
                 Image(systemName: "hand.raised.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(.secondary)
-                Text("未接受使用条款")
+                Text("未接受内容提示")
                     .font(.title2.bold())
+                    .accessibilityIdentifier("startup-warning-rejected")
                 Text("请关闭应用。")
                     .foregroundStyle(.secondary)
             }
@@ -373,6 +374,8 @@ struct RootView: View {
             
             if elapsed > Double(delaySeconds) {
                 startupGate.requireAuthentication()
+                clipboardGallery = nil
+                showClipboardAlert = false
                 flowStep = .security
             }
         }
@@ -410,6 +413,8 @@ struct RootView: View {
 
     /// 读取剪贴板内容并匹配画廊链接
     private func readClipboardContent() {
+        // The async pasteboard pattern check may finish after the app locks.
+        guard flowStep == .main else { return }
         #if os(iOS)
         guard let content = UIPasteboard.general.string else { return }
         #else

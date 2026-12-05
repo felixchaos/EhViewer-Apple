@@ -1,84 +1,57 @@
-//
-//  WarningView.swift
-//  ehviewer apple
-//
-//  18+ 内容警告页面 (对应 Android WarningScene)
-//
-
 import SwiftUI
 
-/// 18+ 内容警告视图
-/// 首次启动时显示，用户必须接受才能继续使用
 struct WarningView: View {
     let onAccept: () -> Void
     let onReject: () -> Void
-    
+
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            
-            // 警告图标
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 52))
-                // 用红而非黄：这是一道需要用户如实回答的门槛，
-                // 黄色读起来像「注意一下」，红色才是「请确认」
-                .foregroundStyle(EhColor.danger)
-                .padding(.bottom, 20)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 46))
+                    .foregroundStyle(EhColor.danger)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
 
-            // 标题
-            Text("本应用包含成人内容")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(EhColor.label)
-                .multilineTextAlignment(.center)
-                .padding(.bottom, 14)
+                Text("本应用包含成人内容")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("startup-warning-title")
 
-            // 设计稿这版比原先的项目符号列表短得多，而且补上了「不托管内容」
-            // 这句免责——原文案通篇在描述内容形态，反而漏了这个更要紧的事实。
-            Text("继续即确认符合当地法定年龄要求，并自行承担浏览责任。本应用是 E-Hentai / ExHentai 的第三方客户端，不托管内容。")
-                .font(EhFont.body)
-                .foregroundStyle(EhColor.secondaryLabel)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 32)
-                .padding(.bottom, 32)
-
-            Spacer()
-            
-            // 按钮区域
-            VStack(spacing: 12) {
-                Button("我已满 18 岁，继续", action: onAccept)
-                    .buttonStyle(EhFilledButtonStyle(height: EhSize.actionButtonHeight))
-
-                Button("退出", action: onReject)
-                    .buttonStyle(EhTintedButtonStyle(height: EhSize.actionButtonHeight))
+                Text("继续即确认已满 18 岁，并符合当地法定年龄要求。本应用是第三方客户端，不托管内容。")
+                    .font(EhFont.body)
+                    .foregroundStyle(EhColor.secondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 32)
-            .padding(.bottom, 40)
+            .frame(maxWidth: 420, alignment: .leading)
+            .padding(20)
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(EhColor.background)
-    }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 12) {
+                    Button("拒绝", role: .cancel, action: onReject)
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("startup-warning-reject")
 
-    private func warningText(_ text: String) -> some View {
-        Text(text)
-            .font(EhFont.body)
-            .foregroundStyle(EhColor.label)
-    }
-    
-    private func bulletPoint(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("•")
-                .foregroundStyle(.secondary)
-            Text(text)
-                .foregroundStyle(.secondary)
+                    Button("同意并继续", action: onAccept)
+                        .buttonStyle(.borderedProminent)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("startup-warning-accept")
+                }
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+            }
+            .frame(maxWidth: .infinity)
+            .background(EhColor.background)
         }
-        .font(.subheadline)
+        .background(EhColor.background)
     }
 }
 
 #Preview {
-    WarningView(
-        onAccept: { print("Accepted") },
-        onReject: { print("Rejected") }
-    )
+    WarningView(onAccept: {}, onReject: {})
 }

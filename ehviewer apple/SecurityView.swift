@@ -18,6 +18,7 @@ struct SecurityView: View {
     let onAuthenticated: () -> Void
     
     @State private var isAuthenticating = false
+    @State private var authenticationContext: LAContext?
     @State private var authError: String?
     @State private var retryCount = 0
     /// 是否已被锁定 (生物识别 lockout 或重试次数过多)
@@ -31,152 +32,125 @@ struct SecurityView: View {
     private let maxRetries = 5
     private let lockoutDuration = 60 // 锁定 60 秒后自动恢复
     
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @State private var fixtureAttempts = 0
+    #endif
+
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            
-            // 锁图标
-            Image(systemName: "lock.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 16)
-            
-            Text("EhViewer")
-                .font(.largeTitle)
-                .fontWeight(.bold)
-            
-            Text("验证身份后继续")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            
-            // 生物识别图标
-            if !deviceHasNoAuth {
-                biometricIcon
-                    .font(.system(size: 48))
-                    .foregroundStyle(.blue)
-                    .padding(.top, 24)
-            }
-            
-            if let error = authError {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-            }
-            
-            Spacer()
-            
-            if deviceHasNoAuth {
-                // Fix F1-1: 设备完全不支持任何认证 → 自动禁用安全功能并放行
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.shield")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.orange)
+        ScrollView {
+            VStack(spacing: 14) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(EhColor.secondaryLabel)
+                    .accessibilityHidden(true)
+
+                Text("验证身份后继续")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("startup-lock-title")
+
+                if deviceHasNoAuth {
                     Text("此设备未设置锁屏密码或生物识别")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Text("安全锁定已自动关闭")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("进入应用") {
-                        // 自动禁用安全功能，防止下次再卡死
-                        AppSettings.shared.enableSecurity = false
-                        onAuthenticated()
+                    Text("继续将关闭应用锁。")
+                        .font(EhFont.caption)
+                } else {
+                    if let error = authError {
+                        Text(error)
+                            .foregroundStyle(EhColor.danger)
+                            .accessibilityIdentifier("startup-lock-error")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 8)
-                }
-                .padding(.horizontal, 32)
-            } else {
-                // 主解锁按钮: 优先使用生物识别
-                if hasBiometrics {
-                    Button(action: authenticateWithBiometrics) {
-                        HStack {
-                            Image(systemName: biometricSystemImage)
-                            Text("使用 \(biometricName) 解锁")
-                        }
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+                    if isLockedOut && lockoutRemaining > 0 {
+                        Text("生物识别已暂时锁定，\(lockoutRemaining) 秒后可重试")
+                            .foregroundStyle(EhColor.warning)
+                    } else if retryCount > 0 && retryCount < maxRetries {
+                        Text("生物识别剩余尝试：\(maxRetries - retryCount)")
+                            .foregroundStyle(EhColor.secondaryLabel)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isAuthenticating || isLockedOut)
-                    .padding(.horizontal, 32)
-                }
-                
-                // Fix F1-2: 始终显示"使用密码解锁"按钮 — 生物识别锁定/失败时的保底路径
-                Button(action: authenticateWithPasscode) {
-                    HStack {
-                        Image(systemName: "lock.shield")
-                        Text("使用设备密码解锁")
-                    }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(.bordered)
-                .disabled(isAuthenticating)
-                .padding(.horizontal, 32)
-                
-                // 锁定倒计时
-                if isLockedOut && lockoutRemaining > 0 {
-                    Text("生物识别已暂时锁定，\(lockoutRemaining) 秒后可重试")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .padding(.top, 4)
-                }
-                
-                // 重试计数 (仅生物识别, 密码不限)
-                if retryCount > 0 && retryCount < maxRetries && !isLockedOut {
-                    Text("生物识别剩余尝试: \(maxRetries - retryCount)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
-            
-            Spacer()
-                .frame(height: 40)
+            .font(EhFont.body)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            .padding(20)
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            checkDeviceCapabilities()
-            // 自动触发认证
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if !deviceHasNoAuth {
-                    if hasBiometrics {
-                        authenticateWithBiometrics()
-                    } else {
-                        authenticateWithPasscode()
-                    }
-                }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                unlockActions
+                    .frame(maxWidth: 420)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
             }
+            .frame(maxWidth: .infinity)
+            .background(EhColor.background)
+        }
+        .background(EhColor.background)
+        .task {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.startupAdmissionFlow { return }
+            #endif
+            checkDeviceCapabilities()
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, !deviceHasNoAuth else { return }
+            if hasBiometrics { authenticateWithBiometrics() }
+            else { authenticateWithPasscode() }
         }
         .onDisappear {
+            authenticationContext?.invalidate()
+            authenticationContext = nil
             lockoutTimer?.invalidate()
             lockoutTimer = nil
         }
     }
-    
+
+    @ViewBuilder
+    private var unlockActions: some View {
+        if deviceHasNoAuth {
+            Button("关闭应用锁并继续") {
+                AppSettings.shared.enableSecurity = false
+                onAuthenticated()
+            }
+            .buttonStyle(.borderedProminent)
+        } else {
+            VStack(spacing: 6) {
+                if hasBiometrics {
+                    Button(action: authenticateWithBiometrics) {
+                        Label("使用 \(biometricName) 解锁", systemImage: biometricSystemImage)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isAuthenticating || isLockedOut)
+                }
+                Button(action: authenticateWithPasscode) {
+                    Label("使用设备密码解锁", systemImage: "lock.shield")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isAuthenticating)
+                .accessibilityIdentifier("startup-lock-passcode")
+            }
+        }
+    }
+
     // MARK: - 设备能力检测
     
     /// 检测设备是否支持任何认证方式
     private func checkDeviceCapabilities() {
         let context = LAContext()
         var error: NSError?
-        let hasBio = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-        let hasPasscode = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
-        
-        if !hasBio && !hasPasscode {
-            // Fix F1-1: 设备完全无认证能力 → 标记后自动放行
-            deviceHasNoAuth = true
-        }
+        let canAuthenticate = context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        // Only an explicit missing passcode exposes the existing voluntary
+        // disable action. A temporary or unknown policy error keeps the lock.
+        deviceHasNoAuth = !canAuthenticate && (error as? LAError)?.code == .passcodeNotSet
     }
     
     // MARK: - 生物识别类型
     
     private var hasBiometrics: Bool {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.startupAdmissionFlow { return false }
+        #endif
         let context = LAContext()
         return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
@@ -217,22 +191,6 @@ struct SecurityView: View {
         }
     }
     
-    @ViewBuilder
-    private var biometricIcon: some View {
-        switch biometricType {
-        case .none:
-            Image(systemName: "lock.shield")
-        case .faceID:
-            Image(systemName: "faceid")
-        case .touchID:
-            Image(systemName: "touchid")
-        case .opticID:
-            Image(systemName: "opticid")
-        @unknown default:
-            Image(systemName: "lock.shield")
-        }
-    }
-    
     // MARK: - 认证 (生物识别)
     
     private func authenticateWithBiometrics() {
@@ -247,6 +205,7 @@ struct SecurityView: View {
         authError = nil
         
         let context = LAContext()
+        authenticationContext = context
         context.localizedCancelTitle = "取消"
         // 不显示系统的 "输入密码" 回退按钮, 由我们自己的按钮处理
         context.localizedFallbackTitle = ""
@@ -256,6 +215,8 @@ struct SecurityView: View {
             localizedReason: "验证身份以访问 EhViewer"
         ) { success, authenticationError in
             DispatchQueue.main.async {
+                guard authenticationContext === context else { return }
+                authenticationContext = nil
                 isAuthenticating = false
                 if success {
                     onAuthenticated()
@@ -275,33 +236,44 @@ struct SecurityView: View {
         isAuthenticating = true
         authError = nil
         
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.startupAdmissionFlow {
+            fixtureAttempts += 1
+            completePasscodeAuthentication(success: fixtureAttempts > 1, error: LAError(.userCancel))
+            return
+        }
+        #endif
         let context = LAContext()
+        authenticationContext = context
         context.localizedCancelTitle = "取消"
-        
+
         context.evaluatePolicy(
             .deviceOwnerAuthentication,
             localizedReason: "验证身份以访问 EhViewer"
         ) { success, authenticationError in
             DispatchQueue.main.async {
-                isAuthenticating = false
-                if success {
-                    // 密码认证成功 — 同时重置生物识别锁定状态
-                    retryCount = 0
-                    isLockedOut = false
-                    lockoutTimer?.invalidate()
-                    lockoutTimer = nil
-                    onAuthenticated()
-                } else {
-                    if let laError = authenticationError as? LAError, laError.code == .userCancel {
-                        authError = "认证已取消"
-                    } else {
-                        authError = authenticationError?.localizedDescription ?? "密码认证失败"
-                    }
-                }
+                guard authenticationContext === context else { return }
+                authenticationContext = nil
+                completePasscodeAuthentication(success: success, error: authenticationError)
             }
         }
     }
-    
+
+    private func completePasscodeAuthentication(success: Bool, error: Error?) {
+        isAuthenticating = false
+        if success {
+            retryCount = 0
+            isLockedOut = false
+            lockoutTimer?.invalidate()
+            lockoutTimer = nil
+            onAuthenticated()
+        } else if let laError = error as? LAError, laError.code == .userCancel {
+            authError = "认证已取消"
+        } else {
+            authError = error?.localizedDescription ?? "密码认证失败"
+        }
+    }
+
     // MARK: - 错误处理
     
     private func handleBiometricError(_ error: Error?) {
