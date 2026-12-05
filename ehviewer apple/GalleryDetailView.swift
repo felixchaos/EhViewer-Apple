@@ -146,6 +146,7 @@ struct GalleryDetailView: View {
     @State private var vm = GalleryDetailViewModel()
     @State private var relatedList: RelatedList?
     @State private var coverPreview: CoverPreview?
+    @State private var showGalleryInfo = false
     @State private var showAllTags = false
     @State private var showRatingSheet = false
     @State private var showAllPreviews = false
@@ -192,6 +193,8 @@ struct GalleryDetailView: View {
                     .padding(.vertical, 10)
                 Divider()
                 if let detail = vm.detail {
+                    detailMetadataSummary(detail)
+                    Divider()
                     similarityAction(GallerySimilarity.resolve(detail))
                     Divider()
                 }
@@ -229,6 +232,21 @@ struct GalleryDetailView: View {
                 .frame(minWidth: 520, minHeight: 520)
         }
         #endif
+        .navigationDestination(isPresented: $showGalleryInfo) {
+            if let detail = vm.detail {
+                GalleryMetadataView(
+                    metadata: GalleryMetadata(detail,
+                        link: detail.info.gid > 0 && !detail.info.token.isEmpty
+                            ? GalleryActionService.shared.galleryURL(gid: detail.info.gid, token: detail.info.token)
+                            : nil,
+                        rating: vm.displayRating),
+                    parentDestination: { parent in
+                        WorkspaceGalleryDestination(gallery: parent, origin: tagOrigin,
+                                                    route: tagRoute, extra: tagExtra, filters: tagFilters)
+                    }
+                )
+            }
+        }
         .navigationDestination(item: $relatedList) { route in
             GalleryListView(detailSearch: route.search, title: route.title)
                 #if os(iOS)
@@ -544,15 +562,44 @@ struct GalleryDetailView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("gallery-detail-category")
                     }
-                    if info.pages > 0 { Text("\(info.pages) 页") }
-                    if let size = vm.size { Text(size) }
-                    if let lang = vm.language { Text(lang) }
+                    if vm.detail == nil, info.pages > 0 { Text("\(info.pages) 页") }
                 }
                 .font(EhFont.mono(12))
                 .foregroundStyle(EhColor.secondaryLabel)
             }
         }
         .padding(EhSpacing.page)
+    }
+
+    private func detailMetadataSummary(_ detail: GalleryDetail) -> some View {
+        Button {
+            showGalleryInfo = true
+        } label: {
+            VStack(spacing: 8) {
+                HStack {
+                    Text(verbatim: detail.language ?? "")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if detail.info.pages > 0 { Text("\(detail.info.pages) 页") }
+                    Text(verbatim: detail.size ?? "")
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                HStack {
+                    Text("收藏 \(detail.favoriteCount) 次")
+                    Spacer()
+                    Text(verbatim: detail.info.posted ?? "")
+                }
+                Text("查看更多信息")
+                    .foregroundStyle(EhColor.accent)
+                    .padding(.top, 4)
+            }
+            .font(EhFont.body)
+            .foregroundStyle(EhColor.label)
+            .padding(EhSpacing.page)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看更多信息")
+        .accessibilityIdentifier("gallery-detail-more-information")
     }
 
     private var ratingSuffix: String {

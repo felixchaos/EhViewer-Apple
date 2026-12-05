@@ -385,7 +385,7 @@ struct RootView: View {
 
     /// 检查剪贴板中的画廊链接 (对齐 Android MainActivity.checkClipboardUrl)
     private func checkClipboardForGalleryUrl() {
-        guard flowStep == .main else { return }
+        guard flowStep == .main, !GalleryActionService.shared.isOwnGalleryClipboardWrite else { return }
 
         #if os(iOS)
         // iOS 16+: 先用 detectPatterns 检测是否包含 URL，避免触发粘贴板隐私弹窗
@@ -414,7 +414,7 @@ struct RootView: View {
     /// 读取剪贴板内容并匹配画廊链接
     private func readClipboardContent() {
         // The async pasteboard pattern check may finish after the app locks.
-        guard flowStep == .main else { return }
+        guard flowStep == .main, !GalleryActionService.shared.isOwnGalleryClipboardWrite else { return }
         #if os(iOS)
         guard let content = UIPasteboard.general.string else { return }
         #else

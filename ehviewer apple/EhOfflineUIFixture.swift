@@ -121,6 +121,20 @@ enum EhOfflineUIFixture {
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
         pages: autoPageFixture ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
+    static let galleryInfoMode: String? = {
+        guard enabled else { return nil }
+        return ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_INFO"]
+    }()
+
+    private static let galleryInfoChild = GalleryInfo(
+        gid: 900010019001, token: "aabbccddee", title: "Field Atlas [Spring] & Sky+",
+        titleJpn: "野外図鑑", category: .misc, posted: "2025-05-06 07:08",
+        uploader: "Fixture Botanist", rating: 4.25, pages: 24, favoriteName: "Field Notes"
+    )
+    private static let galleryInfoParent = GalleryInfo(
+        gid: 900010019002, token: "112233aabb", title: "Original Atlas", pages: 18
+    )
+
     private static let similarGalleryFixture: GalleryDetail? = {
         let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_SIMILAR_GALLERY"]
         let gid: Int64, title: String, uploader: String?, artists: [String]
@@ -425,6 +439,16 @@ enum EhOfflineUIFixture {
             GalleryCache.shared.putDetail(.init(info: synthetic))
         }
         if let similarGalleryFixture { GalleryCache.shared.putDetail(similarGalleryFixture) }
+        if let galleryInfoMode {
+            let parentLink = galleryInfoMode == "unsafe"
+                ? "https://fixture.invalid/g/900010019002/112233aabb/"
+                : "https://e-hentai.org/g/900010019002/112233aabb/"
+            GalleryCache.shared.putDetail(.init(info: galleryInfoChild, torrentCount: 2,
+                torrentUrl: "https://e-hentai.org/gallerytorrents.php?gid=900010019001&token=aabbccddee",
+                parent: parentLink, visible: "Yes", language: "Japanese", size: "12.50 MB",
+                favoriteCount: 6, isFavorited: true, ratingCount: 17))
+            GalleryCache.shared.putDetail(.init(info: galleryInfoParent))
+        }
         GalleryCache.shared.putDetail(.init(info: cloud, isFavorited: true))
         if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_PRESENTATION"] == "1" {
             GalleryCache.shared.putDetail(.init(info: secondLayoutGallery))
@@ -858,6 +882,7 @@ enum EhOfflineUIFixture {
     }
 
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        if galleryInfoMode != nil { return GalleryListResult(galleries: [galleryInfoChild]) }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1",
            let request = URLComponents(string: url) {
             let values = request.queryItems ?? []

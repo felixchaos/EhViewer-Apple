@@ -248,14 +248,30 @@ final class GalleryActionService {
 
     /// 复制画廊链接到剪贴板
     func copyLink(gid: Int64, token: String) {
-        let url = galleryURL(gid: gid, token: token)
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url, forType: .string)
-        #else
-        UIPasteboard.general.string = url
-        #endif
+        copyGalleryText(galleryURL(gid: gid, token: token))
         EhToast.success("已复制链接")
+    }
+
+    private var lastGalleryPasteboardChange: Int?
+
+    var isOwnGalleryClipboardWrite: Bool {
+        #if os(macOS)
+        lastGalleryPasteboardChange == NSPasteboard.general.changeCount
+        #else
+        lastGalleryPasteboardChange == UIPasteboard.general.changeCount
+        #endif
+    }
+
+    func copyGalleryText(_ value: String) {
+        #if os(macOS)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
+        #else
+        let pasteboard = UIPasteboard.general
+        pasteboard.string = value
+        #endif
+        lastGalleryPasteboardChange = pasteboard.changeCount
     }
 
     // MARK: - 站点工具

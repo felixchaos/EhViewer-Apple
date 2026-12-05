@@ -238,6 +238,108 @@ final class DetailTagLayoutUITests: XCTestCase {
         verifySimilarity(mode: "missing", id: 900010018004, resultIDs: [])
     }
 
+    @MainActor func testGalleryInformationCopiesValuesAndReturnsFromParent() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("parent")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
+        let homeAnchor = home.frame
+        home.tap()
+        let more = app.buttons["gallery-detail-more-information"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        let detailAnchor = more.frame
+        more.tap()
+
+        let bar = app.navigationBars["画廊信息"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8), app.debugDescription)
+        let scroll = app.scrollViews["gallery-info-scroll"].firstMatch
+        XCTAssertTrue(scroll.exists)
+        let gid = app.buttons["gallery-info-gid"].firstMatch
+        let token = app.buttons["gallery-info-token"].firstMatch
+        let link = app.buttons["gallery-info-url"].firstMatch
+        let title = app.buttons["gallery-info-title"].firstMatch
+        XCTAssertEqual(gid.value as? String, "900010019001")
+        XCTAssertEqual(token.value as? String, "aabbccddee")
+        XCTAssertLessThan(gid.frame.minY, token.frame.minY)
+        XCTAssertLessThan(token.frame.minY, link.frame.minY)
+        XCTAssertLessThan(link.frame.minY, title.frame.minY)
+        let copied = app.staticTexts["gallery-info-fixture-copied"].firstMatch
+        link.tap()
+        XCTAssertTrue(copied.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(copied.label, "https://e-hentai.org/g/900010019001/aabbccddee/")
+        title.tap()
+        XCTAssertEqual(copied.label, "Field Atlas [Spring] & Sky+")
+        XCTAssertFalse(app.buttons["gallery-info-thumb"].exists, "An absent thumbnail must not copy.")
+        let parent = app.buttons["gallery-info-parent"].firstMatch
+        for _ in 0..<5 where !parent.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(parent.isHittable, app.debugDescription)
+        let parentAnchor = parent.frame.minY
+        parent.tap()
+        let original = app.buttons["gallery-detail-copy-title"].firstMatch
+        let originalTitle = NSPredicate(format: "label == %@", "Original Atlas")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: originalTitle, object: original)], timeout: 8), .completed,
+                       app.debugDescription)
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(parent.isHittable, app.debugDescription)
+        XCTAssertEqual(parent.frame.minY, parentAnchor, accuracy: 3)
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(more.isHittable)
+        XCTAssertEqual(more.frame.minY, detailAnchor.minY, accuracy: 3)
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(home.isHittable)
+        XCTAssertEqual(home.frame.minY, homeAnchor.minY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testWideGalleryInformationRejectsForeignParentAndShowsTailRows() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchGalleryInformation("unsafe")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        home.tap()
+        let more = app.buttons["gallery-detail-more-information"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+        let bar = app.navigationBars["画廊信息"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["gallery-info-scroll"].firstMatch
+        for _ in 0..<6 where !app.descendants(matching: .any)["gallery-info-parent"].firstMatch.isHittable {
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["gallery-info-parent"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["gallery-info-parent"].exists)
+        let tail = app.buttons["gallery-info-favorite-name"].firstMatch
+        for _ in 0..<8 where !tail.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(tail.isHittable, app.debugDescription)
+        XCTAssertEqual(tail.value as? String, "Field Notes")
+        XCTAssertEqual(app.buttons["gallery-info-torrent-count"].firstMatch.value as? String, "2")
+        XCTAssertEqual(app.buttons["gallery-info-rating-count"].firstMatch.value as? String, "17")
+        tail.tap()
+        XCTAssertEqual(app.staticTexts["gallery-info-fixture-copied"].firstMatch.label, "Field Notes")
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(more.isHittable)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor private func launchGalleryInformation(_ mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_GALLERY_INFO"] = mode
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        return app
+    }
+
     @MainActor func testDetailUploaderAndCategoryOpenIndependentListsAndReturn() throws {
         #if os(iOS)
         continueAfterFailure = false
