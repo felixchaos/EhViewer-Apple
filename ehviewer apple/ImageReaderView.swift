@@ -51,7 +51,19 @@ struct ImageReaderView: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @State private var idleTimerReaderID = UUID()
+    @State private var readerScreen: UIScreen?
     @State private var isReaderVisible = false
+
+    private var requestedReaderBrightness: Int? {
+        guard isReaderVisible, scenePhase == .active, AppSettings.shared.customScreenLightness else { return nil }
+        return AppSettings.shared.screenLightness
+    }
+
+    private func updateReaderBrightness() {
+        ReaderBrightnessOwnership.shared.update(idleTimerReaderID,
+            endpoint: ReaderBrightnessOwnership.endpoint(for: readerScreen),
+            percent: requestedReaderBrightness)
+    }
 
     private var volumePagingEnabled: Bool {
         isReaderVisible && isReaderSceneActive && AppSettings.shared.volumePage
@@ -260,6 +272,15 @@ struct ImageReaderView: View {
             }
         }
         #if os(iOS)
+        .background {
+            ReaderBrightnessWindowProbe { screen in
+                if readerScreen !== screen { readerScreen = screen }
+            }
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        .onChange(of: readerScreen) { _, _ in updateReaderBrightness() }
+        .onChange(of: requestedReaderBrightness) { _, _ in updateReaderBrightness() }
         .onChange(of: wantsIdleTimerDisabled) { _, _ in
             updateIdleTimerOwnership()
         }
@@ -580,9 +601,7 @@ struct ImageReaderView: View {
         isReaderVisible = true
         updateIdleTimerOwnership()
         UIDevice.current.isBatteryMonitoringEnabled = true
-        if AppSettings.shared.customScreenLightness {
-            setScreenBrightness(CGFloat(AppSettings.shared.screenLightness) / 100.0)
-        }
+        updateReaderBrightness()
         updateVolumePaging()
         #endif
 
@@ -639,6 +658,7 @@ struct ImageReaderView: View {
         #if os(iOS)
         isReaderVisible = false
         ReaderIdleTimerOwnership.shared.remove(idleTimerReaderID)
+        ReaderBrightnessOwnership.shared.remove(idleTimerReaderID)
         UIDevice.current.isBatteryMonitoringEnabled = false
         volumePageTurner.stop()
         vm.discardSpreadComposition()
@@ -2189,11 +2209,8 @@ struct ReaderSettingsSheet: View {
                             Image(systemName: "sun.min")
                             Slider(value: Binding(
                                 get: { Double(AppSettings.shared.screenLightness) },
-                                set: {
-                                    AppSettings.shared.screenLightness = Int($0)
-                                    setScreenBrightness(CGFloat($0) / 100.0)
-                                }
-                            ), in: 0...100)
+                                set: { AppSettings.shared.screenLightness = Int($0) }
+                            ), in: 0...100, step: 1)
                             Image(systemName: "sun.max")
                         }
                     }
@@ -2544,18 +2561,6 @@ struct ScrollWheelPageNavigator: NSViewRepresentable {
             if isZoomed { return nil }
             return frame.contains(point) ? self : nil
         }
-    }
-}
-#endif
-
-// MARK: - Helper Functions
-
-#if os(iOS)
-/// 设置屏幕亮度
-private func setScreenBrightness(_ brightness: CGFloat) {
-    if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-       let screen = windowScene.windows.first?.screen {
-        screen.brightness = brightness
     }
 }
 #endif
