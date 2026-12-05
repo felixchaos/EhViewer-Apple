@@ -7,6 +7,7 @@ import UIKit
 struct TabletReaderSeekSlider: UIViewRepresentable {
     let page: Int
     let maximum: Int
+    let reversesTrack: Bool
     let onBegin: () -> Void
     let onPreview: (Int) -> Void
     let onFinish: (Int) -> Void
@@ -30,6 +31,8 @@ struct TabletReaderSeekSlider: UIViewRepresentable {
     func updateUIView(_ slider: UISlider, context: Context) {
         context.coordinator.parent = self
         guard !context.coordinator.tracking else { return }
+        // Direction follows the selected reading mode, not the app language.
+        slider.semanticContentAttribute = reversesTrack ? .forceRightToLeft : .forceLeftToRight
         slider.maximumValue = Float(maximum)
         slider.setValue(Float(page), animated: false)
     }

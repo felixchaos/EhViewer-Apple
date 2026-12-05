@@ -375,6 +375,65 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertFalse(loading.exists)
     }
 
+    @MainActor func testPortraitSeekMirrorsTrackInRightToLeftReading() throws {
+        try checkSeekReadingDirection(orientation: .portrait)
+    }
+
+    @MainActor func testLandscapeSeekMirrorsTrackInRightToLeftReading() throws {
+        try checkSeekReadingDirection(orientation: .landscapeLeft)
+    }
+
+    @MainActor private func checkSeekReadingDirection(orientation: UIDeviceOrientation) throws {
+        XCUIDevice.shared.orientation = orientation
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "horizontal", autoPage: "seek-direction")
+        let seek = app.sliders["reader-seek-slider"]
+        let current = app.staticTexts["reader-seek-current-page"]
+        let total = app.staticTexts["reader-seek-last-page"]
+        let reveal = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.69))
+
+        func showSlider() {
+            if seek.exists { return }
+            reveal.tap()
+            XCTAssertTrue(seek.waitForExistence(timeout: 2), app.debugDescription)
+        }
+        func dragLeftFromMiddle() {
+            let thumb = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
+            let left = seek.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.50))
+            thumb.press(forDuration: 0.05, thenDragTo: left, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(app.staticTexts["Fixture page 3"].waitForExistence(timeout: 8))
+        showSlider()
+        // Landscape can start in a spread. Use the real shortcut to switch
+        // to single pages and assert we keep the selected page before seeking.
+        if orientation.isLandscape {
+            app.buttons["双页"].tap()
+            showSlider()
+        }
+        XCTAssertEqual(current.label, "3")
+        XCTAssertTrue(app.buttons["右→左"].isHittable)
+        XCTAssertGreaterThan(current.frame.midX, total.frame.midX)
+        dragLeftFromMiddle()
+        XCTAssertTrue(app.staticTexts["Fixture page 5"].waitForExistence(timeout: 6), app.debugDescription)
+
+        let directory = app.buttons["reader-pages"]
+        directory.tap()
+        let middle = app.buttons["3"].firstMatch
+        XCTAssertTrue(middle.waitForExistence(timeout: 5), app.debugDescription)
+        middle.tap()
+        XCTAssertTrue(app.staticTexts["Fixture page 3"].waitForExistence(timeout: 6))
+        showSlider()
+        app.buttons["右→左"].tap()
+        showSlider()
+        XCTAssertTrue(app.buttons["左→右"].isHittable)
+        XCTAssertLessThan(current.frame.midX, total.frame.midX)
+        dragLeftFromMiddle()
+        XCTAssertTrue(app.staticTexts["Fixture page 1"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.buttons["reader-close"].isHittable)
+        app.buttons["reader-close"].tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
+    }
+
     @MainActor func testTabletSeekStaysOpenDuringLongDragAndHidesAfterRelease() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }

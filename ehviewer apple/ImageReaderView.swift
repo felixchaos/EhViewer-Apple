@@ -315,7 +315,15 @@ struct ImageReaderView: View {
         }
         .task(id: readerSeekDeadline) { [deadline = readerSeekDeadline] in
             guard let deadline else { return }
-            do { try await Task.sleep(for: .seconds(3)) }
+            let delay: Duration
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            // Let XCTest query controls without racing their idle deadline.
+            // The separate seek-timeout fixture still exercises three seconds.
+            delay = EhOfflineUIFixture.autoPageScenario == "seek-direction" ? .seconds(12) : .seconds(3)
+            #else
+            delay = .seconds(3)
+            #endif
+            do { try await Task.sleep(for: delay) }
             catch { return }
             guard !Task.isCancelled, readerSeekDeadline == deadline else { return }
             // The progress/auto-read panel times out, not the reader's Back
@@ -1895,6 +1903,7 @@ struct ImageReaderView: View {
                     .font(EhFont.mono(13, weight: .semibold))
                     .foregroundStyle(EhReaderChrome.label)
                     .frame(minWidth: 44, alignment: .leading)
+                    .accessibilityIdentifier("reader-seek-current-page")
 
                 // 拖动期间只更新本地 state，不碰 vm.currentPage。
                 // currentPage 是 @Observable，每动一像素写一次会让整个阅读器
@@ -1904,7 +1913,9 @@ struct ImageReaderView: View {
                 Text("\(vm.totalPages)")
                     .font(EhFont.mono(13))
                     .foregroundStyle(EhReaderChrome.tertiaryLabel)
+                    .accessibilityIdentifier("reader-seek-last-page")
             }
+            .environment(\.layoutDirection, readingDirection == .rightToLeft ? .rightToLeft : .leftToRight)
 
             // 四个模式块：双页 / 方向 / 自动翻页 / 护眼。
             // 这四项在阅读中随时可能要改，此前分散在设置面板与顶栏菜单里，
@@ -1937,6 +1948,7 @@ struct ImageReaderView: View {
         if usesSplitReaderControls {
             TabletReaderSeekSlider(
                 page: vm.currentPage, maximum: max(1, vm.totalPages - 1),
+                reversesTrack: readingDirection == .rightToLeft,
                 onBegin: {
                     seekValue = Double(vm.currentPage)
                     isSeeking = true

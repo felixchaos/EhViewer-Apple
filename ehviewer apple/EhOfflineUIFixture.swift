@@ -853,6 +853,8 @@ enum EhOfflineUIFixture {
         let progressKey = "reading_progress_\(synthetic.gid)"
         if deepReaderDirectory {
             UserDefaults.standard.set(28, forKey: progressKey)
+        } else if autoPageScenario == "seek-direction" {
+            UserDefaults.standard.set(2, forKey: progressKey)
         } else if autoPageScenario == "end-single" {
             UserDefaults.standard.set(3, forKey: progressKey)
         } else if autoPageScenario == "end-spread" {
