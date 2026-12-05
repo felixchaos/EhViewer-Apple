@@ -37,6 +37,7 @@ enum EhOfflineUIFixture {
     }
 
     static let drawerAccounts = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_ACCOUNTS"] == "1"
+    static let cookieLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_COOKIE_LOGIN_FLOW"] == "1"
     static var drawerMember: String?
 
     static func switchDrawerMember(_ member: String?) {

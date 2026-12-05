@@ -78,6 +78,122 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testDrawerCookieLoginRejectsIncompleteImportAndDoesNotChangeAccountOnBack() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerCookieFixture()
+        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        let anchor = gallery.frame
+        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        let name = app.buttons["android-drawer-account-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.label, "未登录")
+        try tapCenter(of: name, in: app)
+        let route = app.buttons["account-login-method-cookie"].firstMatch
+        XCTAssertTrue(route.waitForExistence(timeout: 6))
+        route.tap()
+
+        let member = app.textFields["cookie-login-member"].firstMatch
+        XCTAssertTrue(member.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.secureTextFields["cookie-login-hash"].firstMatch.exists)
+        let submit = app.buttons["cookie-login-confirm"].firstMatch
+        XCTAssertTrue(submit.exists)
+        XCTAssertFalse(submit.isEnabled)
+        try fillCookieEditor(in: app, with: "ipb_member_id=970021")
+        let status = app.staticTexts["cookie-login-import-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 6))
+        XCTAssertTrue(status.label.hasPrefix("未识别到完整"))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertNotEqual(member.value as? String, "970021")
+        let back = app.navigationBars["Cookie 登录"].buttons.firstMatch
+        XCTAssertTrue(back.exists)
+        back.tap()
+        XCTAssertTrue(route.waitForExistence(timeout: 6))
+        app.buttons["account-login-close"].firstMatch.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        XCTAssertEqual(name.label, "未登录")
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+        XCTAssertTrue(gallery.isHittable)
+        XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires wide iOS drawer")
+        #endif
+    }
+
+    @MainActor func testDrawerCookieLoginRecognizesBrowserJSONAndRequiresConfirmation() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerCookieFixture()
+        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        let anchor = gallery.frame
+        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        let name = app.buttons["android-drawer-account-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.label, "未登录")
+        try tapCenter(of: app.buttons["android-drawer-account-avatar"].firstMatch, in: app)
+        let route = app.buttons["account-login-method-cookie"].firstMatch
+        XCTAssertTrue(route.waitForExistence(timeout: 6))
+        route.tap()
+        let member = app.textFields["cookie-login-member"].firstMatch
+        XCTAssertTrue(member.waitForExistence(timeout: 6))
+        let json = #"[{"value":"neutral-fixture","path":"/","name":"igneous"},{"name":"ipb_member_id","httpOnly":false,"value":"970021"},{"name":"ipb_pass_hash","secure":false,"value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]"#
+        try fillCookieEditor(in: app, with: json)
+        let status = app.staticTexts["cookie-login-import-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 6))
+        XCTAssertEqual(status.label, "Cookie 已填入，尚未保存。")
+        XCTAssertEqual(member.value as? String, "970021")
+        let submit = app.buttons["cookie-login-confirm"].firstMatch
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(route.waitForNonExistence(timeout: 2), "The import page is still open.")
+
+        submit.tap()
+        let updated = NSPredicate(format: "exists == true AND label == %@", "Fixture account A")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: updated, object: name)], timeout: 8), .completed)
+        XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+        XCTAssertTrue(gallery.isHittable)
+        XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires wide iOS drawer")
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor private func launchDrawerCookieFixture() -> XCUIApplication {
+        let app = launchDrawerStackFixture(launch: false)
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_COOKIE_LOGIN_FLOW"] = "1"
+        app.launchArguments += ["-show_eh_limits", "NO"]
+        app.launch()
+        return app
+    }
+
+    @MainActor private func fillCookieEditor(in app: XCUIApplication, with raw: String) throws {
+        let textEntry = app.buttons["cookie-login-show-text"].firstMatch
+        let scroll = app.scrollViews["cookie-login-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        for _ in 0..<4 {
+            let rect = textEntry.frame
+            if rect.midY < scroll.frame.maxY - 20, rect.midY > scroll.frame.minY { break }
+            scroll.swipeUp(velocity: .slow)
+        }
+        textEntry.tap()
+        let editor = app.textViews["cookie-login-text"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        editor.tap()
+        editor.typeText(raw)
+        let detect = app.buttons["cookie-login-detect"].firstMatch
+        XCTAssertTrue(detect.waitForExistence(timeout: 5))
+        detect.tap()
+    }
+    #endif
+
     @MainActor func testDrawerAccountIdentityAndAvatarEditorKeepGallery() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -876,13 +992,13 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     #if os(iOS)
-    @MainActor private func launchDrawerStackFixture() -> XCUIApplication {
+    @MainActor private func launchDrawerStackFixture(launch: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
         app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2"]
-        app.launch()
+        if launch { app.launch() }
         return app
     }
 

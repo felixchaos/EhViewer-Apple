@@ -34,7 +34,7 @@ private enum LoginMethod: String, Identifiable, CaseIterable {
         switch self {
         case .web:      return "在应用内打开官网，可完成人机验证。"
         case .password: return "使用账号与密码登录。可能需要人机验证。"
-        case .cookie:   return "从浏览器复制整段 Cookie 粘进来"
+        case .cookie:   return "从剪贴板导入或手动填写 Cookie。"
         }
     }
 
@@ -62,8 +62,13 @@ private func warnIfCredentialsNotPersisted() {
 
 struct LoginView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+    var allowsDismiss = false
 
     @State private var method: LoginMethod?
+    #if os(iOS)
+    @State private var showCookiePage = false
+    #endif
     @State private var showGuestConfirm = false
 
     var body: some View {
@@ -84,7 +89,18 @@ struct LoginView: View {
             .navigationTitle("登录")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showCookiePage) {
+                CookieLoginView(isPushed: true).environment(appState)
+            }
             #endif
+            .toolbar {
+                if allowsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { dismiss() }
+                            .accessibilityIdentifier("account-login-close")
+                    }
+                }
+            }
             .sheet(item: $method) { method in
                 switch method {
                 case .web:      WebViewLoginView().environment(appState)
@@ -192,10 +208,11 @@ struct LoginView: View {
 
             VStack(spacing: 0) {
                 ForEach([LoginMethod.password, .cookie]) { item in
-                    Button { method = item } label: {
+                    Button { open(item) } label: {
                         methodRow(item)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("account-login-method-\(item.rawValue)")
 
                     if item != .cookie { Divider().padding(.leading, 56) }
                 }
@@ -203,6 +220,16 @@ struct LoginView: View {
             .background(rowBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+    }
+
+    private func open(_ item: LoginMethod) {
+        #if os(iOS)
+        if item == .cookie {
+            showCookiePage = true
+            return
+        }
+        #endif
+        method = item
     }
 
     private func methodRow(_ item: LoginMethod) -> some View {
@@ -616,167 +643,220 @@ struct WebViewLogin: NSViewRepresentable {
 struct CookieLoginView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    var isPushed = false
 
-    @State private var pasted = ""
-    @State private var showManualFields = false
-    @State private var manualMemberId = ""
-    @State private var manualPassHash = ""
-    @State private var manualIgneous = ""
+    @State private var member = ""
+    @State private var passHash = ""
+    @State private var igneous = ""
+    @State private var draft = ""
+    @State private var showsEditor = false
+    @State private var status: ImportStatus?
     @State private var isApplying = false
+    @State private var showsFormatWarning = false
 
-    /// 粘贴框解析结果；手动模式下用手填的值
-    private var parsed: EhCookieTextParser.Result {
-        if showManualFields {
-            return .init(
-                memberId: manualMemberId.isEmpty ? nil : manualMemberId,
-                passHash: manualPassHash.isEmpty ? nil : manualPassHash,
-                igneous:  manualIgneous.isEmpty  ? nil : manualIgneous
-            )
+    private enum ImportStatus: Equatable {
+        case fulfilled, incomplete
+    }
+
+    private var input: EhCookieTextParser.Result {
+        func cleaned(_ value: String) -> String? {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
         }
-        return EhCookieTextParser.parse(pasted)
+        let optional = cleaned(igneous)
+        return .init(memberId: cleaned(member), passHash: cleaned(passHash),
+                     igneous: optional?.lowercased() == "mystery" ? nil : optional)
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: $pasted)
-                            .frame(minHeight: 96)
+        if isPushed {
+            page
+        } else {
+            NavigationStack { page }
+        }
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(size: 40))
+                    .foregroundStyle(EhColor.accent)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+                Text("填写论坛 Cookie，或从剪贴板导入。igneous 为可选字段。")
+                    .font(EhFont.caption)
+                    .foregroundStyle(EhColor.secondaryLabel)
+                VStack(alignment: .leading, spacing: 12) {
+                    fieldLabel("ipb_member_id")
+                    TextField("ipb_member_id", text: $member)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("cookie-login-member")
+                        #if os(iOS)
+                        .keyboardType(.asciiCapableNumberPad)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                    fieldLabel("ipb_pass_hash")
+                    SecureField("ipb_pass_hash", text: $passHash)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("cookie-login-hash")
+                        .autocorrectionDisabled()
+                    fieldLabel("igneous")
+                    SecureField("igneous", text: $igneous)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("cookie-login-igneous")
+                        .autocorrectionDisabled()
+                }
+
+                if let status {
+                    Text(status == .fulfilled ? "Cookie 已填入，尚未保存。" : "未识别到完整的会员 ID 和密码哈希。原有输入未更改。")
+                        .font(EhFont.caption)
+                        .foregroundStyle(status == .fulfilled ? EhColor.secondaryLabel : EhColor.danger)
+                        .accessibilityIdentifier("cookie-login-import-status")
+                }
+
+                Button {
+                    showsEditor.toggle()
+                } label: {
+                    Label("输入 Cookie 文本", systemImage: showsEditor ? "chevron.down" : "chevron.right")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(EhColor.accent)
+                .accessibilityIdentifier("cookie-login-show-text")
+                .accessibilityValue(showsEditor ? "已展开" : "已折叠")
+
+                if showsEditor {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("支持浏览器导出 JSON、Cookie 请求头和键值对。")
+                            .font(EhFont.caption)
+                            .foregroundStyle(EhColor.secondaryLabel)
+                        TextEditor(text: $draft)
+                            .frame(minHeight: 88)
                             .font(.system(.footnote, design: .monospaced))
                             .autocorrectionDisabled()
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             #endif
-
-                        if pasted.isEmpty {
-                            Text("在这里粘贴整段 Cookie\nipb_member_id=…; ipb_pass_hash=…; igneous=…")
-                                .font(.system(.footnote, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .padding(.top, 8)
-                                .padding(.leading, 5)
-                                .allowsHitTesting(false)
-                        }
+                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke).allowsHitTesting(false) }
+                            .accessibilityIdentifier("cookie-login-text")
+                        Button("识别并填入") { fillFields(from: draft) }
+                            .accessibilityIdentifier("cookie-login-detect")
+                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-
-                    // 用系统 PasteButton：它自带授权语义，不会每次弹"允许粘贴吗"
-                    #if os(iOS)
-                    PasteButton(payloadType: String.self) { items in
-                        guard let text = items.first else { return }
-                        Task { @MainActor in pasted = text }
-                    }
-                    .labelStyle(.titleAndIcon)
-                    .buttonBorderShape(.capsule)
-                    #else
-                    Button {
-                        pasteFromClipboard()
-                    } label: {
-                        Label("从剪贴板粘贴", systemImage: "doc.on.clipboard")
-                    }
-                    #endif
-                } header: {
-                    Text("粘贴 Cookie")
-                } footer: {
-                    Text("可粘贴分号分隔的 Cookie、Cookie 请求头或导出插件生成的 JSON，无需拆分。")
+                    .padding(.top, 8)
                 }
-
-                // 实时解析反馈 —— 粘完立刻知道认没认出来
-                if !pasted.isEmpty && !showManualFields {
-                    Section("识别结果") {
-                        detectedRow("ipb_member_id", parsed.memberId, required: true)
-                        detectedRow("ipb_pass_hash", parsed.passHash, required: true)
-                        detectedRow("igneous", parsed.igneous, required: false)
-
-                        if !parsed.isUsable {
-                            Text(EhCookieTextParser.mentionsAnyKey(pasted)
-                                 ? "检测到字段名，未检测到值。检查复制内容。"
-                                 : "没找到 ipb_member_id / ipb_pass_hash，可能粘错了内容。")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                    }
-                }
-
-                Section {
-                    DisclosureGroup("手动填写", isExpanded: $showManualFields) {
-                        TextField("ipb_member_id", text: $manualMemberId)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                        TextField("ipb_pass_hash", text: $manualPassHash)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                        TextField("igneous (仅 ExHentai)", text: $manualIgneous)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                    }
-                    .font(.system(.body, design: .monospaced))
-                } footer: {
-                    Text("登录 e-hentai.org 后，在「开发者工具 → 应用 → Cookie」复制以下字段。")
-                }
-
-                Section {
-                    Button {
-                        Task { await applyCookies() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text("导入 Cookie").bold()
-                            Spacer()
-                        }
-                    }
-                    .disabled(!parsed.isUsable || isApplying)
-                } footer: {
-                    Text("凭据仅保存在本机钥匙串，不同步至 iCloud、不随备份迁移，也不上传给第三方。ExHentai 可能要求有效的 igneous。")
-                }
+                Text("凭据保存在本机钥匙串，不随备份迁移。")
+                    .font(EhFont.caption)
+                    .foregroundStyle(EhColor.secondaryLabel)
             }
-            .navigationTitle("Cookie 登录")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
+            .frame(maxWidth: 420, alignment: .leading)
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .disabled(isApplying)
+        }
+        .accessibilityIdentifier("cookie-login-scroll")
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            actionBar
+        }
+        .navigationTitle("Cookie 登录")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            if !isPushed {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
             }
         }
-    }
-
-    private func detectedRow(_ name: String, _ value: String?, required: Bool) -> some View {
-        HStack {
-            Image(systemName: value == nil ? (required ? "xmark.circle" : "minus.circle") : "checkmark.circle.fill")
-                .foregroundStyle(value == nil ? (required ? Color.red : Color.secondary) : Color.green)
-            Text(name)
-                .font(.system(.footnote, design: .monospaced))
-            Spacer()
-            Text(value.map(masked) ?? (required ? "未识别" : "未提供"))
-                .font(.system(.footnote, design: .monospaced))
-                .foregroundStyle(.secondary)
+        .alert("Cookie 格式异常", isPresented: $showsFormatWarning) {
+            Button("继续登录") { Task { await applyCookies() } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会员 ID 应为数字，密码哈希通常为 32 位小写字母或数字。")
         }
     }
 
-    /// 凭据只回显首尾，避免录屏 / 截图泄露
-    private func masked(_ value: String) -> String {
-        guard value.count > 6 else { return String(repeating: "•", count: value.count) }
-        return value.prefix(3) + String(repeating: "•", count: 4) + value.suffix(2)
+    private func fieldLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(.footnote, design: .monospaced))
+            .foregroundStyle(EhColor.secondaryLabel)
+            .accessibilityHidden(true)
     }
 
-    #if os(macOS)
-    private func pasteFromClipboard() {
-        pasted = NSPasteboard.general.string(forType: .string) ?? pasted
+    private var actionBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                #if os(iOS)
+                PasteButton(payloadType: String.self) { items in
+                    guard let text = items.first else { return }
+                    Task { @MainActor in fillFields(from: text) }
+                }
+                .labelStyle(.titleAndIcon)
+                .accessibilityIdentifier("cookie-login-paste")
+                #else
+                Button("从剪贴板导入") {
+                    guard let text = NSPasteboard.general.string(forType: .string) else { return }
+                    fillFields(from: text)
+                }
+                #endif
+                Spacer(minLength: 0)
+                Button("登录") { confirmImport() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("cookie-login-confirm")
+                    .disabled(!input.isUsable)
+            }
+            .disabled(isApplying)
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 7)
+        }
+        .frame(maxWidth: .infinity)
+        .background(EhColor.background)
     }
-    #endif
+
+    private func fillFields(from text: String) {
+        let parsed = EhCookieTextParser.parse(text)
+        guard let id = parsed.memberId, let hash = parsed.passHash else {
+            status = .incomplete
+            return
+        }
+        member = id
+        passHash = hash
+        igneous = parsed.igneous ?? ""
+        draft = ""
+        showsEditor = false
+        status = .fulfilled
+    }
+
+    private func confirmImport() {
+        guard let id = input.memberId, let hash = input.passHash else { return }
+        let numeric = id.utf8.allSatisfy { (48...57).contains($0) }
+        let validHash = hash.utf8.count == 32 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...122).contains($0) }
+        if numeric && validHash { Task { await applyCookies() } }
+        else { showsFormatWarning = true }
+    }
 
     private func applyCookies() async {
-        let cookies = parsed
+        let cookies = input
         guard !isApplying, let memberId = cookies.memberId, let passHash = cookies.passHash else { return }
         isApplying = true
         defer { isApplying = false }
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.cookieLoginFlow {
+            // The simulator fixture never writes session cookies or contacts a site.
+            guard memberId == "970021", passHash == String(repeating: "a", count: 32),
+                  cookies.igneous == "neutral-fixture" else { return }
+            EhOfflineUIFixture.switchDrawerMember("970021")
+            dismiss()
+            return
+        }
+        #endif
         await EhCookieManager.shared.applyImportedLogin(memberId: memberId, passHash: passHash,
                                                         igneous: cookies.igneous)
         AccountProfileStore.shared.beginImportedSession()

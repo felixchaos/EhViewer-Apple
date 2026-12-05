@@ -149,7 +149,7 @@ struct MainTabView: View {
             .sheet(item: $drawerAccountSheet) { sheet in
                 switch sheet {
                 case .login:
-                    LoginView()
+                    LoginView(allowsDismiss: true)
                         .presentationDragIndicator(.visible)
                 case .backdrop:
                     DrawerBackdropEditor(backdrop: drawerBackdrop) { drawerAccountSheet = nil }
