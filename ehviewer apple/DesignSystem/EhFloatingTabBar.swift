@@ -149,9 +149,11 @@ extension View {
         items: [EhFloatingTabBar<Tab>.Item],
         selection: Binding<Tab>,
         isEnabled: Bool = true,
+        obscuresControls: Bool = false,
         onReselect: ((Tab) -> Void)? = nil
     ) -> some View {
-        modifier(EhFloatingTabBarModifier(items: items, selection: selection, isEnabled: isEnabled, onReselect: onReselect))
+        modifier(EhFloatingTabBarModifier(items: items, selection: selection, isEnabled: isEnabled,
+                                          obscuresControls: obscuresControls, onReselect: onReselect))
     }
 }
 
@@ -351,6 +353,7 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
     let items: [EhFloatingTabBar<Tab>.Item]
     @Binding var selection: Tab
     let isEnabled: Bool
+    let obscuresControls: Bool
     var onReselect: ((Tab) -> Void)?
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
@@ -377,6 +380,9 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !shouldHide {
                     EhFloatingTabBar(items: items, selection: $selection, onReselect: onReselect)
+                        .opacity(obscuresControls ? 0 : 1)
+                        .accessibilityHidden(obscuresControls)
+                        .allowsHitTesting(!obscuresControls)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }

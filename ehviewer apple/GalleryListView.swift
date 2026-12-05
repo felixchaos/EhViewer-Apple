@@ -17,6 +17,19 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 #endif
 
+#if os(iOS)
+private struct EhOpenBrowseDrawerKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var ehOpenBrowseDrawer: (() -> Void)? {
+        get { self[EhOpenBrowseDrawerKey.self] }
+        set { self[EhOpenBrowseDrawerKey.self] = newValue }
+    }
+}
+#endif
+
 struct GalleryListView: View {
     @Environment(\.ehAppearance) private var appearance
     let mode: ListMode
@@ -32,6 +45,7 @@ struct GalleryListView: View {
     @Environment(\.ehTabBarScrollVisibility) private var compactScrollVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.galleryViewportSize) private var galleryViewport
+    @Environment(\.ehOpenBrowseDrawer) private var openBrowseDrawer
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
@@ -1290,12 +1304,42 @@ struct GalleryListView: View {
         return initialSavedSearch?.initialFilters.mode == .subscription
     }
 
+    private var usesCompactBrowseNavigation: Bool {
+        #if os(iOS)
+        browseSource != nil && browsePageVisible && workspaceIsActive && openBrowseDrawer != nil
+        #else
+        false
+        #endif
+    }
+
     private var searchBarView: some View {
         HStack(spacing: 0) {
+            #if os(iOS)
+            if usesCompactBrowseNavigation {
+                Button {
+                    if isSearchFocused {
+                        isSearchFocused = false
+                        restoreAppliedSearchField()
+                    } else {
+                        openBrowseDrawer?()
+                    }
+                } label: {
+                    Image(systemName: isSearchFocused ? "chevron.backward" : "line.3.horizontal")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(EhColor.accent)
+                .accessibilityLabel(isSearchFocused ? "退出搜索编辑" : "打开导航菜单")
+                .accessibilityIdentifier("adaptive-tab-sidebar-toggle")
+            }
+            #endif
             EhSearchBar(
                 text: $searchFieldText,
                 tokens: $searchTokens,
                 placeholder: workspaceRoute != nil ? "在此工作区追加筛选" : (searchesSubscriptions ? "搜索订阅" : "搜索标签或标题"),
+                showsCancelButton: !usesCompactBrowseNavigation,
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
                 isFocused: Binding(
                     get: { isSearchFocused && browsePageVisible },

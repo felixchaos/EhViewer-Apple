@@ -196,7 +196,7 @@ struct MainTabView: View {
         GeometryReader { geometry in
             #if os(iOS)
             let compact = !ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
-            let drawerOpen = !compact && isTabletSidebarPresented && downloadSetup == nil
+            let drawerOpen = isTabletSidebarPresented && downloadSetup == nil
             #else
             let compact = false
             #endif
@@ -242,6 +242,12 @@ struct MainTabView: View {
                     .ehSuspendTabBarDriver(!current)
                     .environment(\.ehWorkspaceIsActive, current)
                     .environment(\.galleryViewportSize, geometry.size)
+                    #if os(iOS)
+                    .environment(\.ehOpenBrowseDrawer, current && compact ? {
+                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
+                        setDrawerPresented(true)
+                    } : nil)
+                    #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         push(route)
@@ -273,19 +279,7 @@ struct MainTabView: View {
                 }
             }
             #if os(iOS)
-            // Place the drawer above every retained NavigationStack and outside
-            // the workspace clip. The underlying stage keeps its viewport.
-            .allowsHitTesting(!drawerOpen)
-            .accessibilityHidden(drawerOpen)
-            .overlay {
-                if drawerOpen {
-                    navigationDrawer
-                }
-            }
             .onChange(of: active.id) { _, _ in setDrawerPresented(false) }
-            .onChange(of: compact) { _, isCompact in
-                if isCompact { setDrawerPresented(false) }
-            }
             .onChange(of: downloadSetup != nil) { _, open in
                 if open { setDrawerPresented(false) }
             }
@@ -296,22 +290,32 @@ struct MainTabView: View {
                 },
                 selection: Binding(get: { active.navigation.selection }, set: { active.navigation.select($0) }),
                 isEnabled: compact,
+                obscuresControls: drawerOpen,
                 onReselect: { tab in
                     if tab == .home { active.homeReselect = UUID() }
                 }
             )
+            // Overlay the floating tabs as well, without changing their
+            // safe-area inset or the retained workspace's scroll position.
+            .allowsHitTesting(!drawerOpen)
+            .accessibilityHidden(drawerOpen)
+            .overlay {
+                if drawerOpen {
+                    navigationDrawer(width: min(280, max(0, geometry.size.width - 56)))
+                }
+            }
             #endif
         }
     }
 
     #if os(iOS)
-    private var navigationDrawer: some View {
+    private func navigationDrawer(width: CGFloat) -> some View {
         ZStack {
             Color.black.opacity(0.54).ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             HStack(spacing: 0) {
-                adaptiveSidebar
+                adaptiveSidebar(width: width)
                 Button {
                     setDrawerPresented(false)
                 } label: {
@@ -364,7 +368,7 @@ struct MainTabView: View {
         })
     }
 
-    private var adaptiveSidebar: some View {
+    private func adaptiveSidebar(width: CGFloat) -> some View {
         let sidebarSelection = active.navigation.sidebarSelection
         return VStack(spacing: 0) {
             ScrollView {
@@ -393,7 +397,7 @@ struct MainTabView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("android-navigation-theme")
         }
-        .frame(width: 280)
+        .frame(width: width)
         .frame(maxHeight: .infinity)
         .background(appearance.windowBackground)
         .onAppear { refreshDrawerQuota() }

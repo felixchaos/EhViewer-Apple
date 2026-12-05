@@ -875,6 +875,96 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertFalse(title(0).isHittable)
     }
 
+    @MainActor func testCompactMenuExitsSearchThenOpensDownloadsAndReturnsToBrowse() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        app.launchArguments = ["-launch_page", "0", "-list_mode", "0"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width < 500, "Requires a compact phone viewport.")
+
+        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let first = app.staticTexts["Resume list filler 0"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(tabs.isHittable)
+        let tabFrame = tabs.frame
+        let profile = app.buttons["我的"].firstMatch
+        XCTAssertTrue(profile.isHittable)
+        let profileCenter = CGPoint(x: profile.frame.midX - app.frame.minX, y: profile.frame.midY - app.frame.minY)
+        let scrollStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77))
+        let scrollEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+        scrollStart.press(forDuration: 0.1, thenDragTo: scrollEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
+        let downStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+        let downEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.53))
+        downStart.press(forDuration: 0.08, thenDragTo: downEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertFalse(first.isHittable)
+        let anchor = try XCTUnwrap(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Resume list filler "))
+            .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.midY < app.frame.maxY * 0.8 }
+            .min { abs($0.frame.midY - app.frame.midY) < abs($1.frame.midY - app.frame.midY) })
+        let anchorY = anchor.frame.minY
+
+        let search = app.textFields.firstMatch
+        XCTAssertTrue(search.isHittable)
+        search.tap()
+        let editor = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.typeText("synthetic draft")
+        XCTAssertEqual(menu.label, "退出搜索编辑")
+        menu.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(drawer.exists)
+        XCTAssertEqual(menu.label, "打开导航菜单")
+        XCTAssertNotEqual(search.value as? String, "synthetic draft")
+        XCTAssertTrue(anchor.isHittable)
+        XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
+
+        menu.tap()
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        // The old tab's on-screen point is now on the scrim. Tap the
+        // delivered coordinate, not a potentially retained accessibility node.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: profileCenter.x, dy: profileCenter.y)).tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
+        XCTAssertEqual(tabs.frame.midY, tabFrame.midY, accuracy: 2)
+
+        try selectDrawerDestination("downloads", in: app)
+        let actions = app.buttons["downloads-actions"].firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        actions.tap()
+        let batch = app.buttons["批量操作"].firstMatch
+        XCTAssertTrue(batch.waitForExistence(timeout: 5))
+        batch.tap()
+        let bar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertFalse(tabs.exists)
+        let zebra = app.staticTexts["Sort Fixture Zebra"].firstMatch
+        XCTAssertTrue(zebra.waitForExistence(timeout: 5))
+        zebra.tap()
+        XCTAssertTrue(bar.buttons["删除"].firstMatch.isEnabled)
+        bar.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(tabs.waitForExistence(timeout: 5))
+
+        let back = app.buttons["drawer-visit-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertTrue(anchor.isHittable)
+        XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
+        XCTAssertEqual(tabs.frame.midY, tabFrame.midY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires iOS compact navigation.")
+        #endif
+    }
+
     @MainActor func testNavigationDrawerOverlaysPageAndDismissesAfterSelection() throws {
         #if os(iOS)
         continueAfterFailure = false
