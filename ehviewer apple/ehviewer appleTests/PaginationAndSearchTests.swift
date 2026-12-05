@@ -18,6 +18,17 @@ import EhParser
 
 struct PaginationAndSearchTests {
 
+    @Test func manualDisplayOrderOnlyRotatesVisibleSlots() throws {
+        let global: [Int64] = [1, 9, 2, 8, 3, 7, 4]
+        let data = try #require(DownloadManualDisplayOrder.moving(1, onto: 3, in: global, visible: [1, 2, 3]))
+        let order = DownloadManualDisplayOrder(data: data)
+        #expect(order.applying(to: global) == [2, 9, 3, 8, 1, 7, 4])
+        #expect(order.applying(to: [88] + global) == [88, 2, 9, 3, 8, 1, 7, 4])
+        #expect(DownloadManualDisplayOrder.moving(1, onto: 2, in: order.applying(to: global),
+                                                 visible: [1, 2, 3]) == nil)
+        #expect(DownloadManualDisplayOrder.moving(1, onto: 9, in: global, visible: [1, 2, 3]) == nil)
+    }
+
     // MARK: - 分页解析 (issue #8 问题一)
 
     /// 现行 E-Hentai 版式: 无 .ptt，用 .searchnav 里的 #uprev / #unext 游标翻页

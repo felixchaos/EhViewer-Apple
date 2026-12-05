@@ -219,7 +219,10 @@ enum EhOfflineUIFixture {
     }
     static let localDownloadCoverGID: Int64 = -900030000052
 
-    static let downloadPaginationIDs: Range<Int64> = 900030000001..<900030000502
+    static let downloadPaginationIDs: Range<Int64> = {
+        let extra = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_REORDER"] == "1" ? Int64(1) : 0
+        return 900030000001..<(900030000502 + extra)
+    }()
 
     static var downloadNotificationGID: Int64 {
         ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] == "warm"
@@ -232,6 +235,7 @@ enum EhOfflineUIFixture {
     private static func seedDownloadPagination() {
         AppSettings.shared.recentDownloadLabel = nil
         let wide = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOADS_WIDE"] == "1"
+        let reorder = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_REORDER"] == "1"
         for (offset, gid) in downloadPaginationIDs.enumerated() {
             let item = offset + 1
             let wideNeighbor = [51, 52, 53].contains(item)
@@ -244,7 +248,7 @@ enum EhOfflineUIFixture {
             }
             guard (try? EhDatabase.shared.getDownload(gid: gid)) == nil else { continue }
             let state = wide && item == 52 ? DownloadManager.stateDownload
-                : wide && item == 53 ? DownloadManager.stateNone : DownloadManager.stateFinish
+                : wide && !reorder && item == 53 ? DownloadManager.stateNone : DownloadManager.stateFinish
             try? EhDatabase.shared.insertDownload(.init(
                 gid: gid, token: "fixture", title: title,
                 pages: 1, state: state,
@@ -286,6 +290,10 @@ enum EhOfflineUIFixture {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
 
     static func seed() {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] != "1" {
+            UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.storageKey)
+            UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.enabledKey)
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_THEME_LIGHT"] == "1" {
             AppSettings.shared.theme = 1
         }

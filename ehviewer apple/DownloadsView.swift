@@ -104,6 +104,40 @@ struct DownloadsView: View {
     @State private var statusFilter: DownloadStatusFilter = .all
     @State private var categoryFilter: DownloadListCategory = .all
     @State private var listOrder = DownloadListOrder()
+    @AppStorage(DownloadManualDisplayOrder.storageKey) private var manualOrderData = Data()
+    @AppStorage(DownloadManualDisplayOrder.enabledKey) private var coverDragEnabled = false
+    @State private var activeCoverDrag: CoverDrag?
+    @State private var coverDragScopeID = UUID()
+    @State private var coverDropFrames: [Int64: CGRect] = [:]
+    @State private var coverDragTarget: Int64?
+    @State private var coverDropViewport = CGRect.zero
+
+    private struct CoverDropFrames: PreferenceKey {
+        static let defaultValue: [Int64: CGRect] = [:]
+        static func reduce(value: inout [Int64: CGRect], nextValue: () -> [Int64: CGRect]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, newer in newer })
+        }
+    }
+
+    private struct CoverDropViewport: PreferenceKey {
+        static let defaultValue = CGRect.zero
+        static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+            let candidate = nextValue()
+            if !candidate.isEmpty { value = candidate }
+        }
+    }
+
+    private struct CoverDrag {
+        let source: Int64
+        let scope: PageScope
+        let pageIndex: Int
+        let visibleRecords: [UUID]
+    }
+
+    private var canReorderCovers: Bool {
+        workspaceIsActive && coverDragEnabled && !isSelectMode && listOrder.key == .queue
+    }
+
     @State private var requestedDownloadPage = 0
     @State private var localDownloadPageSize: Int?
 
@@ -206,8 +240,13 @@ struct DownloadsView: View {
         let all = shownTasks(in: base)
         let page = downloadPage(count: all.count)
         let visible = Array(all[page.range])
-        let orderedGids = visible.map(\.gallery.gid)
-        let visibleGids = Set(orderedGids)
+        let displayGids = visible.map(\.gallery.gid)
+        let visibleGids = Set(displayGids)
+        // Reordering the screen does not reprioritize already waiting or
+        // explicitly batch-started transfers.
+        let orderedGids = listOrder.key == .queue
+            ? availableTasks.map(\.gallery.gid).filter { visibleGids.contains($0) }
+            : displayGids
         let selected = selectedGids.intersection(visibleGids)
 
         NavigationStack {
@@ -219,6 +258,14 @@ struct DownloadsView: View {
                     }
                     .accessibilityIdentifier("downloads-search-open")
                     if usesWideCards && !isSelectMode && !visible.isEmpty {
+                        Button { coverDragEnabled.toggle() } label: {
+                            Label(coverDragEnabled ? "关闭拖动排序" : "开启拖动排序",
+                                  systemImage: coverDragEnabled ? "hand.draw.fill" : "hand.draw")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityIdentifier("downloads-reorder-toggle")
+                        .disabled(listOrder.key != .queue)
                         Button(action: enterSelectMode) {
                             Label("批量操作", systemImage: "checkmark.circle").labelStyle(.iconOnly)
                                 .frame(minWidth: 44, minHeight: 44)
@@ -281,6 +328,9 @@ struct DownloadsView: View {
                 }
             }
             .ehCompactHeader()
+            .coordinateSpace(name: DownloadManualDisplayOrder.coordinateSpace)
+            .onPreferenceChange(CoverDropFrames.self) { coverDropFrames = $0 }
+            .onPreferenceChange(CoverDropViewport.self) { coverDropViewport = $0 }
             #if os(iOS)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
             #endif
@@ -390,10 +440,15 @@ struct DownloadsView: View {
             // Initial notification positioning sets the group and page together.
             let isNotificationScope = scope == notificationPageScope
             notificationPageScope = nil
+            invalidateCoverDrag()
             if !isNotificationScope { requestedDownloadPage = 0 }
         }
         .onChange(of: page.index) {
+            invalidateCoverDrag()
             if requestedDownloadPage != page.index { requestedDownloadPage = page.index }
+        }
+        .onChange(of: canReorderCovers) {
+            if !canReorderCovers { invalidateCoverDrag() }
         }
         .onChange(of: visibleGids) { _, current in
             // Bulk actions must never pick up hidden rows after a scope change.
@@ -717,8 +772,16 @@ struct DownloadsView: View {
         return tasks
     }
 
+    private var tasksInDefaultDisplayOrder: [DownloadTask] {
+        let tasks = availableTasks
+        guard !manualOrderData.isEmpty else { return tasks }
+        let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.gallery.gid, $0) })
+        return DownloadManualDisplayOrder(data: manualOrderData)
+            .applying(to: tasks.map(\.gallery.gid)).compactMap { byID[$0] }
+    }
+
     private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
-        var tasks = availableTasks
+        var tasks = listOrder.key == .queue ? tasksInDefaultDisplayOrder : availableTasks
         // 标签过滤
         if let label = inheritedControls?.label ?? selectedLabel {
             if label.isEmpty {
@@ -1018,6 +1081,11 @@ struct DownloadsView: View {
                 Divider()
 
                 if !usesWideCards {
+                    Button { coverDragEnabled.toggle() } label: {
+                        Label(coverDragEnabled ? "关闭拖动排序" : "开启拖动排序", systemImage: "hand.draw")
+                    }
+                    .accessibilityIdentifier("downloads-reorder-toggle")
+                    .disabled(listOrder.key != .queue)
                     Button(action: enterSelectMode) {
                         Label("批量操作", systemImage: "checkmark.circle")
                     }
@@ -1243,6 +1311,76 @@ struct DownloadsView: View {
         .disabled(isSelectMode)
     }
 
+    private func coverDragPage() -> (index: Int, tasks: [DownloadTask]) {
+        let all = shownTasks(in: tasksMatchingLabelCategoryAndSearch)
+        let page = downloadPage(count: all.count)
+        return (page.index, Array(all[page.range]))
+    }
+
+    private func coverDragChanged(gid: Int64, point: CGPoint, scopeID: UUID) {
+        guard scopeID == coverDragScopeID, canReorderCovers else { return }
+        if activeCoverDrag?.source != gid {
+            let page = coverDragPage()
+            guard page.tasks.contains(where: { $0.gallery.gid == gid }) else { return }
+            activeCoverDrag = CoverDrag(source: gid, scope: pageScope, pageIndex: page.index,
+                                        visibleRecords: page.tasks.map(\.recordIdentity))
+        }
+        let target = coverDropTarget(at: point)
+        if coverDragTarget != target { coverDragTarget = target }
+    }
+
+    private func coverDropTarget(at point: CGPoint) -> Int64? {
+        guard coverDropViewport.contains(point) else { return nil }
+        return coverDropFrames.first { $0.value.contains(point) }?.key
+    }
+
+    private func cancelCoverDrag() {
+        activeCoverDrag = nil
+        coverDragTarget = nil
+    }
+
+    private func invalidateCoverDrag() {
+        coverDragScopeID = UUID()
+        cancelCoverDrag()
+    }
+
+    private func finishCoverDrag(gid: Int64, point: CGPoint?, scopeID: UUID) {
+        guard scopeID == coverDragScopeID else { return }
+        let drag = activeCoverDrag
+        cancelCoverDrag()
+        guard canReorderCovers, let drag, drag.source == gid, let point,
+              let target = coverDropTarget(at: point) else { return }
+        let page = coverDragPage()
+        guard pageScope == drag.scope, page.index == drag.pageIndex,
+              page.tasks.map(\.recordIdentity) == drag.visibleRecords,
+              let updated = DownloadManualDisplayOrder.moving(
+                    drag.source, onto: target, in: tasksInDefaultDisplayOrder.map(\.gallery.gid),
+                    visible: page.tasks.map(\.gallery.gid)
+              ) else { return }
+        manualOrderData = updated
+    }
+
+    @ViewBuilder
+    private func dropTarget<Content: View>(_ content: Content, gid: Int64) -> some View {
+        if canReorderCovers {
+            content.background {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: CoverDropFrames.self, value: [
+                        gid: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace))
+                    ])
+                }
+            }
+            .overlay {
+                if coverDragTarget == gid {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.accent, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+        } else {
+            content
+        }
+    }
+
     private func downloadsInPane(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
         #if os(iOS)
         GeometryReader { geometry in
@@ -1255,7 +1393,7 @@ struct DownloadsView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                               count: metrics.columns), spacing: metrics.spacing) {
                         ForEach(visible, id: \.gallery.gid) { task in
-                            downloadCell(task, scope: scope)
+                            dropTarget(downloadCell(task, scope: scope), gid: task.gallery.gid)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
                                 .overlay {
@@ -1306,6 +1444,7 @@ struct DownloadsView: View {
                 }
                 : nil
             let imported = OfflineGallery.isImported(gid: gid, token: task.gallery.token)
+            let scopeID = coverDragScopeID
             DownloadTaskRow(
                 task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid],
                 onTagTap: tagTap,
@@ -1319,7 +1458,13 @@ struct DownloadsView: View {
                                 gallery: task.gallery, origin: downloadOrigin(visible: scope), route: workspaceRoute
                             )
                         }
-                    }
+                    },
+                    reorderDrag: canReorderCovers ? .init(
+                        space: DownloadManualDisplayOrder.coordinateSpace,
+                        identity: scopeID,
+                        changed: { coverDragChanged(gid: gid, point: $0, scopeID: scopeID) },
+                        ended: { finishCoverDrag(gid: gid, point: $0, scopeID: scopeID) }
+                    ) : nil
                 ),
                 onRead: open,
                 actions: .init(
@@ -1339,7 +1484,7 @@ struct DownloadsView: View {
     private func downloadList(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
         List {
             ForEach(visible, id: \.gallery.gid) { task in
-                downloadCell(task, scope: scope)
+                dropTarget(downloadCell(task, scope: scope), gid: task.gallery.gid)
             }
         }
         .listStyle(.plain)
@@ -1351,6 +1496,14 @@ struct DownloadsView: View {
 
     private func downloadContent(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
         downloadsInPane(visible, scope: scope)
+        .background {
+            if canReorderCovers {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: CoverDropViewport.self,
+                        value: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace)))
+                }
+            }
+        }
         .overlay {
             if isExporting {
                 VStack(spacing: 10) {
@@ -1694,10 +1847,12 @@ struct DownloadTaskRow: View {
     @ViewBuilder
     var body: some View {
         if let actions, let onRead {
-            rowContent
+            Group {
+                if coverAction?.reorderDrag != nil { rowContent }
+                else { rowContent.contextMenu { contextActions(actions) } }
+            }
                 .onTapGesture(perform: onRead)
                 .accessibilityAction(named: Text("阅读"), onRead)
-                .contextMenu { contextActions(actions) }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive, action: actions.requestDelete) {
                         Label("删除", systemImage: "trash")
@@ -1722,6 +1877,8 @@ struct DownloadTaskRow: View {
             progressLabel: isActive ? "\(Int(downloadProgress * 100))%" : nil,
             // 暂停/继续是这一行最常按的东西，此前只能长按出上下文菜单
             coverAction: coverAction,
+            textContextMenu: coverAction?.reorderDrag != nil
+                ? actions.map { AnyView(contextActions($0)) } : nil,
             accessory: AnyView(
                 Group {
                     if let actions {

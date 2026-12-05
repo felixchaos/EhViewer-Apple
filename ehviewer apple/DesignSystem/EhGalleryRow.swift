@@ -66,8 +66,17 @@ struct EhGalleryRow: View {
         let title: String
         let identifier: String
         let perform: () -> Void
+        var reorderDrag: ReorderDrag? = nil
+
+        struct ReorderDrag {
+            let space: String
+            let identity: UUID
+            let changed: (CGPoint) -> Void
+            let ended: (CGPoint?) -> Void
+        }
     }
     var coverAction: CoverAction? = nil
+    var textContextMenu: AnyView? = nil
 
     /// 行右侧的按钮（续读、暂停/重试…）
     var accessory: AnyView? = nil
@@ -172,118 +181,149 @@ struct EhGalleryRow: View {
                          language: language, readProgress: readProgress)
     }
 
+    @ViewBuilder
+    private var metadata: some View {
+        if let textContextMenu {
+            metadataContent.contentShape(Rectangle())
+                .contextMenu { textContextMenu }
+        } else {
+            metadataContent
+        }
+    }
+
+    private var metadataContent: some View {
+    VStack(alignment: .leading, spacing: 0) {
+        Text(title)
+            .font(EhFont.body)
+            .lineLimit(titleLineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(EhColor.label)
+
+        if let subtitle, !subtitle.isEmpty {
+            Text(subtitle)
+                .font(EhFont.meta)
+                .foregroundStyle(EhColor.secondaryLabel)
+                .lineLimit(1)
+                .padding(.top, 2)
+        }
+
+        // 把元信息压到与封面底边齐平：各行的元信息因此横向成列，
+        // 扫视时视线不必逐行重新定位
+        Spacer(minLength: 6)
+
+        if !tags.isEmpty {
+            // 一行，但可以横向滑到后面的标签。
+            //
+            // 此前是 `tags.prefix(4)` 直接截断：多出来的标签既看不到、
+            // 也没有任何办法看到。列表行确实不该被标签占满，但「放不下」
+            // 和「不给看」是两回事。
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(orderedTags, id: \.self) { tag in
+                        tagChip(tag)
+                    }
+                }
+                // 让最后一枚 chip 也能滑到视野中央，不贴着边
+                .padding(.trailing, 8)
+            }
+            // 横向滚动区不能吃掉列表的纵向滑动
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .padding(.bottom, 4)
+        }
+
+        // 状态标记这一行此前被写在 `if !meta.isEmpty` 里面：
+        // 元信息为空的页面（收藏、历史）永远看不到已下载/已收藏，
+        // 首页在关掉「显示页数」后也一样看不到。现在它自己成一行。
+        if hasStatusRow {
+            HStack(spacing: EhSpacing.meta) {
+                if isDownloaded {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(EhColor.success)
+                }
+                if isFavorited {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(EhColor.danger)
+                }
+                ForEach(meta) { item in
+                    Text(item.text)
+                        .font(item.isMonospaced
+                              ? EhFont.mono(11)
+                              : .system(size: 11, weight: .semibold))
+                        .foregroundStyle(item.color)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+
+        if let progress {
+            HStack(spacing: EhSpacing.meta) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(EhColor.fill)
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(EhColor.accentFill)
+                            .frame(width: geo.size.width * max(0, min(1, progress)))
+                    }
+                }
+                .frame(height: 3)
+
+                if let progressLabel {
+                    Text(progressLabel)
+                        .font(EhFont.mono(11, weight: .medium))
+                        .foregroundStyle(EhColor.accent)
+                        .frame(width: 34, alignment: .trailing)
+                }
+            }
+            .padding(.top, 5)
+        }
+
+        if let rating {
+            EhRatingRow(rating: rating, trailingText: trailingText)
+                .padding(.top, 5)
+        } else if let trailingText, !trailingText.isEmpty {
+            Text(trailingText)
+                .font(EhFont.mono(11))
+                .foregroundStyle(EhColor.tertiaryLabel)
+                .padding(.top, 5)
+        }
+    }
+    }
+
     var body: some View {
         let thumb = resolvedThumbnailSize
         return HStack(alignment: .top, spacing: EhSpacing.row) {
             if let coverAction {
-                Button(action: coverAction.perform) {
+                let button = Button(action: coverAction.perform) {
                     coverThumbnail(size: thumb).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(coverAction.title)
                 .accessibilityIdentifier(coverAction.identifier)
+                if let drag = coverAction.reorderDrag {
+                    button.simultaneousGesture(
+                        LongPressGesture(minimumDuration: 0.35, maximumDistance: 12)
+                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(drag.space)))
+                            .onChanged { value in
+                                if case .second(true, let movement?) = value { drag.changed(movement.location) }
+                            }
+                            .onEnded { value in
+                                if case .second(true, let movement?) = value { drag.ended(movement.location) }
+                                else { drag.ended(nil) }
+                            }
+                    )
+                    .id(drag.identity)
+                } else {
+                    button
+                }
             } else {
                 coverThumbnail(size: thumb)
             }
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(EhFont.body)
-                    .lineLimit(titleLineLimit)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(EhColor.label)
+            metadata
+                .frame(minHeight: thumb.height, alignment: .top)
 
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(EhFont.meta)
-                        .foregroundStyle(EhColor.secondaryLabel)
-                        .lineLimit(1)
-                        .padding(.top, 2)
-                }
-
-                // 把元信息压到与封面底边齐平：各行的元信息因此横向成列，
-                // 扫视时视线不必逐行重新定位
-                Spacer(minLength: 6)
-
-                if !tags.isEmpty {
-                    // 一行，但可以横向滑到后面的标签。
-                    //
-                    // 此前是 `tags.prefix(4)` 直接截断：多出来的标签既看不到、
-                    // 也没有任何办法看到。列表行确实不该被标签占满，但「放不下」
-                    // 和「不给看」是两回事。
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(orderedTags, id: \.self) { tag in
-                                tagChip(tag)
-                            }
-                        }
-                        // 让最后一枚 chip 也能滑到视野中央，不贴着边
-                        .padding(.trailing, 8)
-                    }
-                    // 横向滚动区不能吃掉列表的纵向滑动
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .padding(.bottom, 4)
-                }
-
-                // 状态标记这一行此前被写在 `if !meta.isEmpty` 里面：
-                // 元信息为空的页面（收藏、历史）永远看不到已下载/已收藏，
-                // 首页在关掉「显示页数」后也一样看不到。现在它自己成一行。
-                if hasStatusRow {
-                    HStack(spacing: EhSpacing.meta) {
-                        if isDownloaded {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(EhColor.success)
-                        }
-                        if isFavorited {
-                            Image(systemName: "heart.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(EhColor.danger)
-                        }
-                        ForEach(meta) { item in
-                            Text(item.text)
-                                .font(item.isMonospaced
-                                      ? EhFont.mono(11)
-                                      : .system(size: 11, weight: .semibold))
-                                .foregroundStyle(item.color)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-
-                if let progress {
-                    HStack(spacing: EhSpacing.meta) {
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(EhColor.fill)
-                            GeometryReader { geo in
-                                Capsule()
-                                    .fill(EhColor.accentFill)
-                                    .frame(width: geo.size.width * max(0, min(1, progress)))
-                            }
-                        }
-                        .frame(height: 3)
-
-                        if let progressLabel {
-                            Text(progressLabel)
-                                .font(EhFont.mono(11, weight: .medium))
-                                .foregroundStyle(EhColor.accent)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                    }
-                    .padding(.top, 5)
-                }
-
-                if let rating {
-                    EhRatingRow(rating: rating, trailingText: trailingText)
-                        .padding(.top, 5)
-                } else if let trailingText, !trailingText.isEmpty {
-                    Text(trailingText)
-                        .font(EhFont.mono(11))
-                        .foregroundStyle(EhColor.tertiaryLabel)
-                        .padding(.top, 5)
-                }
-            }
-            .frame(minHeight: thumb.height, alignment: .top)
 
             accessory
         }
@@ -314,6 +354,7 @@ extension EhGalleryRow {
         progress: Double? = nil,
         progressLabel: String? = nil,
         coverAction: CoverAction? = nil,
+        textContextMenu: AnyView? = nil,
         accessory: AnyView? = nil,
         onTagTap: ((String) -> Void)? = nil,
         highlightedTags: Set<String> = [],
@@ -347,6 +388,7 @@ extension EhGalleryRow {
             progressLabel: progressLabel,
             isCompact: isCompact,
             coverAction: coverAction,
+            textContextMenu: textContextMenu,
             accessory: accessory,
             onTagTap: onTagTap,
             highlightedTags: highlightedTags

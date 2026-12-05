@@ -84,6 +84,72 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testCoverDragReordersOnlyTheFilteredPageAndPersists() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOADS_WIDE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_REORDER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-detail_card_width", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+        let grid = app.scrollViews["downloads-active-grid"].firstMatch
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        let reorder = app.buttons["downloads-reorder-toggle"].firstMatch
+        let cover = app.buttons["download-cover-900030000051"].firstMatch
+        let a = grid.staticTexts["Pagination fixture 51"].firstMatch
+        let hidden = grid.staticTexts["Pagination fixture 52"].firstMatch
+        let b = grid.staticTexts["Pagination fixture 53"].firstMatch
+        let filters = app.buttons
+        func chooseSecondPage() {
+            let second = app.buttons["downloads-page-number-2"].firstMatch
+            XCTAssertTrue(second.waitForExistence(timeout: 12))
+            second.tap()
+            XCTAssertTrue(a.waitForExistence(timeout: 6))
+        }
+        XCTAssertTrue(indicator.waitForExistence(timeout: 14))
+        let finished = filters.matching(NSPredicate(format: "label BEGINSWITH %@", "已完成")).firstMatch
+        XCTAssertTrue(finished.isHittable)
+        finished.tap()
+        chooseSecondPage()
+        XCTAssertTrue(b.isHittable)
+        XCTAssertFalse(hidden.exists)
+        XCTAssertLessThan(a.frame.minX, b.frame.minX)
+        XCTAssertEqual(reorder.label, "开启拖动排序")
+        reorder.tap()
+        XCTAssertEqual(reorder.label, "关闭拖动排序")
+        XCTAssertTrue(cover.isHittable)
+        cover.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.62, thenDragTo: reorder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.2
+        )
+        XCTAssertLessThan(a.frame.minX, b.frame.minX, "Dropping outside the list must not reorder.")
+        cover.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.62, thenDragTo: b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        let swapped = NSPredicate { _, _ in a.exists && b.exists && b.frame.minX < a.frame.minX }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: swapped, object: nil)],
+                                     timeout: 7), .completed, app.debugDescription)
+        XCTAssertFalse(hidden.exists)
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
+        XCTAssertFalse(app.buttons["reader-close"].exists)
+        XCTAssertFalse(app.buttons["gallery-detail-read"].exists)
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] = "1"
+        app.launch()
+        chooseSecondPage()
+        XCTAssertTrue(hidden.isHittable)
+        XCTAssertLessThan(b.frame.minX, hidden.frame.minX)
+        XCTAssertEqual(b.frame.minY, hidden.frame.minY, accuracy: 3)
+        XCTAssertTrue(app.buttons["download-row-accessory-pause"].firstMatch.exists)
+        XCTAssertEqual(reorder.label, "关闭拖动排序")
+    }
+
     @MainActor func testWideDownloadsCoversUseIndependentRoutes() {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
