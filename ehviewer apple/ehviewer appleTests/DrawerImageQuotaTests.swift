@@ -24,6 +24,45 @@ struct DrawerImageQuotaTests {
         #expect(HomeParser.parse(used + cost + cost) == nil)
     }
 
+    @Test func gpBreakdownUsesSectionAndSourceLabelsRatherThanRowOrder() throws {
+        let snapshot = quotaHTML + """
+            <h2>Other section</h2><div class="homebox"><table>
+              <tr><td>999</td><td>GP from gallery visits</td></tr>
+            </table></div>
+            <h2>Total GP Gained</h2><div class="homebox"><table>
+              <tr><td>15</td><td>GP from archive downloads</td></tr>
+              <tr><td>8</td><td>GP from Hentai@Home</td></tr>
+              <tr><td>0</td><td>GP from torrent completions</td></tr>
+              <tr><td>12,345</td><td>GP from gallery visits</td></tr>
+            </table></div>
+            """
+        let parsed = try #require(HomeParser.parse(snapshot))
+        #expect(parsed.gpBreakdown == .init(galleryVisits: 12_345, torrentCompletions: 0,
+                                            archiveDownloads: 15, hentaiAtHome: 8))
+    }
+
+    @Test func incompleteOrAmbiguousSourcesDoNotInvalidateTheQuota() throws {
+        let one = "<tr><td>10</td><td>GP from gallery visits</td></tr>"
+        let rest = """
+            <tr><td>20</td><td>GP from torrent completions</td></tr>
+            <tr><td>30</td><td>GP from archive downloads</td></tr>
+            <tr><td>0</td><td>GP from Hentai@Home</td></tr>
+            """
+        for rows in [one, one + one + rest, one.replacingOccurrences(of: "10", with: "2,00") + rest] {
+            let parsed = try #require(HomeParser.parse(
+                quotaHTML + "<h2>Total GP Gained</h2><div class='homebox'><table>" + rows + "</table></div>"
+            ))
+            #expect(parsed.gpBreakdown == nil)
+            #expect(parsed.totalLimit == 5000)
+            #expect(parsed.resetCost == 25)
+        }
+    }
+
+    private var quotaHTML: String {
+        "<p>You are currently at <strong>0</strong> towards a limit of <strong>5000</strong>.</p>" +
+        "<p>Reset Cost: <strong>25</strong> GP</p>"
+    }
+
     @MainActor @Test func accountChangeRejectsStaleResponseAndDeduplicates() async throws {
         let model = DrawerImageQuota()
         var member: String? = nil

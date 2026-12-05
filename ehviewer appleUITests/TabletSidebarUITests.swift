@@ -568,6 +568,10 @@ final class TabletSidebarUITests: XCTestCase {
         let quota = app.buttons["android-drawer-quota"].firstMatch
         let refresh = app.buttons["android-drawer-quota-refresh"].firstMatch
         let cost = app.staticTexts["android-drawer-quota-reset-cost"].firstMatch
+        func source(_ id: String) -> XCUIElement {
+            app.staticTexts["android-drawer-quota-source-\(id)"].firstMatch
+        }
+        let missing = app.staticTexts["android-drawer-quota-sources-unavailable"].firstMatch
         let theme = app.buttons["android-navigation-theme"].firstMatch
         let close = app.buttons["android-navigation-scrim"].firstMatch
         func expect(_ label: String) {
@@ -581,6 +585,11 @@ final class TabletSidebarUITests: XCTestCase {
         try tapCenter(of: quota, in: app)
         XCTAssertTrue(cost.waitForExistence(timeout: 4))
         XCTAssertEqual(cost.label, "重置费用：25 GP")
+        XCTAssertEqual(source("gallery").label, "画廊浏览：1200 GP")
+        XCTAssertEqual(source("torrent").label, "种子下载：0 GP")
+        XCTAssertEqual(source("archive").label, "归档下载：25 GP")
+        XCTAssertEqual(source("hath").label, "Hentai@Home：6 GP")
+        XCTAssertFalse(missing.exists)
         try tapCenter(of: close, in: app)
         XCTAssertTrue(quota.waitForNonExistence(timeout: 4))
         XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 2)
@@ -589,8 +598,14 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertFalse(cost.exists)
         try tapCenter(of: refresh, in: app)
         expect("图片配额 31 / 5000")
+        try tapCenter(of: quota, in: app)
+        XCTAssertTrue(missing.waitForExistence(timeout: 4))
+        XCTAssertFalse(source("gallery").exists)
+        XCTAssertEqual(cost.label, "重置费用：30 GP")
         try tapCenter(of: refresh, in: app)
         expect("图片配额暂不可用")
+        XCTAssertFalse(cost.exists)
+        XCTAssertFalse(missing.exists)
         try tapCenter(of: close, in: app)
         XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 2)
         #else

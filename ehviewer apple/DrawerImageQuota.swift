@@ -82,14 +82,30 @@ struct DrawerImageQuotaView: View {
                 .disabled(state.loading)
             }
             if expanded, let quota = state.snapshot {
-                Text("重置费用：\(quota.resetCost) GP")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 8)
-                    .accessibilityIdentifier("android-drawer-quota-reset-cost")
+                VStack(alignment: .leading, spacing: 5) {
+                    if let gp = quota.gpBreakdown {
+                        sourceRow("画廊浏览", gp.galleryVisits, id: "gallery")
+                        sourceRow("种子下载", gp.torrentCompletions, id: "torrent")
+                        sourceRow("归档下载", gp.archiveDownloads, id: "archive")
+                        sourceRow("Hentai@Home", gp.hentaiAtHome, id: "hath")
+                    } else {
+                        Text("GP 来源明细暂不可用")
+                            .accessibilityIdentifier("android-drawer-quota-sources-unavailable")
+                    }
+                    Text("重置费用：\(quota.resetCost) GP")
+                        .accessibilityIdentifier("android-drawer-quota-reset-cost")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 8)
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private func sourceRow(_ title: String, _ amount: Int, id: String) -> some View {
+        Text(verbatim: "\(title)：\(amount) GP")
+            .accessibilityIdentifier("android-drawer-quota-source-\(id)")
     }
 
     private var summary: String {

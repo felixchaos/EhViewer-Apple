@@ -84,7 +84,17 @@ enum EhOfflineUIFixture {
         let request = drawerQuotaRequests
         try? await Task.sleep(for: .milliseconds(350))
         switch request {
-        case 1: return HomeDetail(currentUsed: 0, totalLimit: 5_000, resetCost: 25)
+        case 1:
+            return HomeParser.parse("""
+                <p>You are currently at <strong>0</strong> towards your account limit of <strong>5,000</strong>.</p>
+                <p>You can reset your image quota by spending <strong>25</strong> GP.</p>
+                <h2>Total GP Gained</h2><div class="homebox"><table>
+                  <tr><td>1,200</td><td>GP from gallery visits</td></tr>
+                  <tr><td>0</td><td>GP from torrent completions</td></tr>
+                  <tr><td>25</td><td>GP from archive downloads</td></tr>
+                  <tr><td>6</td><td>GP from Hentai@Home</td></tr>
+                </table></div>
+                """)
         case 2: return HomeDetail(currentUsed: 31, totalLimit: 5_000, resetCost: 30)
         default: return nil
         }

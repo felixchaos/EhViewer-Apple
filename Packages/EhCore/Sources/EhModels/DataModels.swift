@@ -331,14 +331,32 @@ public struct ArchiverData: Sendable {
 // MARK: - 配额信息
 
 public struct HomeDetail: Sendable {
+    public struct GPBreakdown: Equatable, Sendable {
+        public let galleryVisits: Int
+        public let torrentCompletions: Int
+        public let archiveDownloads: Int
+        public let hentaiAtHome: Int
+
+        public init(galleryVisits: Int, torrentCompletions: Int,
+                    archiveDownloads: Int, hentaiAtHome: Int) {
+            self.galleryVisits = galleryVisits
+            self.torrentCompletions = torrentCompletions
+            self.archiveDownloads = archiveDownloads
+            self.hentaiAtHome = hentaiAtHome
+        }
+    }
+
     public var currentUsed: Int
     public var totalLimit: Int
     public var resetCost: Int
+    public var gpBreakdown: GPBreakdown?
 
-    public init(currentUsed: Int = 0, totalLimit: Int = 0, resetCost: Int = 0) {
+    public init(currentUsed: Int = 0, totalLimit: Int = 0, resetCost: Int = 0,
+                gpBreakdown: GPBreakdown? = nil) {
         self.currentUsed = currentUsed
         self.totalLimit = totalLimit
         self.resetCost = resetCost
+        self.gpBreakdown = gpBreakdown
     }
 }
 
