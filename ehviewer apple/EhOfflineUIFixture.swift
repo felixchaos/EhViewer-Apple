@@ -126,6 +126,22 @@ enum EhOfflineUIFixture {
         return ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_INFO"]
     }()
 
+    private enum GalleryRatingFixtureError: Error { case requestFailed }
+    private static var galleryRatingRequests = 0
+
+    static func galleryRatingResponse(gid: Int64, rating: Float) async throws -> RateResult? {
+        guard enabled else { return nil }
+        guard gid == galleryInfoChild.gid, let galleryInfoMode else { throw GalleryRatingFixtureError.requestFailed }
+        galleryRatingRequests += 1
+        let count = galleryRatingRequests
+        try await Task.sleep(for: .milliseconds(500))
+        switch (galleryInfoMode, count, rating) {
+        case ("rating-retry", 2, 2.5): return RateResult(rating: 4.18, ratingCount: 18)
+        case ("rating-wide", 1, 1.0): return RateResult(rating: 3.93, ratingCount: 18)
+        default: throw GalleryRatingFixtureError.requestFailed
+        }
+    }
+
     private static let galleryInfoChild = GalleryInfo(
         gid: 900010019001, token: "aabbccddee", title: "Field Atlas [Spring] & Sky+",
         titleJpn: "野外図鑑", category: .misc, posted: "2025-05-06 07:08",
@@ -443,7 +459,9 @@ enum EhOfflineUIFixture {
             let parentLink = galleryInfoMode == "unsafe"
                 ? "https://fixture.invalid/g/900010019002/112233aabb/"
                 : "https://e-hentai.org/g/900010019002/112233aabb/"
-            GalleryCache.shared.putDetail(.init(info: galleryInfoChild, torrentCount: 2,
+            let ratingEnabled = galleryInfoMode == "rating-retry" || galleryInfoMode == "rating-wide"
+            GalleryCache.shared.putDetail(.init(info: galleryInfoChild,
+                apiUid: ratingEnabled ? 12 : -1, apiKey: ratingEnabled ? "fixture" : "", torrentCount: 2,
                 torrentUrl: "https://e-hentai.org/gallerytorrents.php?gid=900010019001&token=aabbccddee",
                 parent: parentLink, visible: "Yes", language: "Japanese", size: "12.50 MB",
                 favoriteCount: 6, isFavorited: true, ratingCount: 17))

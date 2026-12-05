@@ -35,7 +35,7 @@ struct GalleryMetadata {
 
     let fields: [Field]
 
-    init(_ detail: GalleryDetail, link: String?, rating: Float? = nil) {
+    init(_ detail: GalleryDetail, link: String?) {
         let info = detail.info
         fields = [
             .init("gid", "Gid", info.gid > 0 ? String(info.gid) : nil),
@@ -55,7 +55,7 @@ struct GalleryMetadata {
             .init("favorite-count", "收藏次数", String(detail.favoriteCount)),
             .init("favorited", "收藏", String(detail.isFavorited)),
             .init("rating-count", "评价次数", String(detail.ratingCount)),
-            .init("rating", "评分", String(rating ?? info.rating)),
+            .init("rating", "评分", String(info.rating)),
             .init("torrent-count", "种子个数", String(detail.torrentCount)),
             .init("torrent-url", "种子", detail.torrentUrl),
             .init("favorite-name", "收藏夹名称", info.favoriteName)

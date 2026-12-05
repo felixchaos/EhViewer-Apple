@@ -148,7 +148,7 @@ struct GalleryDetailView: View {
     @State private var coverPreview: CoverPreview?
     @State private var showGalleryInfo = false
     @State private var showAllTags = false
-    @State private var showRatingSheet = false
+    @State private var showRatingDialog = false
     @State private var showAllPreviews = false
     @State private var showFavoritePicker = false
     @State private var showArchive = false
@@ -238,8 +238,7 @@ struct GalleryDetailView: View {
                     metadata: GalleryMetadata(detail,
                         link: detail.info.gid > 0 && !detail.info.token.isEmpty
                             ? GalleryActionService.shared.galleryURL(gid: detail.info.gid, token: detail.info.token)
-                            : nil,
-                        rating: vm.displayRating),
+                            : nil),
                     parentDestination: { parent in
                         WorkspaceGalleryDestination(gallery: parent, origin: tagOrigin,
                                                     route: tagRoute, extra: tagExtra, filters: tagFilters)
@@ -360,15 +359,13 @@ struct GalleryDetailView: View {
             }
         }
         #endif
-        .sheet(isPresented: $showRatingSheet) {
-            RatingSheet(
-                currentRating: vm.displayRating ?? gallery.rating,
-                onRate: { rating in
-                    Task { await vm.rateGallery(gid: gallery.gid, token: gallery.token, rating: rating) }
-                }
-            )
-            .presentationDetents([.height(200)])
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showRatingDialog) {
+            ratingDialog.presentationBackground(.clear)
         }
+        #else
+        .sheet(isPresented: $showRatingDialog) { ratingDialog }
+        #endif
         .downloadNetworkPrompt($downloadNetworkConfirmation)
         .sheet(isPresented: $showResourceSheet) { resourceSheet }
         .alert("移除离线文件？", isPresented: Binding(
@@ -530,10 +527,14 @@ struct GalleryDetailView: View {
 
                 // 评分放大成主要信息：这是详情页最常被扫的一个数字
                 Button {
-                    if vm.canRate { showRatingSheet = true }
+                    if vm.canRate {
+                        showRatingDialog = true
+                    } else {
+                        EhToast.info("请先登录")
+                    }
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(String(format: "%.2f", vm.displayRating ?? gallery.rating))
+                        Text(String(format: "%.2f", vm.detail?.info.rating ?? gallery.rating))
                             .font(EhFont.rating)
                             .foregroundStyle(EhColor.accent)
                         Text(ratingSuffix)
@@ -542,7 +543,8 @@ struct GalleryDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(!vm.canRate)
+                .disabled(vm.detail == nil || vm.ratingPending)
+                .accessibilityIdentifier("gallery-detail-rate")
 
                 HStack(spacing: EhSpacing.row) {
                     let category = vm.detail?.info.category ?? gallery.category
@@ -600,6 +602,17 @@ struct GalleryDetailView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("查看更多信息")
         .accessibilityIdentifier("gallery-detail-more-information")
+    }
+
+    private var ratingDialog: some View {
+        GalleryRatingDialog(average: vm.detail?.info.rating ?? gallery.rating,
+            onCancel: { showRatingDialog = false },
+            onConfirm: { rating in
+                guard showRatingDialog else { return }
+                showRatingDialog = false
+                Task { await vm.rateGallery(gid: gallery.gid, token: gallery.token, rating: rating) }
+            }
+        )
     }
 
     private var ratingSuffix: String {
@@ -1249,7 +1262,7 @@ class GalleryDetailViewModel {
     var downloadState: Int = DownloadManager.stateInvalid
     /// 阅读器启动项 — 非 nil 时弹出阅读器 (item: 绑定确保视图完全重建)
     var readerLaunchItem: ReaderLaunchItem? = nil
-    var displayRating: Float?
+    private(set) var ratingPending = false
     var isLoadingComments = false
     /// Perf P0-5: 一次性读取阅读进度，避免 body 中读 UserDefaults
     var hasReadingProgress = false
@@ -1315,7 +1328,6 @@ class GalleryDetailViewModel {
         favoriteState = .init(local: false, cloud: false)
         downloadState = DownloadManager.stateInvalid
         readerLaunchItem = nil
-        displayRating = nil
         isLoadingComments = false
         hasReadingProgress = false
         processedComments = []
@@ -1336,7 +1348,6 @@ class GalleryDetailViewModel {
             self.detail = cached
             applyFavoriteState(gid: gid, cloud: GalleryCache.shared.getDetail(gid: gid)?.isFavorited ?? cached.isFavorited,
                                readLocal: readLocalFavorite)
-            self.displayRating = cached.info.rating
             self.downloadState = dlState
             self.isLoading = false
             // Perf P0-4: 预处理评论 HTML
@@ -1375,7 +1386,6 @@ class GalleryDetailViewModel {
             self.detail = result
             applyFavoriteState(gid: gid, cloud: GalleryCache.shared.getDetail(gid: gid)?.isFavorited ?? result.isFavorited,
                                readLocal: readLocalFavorite)
-            self.displayRating = result.info.rating
             self.downloadState = dlState
             self.isLoading = false
 
@@ -1547,23 +1557,50 @@ class GalleryDetailViewModel {
     }
 
     func rateGallery(gid: Int64, token: String, rating: Float) async {
-        guard let detail = detail, detail.apiUid > 0, !detail.apiKey.isEmpty else { return }
+        guard !ratingPending, let detail, canRate,
+              detail.info.gid == gid, detail.info.token == token,
+              rating.isFinite, (0.5...5).contains(rating), (rating * 2).rounded() == rating * 2 else { return }
+        ratingPending = true
+        defer { ratingPending = false }
+        let context = GalleryActionService.shared.cloudFavoriteContext
+        func isCurrent() -> Bool {
+            !Task.isCancelled && context == GalleryActionService.shared.cloudFavoriteContext
+                && self.detail?.info.gid == gid && self.detail?.info.token == token
+        }
 
         do {
-            let result = try await EhAPI.shared.rateGallery(
-                apiUid: detail.apiUid,
-                apiKey: detail.apiKey,
-                gid: gid,
-                token: token,
-                rating: rating
-            )
-            // 如果返回有效评分则使用，否则使用用户选择的评分
-            self.displayRating = result.rating > 0 ? Float(result.rating) : rating
+            let result: RateResult
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if let fixture = try await EhOfflineUIFixture.galleryRatingResponse(gid: gid, rating: rating) {
+                result = fixture
+            } else {
+                result = try await EhAPI.shared.rateGallery(apiUid: detail.apiUid, apiKey: detail.apiKey,
+                    gid: gid, token: token, rating: rating)
+            }
+            #else
+            result = try await EhAPI.shared.rateGallery(apiUid: detail.apiUid, apiKey: detail.apiKey,
+                gid: gid, token: token, rating: rating)
+            #endif
+            guard isCurrent(), var current = self.detail else { return }
+            guard result.rating.isFinite, (0.5...5).contains(result.rating), result.ratingCount >= 0 else {
+                throw EhError.parseError("Invalid gallery rating result")
+            }
+            current.info.rating = result.rating
+            current.ratingCount = result.ratingCount
+            if var cached = GalleryCache.shared.getDetail(gid: gid) {
+                if cached.info.token == token {
+                    cached.info.rating = result.rating
+                    cached.ratingCount = result.ratingCount
+                    GalleryCache.shared.putDetail(cached)
+                }
+            } else {
+                GalleryCache.shared.putDetail(current)
+            }
+            self.detail = current
             EhToast.success("已评分")
         } catch {
-            // 此前只 debugLog：打完分请求失败，界面纹丝不动，用户以为打上了
+            guard isCurrent() else { return }
             EhToast.failure("评分失败")
-            debugLog("Rate gallery failed: \(error)")
         }
     }
 
@@ -1689,64 +1726,6 @@ private struct DetailCoverPreview: View {
         #if os(macOS)
         .onExitCommand(perform: onClose)
         #endif
-    }
-}
-
-// MARK: - RatingSheet
-
-struct RatingSheet: View {
-    let currentRating: Float
-    let onRate: (Float) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedRating: Float = 2.5
-
-    var body: some View {
-        VStack(spacing: 20) {
-            Text("评分")
-                .font(.headline)
-
-            HStack(spacing: 8) {
-                ForEach(0..<5) { i in
-                    Image(systemName: starIcon(index: i))
-                        .font(.title)
-                        .foregroundStyle(.orange)
-                        .onTapGesture {
-                            selectedRating = Float(i) + 1.0
-                            Haptics.select()
-                        }
-                }
-            }
-
-            Text(String(format: "%.1f", selectedRating))
-                .font(.title2.bold())
-                .monospacedDigit()
-
-            HStack(spacing: 16) {
-                Button("取消") {
-                    dismiss()
-                }
-                .buttonStyle(.bordered)
-
-                Button("确定") {
-                    Haptics.success()
-                    onRate(selectedRating)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding()
-        .onAppear {
-            selectedRating = max(0.5, currentRating)
-        }
-    }
-
-    private func starIcon(index: Int) -> String {
-        let fill = selectedRating - Float(index)
-        if fill >= 1.0 { return "star.fill" }
-        if fill >= 0.5 { return "star.leadinghalf.filled" }
-        return "star"
     }
 }
 

@@ -331,6 +331,109 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testHalfStarRatingCancelFailureRetryAndPersistsAcrossDetail() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("rating-retry")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let rate = app.buttons["gallery-detail-rate"].firstMatch
+        let draft = app.staticTexts["gallery-rating-draft"].firstMatch
+        let stars = app.descendants(matching: .any)["gallery-rating-stars"].firstMatch
+        let cancel = app.buttons["gallery-rating-cancel"].firstMatch
+        let confirm = app.buttons["gallery-rating-confirm"].firstMatch
+        XCTAssertTrue(rate.waitForExistence(timeout: 8))
+        rate.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        XCTAssertEqual(draft.label, "4.5")
+        stars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        XCTAssertEqual(draft.label, "0.5")
+        cancel.tap()
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 7))
+        XCTAssertTrue(rate.label.contains("4.25"))
+        rate.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        XCTAssertEqual(draft.label, "4.5")
+        stars.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
+        XCTAssertEqual(draft.label, "2.5")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["评分失败"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(rate.label.contains("4.25"))
+        XCTAssertTrue(rate.label.contains("17"))
+
+        rate.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        stars.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
+        confirm.tap()
+        waitForRatingLabel(rate, fragment: "4.18")
+        XCTAssertTrue(rate.label.contains("18"))
+        let more = app.buttons["gallery-detail-more-information"].firstMatch
+        more.tap()
+        let bar = app.navigationBars["画廊信息"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["gallery-info-scroll"].firstMatch
+        let row = app.buttons["gallery-info-rating"].firstMatch
+        for _ in 0..<6 where !row.isHittable { scroll.swipeUp() }
+        XCTAssertEqual(row.value as? String, "4.18")
+        XCTAssertEqual(app.buttons["gallery-info-rating-count"].firstMatch.value as? String, "18")
+        bar.buttons.firstMatch.tap()
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(home.isHittable)
+        home.tap()
+        waitForRatingLabel(rate, fragment: "4.18")
+        XCTAssertTrue(rate.label.contains("18"))
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testWideGalleryRatingDragAndGuestGate() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchGalleryInformation("rating-guest")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        home.tap()
+        let rate = app.buttons["gallery-detail-rate"].firstMatch
+        let draft = app.staticTexts["gallery-rating-draft"].firstMatch
+        XCTAssertTrue(rate.waitForExistence(timeout: 8))
+        rate.tap()
+        XCTAssertTrue(app.staticTexts["请先登录"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(draft.exists)
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_GALLERY_INFO"] = "rating-wide"
+        app.launch()
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        XCTAssertTrue(rate.waitForExistence(timeout: 8))
+        rate.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        let stars = app.descendants(matching: .any)["gallery-rating-stars"].firstMatch
+        let start = stars.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+        let end = stars.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertEqual(draft.label, "1.0")
+        app.buttons["gallery-rating-confirm"].firstMatch.tap()
+        waitForRatingLabel(rate, fragment: "3.93")
+        XCTAssertTrue(rate.label.contains("18"))
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor private func waitForRatingLabel(_ element: XCUIElement, fragment: String,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", fragment),
+                                                    object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed, file: file, line: line)
+    }
+
     @MainActor private func launchGalleryInformation(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
