@@ -123,6 +123,99 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testHistoryRotationKeepsScrolledResultsAndDetail() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_FAST_LIBRARY"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launchArguments = ["-detail_card_width", "1"]
+        app.launch()
+        let search = app.buttons["搜索"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("History route item\n")
+        let thumb = app.descendants(matching: .any)["history-fast-scroll-thumb"].firstMatch
+        XCTAssertTrue(thumb.waitForExistence(timeout: 6))
+        let x = (thumb.frame.midX - app.frame.minX) / app.frame.width
+        thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.96)),
+                   withVelocity: .slow, thenHoldForDuration: 0.25)
+        let last = app.staticTexts["History route item 23"].firstMatch
+        let first = app.staticTexts["History route item 0"].firstMatch
+        let visibleLast = NSPredicate { _, _ in last.exists && last.isHittable }
+        func assertAnchor(_ phase: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visibleLast, object: nil)],
+                                         timeout: 6), .completed, phase, file: file, line: line)
+            XCTAssertFalse(first.isHittable, phase, file: file, line: line)
+        }
+        assertAnchor("Portrait near the bottom")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.scrollViews["history-wide-grid"].firstMatch.waitForExistence(timeout: 8))
+        assertAnchor("Expanded grid must retain the same end of the list")
+        last.tap()
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertTrue(title.label.contains("History route item 23"))
+        XCUIDevice.shared.orientation = .portrait
+        let back = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        XCTAssertTrue(title.label.contains("History route item 23"))
+        back.tap()
+        assertAnchor("Back from rotated detail must reveal the same record")
+        XCTAssertEqual(field.value as? String, "History route item")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.scrollViews["history-wide-grid"].firstMatch.waitForExistence(timeout: 8))
+        assertAnchor("Expanding a second time must not reset the list")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.collectionViews["history-compact-list"].firstMatch.waitForExistence(timeout: 8))
+        assertAnchor("Collapsing the grid must retain the end of the list")
+    }
+
+    @MainActor func testDownloadedReaderRotationKeepsLogicalPageAndBack() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(cloud: "empty", localReader: true)
+        openSynthetic(app)
+        let read = app.buttons["阅读"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 8))
+        read.tap()
+        let pages = app.buttons["reader-pages"].firstMatch
+        XCTAssertTrue(pages.waitForExistence(timeout: 8))
+        pages.tap()
+        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
+        app.buttons["2"].firstMatch.tap()
+
+        func assertPageTwo() {
+            if !pages.isHittable {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+            }
+            XCTAssertTrue(pages.isHittable)
+            pages.tap()
+            XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
+            app.buttons["完成"].firstMatch.tap()
+        }
+        assertPageTwo()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        assertPageTwo()
+        XCUIDevice.shared.orientation = .portrait
+        assertPageTwo()
+        app.buttons["reader-close"].firstMatch.tap()
+        let resume = app.buttons["继续阅读"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        if !pages.waitForExistence(timeout: 2) {
+            XCTAssertTrue(app.staticTexts["2 / 3"].firstMatch.waitForExistence(timeout: 5))
+        }
+        assertPageTwo()
+        app.buttons["reader-close"].firstMatch.tap()
+    }
+
     @MainActor func testWideHistoryFastScrollAndBackKeepTheReachedCard() {
         checkLibraryFastScroll(source: "History", wide: true, launchPage: "5")
     }

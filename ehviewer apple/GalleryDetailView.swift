@@ -262,7 +262,9 @@ struct GalleryDetailView: View {
         .enableEdgeSwipeBack()
         #endif
         #if os(iOS)
-        .fullScreenCover(item: $vm.readerLaunchItem) { item in
+        .fullScreenCover(item: $vm.readerLaunchItem, onDismiss: {
+            vm.checkReadingProgress(gid: gallery.gid)
+        }) { item in
             // 全屏呈现阅读器，完全隐藏导航栏
             // item: 绑定保证每次打开都创建全新 ImageReaderView + ReaderViewModel
             ImageReaderView(
@@ -277,7 +279,12 @@ struct GalleryDetailView: View {
         #else
         .navigationDestination(isPresented: Binding(
             get: { vm.readerLaunchItem != nil },
-            set: { if !$0 { vm.readerLaunchItem = nil } }
+            set: {
+                if !$0 {
+                    vm.readerLaunchItem = nil
+                    vm.checkReadingProgress(gid: gallery.gid)
+                }
+            }
         )) {
             // macOS: 在导航栈中推入阅读器，支持窗口自由调整大小
             if let item = vm.readerLaunchItem {

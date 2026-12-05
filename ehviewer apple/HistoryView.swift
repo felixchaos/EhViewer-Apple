@@ -20,6 +20,8 @@ struct HistoryView: View {
     @Environment(\.galleryViewportSize) private var viewport
     @State private var paneWidth: CGFloat = 0
     @State private var gridAnchor: Int64?
+    @State private var reflowPosition = HistoryReflowPosition()
+    @State private var pendingReflow: HistoryReflowPosition.Restoration?
     @State private var wideDestination: WorkspaceGalleryDestination?
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
@@ -107,7 +109,15 @@ struct HistoryView: View {
             .ehPageSearch(isActive: $isSearching, text: $searchText, placeholder: "搜索历史")
             .ehCompactHeader()
             #if os(iOS)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                let wasWide = paneWidth >= 600
+                let isWide = width >= 600
+                if paneWidth > 0, wasWide != isWide {
+                    pendingReflow = reflowPosition.restore(fromWide: wasWide, records: records)
+                    if isWide { gridAnchor = nil }
+                }
+                paneWidth = width
+            }
             .navigationDestination(item: $wideDestination) { $0.view() }
             #endif
             .confirmationDialog("确认清空所有历史记录？", isPresented: $vm.showClearConfirm, titleVisibility: .visible) {
@@ -174,30 +184,47 @@ struct HistoryView: View {
         }
         return Group {
             #if os(iOS)
-            if paneWidth >= 600 {
-                let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
-                    viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
-                    scale: displayScale, detailSize: detailCardWidth)
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
-                                             count: metrics.columns), spacing: metrics.spacing) {
-                        ForEach(records, id: \.gid) { record in
-                            let destination = WorkspaceGalleryDestination(gallery: record.toGalleryInfo(),
-                                origin: origin, route: route, extra: searchText, filters: filters)
-                            wideHistoryCard(record, destination: destination, tagTap: tagTap)
-                                .padding(2)
-                                .id(record.gid)
+            ScrollViewReader { proxy in
+                Group {
+                    if paneWidth >= 600 {
+                        let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
+                            viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
+                            scale: displayScale, detailSize: detailCardWidth)
+                        ScrollView {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
+                                                     count: metrics.columns), spacing: metrics.spacing) {
+                                ForEach(records, id: \.gid) { record in
+                                    let destination = WorkspaceGalleryDestination(gallery: record.toGalleryInfo(),
+                                        origin: origin, route: route, extra: searchText, filters: filters)
+                                    wideHistoryCard(record, destination: destination, tagTap: tagTap)
+                                        .padding(2)
+                                        .modifier(HistoryReflowSample(gid: record.gid, wide: true, position: reflowPosition))
+                                        .id(record.gid)
+                                }
+                            }
+                            .scrollTargetLayout()
+                            .padding(.horizontal, metrics.inset)
+                            .padding(.vertical, 4)
                         }
+                        .scrollPosition(id: $gridAnchor)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+                            reflowPosition.setViewport($0, wide: true)
+                        }
+                        .accessibilityIdentifier("history-wide-grid")
+                        .ehWorkspaceFastScroll(.history, enabled: records.count > 1)
+                    } else {
+                        compactList(records, origin: origin, route: route, filters: filters, tagTap: tagTap)
                     }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, metrics.inset)
-                    .padding(.vertical, 4)
                 }
-                .scrollPosition(id: $gridAnchor)
-                .accessibilityIdentifier("history-wide-grid")
-                .ehWorkspaceFastScroll(.history, enabled: records.count > 1)
-            } else {
-                compactList(records, origin: origin, route: route, filters: filters, tagTap: tagTap)
+                .task(id: pendingReflow?.id) {
+                    guard let request = pendingReflow else { return }
+                    // A layout swap replaces List with a different native scroller.
+                    // Restore by record, not a pixel offset from the old layout.
+                    await Task.yield()
+                    guard !Task.isCancelled, pendingReflow?.id == request.id else { return }
+                    proxy.scrollTo(request.gid, anchor: request.anchor)
+                    pendingReflow = nil
+                }
             }
             #else
             compactList(records, origin: origin, route: route, filters: filters, tagTap: tagTap)
@@ -265,6 +292,10 @@ struct HistoryView: View {
                             }
                         }
                         .overlay(alignment: .bottom) { EhHairline() }
+                        #if os(iOS)
+                        .modifier(HistoryReflowSample(gid: record.gid, wide: false, position: reflowPosition))
+                        .id(record.gid)
+                        #endif
                         .contextMenu { historyActions(record, gallery: gallery, local: local) }
                     }
                     .onDelete { indices in
@@ -278,6 +309,9 @@ struct HistoryView: View {
         .listStyle(.plain)
         .accessibilityIdentifier("history-compact-list")
         #if os(iOS)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+            reflowPosition.setViewport($0, wide: false)
+        }
         .ehWorkspaceFastScroll(.history, enabled: records.count > 1)
         #endif
     }
@@ -372,6 +406,99 @@ struct HistoryView: View {
         return formatter.localizedString(for: date, relativeTo: Date())
     }
 }
+
+#if os(iOS)
+/// Plain storage: row geometry never invalidates the SwiftUI page while it scrolls.
+private final class HistoryReflowPosition {
+    struct Restoration {
+        let id = UUID()
+        let gid: Int64
+        let anchor: UnitPoint
+    }
+
+    private struct GeometrySnapshot {
+        let viewport: CGRect
+        let frames: [Int64: CGRect]
+    }
+
+    private var framesByLayout: [Bool: [Int64: CGRect]] = [:]
+    private var viewportByLayout: [Bool: CGRect] = [:]
+    private var snapshotsBeforeResize: [Bool: GeometrySnapshot] = [:]
+    private var lastResize: [Bool: TimeInterval] = [:]
+    private var lastRestoredByLayout: [Bool: Restoration] = [:]
+    private let resizeWindow: TimeInterval = 0.5
+
+    func setViewport(_ frame: CGRect, wide: Bool) {
+        guard frame.height > 0, frame.width > 0,
+              (frame.width >= 600) == wide else { return }
+        if let old = viewportByLayout[wide], abs(frame.width - old.width) >= 1 {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - (lastResize[wide] ?? -.infinity) > resizeWindow {
+                snapshotsBeforeResize[wide] = GeometrySnapshot(viewport: old,
+                    frames: framesByLayout[wide, default: [:]])
+            }
+            lastResize[wide] = now
+        }
+        viewportByLayout[wide] = frame
+    }
+
+    func update(_ frame: CGRect?, for gid: Int64, wide: Bool) {
+        framesByLayout[wide, default: [:]][gid] = frame
+    }
+
+    func restore(fromWide: Bool, records: [HistoryRecord]) -> Restoration? {
+        // SwiftUI animates through intermediate widths before switching
+        // between List and grid. Prefer geometry from before that animation.
+        let now = ProcessInfo.processInfo.systemUptime
+        let resizing = now - (lastResize[fromWide] ?? -.infinity) <= resizeWindow
+        let snapshot = resizing ? snapshotsBeforeResize[fromWide] : nil
+        let viewport = snapshot?.viewport ?? viewportByLayout[fromWide] ?? .zero
+        let frames = snapshot?.frames ?? framesByLayout[fromWide, default: [:]]
+        defer {
+            snapshotsBeforeResize[fromWide] = nil
+            lastResize[fromWide] = nil
+        }
+        let visible = records.compactMap { record -> (Int64, CGRect)? in
+            guard let rect = frames[record.gid], rect.intersection(viewport).height > 4 else { return nil }
+            return (record.gid, rect)
+        }
+        let request: Restoration
+        if let last = records.last?.gid, let tail = frames[last],
+           tail.minY < viewport.maxY + tail.height, tail.maxY > viewport.minY,
+           visible.first?.0 != records.first?.gid {
+            // During rotation the outgoing viewport can shrink before the
+            // layout switches. Keep its tail when it was within one row.
+            request = Restoration(gid: last, anchor: .bottom)
+        } else if let first = records.first?.gid, visible.first?.0 == first {
+            request = Restoration(gid: first, anchor: .top)
+        } else if let center = visible.min(by: {
+            abs($0.1.midY - viewport.midY) < abs($1.1.midY - viewport.midY)
+        })?.0 {
+            request = Restoration(gid: center, anchor: .center)
+        } else if let previous = lastRestoredByLayout[fromWide],
+                  records.contains(where: { $0.gid == previous.gid }) {
+            request = Restoration(gid: previous.gid, anchor: previous.anchor)
+        } else {
+            return nil
+        }
+        lastRestoredByLayout[!fromWide] = request
+        return request
+    }
+}
+
+private struct HistoryReflowSample: ViewModifier {
+    let gid: Int64
+    let wide: Bool
+    let position: HistoryReflowPosition
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+            position.update(frame, for: gid, wide: wide)
+        }
+        .onDisappear { position.update(nil, for: gid, wide: wide) }
+    }
+}
+#endif
 
 #if os(iOS)
 /// Attach one directional recognizer to the scroll view. SwiftUI DragGesture
