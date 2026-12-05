@@ -57,7 +57,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         clear.tap()
         XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
         field.typeText("kept")
-        options.buttons["advanced-search-back"].tap()
+        app.buttons["advanced-search-return-to-options"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertEqual(entry.label, "kept")
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
@@ -156,7 +156,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         tag.tap()
         let expected = #"draft-kept l:"english$" ice  c:"ice crown$""#
         XCTAssertEqual(field.value as? String, expected)
-        options.buttons["advanced-search-back"].tap()
+        app.buttons["advanced-search-return-to-options"].tap()
         XCTAssertEqual(entry.label, expected)
         XCTAssertEqual(from.value as? String, "17")
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
@@ -229,7 +229,8 @@ final class BrowseSearchScopeUITests: XCTestCase {
         field.typeText(direct)
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
-        XCTAssertTrue(app.staticTexts["Direct link fixture"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
+            .matching(NSPredicate(format: "label == %@", "Direct link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
         app.buttons["gallery-detail-back"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertEqual(entry.label, direct)
@@ -245,7 +246,8 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let retry = app.buttons["gallery-link-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 6))
         retry.tap()
-        XCTAssertTrue(app.staticTexts["Resolved link fixture"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
+            .matching(NSPredicate(format: "label == %@", "Resolved link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
         XCTAssertFalse(retry.exists)
         app.buttons["gallery-detail-back"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
@@ -255,7 +257,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
 
         entry.tap()
         app.buttons["advanced-search-query-clear"].tap()
-        options.buttons["advanced-search-back"].tap()
+        app.buttons["advanced-search-return-to-options"].tap()
         options.buttons["应用"].tap()
         XCTAssertTrue(app.staticTexts["Watched open-ended page range"].waitForExistence(timeout: 8))
     }
@@ -277,7 +279,8 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let link = app.buttons["browse-query-link"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
-        XCTAssertTrue(app.staticTexts["Direct link fixture"].firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
+            .matching(NSPredicate(format: "label == %@", "Direct link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
         app.buttons["gallery-detail-back"].tap()
         XCTAssertTrue(origin.waitForExistence(timeout: 6))
         XCTAssertTrue(origin.isHittable)

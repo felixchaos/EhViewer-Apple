@@ -270,7 +270,7 @@ struct AdvancedSearchView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(isEditingQuery ? "返回" : "取消", action: goBack)
+                    Button("取消", action: cancelSearch)
                         .accessibilityIdentifier("advanced-search-back")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -311,6 +311,10 @@ struct AdvancedSearchView: View {
                     .focused($focusedField, equals: .query)
                     .submitLabel(.search)
                     .onSubmit(apply)
+                    .onKeyPress(.escape) {
+                        closeQueryEditor()
+                        return .handled
+                    }
                     .onAppear { focusedField = .query }
                     .accessibilityIdentifier("advanced-search-query-field")
                     .frame(minHeight: 44)
@@ -339,18 +343,30 @@ struct AdvancedSearchView: View {
                 }
                 .accessibilityIdentifier("advanced-search-query-clear")
             }
+            if isEditingQuery {
+                Button(action: closeQueryEditor) {
+                    Label("返回搜索选项", systemImage: "keyboard.chevron.compact.down")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(EhColor.accent)
+                .accessibilityIdentifier("advanced-search-return-to-options")
+            }
         }
         .padding(.horizontal, 16)
         .background(Color(.secondarySystemGroupedBackground))
     }
 
-    private func goBack() {
-        if isEditingQuery {
-            focusedField = nil
-            isEditingQuery = false
-        } else {
-            dismiss()
-        }
+    private func closeQueryEditor() {
+        focusedField = nil
+        isEditingQuery = false
+    }
+
+    private func cancelSearch() {
+        focusedField = nil
+        dismiss()
     }
 
     private func apply() {

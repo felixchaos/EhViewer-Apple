@@ -48,6 +48,41 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         let anchorLabel = anchor.label
         let anchorY = anchor.frame.midY
 
+        let advancedEntry = try XCTUnwrap(app.buttons.matching(identifier: "gallery-advanced-options")
+            .allElementsBoundByIndex.first(where: \.isHittable))
+        advancedEntry.tap()
+        let optionsBar = app.navigationBars["搜索选项"]
+        XCTAssertTrue(optionsBar.waitForExistence(timeout: 6))
+        let enable = app.switches["Enable advance options"].firstMatch
+        let initialFilter = enable.value as? String
+        enable.tap()
+        let draftFilter = enable.value as? String
+        XCTAssertNotEqual(draftFilter, initialFilter)
+        let queryEntry = app.buttons["advanced-search-query-open"].firstMatch
+        queryEntry.tap()
+        let draft = app.textFields["advanced-search-query-field"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        draft.typeText("fixtureflow")
+        let suggestions = XCTAttachment(screenshot: app.screenshot())
+        suggestions.name = "Compact advanced search — editing"
+        suggestions.lifetime = .keepAlways
+        add(suggestions)
+        app.buttons["advanced-search-return-to-options"].tap()
+        XCTAssertEqual(queryEntry.label, "fixtureflow")
+        XCTAssertEqual(enable.value as? String, draftFilter)
+        let form = XCTAttachment(screenshot: app.screenshot())
+        form.name = "Compact advanced search — form and retained draft"
+        form.lifetime = .keepAlways
+        add(form)
+        queryEntry.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        optionsBar.buttons["advanced-search-back"].tap()
+        XCTAssertTrue(optionsBar.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(anchor.isHittable)
+        XCTAssertEqual(anchor.frame.midY, anchorY, accuracy: 2)
+        XCTAssertFalse(app.staticTexts["Watched flow first result"].exists, "Cancel must not apply the draft.")
+        XCTAssertFalse(app.staticTexts["Unexpected global flow result"].exists)
+
         try focusWatchedField().typeText("fixtureflow\n")
         let first = app.staticTexts["Watched flow first result"]
         let cursor = app.staticTexts["Watched flow cursor result"]
