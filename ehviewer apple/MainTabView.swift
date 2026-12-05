@@ -23,6 +23,32 @@ extension View {
     }
 }
 
+#if os(iOS)
+private struct EhWorkspaceLocalBackKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+private struct EhWorkspaceBackRequestKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
+extension EnvironmentValues {
+    var ehWorkspaceBackRequest: UUID? {
+        get { self[EhWorkspaceBackRequestKey.self] }
+        set { self[EhWorkspaceBackRequestKey.self] = newValue }
+    }
+}
+
+extension View {
+    func ehWorkspaceLocalBack(_ available: Bool) -> some View {
+        preference(key: EhWorkspaceLocalBackKey.self, value: available)
+    }
+}
+#endif
+
 /// Window-local stack. A push keeps the previous shell mounted with the
 /// same identity so it can restore its exact tab, scroll and detail state.
 struct MainTabView: View {
@@ -183,7 +209,7 @@ struct MainTabView: View {
                             if current || outgoingLayer == workspace.id {
                                 workspaceHeader(route,
                                                 depth: workspaces.prefix(while: { $0.id != workspace.id }).filter { $0.route != nil }.count + 1,
-                                                canGoBack: current && workspace.canGoBack)
+                                                canGoBack: current && workspace.hasBackAction)
                                     .accessibilityHidden(!current)
                             } else {
                                 // Match the visible header's layout to keep the
@@ -193,7 +219,7 @@ struct MainTabView: View {
                             }
                         }
                         if let destination = workspace.drawerVisit {
-                            drawerVisitHeader(destination, canGoBack: current && workspace.canGoBack)
+                            drawerVisitHeader(destination, canGoBack: current && workspace.hasBackAction)
                                 .accessibilityHidden(!current)
                         }
                         #if os(iOS)
@@ -518,7 +544,14 @@ struct MainTabView: View {
     }
 
     private func popWorkspace() {
-        guard workspaces.count > 1, active.canGoBack else { return }
+        guard workspaces.count > 1 else { return }
+        #if os(iOS)
+        if active.hasLocalBack {
+            active.backRequest = UUID()
+            return
+        }
+        #endif
+        guard active.canGoBack else { return }
         transition { workspaces.removeLast() }
     }
 
@@ -590,8 +623,17 @@ private final class WorkspaceLayer: Identifiable {
     let downloadNotification: DownloadNotificationDestination?
     var navigation: MainTabNavigation
     var canGoBack = true
+    var hasBackAction: Bool {
+        #if os(iOS)
+        canGoBack || hasLocalBack
+        #else
+        canGoBack
+        #endif
+    }
     #if os(iOS)
     var homeReselect: UUID?
+    var hasLocalBack = false
+    var backRequest: UUID?
     #endif
 
     init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil, drawerVisit: MainTab? = nil,
@@ -740,6 +782,8 @@ private struct MainTabWorkspace: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.ehHomeReselect, workspace.homeReselect)
+                .environment(\.ehWorkspaceBackRequest, workspace.backRequest)
+                .onPreferenceChange(EhWorkspaceLocalBackKey.self) { workspace.hasLocalBack = $0 }
                 .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
                 .onChange(of: selectedTab, initial: true) { _, tab in mountedTabs.insert(tab) }
             }
@@ -878,6 +922,9 @@ private struct MainTabWorkspace: View {
             .ehTabBarDriver(active: selectedTab == tab)
             .transformPreference(EhWorkspaceBatchSelectionKey.self) { selecting in
                 if selectedTab != tab { selecting = false }
+            }
+            .transformPreference(EhWorkspaceLocalBackKey.self) { available in
+                if selectedTab != tab { available = false }
             }
     }
 

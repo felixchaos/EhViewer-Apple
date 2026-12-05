@@ -69,6 +69,45 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 51"].firstMatch.isHittable)
     }
 
+    @MainActor func testDownloadVisitBackClosesDrawerThenSelectionBeforePopping() {
+        continueAfterFailure = false
+        let app = launchDownloadNotificationFixture("warm")
+        let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
+        XCTAssertTrue(indicator.waitForExistence(timeout: 16))
+        app.buttons["downloads-page-number-2"].firstMatch.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
+        app.buttons["offline-download-notification-trigger"].firstMatch.tap()
+        let back = app.buttons["drawer-visit-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 7))
+        XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7))
+        func visibleButton(_ identifier: String) -> XCUIElement {
+            let matches = app.buttons.matching(identifier: identifier)
+            return matches.allElementsBoundByIndex.first(where: \.isHittable) ?? matches.firstMatch
+        }
+        let open = visibleButton("downloads-label-open")
+        XCTAssertTrue(open.isHittable, app.debugDescription)
+        let close = app.buttons["downloads-label-close"].firstMatch
+        open.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 5))
+
+        visibleButton("downloads-actions").tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let done = app.buttons["downloads-selection-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 294"].firstMatch
+        XCTAssertTrue(target.isHittable)
+        target.tap()
+        back.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(target.isHittable)
+        XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 5))
+        back.tap()
+        XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
+    }
+
     @MainActor func testCompletedAndStaleDownloadNotificationsOpenList() {
         for delivery in ["completed", "removed"] {
             let app = launchDownloadNotificationFixture(delivery)
@@ -542,6 +581,74 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["downloads-page-indicator"].exists)
     }
 
+    @MainActor func testDownloadDrawerPreservesAppliedQueryAndLocksWhileSelecting() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let match = app.staticTexts["Crown Match"].firstMatch
+        let other = app.staticTexts["Crown Other Label"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        let open = app.buttons["downloads-label-open"].firstMatch
+        let close = app.buttons["downloads-label-close"].firstMatch
+        let all = app.buttons["downloads-label-all"].firstMatch
+        let custom = app.buttons["downloads-label-custom-Other Fixture Label"].firstMatch
+        let defaultLabel = app.buttons["downloads-label-default"].firstMatch
+        app.buttons["downloads-search-open"].firstMatch.tap()
+        let field = app.textFields["downloads-search-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("character:ice crown  language:english")
+        app.buttons["downloads-search-apply"].firstMatch.tap()
+        let query = app.buttons["downloads-search-current"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        XCTAssertTrue(other.isHittable)
+        open.tap()
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.isSelected)
+        all.tap()
+        XCTAssertTrue(close.isHittable)
+        custom.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(query.isHittable)
+        XCTAssertTrue(other.isHittable)
+        XCTAssertFalse(match.exists)
+        open.tap()
+        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        XCTAssertTrue(custom.isSelected)
+        defaultLabel.tap()
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        XCTAssertFalse(other.exists)
+        XCTAssertTrue(query.isHittable)
+
+        app.buttons["downloads-actions"].firstMatch.tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let done = app.buttons["downloads-selection-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(open.isEnabled)
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.991, dy: 0.55))
+        let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.55))
+        edge.press(forDuration: 0.05, thenDragTo: inside, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertFalse(close.exists)
+        XCTAssertTrue(done.isHittable)
+        match.tap()
+        XCTAssertTrue(done.isHittable)
+        match.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(query.isHittable)
+        XCTAssertTrue(open.isEnabled)
+        // Same swipe as above, now outside selection.
+        edge.press(forDuration: 0.05, thenDragTo: inside, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(defaultLabel.isSelected)
+        close.tap()
+        XCTAssertTrue(match.isHittable)
+    }
+
     @MainActor func testDownloadLocalSearchKeepsLabelAndUsesExplicitApply() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -554,7 +661,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         let match = app.staticTexts["Crown Match"]
         XCTAssertTrue(match.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Crown Other Label"].exists)
-        app.buttons["默认"].firstMatch.tap()
+        app.buttons["downloads-label-open"].firstMatch.tap()
+        app.buttons["downloads-label-default"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Crown Other Label"].waitForNonExistence(timeout: 5))
         let open = app.buttons["downloads-search-open"]
         let field = app.textFields["downloads-search-field"]
@@ -654,7 +762,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         let missingLanguage = list.staticTexts["Crown Missing Language"].firstMatch
         let second = list.staticTexts["Crown Second Match"].firstMatch
         XCTAssertTrue(match.waitForExistence(timeout: 8))
-        app.buttons["默认"].firstMatch.tap()
+        app.buttons["downloads-label-open"].firstMatch.tap()
+        app.buttons["downloads-label-default"].firstMatch.tap()
 
         func actionable(_ id: String) -> XCUIElement {
             let results = app.buttons.matching(identifier: id)
@@ -1224,6 +1333,37 @@ final class FavoritesOfflineUITests: XCTestCase {
         swipeRow()
         XCTAssertTrue(download.waitForExistence(timeout: 5))
         XCTAssertTrue(download.isHittable, "The same swipe shows row actions after leaving batch mode.")
+    }
+
+    @MainActor func testFavoriteDrawerRestoresAfterLastDeselectAndPullKeepsScope() {
+        continueAfterFailure = false
+        let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
+        chooseCategory(0, in: app)
+        let item = app.staticTexts["Workspace cloud origin"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        let open = app.buttons["favorites-category-open"].firstMatch
+        let close = app.buttons["favorites-category-close"].firstMatch
+        app.buttons["cloud-favorite-actions"].firstMatch.tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let done = app.buttons["favorites-selection-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(open.isEnabled)
+        item.tap()
+        let top = item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 155)),
+                  withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(done.isHittable)
+        XCTAssertTrue(item.isHittable)
+        item.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        open.tap()
+        let slot = app.buttons["favorites-slot-0"].firstMatch
+        XCTAssertTrue(slot.waitForExistence(timeout: 5))
+        XCTAssertTrue(slot.isSelected)
+        slot.tap()
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(item.isHittable)
     }
 
     @MainActor func testLocalFavoriteSelectionReplacesFloatingNavigation() {

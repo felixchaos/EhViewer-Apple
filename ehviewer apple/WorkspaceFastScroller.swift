@@ -22,7 +22,19 @@ enum WorkspaceFastScrollSurface {
     }
 }
 
+private struct WorkspaceFastScrollCaptureKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (UUID, Bool) -> Void)? = nil
+}
+
+private extension EnvironmentValues {
+    var ehFastScrollCapture: (@MainActor (UUID, Bool) -> Void)? {
+        get { self[WorkspaceFastScrollCaptureKey.self] }
+        set { self[WorkspaceFastScrollCaptureKey.self] = newValue }
+    }
+}
+
 private struct WorkspaceFastScrollModifier: ViewModifier {
+    @Environment(\.ehFastScrollCapture) private var capture
     @Environment(\.ehWorkspaceIsActive) private var isActive
     let surface: WorkspaceFastScrollSurface
     let enabled: Bool
@@ -30,13 +42,20 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             if isActive && enabled {
-                WorkspaceFastScroller(surface: surface, accent: UIColor(EhColor.accent))
+                WorkspaceFastScroller(surface: surface, accent: UIColor(EhColor.accent), capture: capture)
             }
         }
     }
 }
 
 extension View {
+    func ehFastScrollCapture(in captures: Binding<Set<UUID>>) -> some View {
+        environment(\.ehFastScrollCapture) { token, active in
+            if active { captures.wrappedValue.insert(token) }
+            else { captures.wrappedValue.remove(token) }
+        }
+    }
+
     func ehWorkspaceFastScroll(_ surface: WorkspaceFastScrollSurface, enabled: Bool) -> some View {
         modifier(WorkspaceFastScrollModifier(surface: surface, enabled: enabled))
     }
@@ -47,10 +66,12 @@ extension View {
 private struct WorkspaceFastScroller: UIViewRepresentable {
     let surface: WorkspaceFastScrollSurface
     let accent: UIColor
+    let capture: (@MainActor (UUID, Bool) -> Void)?
 
     func makeUIView(context: Context) -> Track { Track() }
 
     func updateUIView(_ track: Track, context: Context) {
+        track.capture = capture
         track.thumb.mark.backgroundColor = accent
         track.thumb.accessibilityLabel = surface.label
         track.thumb.accessibilityIdentifier = surface.identifier
@@ -61,7 +82,31 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         track.disconnect()
     }
 
-    final class Track: UIView {
+    final class Track: UIView, UIGestureRecognizerDelegate {
+        var capture: (@MainActor (UUID, Bool) -> Void)?
+        private let token = UUID()
+        private var capturing = false
+
+        private func endCapture(deferred: Bool = false) {
+            grabOffset = nil
+            guard capturing else { return }
+            capturing = false
+            if deferred {
+                // A viewport can detach during SwiftUI reconciliation.
+                let notify = capture
+                let token = token
+                DispatchQueue.main.async { notify?(token, false) }
+            } else {
+                capture?(token, false)
+            }
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: self)
+            return limits != nil && abs(velocity.y) > abs(velocity.x)
+        }
+
         let thumb = Thumb()
         private weak var scroll: UIScrollView?
         private var samples: [NSKeyValueObservation] = []
@@ -81,6 +126,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
                 move(to: fraction + change)
             }
             let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+            drag.delegate = self
             drag.maximumNumberOfTouches = 1
             thumb.addGestureRecognizer(drag)
         }
@@ -116,7 +162,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         func disconnect() {
             samples.removeAll()
             scroll = nil
-            grabOffset = nil
+            endCapture(deferred: true)
             thumb.isHidden = true
         }
 
@@ -220,13 +266,15 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
             let y = pan.location(in: self).y
             switch pan.state {
             case .began:
+                capturing = true
+                capture?(token, true)
                 grabOffset = y - pan.translation(in: self).y - thumb.frame.minY
                 fallthrough
             case .changed, .ended:
                 if let grabOffset, travel > 0 { move(to: (y - grabOffset - edgeInset) / travel) }
-                if pan.state == .ended { grabOffset = nil }
+                if pan.state == .ended { endCapture() }
             case .cancelled, .failed:
-                grabOffset = nil
+                endCapture()
             default:
                 break
             }

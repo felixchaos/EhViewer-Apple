@@ -15,6 +15,8 @@ struct FavoritesView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     #if os(iOS)
     @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.ehWorkspaceBackRequest) private var backRequest
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
@@ -34,6 +36,17 @@ struct FavoritesView: View {
     @State private var searchText = ""
     @State private var isSearching = false
     @State private var showsCategoryDrawer = false
+    #if os(iOS)
+    @State private var fastScrollCaptures: Set<UUID> = []
+    #endif
+
+    private var canOpenCategoryDrawer: Bool {
+        #if os(iOS)
+        return workspaceIsActive && !isSelectingFavorites && fastScrollCaptures.isEmpty
+        #else
+        return !isSelectingFavorites
+        #endif
+    }
     @State private var localFavorites: [LocalFavoriteRecord] = []
     @State private var isLoadingLocal = false
 
@@ -108,6 +121,7 @@ struct FavoritesView: View {
                         subtitle: favoriteHeaderSubtitle
                     ) {
                         EhSearchToggleButton(isActive: $isSearching)
+                            .disabled(isSelectingFavorites)
                         if usesCategoryDrawer {
                             Button {
                                 showsCategoryDrawer = true
@@ -118,7 +132,7 @@ struct FavoritesView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(isSelectingFavorites)
+                            .disabled(!canOpenCategoryDrawer)
                             .accessibilityIdentifier("favorites-category-open")
                             .accessibilityValue(categoryTitle(selectedSlot))
                         }
@@ -154,16 +168,35 @@ struct FavoritesView: View {
                 }
                 #if os(iOS)
                 .ehHidesTabBar(isSelectMode || isCloudSelecting)
+                .ehWorkspaceLocalBack(isSelectMode || isCloudSelecting || showsCategoryDrawer)
+                .onChange(of: backRequest) { _, _ in
+                    guard workspaceIsActive else { return }
+                    if showsCategoryDrawer { showsCategoryDrawer = false }
+                    else if isSelectMode {
+                        isSelectMode = false
+                        selectedGids.removeAll()
+                    } else if isCloudSelecting {
+                        isCloudSelecting = false
+                        cloudSelection.removeAll()
+                    }
+                }
+                .ehFastScrollCapture(in: $fastScrollCaptures)
                 #endif
                 .ehWorkspaceBatchSelection(isSelectMode || isCloudSelecting)
                 .ehPageSearch(isActive: $isSearching, text: $searchText, placeholder: "搜索收藏")
                 .ehCompactHeader()
                 .modifier(FavoritesCategoryDrawerHost(available: usesCategoryDrawer,
-                                                       allowsEdgeOpening: !isSelectingFavorites,
+                                                       allowsEdgeOpening: canOpenCategoryDrawer,
                                                        isOpen: $showsCategoryDrawer,
                                                        drawer: { categoryDrawer }))
-                .onChange(of: isSelectingFavorites) { _, selecting in
-                    if selecting { showsCategoryDrawer = false }
+                .onChange(of: canOpenCategoryDrawer) { _, allowed in
+                    if !allowed { showsCategoryDrawer = false }
+                }
+                .onChange(of: selectedGids) { old, current in
+                    if !old.isEmpty && current.isEmpty { isSelectMode = false }
+                }
+                .onChange(of: cloudSelection) { old, current in
+                    if !old.isEmpty && current.isEmpty { isCloudSelecting = false }
                 }
                 .navigationDestination(for: GalleryInfo.self) { gallery in
                     GalleryDetailView(gallery: gallery).id(gallery.gid)

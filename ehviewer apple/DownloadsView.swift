@@ -72,8 +72,16 @@ struct DownloadsView: View {
     #if os(iOS)
     @Environment(\.galleryViewportSize) private var viewport
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.ehWorkspaceBackRequest) private var backRequest
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var paneWidth: CGFloat = 0
+    @State private var fastScrollCaptures: Set<UUID> = []
+    @State private var showsLabelDrawer = false
+
+    private var canOpenLabelDrawer: Bool {
+        workspaceIsActive && inheritedControls?.label == nil
+            && !isSelectMode && !isSearching && fastScrollCaptures.isEmpty
+    }
     #endif
 
     private var usesWideCards: Bool {
@@ -257,6 +265,21 @@ struct DownloadsView: View {
                         Label("搜索下载", systemImage: "magnifyingglass").labelStyle(.iconOnly)
                     }
                     .accessibilityIdentifier("downloads-search-open")
+                    .disabled(isSelectMode)
+                    #if os(iOS)
+                    if inheritedControls?.label == nil {
+                        Button { showsLabelDrawer = true } label: {
+                            Label("下载分组", systemImage: "line.3.horizontal")
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("downloads-label-open")
+                        .accessibilityValue(labelTitle(selectedLabel))
+                        .disabled(!canOpenLabelDrawer)
+                    }
+                    #endif
                     if usesWideCards && !isSelectMode && !visible.isEmpty {
                         Button { coverDragEnabled.toggle() } label: {
                             Label(coverDragEnabled ? "关闭拖动排序" : "开启拖动排序",
@@ -277,7 +300,7 @@ struct DownloadsView: View {
                 }
 
                 // 标签选择栏
-                labelPicker(base: base)
+                labelPicker(base: base).disabled(isSelectMode)
                 if !searchText.isEmpty {
                     Button { isSearching = true } label: {
                         Label(searchText, systemImage: "magnifyingglass")
@@ -288,6 +311,7 @@ struct DownloadsView: View {
                     .padding(.horizontal, EhSpacing.page)
                     .padding(.bottom, 8)
                     .accessibilityIdentifier("downloads-search-current")
+                    .disabled(isSelectMode)
                 }
 
                 // 存储空间概览
@@ -341,6 +365,19 @@ struct DownloadsView: View {
             .ehWorkspaceBatchSelection(isSelectMode)
             #if os(iOS)
             .ehHidesTabBar(isSelectMode)
+            .ehWorkspaceLocalBack(isSelectMode || showsLabelDrawer)
+            .onChange(of: backRequest) { _, _ in
+                guard workspaceIsActive else { return }
+                if showsLabelDrawer { showsLabelDrawer = false }
+                else if isSelectMode { exitSelectMode() }
+            }
+            .ehFastScrollCapture(in: $fastScrollCaptures)
+            .rightDrawer(isOpen: $showsLabelDrawer, allowsEdgeOpening: canOpenLabelDrawer) {
+                downloadLabelDrawer
+            }
+            .onChange(of: canOpenLabelDrawer) { _, allowed in
+                if !allowed { showsLabelDrawer = false }
+            }
             #endif
             .sheet(isPresented: $isSearching) {
                 DownloadSearchEditor(initialQuery: searchText) { query in
@@ -452,6 +489,9 @@ struct DownloadsView: View {
         }
         .onChange(of: canReorderCovers) {
             if !canReorderCovers { invalidateCoverDrag() }
+        }
+        .onChange(of: selectedGids) { old, current in
+            if !old.isEmpty && current.isEmpty && isSelectMode { exitSelectMode() }
         }
         .onChange(of: visibleGids) { _, current in
             // Bulk actions must never pick up hidden rows after a scope change.
@@ -855,13 +895,9 @@ struct DownloadsView: View {
         return "在画廊详情页点击下载按钮"
     }
 
-    // MARK: - 标签选择栏 (对齐 Android DownloadsScene Label Drawer)
+    // MARK: - 下载状态和标签
 
-    /// 顶部胶囊：先按状态过滤，再按标签分组。
-    ///
-    /// 设计稿这一行是「全部 34 / 进行中 2 / 未读 5 / 收藏组」——带计数的状态过滤，
-    /// 而不是只有标签。计数很重要：不点进去就能知道有没有正在跑的、有多少没读，
-    /// 这正是打开下载页最常问的两个问题。
+    /// iOS 在右侧抽屉切换分组。顶部保留状态筛选和当前分组。
     private func labelPicker(base: [DownloadTask]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -869,7 +905,12 @@ struct DownloadsView: View {
                 statusChip(.active, title: "进行中", count: countForFilter(.active, in: base))
                 statusChip(.finished, title: "已完成", count: countForFilter(.finished, in: base))
 
-                if !labels.isEmpty || selectedLabel != nil {
+                #if os(iOS)
+                let hasLabelControls = selectedLabel != nil
+                #else
+                let hasLabelControls = !labels.isEmpty || selectedLabel != nil
+                #endif
+                if hasLabelControls {
                     Rectangle()
                         .fill(EhColor.hairline)
                         .frame(width: 1, height: 18)
@@ -881,6 +922,7 @@ struct DownloadsView: View {
                         .disabled(true)
                         .accessibilityIdentifier("downloads-pinned-label")
                 } else {
+                    #if os(macOS)
                     labelChip(title: "默认", isSelected: selectedLabel == "") {
                         selectedLabel = selectedLabel == "" ? nil : ""
                         exitSelectMode()
@@ -891,12 +933,92 @@ struct DownloadsView: View {
                             exitSelectMode()
                         }
                     }
+                    #else
+                    if let selectedLabel {
+                        Text(labelTitle(selectedLabel))
+                            .font(EhFont.meta)
+                            .foregroundStyle(EhColor.secondaryLabel)
+                            .accessibilityIdentifier("downloads-current-label")
+                    }
+                    #endif
                 }
             }
             .padding(.horizontal, EhSpacing.page)
         }
         .frame(height: 46)
     }
+
+    #if os(iOS)
+    private func labelTitle(_ label: String?) -> String {
+        guard let label else { return "全部" }
+        return label.isEmpty ? "默认" : label
+    }
+
+    private var downloadLabelDrawer: some View {
+        let counts = Dictionary(grouping: availableTasks) { $0.label ?? "" }.mapValues(\.count)
+        return VStack(spacing: 0) {
+            HStack(spacing: EhSpacing.meta) {
+                Text("下载分组").font(.system(size: 20, weight: .bold))
+                Spacer(minLength: 0)
+                Button {
+                    showsLabelDrawer = false
+                    showLabelManager = true
+                } label: {
+                    Label("管理标签", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Button { showsLabelDrawer = false } label: {
+                    Label("关闭下载分组", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("downloads-label-close")
+            }
+            .padding(.leading, EhSpacing.page)
+            .padding(.trailing, EhSpacing.meta)
+
+            EhHairline(inset: EhSpacing.page)
+            List {
+                downloadLabelRow(nil, id: "all", count: availableTasks.count)
+                downloadLabelRow("", id: "default", count: counts["", default: 0])
+                ForEach(labels, id: \.id) { record in
+                    downloadLabelRow(record.label, id: "custom-\(record.label)", count: counts[record.label, default: 0])
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+        }
+        .background(EhColor.background)
+    }
+
+    private func downloadLabelRow(_ label: String?, id: String, count: Int) -> some View {
+        let selected = label == selectedLabel
+        return Button {
+            guard canOpenLabelDrawer, !selected else { return }
+            // A label changes the candidate list, not the applied search.
+            selectedLabel = label
+            showsLabelDrawer = false
+            Haptics.tap()
+        } label: {
+            HStack {
+                Text(labelTitle(label))
+                Spacer()
+                Text(count.formatted()).font(EhFont.meta).foregroundStyle(EhColor.secondaryLabel)
+                if selected { Image(systemName: "checkmark").foregroundStyle(EhColor.accent) }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("downloads-label-\(id)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    #endif
 
     private func statusChip(_ filter: DownloadStatusFilter, title: String, count: Int) -> some View {
         let isSelected = statusFilter == filter

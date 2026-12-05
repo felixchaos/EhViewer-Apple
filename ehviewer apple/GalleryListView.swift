@@ -865,6 +865,7 @@ struct GalleryListView: View {
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
         #endif
         .refreshable {
+            guard selectionBindings?.isSelecting.wrappedValue != true else { return }
             await viewModel.refreshAsync(mode: effectiveMode)
         }
         #if os(iOS)
@@ -3115,6 +3116,9 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                 RightDrawerOverlay(isOpen: $isOpen, edgeDragProgress: dragProgress,
                                    allowsEdgeOpening: allowsEdgeOpening, drawerContent: drawerContent)
             }
+            .onChange(of: allowsEdgeOpening) { _, allowed in
+                if !allowed { dragProgress.wrappedValue = 0 }
+            }
     }
 
     @ViewBuilder private func drawerGesture(on content: Content) -> some View {
@@ -3136,7 +3140,10 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
 
     #if os(iOS)
     private func updateDrag(_ recognizer: UIPanGestureRecognizer) {
-        guard let view = recognizer.view else { return }
+        guard allowsEdgeOpening, let view = recognizer.view else {
+            dragProgress.wrappedValue = 0
+            return
+        }
         let width = ResponsiveLayout.quickSearchDrawerWidth(in: view.bounds.width)
         let distance = max(0, -recognizer.translation(in: view).x)
         switch recognizer.state {
