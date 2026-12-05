@@ -126,6 +126,28 @@ enum EhOfflineUIFixture {
         return ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_INFO"]
     }()
 
+    static var usesRegularDetailToolbar: Bool { galleryInfoMode == "refresh-wide" }
+    private enum GalleryRefreshFixtureError: Error { case rejected }
+    private static var galleryRefreshRequests = 0
+
+    static func galleryRefreshResponse(gid: Int64, forceReload: Bool) async throws -> GalleryDetail? {
+        guard enabled else { return nil }
+        guard galleryInfoMode?.hasPrefix("refresh-") == true, gid == galleryInfoChild.gid, forceReload else {
+            throw GalleryRefreshFixtureError.rejected
+        }
+        galleryRefreshRequests += 1
+        let count = galleryRefreshRequests
+        try await Task.sleep(for: .milliseconds(500))
+        if (galleryInfoMode == "refresh-wide" && count == 1)
+            || (galleryInfoMode == "refresh-retry" && count == 2) {
+            var info = galleryInfoChild
+            info.title = "Fresh Atlas & Sky+"
+            info.pages = 32
+            return .init(info: info, ratingCount: 18)
+        }
+        throw GalleryRefreshFixtureError.rejected
+    }
+
     static var galleryResourceFixture: Bool { galleryInfoMode?.hasPrefix("resource-") == true }
     private enum GalleryResourceFixtureError: Error { case rejected }
     private static var galleryTorrentRequests = 0

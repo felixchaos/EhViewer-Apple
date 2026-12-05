@@ -362,7 +362,7 @@ public actor EhAPI {
     }
 
     /// 获取画廊详情 (对应 Android getGalleryDetail)
-    public func getGalleryDetail(url: String) async throws -> GalleryDetail {
+    public func getGalleryDetail(url: String, forceReload: Bool = false) async throws -> GalleryDetail {
         guard let requestUrl = URL(string: url) else {
             throw EhError.invalidUrl
         }
@@ -370,10 +370,11 @@ public actor EhAPI {
         let site = AppSettings.shared.gallerySite
         let request = EhRequestBuilder.buildGetRequest(
             url: requestUrl,
-            referer: EhURL.referer(for: site)
+            referer: EhURL.referer(for: site),
+            cachePolicy: forceReload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
         )
 
-        let (data, response) = try await sanitizedData(for: request)
+        let (data, response) = try await sanitizedData(for: request, allowsOfflineFallback: !forceReload)
         try checkResponse(response, data: data)
 
         let body = String(data: data, encoding: .utf8) ?? ""

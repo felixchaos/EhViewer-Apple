@@ -167,6 +167,12 @@ struct GalleryDetailView: View {
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var usesCompactDetailToolbar: Bool {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.usesRegularDetailToolbar { return false }
+        #endif
+        return horizontalSizeClass == .compact
+    }
     #endif
 
     private struct CoverPreview: Identifiable {
@@ -198,7 +204,7 @@ struct GalleryDetailView: View {
                     Divider()
                 }
 
-                if vm.isLoading {
+                if vm.isLoading && vm.detail == nil {
                     ProgressView("加载详情...")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
@@ -255,10 +261,15 @@ struct GalleryDetailView: View {
         // 详情是沉浸式页面：底部浮条会盖住预览网格，且这一屏没有平级切换的需要
         .ehHidesTabBar()
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(horizontalSizeClass == .compact ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(usesCompactDetailToolbar ? .hidden : .visible, for: .navigationBar)
+        .toolbar {
+            if !usesCompactDetailToolbar {
+                ToolbarItem(placement: .topBarTrailing) { detailMenu(floating: false) }
+            }
+        }
         .overlay(alignment: .topLeading) {
             // iPhone: 自定义返回按钮 (导航栏隐藏后)
-            if horizontalSizeClass == .compact {
+            if usesCompactDetailToolbar {
                 AppBackButton(action: { dismiss() }, style: .dark)
                 .accessibilityIdentifier("gallery-detail-back")
                 .padding(.top, 4)
@@ -266,16 +277,17 @@ struct GalleryDetailView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            // 详情页此前没有任何菜单入口：导航栏在 iPhone 上是隐藏的，
-            // 只留了个返回按钮，于是 Android 菜单里的「刷新」和
-            // 「用其他应用打开」在这边一个都没有。
-            if horizontalSizeClass == .compact {
-                detailMenu
+            if usesCompactDetailToolbar {
+                detailMenu(floating: true)
                     .padding(.top, 4)
                     .padding(.trailing, 12)
             }
         }
         .enableEdgeSwipeBack()
+        #else
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { detailMenu(floating: false) }
+        }
         #endif
         #if os(iOS)
         .fullScreenCover(item: $vm.readerLaunchItem, onDismiss: {
@@ -392,42 +404,52 @@ struct GalleryDetailView: View {
         }
     }
 
-    /// 详情页菜单（对齐 Android scene_gallery_detail.xml）
-    private var detailMenu: some View {
-        Menu {
+    /// One command set shared by the compact overlay and native wide toolbar.
+    private func detailMenu(floating: Bool) -> some View {
+        let url = canonicalGalleryURL(for: gallery)
+        return Menu {
             Button {
-                Task { await vm.loadDetail(gid: gallery.gid, token: gallery.token) }
+                Task { await vm.loadDetail(gid: gallery.gid, token: gallery.token, forceReload: true) }
             } label: {
                 Label("刷新", systemImage: "arrow.clockwise")
             }
+            .disabled(!vm.canRefreshDetail || url == nil)
+            .accessibilityIdentifier("gallery-detail-refresh")
 
-            Button {
-                GalleryActionService.shared.copyLink(gid: gallery.gid, token: gallery.token)
-            } label: {
-                Label("复制链接", systemImage: "doc.on.doc")
-            }
+            if let url {
+                Button {
+                    #if os(iOS)
+                    UIApplication.shared.open(url)
+                    #else
+                    NSWorkspace.shared.open(url)
+                    #endif
+                } label: {
+                    Label("在浏览器中打开", systemImage: "safari")
+                }
+                .accessibilityIdentifier("gallery-detail-browser")
 
-            // 用浏览器打开：Cookie 失效、遇到验证码、或者想看网页版的
-            // 某些内容时，这是唯一的出路
-            Button {
-                let url = GalleryActionService.shared.galleryURL(
-                    gid: gallery.gid, token: gallery.token)
-                #if os(iOS)
-                if let u = URL(string: url) { UIApplication.shared.open(u) }
-                #else
-                if let u = URL(string: url) { NSWorkspace.shared.open(u) }
-                #endif
-            } label: {
-                Label("在浏览器中打开", systemImage: "safari")
+                Button {
+                    GalleryActionService.shared.copyLink(gid: gallery.gid, token: gallery.token)
+                } label: {
+                    Label("复制链接", systemImage: "doc.on.doc")
+                }
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(8)
-                .background(.black.opacity(0.5))
-                .clipShape(Circle())
+            Group {
+                if vm.isLoading && vm.detail != nil {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+            }
+            .frame(width: 44, height: 44)
+            .foregroundStyle(floating ? .white : EhColor.label)
+            .background(floating ? .black.opacity(0.5) : .clear, in: Circle())
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel("更多")
+        .accessibilityIdentifier(floating ? "gallery-detail-menu-compact" : "gallery-detail-menu-regular")
     }
 
     // MARK: - Header
@@ -539,7 +561,7 @@ struct GalleryDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(vm.detail == nil || vm.ratingPending)
+                .disabled(vm.detail == nil || vm.ratingPending || vm.isRefreshing)
                 .accessibilityIdentifier("gallery-detail-rate")
 
                 HStack(spacing: EhSpacing.row) {
@@ -623,7 +645,7 @@ struct GalleryDetailView: View {
     private var backButtonClearance: CGFloat {
         #if os(iOS)
         // Include the overlay's 4 pt top inset and 4 pt of separation.
-        horizontalSizeClass == .compact ? AppBackButton.hitTargetSize + 8 : 0
+        usesCompactDetailToolbar ? AppBackButton.hitTargetSize + 8 : 0
         #else
         0
         #endif
@@ -662,6 +684,10 @@ struct GalleryDetailView: View {
             return URL(string: "https://fixture.invalid/g/\(info.gid)/\(info.token)/")
         }
         #endif
+        return canonicalGalleryURL(for: info)
+    }
+
+    private func canonicalGalleryURL(for info: GalleryInfo) -> URL? {
         let url = GalleryActionService.shared.galleryURL(gid: info.gid, token: info.token)
         guard case .detail? = GallerySearchLink(url) else { return nil }
         return URL(string: url)
@@ -713,6 +739,7 @@ struct GalleryDetailView: View {
                     }
                 }
             }
+            .disabled(vm.isRefreshing)
             .accessibilityIdentifier("gallery-detail-favorite")
             .accessibilityAddTraits(vm.isFavorited ? .isSelected : [])
             // 对齐 Android: 长按收藏始终弹出收藏夹选择，即使已设默认
@@ -1180,7 +1207,8 @@ struct ReaderLaunchItem: Identifiable {
 
 @MainActor @Observable
 class GalleryDetailViewModel {
-    var isLoading = false
+    private(set) var isLoading = false
+    private var detailLoadID: UUID?
     var errorMessage: String?
     var detail: GalleryDetail?
     private var favoriteMutationInFlight = false
@@ -1239,6 +1267,8 @@ class GalleryDetailViewModel {
     }
     var language: String? { detail?.language }
     var size: String? { detail?.size }
+    var isRefreshing: Bool { isLoading && detail != nil }
+    var canRefreshDetail: Bool { !isLoading && !ratingPending && !favoriteMutationInFlight }
     var hasGalleryCredentials: Bool { detail?.apiUid ?? -1 > 0 && !(detail?.apiKey.isEmpty ?? true) }
 
     deinit {
@@ -1249,6 +1279,7 @@ class GalleryDetailViewModel {
     func reset() {
         downloadPollingTask?.cancel()
         downloadPollingTask = nil
+        detailLoadID = nil
         isLoading = false
         errorMessage = nil
         detail = nil
@@ -1261,73 +1292,81 @@ class GalleryDetailViewModel {
     }
 
     func loadDetail(
-        gid: Int64, token: String,
+        gid: Int64, token: String, forceReload: Bool = false,
         fetchDetail: ((String) async throws -> GalleryDetail)? = nil,
         readLocalFavorite: (() throws -> Bool)? = nil
     ) async {
-        guard !isLoading else { return }
-
-        // 1) 先查内存缓存 (对标 Android: EhApplication.getGalleryDetailCache().get(gid))
-        if let cached = GalleryCache.shared.getDetail(gid: gid) {
-            // 查询下载状态 (对齐 Android: DownloadManager 状态查询)
-            let dlState = await DownloadManager.shared.getTaskState(gid: gid)
-            guard !Task.isCancelled else { return }
-            self.detail = cached
-            applyFavoriteState(gid: gid, cloud: GalleryCache.shared.getDetail(gid: gid)?.isFavorited ?? cached.isFavorited,
-                               readLocal: readLocalFavorite)
-            self.downloadState = dlState
-            self.isLoading = false
-            // Perf P0-4: 预处理评论 HTML
-            preprocessComments(cached.comments.comments)
-            // Perf P0-5: 一次性检查阅读进度
-            checkReadingProgress(gid: gid)
-            startDownloadPollingIfNeeded(gid: gid)
-            debugLog("Loaded from cache - Comments: \(cached.comments.comments.count), HasMore: \(cached.comments.hasMore)")
-            return
-        }
-
+        guard !isLoading, !forceReload || canRefreshDetail else { return }
+        let requestID = UUID()
+        detailLoadID = requestID
         isLoading = true
         errorMessage = nil
+        defer {
+            if detailLoadID == requestID {
+                detailLoadID = nil
+                isLoading = false
+            }
+        }
+
+        let context = GalleryActionService.shared.cloudFavoriteContext
+        func isCurrent() -> Bool {
+            !Task.isCancelled && detailLoadID == requestID
+                && context == GalleryActionService.shared.cloudFavoriteContext
+        }
 
         do {
-            let site = GalleryActionService.siteBaseURL
-            let urlStr = "\(site)g/\(gid)/\(token)/"
-            debugLog("Fetching detail from: \(urlStr)")
             let result: GalleryDetail
-            if let fetchDetail { result = try await fetchDetail(urlStr) }
-            else { result = try await EhAPI.shared.getGalleryDetail(url: urlStr) }
-            guard !Task.isCancelled else { return }
-
-            // 2) 存入缓存 (对标 Android: EhApplication.getGalleryDetailCache().put(result.gid, result))
-            GalleryCache.shared.putDetail(result)
-
-            // 3) 标签落库 —— 下载列表的"按标签搜索"靠这张表
-            //    (对齐 Android: 详情加载后写 GalleryTagsDao)
-            if !result.tags.isEmpty {
-                try? EhDatabase.shared.saveGalleryTags(gid: gid, groups: result.tags)
+            let isCached: Bool
+            if !forceReload, let cached = GalleryCache.shared.getDetail(gid: gid), cached.info.token == token {
+                result = cached
+                isCached = true
+            } else {
+                let url = GalleryActionService.shared.galleryURL(gid: gid, token: token)
+                isCached = false
+                if let fetchDetail {
+                    result = try await fetchDetail(url)
+                } else {
+                    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                    if let fixture = try await EhOfflineUIFixture.galleryRefreshResponse(gid: gid, forceReload: forceReload) {
+                        result = fixture
+                    } else {
+                        result = try await EhAPI.shared.getGalleryDetail(url: url, forceReload: forceReload)
+                    }
+                    #else
+                    result = try await EhAPI.shared.getGalleryDetail(url: url, forceReload: forceReload)
+                    #endif
+                }
+            }
+            guard isCurrent() else { return }
+            guard result.info.gid == gid, result.info.token == token else {
+                throw EhError.parseError("Unexpected gallery identity")
             }
 
-            // 查询下载状态
             let dlState = await DownloadManager.shared.getTaskState(gid: gid)
-            guard !Task.isCancelled else { return }
-            self.detail = result
-            applyFavoriteState(gid: gid, cloud: GalleryCache.shared.getDetail(gid: gid)?.isFavorited ?? result.isFavorited,
+            guard isCurrent() else { return }
+            if !isCached {
+                GalleryCache.shared.putDetail(result)
+                if !result.tags.isEmpty {
+                    try? EhDatabase.shared.saveGalleryTags(gid: gid, groups: result.tags)
+                }
+            }
+
+            self.detail = isCached ? GalleryCache.shared.getDetail(gid: gid).flatMap {
+                $0.info.token == token ? $0 : nil
+            } ?? result : result
+            applyFavoriteState(gid: gid, cloud: self.detail?.isFavorited ?? result.isFavorited,
                                readLocal: readLocalFavorite)
-            self.downloadState = dlState
-            self.isLoading = false
-
-            // Perf P0-4: 预处理评论 HTML
-            preprocessComments(result.comments.comments)
-            // Perf P0-5: 一次性检查阅读进度
+            downloadState = dlState
+            preprocessComments(self.detail?.comments.comments ?? result.comments.comments)
             checkReadingProgress(gid: gid)
-
-            // Fix F3-4: 如果当前正在下载，启动轮询任务监听状态变化
             startDownloadPollingIfNeeded(gid: gid)
         } catch {
-            guard !Task.isCancelled else { return }
-            debugLog("Error loading detail: \(error)")
-            self.errorMessage = EhError.localizedMessage(for: error)
-            self.isLoading = false
+            guard isCurrent() else { return }
+            if forceReload, detail != nil {
+                EhToast.failure("刷新失败")
+            } else {
+                errorMessage = EhError.localizedMessage(for: error)
+            }
         }
     }
 

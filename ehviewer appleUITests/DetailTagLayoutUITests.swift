@@ -367,7 +367,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
         stars.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
         confirm.tap()
-        waitForRatingLabel(rate, fragment: "4.18")
+        waitForLabel(rate, fragment: "4.18")
         XCTAssertTrue(rate.label.contains("18"))
         let more = app.buttons["gallery-detail-more-information"].firstMatch
         more.tap()
@@ -382,7 +382,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.buttons["gallery-detail-back"].firstMatch.tap()
         XCTAssertTrue(home.isHittable)
         home.tap()
-        waitForRatingLabel(rate, fragment: "4.18")
+        waitForLabel(rate, fragment: "4.18")
         XCTAssertTrue(rate.label.contains("18"))
         #else
         throw XCTSkip("Requires iOS")
@@ -420,14 +420,14 @@ final class DetailTagLayoutUITests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: end)
         XCTAssertEqual(draft.label, "1.0")
         app.buttons["gallery-rating-confirm"].firstMatch.tap()
-        waitForRatingLabel(rate, fragment: "3.93")
+        waitForLabel(rate, fragment: "3.93")
         XCTAssertTrue(rate.label.contains("18"))
         #else
         throw XCTSkip("Requires iOS")
         #endif
     }
 
-    @MainActor private func waitForRatingLabel(_ element: XCUIElement, fragment: String,
+    @MainActor private func waitForLabel(_ element: XCUIElement, fragment: String,
                                                file: StaticString = #filePath, line: UInt = #line) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", fragment),
                                                     object: element)
@@ -533,6 +533,72 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(login.waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["H@H 下载"].exists)
         XCTAssertTrue(torrent.isHittable)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testGalleryMenuRefreshRetainsDetailOnFailureAndUpdatesOnRetry() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("refresh-retry")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let menu = app.buttons["gallery-detail-menu-compact"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertTrue(menu.isHittable)
+        let y = title.frame.minY
+        let refresh = app.buttons["gallery-detail-refresh"].firstMatch
+        menu.tap()
+        XCTAssertTrue(refresh.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["gallery-detail-browser"].firstMatch.exists)
+        refresh.tap()
+        XCTAssertTrue(app.staticTexts["刷新失败"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
+        XCTAssertEqual(title.frame.minY, y, accuracy: 3)
+        let more = app.buttons["gallery-detail-more-information"].firstMatch
+        XCTAssertTrue(more.isHittable)
+
+        menu.tap()
+        XCTAssertTrue(refresh.waitForExistence(timeout: 8))
+        refresh.tap()
+        waitForLabel(title, fragment: "Fresh Atlas & Sky+")
+        XCTAssertEqual(title.frame.minY, y, accuracy: 3)
+        XCTAssertTrue(app.staticTexts["32 页"].firstMatch.exists)
+
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(home.isHittable)
+        home.tap()
+        waitForLabel(title, fragment: "Fresh Atlas & Sky+")
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testRegularGalleryMenuRefreshesFromNativeToolbar() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchGalleryInformation("refresh-wide")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        home.tap()
+        let menu = app.buttons["gallery-detail-menu-regular"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertFalse(app.buttons["gallery-detail-menu-compact"].exists)
+        menu.tap()
+        let refresh = app.buttons["gallery-detail-refresh"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["gallery-detail-browser"].firstMatch.exists)
+        refresh.tap()
+        waitForLabel(app.buttons["gallery-detail-copy-title"].firstMatch, fragment: "Fresh Atlas & Sky+")
+        XCTAssertTrue(menu.isHittable)
         #else
         throw XCTSkip("Requires iOS")
         #endif
