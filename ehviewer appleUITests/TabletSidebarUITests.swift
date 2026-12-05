@@ -78,6 +78,102 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testStartupSiteSelectionRequiresConfirmationAndPersistsThroughLogin() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchSiteStartupFixture()
+        let title = app.staticTexts["select-site-title"].firstMatch
+        let confirm = app.buttons["select-site-confirm"].firstMatch
+        let publicSite = app.buttons["select-site-public"].firstMatch
+        let privateSite = app.buttons["select-site-restricted"].firstMatch
+        let saved = app.staticTexts["startup-fixture-committed-site"].firstMatch
+        let username = app.textFields["account-login-username"].firstMatch
+        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertFalse(publicSite.isSelected)
+        XCTAssertFalse(privateSite.isSelected)
+        XCTAssertFalse(tabs.exists)
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["select-site-required"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(title.isHittable)
+        XCTAssertFalse(username.exists)
+
+        privateSite.tap()
+        XCTAssertTrue(privateSite.isSelected)
+        XCTAssertFalse(publicSite.isSelected)
+        XCTAssertEqual(saved.label, "E-Hentai", "Changing the radio choice must not save it.")
+        confirm.tap()
+        XCTAssertTrue(username.waitForExistence(timeout: 8))
+        XCTAssertFalse(title.exists)
+        XCTAssertFalse(tabs.exists)
+        XCTAssertEqual(saved.label, "ExHentai", "Pending sign-in must not replace the explicit default site.")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(username.waitForExistence(timeout: 8))
+        XCTAssertFalse(title.exists)
+        XCTAssertEqual(saved.label, "ExHentai")
+        XCTAssertFalse(tabs.exists)
+        app.buttons["account-login-guest"].firstMatch.tap()
+        XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+        XCTAssertEqual(saved.label, "E-Hentai", "Guest mode always uses the public site.")
+        #else
+        throw XCTSkip("Requires iOS startup")
+        #endif
+    }
+
+    @MainActor func testWideStartupSiteChoiceSurvivesRotationAndEntersLogin() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchSiteStartupFixture()
+        let title = app.staticTexts["select-site-title"].firstMatch
+        let confirm = app.buttons["select-site-confirm"].firstMatch
+        let publicSite = app.buttons["select-site-public"].firstMatch
+        let privateSite = app.buttons["select-site-restricted"].firstMatch
+        let saved = app.staticTexts["startup-fixture-committed-site"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertTrue(publicSite.isHittable)
+        XCTAssertTrue(privateSite.isHittable)
+        XCTAssertTrue(confirm.isHittable)
+        privateSite.tap()
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(privateSite.isSelected)
+        XCTAssertEqual(saved.label, "E-Hentai")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let wide = NSPredicate { _, _ in app.frame.width >= 800 && publicSite.isHittable && confirm.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: wide, object: nil)],
+                                     timeout: 7), .completed)
+        XCTAssertTrue(privateSite.isSelected)
+        // The accessibility activation point can lag a rotation even though
+        // the button's displayed row has settled.
+        try tapCenter(of: publicSite, in: app)
+        let selected = NSPredicate { _, _ in publicSite.isSelected && !privateSite.isSelected }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)],
+                                     timeout: 5), .completed)
+        try tapCenter(of: confirm, in: app)
+        XCTAssertTrue(app.textFields["account-login-username"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(saved.label, "E-Hentai")
+        XCTAssertFalse(app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch.exists)
+        #else
+        throw XCTSkip("Requires iOS startup")
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor private func launchSiteStartupFixture() -> XCUIApplication {
+        let app = launchDrawerStackFixture(launch: false)
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_INLINE_LOGIN_FLOW"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SITE_STARTUP"] = UUID().uuidString
+        app.launch()
+        return app
+    }
+    #endif
+
     @MainActor func testStartupLoginKeepsGateUntilGuestIsExplicit() throws {
         #if os(iOS)
         continueAfterFailure = false

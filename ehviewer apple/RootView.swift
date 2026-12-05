@@ -60,6 +60,9 @@ struct RootView: View {
             hasSelectedSite: settings.hasSelectedSite
         ) {
             if settings.skipSignIn { return true }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.startupSiteFlow { return false }
+            #endif
 
             // Restore session cookies before deciding whether this cold launch can sign in.
             EhCookieManager.shared.ensureCredentialsRestored()
@@ -92,6 +95,16 @@ struct RootView: View {
                 onboardingOverlay
             }
         }
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        .overlay(alignment: .topTrailing) {
+            if EhOfflineUIFixture.startupSiteFlow {
+                Text(AppSettings.shared.gallerySite == .exHentai ? "ExHentai" : "E-Hentai")
+                    .font(.caption2)
+                    .accessibilityIdentifier("startup-fixture-committed-site")
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         // 隐私遮罩必须在提示层之外、最上面一层：
         // 系统在 App 失活的瞬间给界面拍快照，那张图会出现在 App 切换器里。
         // 应用锁是「回来时要解锁」，挡不住这张已经拍好的缩略图。
@@ -136,7 +149,8 @@ struct RootView: View {
             flowStep = .main
         }
         .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
-            appState.checkLoginStatus()
+            let awaitingLogin = flowStep == .login || flowStep == .selectSite
+            appState.checkLoginStatus(preserveRequestedSite: awaitingLogin && !AppSettings.shared.skipSignIn)
         }
         .onChange(of: appState.isSignedIn) { _, isSignedIn in
             GalleryStatusCache.shared.resetCloudState()
@@ -341,7 +355,9 @@ struct RootView: View {
             lockEnabled: settings.enableSecurity,
             hasSelectedSite: settings.hasSelectedSite
         ) {
-            appState.checkLoginStatus()
+            // A private-site selection is a preference, not permission to
+            // enter. Keep it while the sign-in gate is still unresolved.
+            appState.checkLoginStatus(preserveRequestedSite: !settings.skipSignIn)
             return appState.canEnterApp
         }
     }
@@ -450,7 +466,7 @@ final class AppState {
         case exHentai = 1
     }
 
-    func checkLoginStatus() {
+    func checkLoginStatus(preserveRequestedSite: Bool = false) {
         AccountProfileStore.shared.synchronize()
         let newValue = AccountProfileStore.shared.isSignedIn
         if newValue != isSignedIn {
@@ -460,7 +476,7 @@ final class AppState {
         // Fix F1-3: 未登录时强制降级到 E-Hentai
         // ⚠️ 已登录用户不再检查 igneous — igneous 仅在首次访问 exhentai.org 后才由服务器种下
         // 与 Android 行为一致: 已登录即可自由切换到 ExHentai
-        if !isSignedIn && AppSettings.shared.gallerySite == .exHentai {
+        if !isSignedIn && !preserveRequestedSite && AppSettings.shared.gallerySite == .exHentai {
             AppSettings.shared.gallerySite = .eHentai
         }
     }

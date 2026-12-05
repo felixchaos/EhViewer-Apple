@@ -1,149 +1,91 @@
-//
-//  SelectSiteView.swift
-//  ehviewer apple
-//
-//  站点选择引导页 (对应 Android SelectSiteScene)
-//  首次启动时让用户选择默认使用的站点
-//
-
 import SwiftUI
 import EhSettings
 
-/// 站点选择视图
-/// 首次使用时展示，让用户选择 E-Hentai 或 ExHentai
+/// Startup selection is a draft until the user explicitly confirms a site.
 struct SelectSiteView: View {
     let onComplete: () -> Void
-    
-    @State private var selectedSite: EhSite = .eHentai
-    
+
+    @State private var selectedSite: EhSite?
+    @State private var showsSelectionError = false
+
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 40)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("选择站点")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("select-site-title")
 
-            // 品牌区与登录页保持一致：同一段引导流程里换一种视觉语言很突兀
-            Image("AppLogo")
-                .resizable()
-                .frame(width: 72, height: 72)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(EhColor.cardStroke, lineWidth: 0.5)
+                VStack(alignment: .leading, spacing: 2) {
+                    option(.eHentai, title: "E-Hentai", identifier: "select-site-public")
+                    option(.exHentai, title: "ExHentai", identifier: "select-site-restricted")
                 }
-                .padding(.bottom, 18)
 
-            Text("默认站点")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(EhColor.label)
-                .padding(.bottom, 6)
+                Text("ExHentai 需要具备访问权限的账号。以访客身份浏览将使用 E-Hentai。")
+                    .font(EhFont.caption)
+                    .foregroundStyle(EhColor.secondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            Text("可在设置中切换站点")
-                .font(EhFont.caption)
-                .foregroundStyle(EhColor.secondaryLabel)
-                .padding(.bottom, 32)
-
-            VStack(spacing: 10) {
-                siteOption(
-                    site: .eHentai,
-                    title: "E-Hentai",
-                    description: "无需登录即可浏览大部分内容",
-                    icon: "globe"
-                )
-                siteOption(
-                    site: .exHentai,
-                    title: "ExHentai",
-                    description: "需要具备访问权限的账号",
-                    icon: "globe.badge.chevron.backward"
-                )
-            }
-            .padding(.horizontal, EhSpacing.page)
-
-            if selectedSite == .exHentai {
-                // 只在选了 ExHentai 时出现：这条提醒对选 E-Hentai 的人是噪音
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(EhColor.warning)
-                    Text("账号无 ExHentai 权限时，登录后使用 E-Hentai。")
-                        .font(EhFont.footnote)
-                        .foregroundStyle(EhColor.secondaryLabel)
-                        .fixedSize(horizontal: false, vertical: true)
+                if showsSelectionError {
+                    Text("请选择站点")
+                        .font(EhFont.caption)
+                        .foregroundStyle(EhColor.danger)
+                        .accessibilityIdentifier("select-site-required")
                 }
-                .padding(.horizontal, EhSpacing.page + 4)
-                .padding(.top, 14)
             }
-
-            Spacer(minLength: 24)
-
-            Button("开始使用", action: confirmSelection)
-                .buttonStyle(EhFilledButtonStyle(height: EhSize.actionButtonHeight))
-                .padding(.horizontal, EhSpacing.page)
-                .padding(.bottom, 32)
+            .frame(maxWidth: 420, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("select-site-list")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("确定", action: confirmSelection)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("select-site-confirm")
+                }
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+            }
+            .frame(maxWidth: .infinity)
+            .background(EhColor.background)
+        }
         .background(EhColor.background)
-        .animation(.easeInOut(duration: 0.2), value: selectedSite)
     }
 
-    @ViewBuilder
-    private func siteOption(site: EhSite, title: String, description: String, icon: String) -> some View {
-        let isSelected = selectedSite == site
-        Button {
+    private func option(_ site: EhSite, title: String, identifier: String) -> some View {
+        let selected = selectedSite == site
+        return Button {
             selectedSite = site
+            showsSelectionError = false
             Haptics.tap()
         } label: {
-            HStack(spacing: EhSpacing.row) {
-                Image(systemName: icon)
-                    .font(.system(size: 20))
-                    .foregroundStyle(isSelected ? EhColor.onAccentFill : EhColor.accent)
-                    .frame(width: 44, height: 44)
-                    .background {
-                        RoundedRectangle(cornerRadius: EhRadius.control, style: .continuous)
-                            .fill(isSelected ? EhColor.accentFill : EhColor.fill)
-                    }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(EhFont.title)
-                        .foregroundStyle(EhColor.label)
-                    Text(description)
-                        .font(EhFont.meta)
-                        .foregroundStyle(EhColor.secondaryLabel)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20))
-                    .foregroundStyle(isSelected ? EhColor.accent : EhColor.tertiaryLabel)
-            }
-            .padding(EhSpacing.page)
-            .background {
-                RoundedRectangle(cornerRadius: EhRadius.card, style: .continuous)
-                    .fill(EhColor.card)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: EhRadius.card, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? EhColor.accentFill : EhColor.cardStroke,
-                                lineWidth: isSelected ? 1.5 : 0.5
-                            )
-                    }
-            }
-            .contentShape(Rectangle())
+            Label(title, systemImage: selected ? "largecircle.fill.circle" : "circle")
+                .foregroundStyle(selected ? EhColor.accent : EhColor.label)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func confirmSelection() {
-        // 保存选择
+        guard let selectedSite else {
+            showsSelectionError = true
+            return
+        }
         AppSettings.shared.gallerySite = selectedSite
         AppSettings.shared.hasSelectedSite = true
-        
-        // 完成引导
         onComplete()
     }
 }
 
 #Preview {
-    SelectSiteView(onComplete: { print("Complete") })
+    SelectSiteView(onComplete: {})
 }

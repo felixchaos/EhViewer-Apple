@@ -40,7 +40,22 @@ enum EhOfflineUIFixture {
     static let cookieLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_COOKIE_LOGIN_FLOW"] == "1"
     static let inlineLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_INLINE_LOGIN_FLOW"] == "1"
     static let inlineStartupLogin = inlineLoginFlow && ProcessInfo.processInfo.environment["EH_FIXTURE_LOGIN_STARTUP"] == "1"
+    private static let startupSiteID = ProcessInfo.processInfo.environment["EH_FIXTURE_SITE_STARTUP"]
+        .flatMap { UUID(uuidString: $0) }
+    static let startupSiteFlow = inlineLoginFlow && startupSiteID != nil
     static var drawerMember: String?
+
+    private static func seedStartupSite() {
+        guard startupSiteFlow, let id = startupSiteID?.uuidString else { return }
+        let marker = "eh_offline_startup_site_fixture"
+        guard UserDefaults.standard.string(forKey: marker) != id else { return }
+        AppSettings.shared.showWarning = false
+        AppSettings.shared.enableSecurity = false
+        AppSettings.shared.skipSignIn = false
+        AppSettings.shared.hasSelectedSite = false
+        AppSettings.shared.gallerySite = .eHentai
+        UserDefaults.standard.set(id, forKey: marker)
+    }
 
     static func switchDrawerMember(_ member: String?) {
         drawerMember = member
@@ -316,6 +331,7 @@ enum EhOfflineUIFixture {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
 
     static func seed() {
+        seedStartupSite()
         seedDrawerBackdropSample()
         if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] != "1" {
             UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.storageKey)
