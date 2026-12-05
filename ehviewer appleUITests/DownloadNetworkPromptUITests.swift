@@ -14,13 +14,17 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         let detailDownload = app.buttons["gallery-detail-download"].firstMatch
         XCTAssertTrue(detailDownload.waitForExistence(timeout: 8))
         XCTAssertTrue(detailDownload.isEnabled, "Cancellation must not enqueue the history download.")
+        let enqueueLabel = detailDownload.label
         detailDownload.tap()
         cancelSetup(in: app, metered: true)
-        XCTAssertTrue(detailDownload.isEnabled, "Cancellation must not enqueue the detail download.")
+        XCTAssertTrue(detailDownload.isEnabled)
+        XCTAssertEqual(detailDownload.label, enqueueLabel, "Cancellation must leave the same new-download action.")
     }
 
     @MainActor func testSettingsDefaultAndOneTimeSelectionAreIndependent() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchHistory(metered: false)
         let profile = app.buttons["我的"].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 8))
@@ -59,9 +63,35 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(once.isSelected)
         XCTAssertFalse(defaultQuality.isSelected)
         cancelSetup(in: app, metered: false)
-        openHistoryDownload(in: app, history: history)
+        history.tap()
+        let detailDownload = app.buttons["gallery-detail-download"].firstMatch
+        XCTAssertTrue(detailDownload.waitForExistence(timeout: 8))
+        let enqueueLabel = detailDownload.label
+        detailDownload.tap()
         XCTAssertTrue(defaultQuality.waitForExistence(timeout: 6))
         XCTAssertTrue(defaultQuality.isSelected, "A one-time selection must not overwrite the saved default.")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+
+        once.tap()
+        XCTAssertTrue(once.isSelected)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let back = app.buttons["download-setup-back"].firstMatch
+        let wide = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in app.frame.width > 800 && back.isHittable }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed)
+        XCTAssertTrue(once.isSelected, "The same full-page editor must keep the pending choice across rotation.")
+        XCTAssertTrue(app.buttons["download-setup-submit"].isHittable)
+        cancelSetup(in: app, metered: false)
+        XCUIDevice.shared.orientation = .portrait
+        let narrow = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in app.frame.width < 500 && detailDownload.isHittable }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [narrow], timeout: 8), .completed)
+        XCTAssertEqual(detailDownload.label, enqueueLabel)
+        detailDownload.tap()
+        XCTAssertTrue(defaultQuality.waitForExistence(timeout: 6))
+        XCTAssertTrue(defaultQuality.isSelected)
         cancelSetup(in: app, metered: false)
     }
 
