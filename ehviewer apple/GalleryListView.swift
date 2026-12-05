@@ -18,14 +18,14 @@ import UIKit.UIGestureRecognizerSubclass
 #endif
 
 #if os(iOS)
-private struct EhOpenBrowseDrawerKey: EnvironmentKey {
+private struct EhOpenCompactDrawerKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
 
 extension EnvironmentValues {
-    var ehOpenBrowseDrawer: (() -> Void)? {
-        get { self[EhOpenBrowseDrawerKey.self] }
-        set { self[EhOpenBrowseDrawerKey.self] = newValue }
+    var ehOpenCompactDrawer: (() -> Void)? {
+        get { self[EhOpenCompactDrawerKey.self] }
+        set { self[EhOpenCompactDrawerKey.self] = newValue }
     }
 }
 #endif
@@ -45,7 +45,7 @@ struct GalleryListView: View {
     @Environment(\.ehTabBarScrollVisibility) private var compactScrollVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.galleryViewportSize) private var galleryViewport
-    @Environment(\.ehOpenBrowseDrawer) private var openBrowseDrawer
+    @Environment(\.ehOpenCompactDrawer) private var openCompactDrawer
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
@@ -1306,7 +1306,7 @@ struct GalleryListView: View {
 
     private var usesCompactBrowseNavigation: Bool {
         #if os(iOS)
-        browseSource != nil && browsePageVisible && workspaceIsActive && openBrowseDrawer != nil
+        browseSource != nil && browsePageVisible && workspaceIsActive && openCompactDrawer != nil
         #else
         false
         #endif
@@ -1321,7 +1321,7 @@ struct GalleryListView: View {
                         isSearchFocused = false
                         restoreAppliedSearchField()
                     } else {
-                        openBrowseDrawer?()
+                        openCompactDrawer?()
                     }
                 } label: {
                     Image(systemName: isSearchFocused ? "chevron.backward" : "line.3.horizontal")

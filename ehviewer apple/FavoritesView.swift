@@ -17,6 +17,7 @@ struct FavoritesView: View {
     @Environment(\.galleryViewportSize) private var viewport
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
+    @Environment(\.ehOpenCompactDrawer) private var openCompactDrawer
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
@@ -38,6 +39,11 @@ struct FavoritesView: View {
     @State private var showsCategoryDrawer = false
     #if os(iOS)
     @State private var fastScrollCaptures: Set<UUID> = []
+    @State private var isEditingCompactQuery = false
+    @State private var compactQueryFocus = false
+    @State private var compactQueryDraft = ""
+
+    private var usesCompactFavoriteNavigation: Bool { workspaceRoute == nil && openCompactDrawer != nil }
     #endif
 
     private var canOpenCategoryDrawer: Bool {
@@ -114,40 +120,35 @@ struct FavoritesView: View {
         } else {
             NavigationStack {
                 VStack(spacing: 0) {
-                    // 紧凑页头：标题与动作同一行。同步状态作为副标题挂在标题下方，
-                    // 它是对标题的注解，不该单独占一行。
-                    EhPageHeader(
-                        title: "收藏",
-                        subtitle: favoriteHeaderSubtitle
-                    ) {
-                        EhSearchToggleButton(isActive: $isSearching)
-                            .disabled(isSelectingFavorites)
-                        if usesCategoryDrawer {
-                            Button {
-                                showsCategoryDrawer = true
-                            } label: {
-                                Label("收藏分类", systemImage: "line.3.horizontal")
-                                    .labelStyle(.iconOnly)
-                                    .frame(minWidth: 44, minHeight: 44)
+                    #if os(iOS)
+                    if usesCompactFavoriteNavigation && isEditingCompactQuery {
+                        compactFavoriteQueryBar
+                    } else if usesCompactFavoriteNavigation {
+                        HStack(spacing: 0) {
+                            compactFavoriteLeading
+                                .padding(.leading, 4)
+                            favoriteHeader
+                        }
+                        if !searchText.isEmpty {
+                            Button(action: openCompactFavoriteSearch) {
+                                Label(searchText, systemImage: "magnifyingglass")
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(!canOpenCategoryDrawer)
-                            .accessibilityIdentifier("favorites-category-open")
-                            .accessibilityValue(categoryTitle(selectedSlot))
+                            .padding(.horizontal, EhSpacing.page)
+                            .accessibilityLabel("已应用的收藏关键词")
+                            .accessibilityValue(searchText)
+                            .accessibilityIdentifier("favorites-applied-query")
+                            .disabled(isSelectingFavorites)
                         }
-                        if (selectedSlot == -2 || selectedSlot == -1) && !localFavorites.isEmpty && !isSelectMode {
-                            localBatchToolbar
-                        }
-                        // 云端收藏夹的批量操作（对齐 Android FavoritesScene 的
-                        // 长按多选 + 次级 FAB：批量下载 / 移出收藏 / 换收藏夹）。
-                        // 此前只有本地收藏有批量操作，云端收藏夹连多选都没有。
-                        if selectedSlot >= 0 && !isCloudSelecting {
-                            cloudBatchToolbar
-                        }
+                    } else {
+                        favoriteHeader
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("favorites-page-header")
+                    #else
+                    favoriteHeader
+                    #endif
 
                     if !usesCategoryDrawer { slotPicker }
                     Divider()
@@ -168,7 +169,7 @@ struct FavoritesView: View {
                 }
                 #if os(iOS)
                 .ehHidesTabBar(isSelectMode || isCloudSelecting)
-                .ehWorkspaceLocalBack(isSelectMode || isCloudSelecting || showsCategoryDrawer)
+                .ehWorkspaceLocalBack(isSelectMode || isCloudSelecting || showsCategoryDrawer || isEditingCompactQuery)
                 .onChange(of: backRequest) { _, _ in
                     guard workspaceIsActive else { return }
                     if showsCategoryDrawer { showsCategoryDrawer = false }
@@ -178,7 +179,12 @@ struct FavoritesView: View {
                     } else if isCloudSelecting {
                         isCloudSelecting = false
                         cloudSelection.removeAll()
+                    } else if isEditingCompactQuery {
+                        closeCompactFavoriteSearch()
                     }
+                }
+                .onChange(of: usesCompactFavoriteNavigation) { _, compact in
+                    if !compact { closeCompactFavoriteSearch() }
                 }
                 .ehFastScrollCapture(in: $fastScrollCaptures)
                 #endif
@@ -221,6 +227,108 @@ struct FavoritesView: View {
             }
         }
     }
+
+    private var favoriteHeader: some View {
+        // 紧凑页头：标题与动作同一行。同步状态作为副标题挂在标题下方，
+        // 它是对标题的注解，不该单独占一行。
+        EhPageHeader(
+            title: "收藏",
+            subtitle: favoriteHeaderSubtitle
+        ) {
+            #if os(iOS)
+            if usesCompactFavoriteNavigation {
+                Button(action: openCompactFavoriteSearch) {
+                    Label("搜索", systemImage: "magnifyingglass")
+                        .labelStyle(.iconOnly)
+                }
+                .accessibilityIdentifier("favorites-search-open")
+                .disabled(isSelectingFavorites)
+            } else {
+                EhSearchToggleButton(isActive: $isSearching)
+                    .disabled(isSelectingFavorites)
+            }
+            #else
+            EhSearchToggleButton(isActive: $isSearching)
+                .disabled(isSelectingFavorites)
+            #endif
+            if usesCategoryDrawer {
+                Button {
+                    showsCategoryDrawer = true
+                } label: {
+                    Label("收藏分类", systemImage: "line.3.horizontal")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canOpenCategoryDrawer)
+                .accessibilityIdentifier("favorites-category-open")
+                .accessibilityValue(categoryTitle(selectedSlot))
+            }
+            if (selectedSlot == -2 || selectedSlot == -1) && !localFavorites.isEmpty && !isSelectMode {
+                localBatchToolbar
+            }
+            // 云端收藏夹的批量操作（对齐 Android FavoritesScene 的
+            // 长按多选 + 次级 FAB：批量下载 / 移出收藏 / 换收藏夹）。
+            // 此前只有本地收藏有批量操作，云端收藏夹连多选都没有。
+            if selectedSlot >= 0 && !isCloudSelecting {
+                cloudBatchToolbar
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("favorites-page-header")
+    }
+
+    #if os(iOS)
+    private var compactFavoriteLeading: some View {
+        Button {
+            if isEditingCompactQuery { closeCompactFavoriteSearch() }
+            else { openCompactDrawer?() }
+        } label: {
+            Image(systemName: isEditingCompactQuery ? "chevron.backward" : "line.3.horizontal")
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(EhColor.accent)
+        .accessibilityLabel(isEditingCompactQuery ? "退出搜索编辑" : "打开导航菜单")
+        .accessibilityIdentifier("favorites-main-menu")
+        .disabled(!workspaceIsActive || isSelectingFavorites || showsCategoryDrawer || !fastScrollCaptures.isEmpty)
+    }
+
+    private var compactFavoriteQueryBar: some View {
+        HStack(spacing: 0) {
+            compactFavoriteLeading.padding(.leading, 4)
+            EhSearchBar(text: $compactQueryDraft, tokens: .constant([]), placeholder: "搜索收藏",
+                        showsCancelButton: false, isFocused: $compactQueryFocus,
+                        onSubmit: applyCompactFavoriteSearch)
+            Button("搜索", action: applyCompactFavoriteSearch)
+                .frame(minWidth: 44, minHeight: 44)
+                .padding(.trailing, 8)
+                .accessibilityIdentifier("favorites-search-apply")
+        }
+    }
+
+    private func openCompactFavoriteSearch() {
+        guard workspaceIsActive, !isSelectingFavorites else { return }
+        compactQueryDraft = searchText
+        isEditingCompactQuery = true
+        compactQueryFocus = true
+    }
+
+    private func closeCompactFavoriteSearch() {
+        compactQueryFocus = false
+        isEditingCompactQuery = false
+        compactQueryDraft = ""
+    }
+
+    private func applyCompactFavoriteSearch() {
+        guard isEditingCompactQuery, !isSelectingFavorites else { return }
+        searchText = ListUrlBuilder.sanitizeKeyword(compactQueryDraft)
+        closeCompactFavoriteSearch()
+    }
+    #endif
 
     // MARK: - 云端收藏夹批量操作
 

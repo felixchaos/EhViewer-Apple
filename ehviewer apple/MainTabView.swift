@@ -243,7 +243,7 @@ struct MainTabView: View {
                     .environment(\.ehWorkspaceIsActive, current)
                     .environment(\.galleryViewportSize, geometry.size)
                     #if os(iOS)
-                    .environment(\.ehOpenBrowseDrawer, current && compact ? {
+                    .environment(\.ehOpenCompactDrawer, compact ? {
                         guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
                         setDrawerPresented(true)
                     } : nil)

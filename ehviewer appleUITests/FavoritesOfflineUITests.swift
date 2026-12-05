@@ -1400,7 +1400,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("fixture-no-match\n")
-        let appliedQuery = field.value as? String
+        let compact = app.buttons["favorites-main-menu"].firstMatch.exists
+        let applied = app.buttons["favorites-applied-query"].firstMatch
+        if compact { XCTAssertTrue(applied.waitForExistence(timeout: 5)) }
+        let appliedQuery = (compact ? applied.value : field.value) as? String
         XCTAssertTrue(appliedQuery?.hasPrefix("fixture-no-") == true)
         XCTAssertFalse(initial.exists)
         open.tap()
@@ -1411,10 +1414,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(close.isHittable, "Selecting the same category should leave the drawer open.")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, appliedQuery)
+        XCTAssertEqual((compact ? applied.value : field.value) as? String, appliedQuery)
         chooseCategory(0, in: app)
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(applied.exists)
         XCTAssertTrue(app.staticTexts["Workspace cloud origin"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(initial.exists)
     }

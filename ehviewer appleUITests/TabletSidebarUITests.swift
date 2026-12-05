@@ -965,6 +965,93 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testCompactFavoritesKeepsAppliedSearchAcrossDrawerAndBack() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_WORKSPACES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchArguments = ["-launch_page", "0", "-list_mode", "0"]
+        app.launch()
+        try XCTSkipUnless(app.frame.width < 500, "Requires compact navigation.")
+        let home = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        let homeY = home.frame.minY
+        try selectDrawerDestination("favorites", in: app)
+
+        let menu = app.buttons["favorites-main-menu"].firstMatch
+        let back = app.buttons["drawer-visit-back"].firstMatch
+        let right = app.buttons["favorites-category-open"].firstMatch
+        let visit = app.staticTexts["Workspace local favorite"].firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 7))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertLessThan(menu.frame.midX, right.frame.midX)
+        XCTAssertNotEqual(menu.frame.midY, back.frame.midY)
+        let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+
+        app.buttons["favorites-search-open"].firstMatch.tap()
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索收藏")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Workspace")
+        app.buttons["favorites-search-apply"].firstMatch.tap()
+        let applied = app.buttons["favorites-applied-query"].firstMatch
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        XCTAssertEqual(applied.value as? String, "Workspace")
+        XCTAssertTrue(visit.isHittable)
+        let position = visit.frame.minY
+
+        applied.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(" never-match")
+        XCTAssertEqual(menu.label, "退出搜索编辑")
+        menu.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(drawer.exists)
+        XCTAssertEqual(applied.value as? String, "Workspace")
+        XCTAssertTrue(visit.isHittable)
+        XCTAssertEqual(visit.frame.minY, position, accuracy: 3)
+        menu.tap()
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(visit.frame.minY, position, accuracy: 3)
+
+        right.tap()
+        let slot = app.buttons["favorites-slot-0"].firstMatch
+        XCTAssertTrue(slot.waitForExistence(timeout: 5))
+        XCTAssertFalse(drawer.exists)
+        slot.tap()
+        let cloud = app.staticTexts["Workspace cloud origin"].firstMatch
+        XCTAssertTrue(cloud.waitForExistence(timeout: 7))
+        XCTAssertFalse(applied.exists)
+
+        app.buttons["cloud-favorite-actions"].firstMatch.tap()
+        let batch = app.buttons["批量操作"].firstMatch
+        XCTAssertTrue(batch.waitForExistence(timeout: 5))
+        batch.tap()
+        let done = app.buttons["favorites-selection-done"].firstMatch
+        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(menu.isEnabled)
+        XCTAssertFalse(right.isEnabled)
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(cloud.isHittable)
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(home.waitForExistence(timeout: 6))
+        XCTAssertTrue(home.isHittable)
+        XCTAssertEqual(home.frame.minY, homeY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires compact navigation.")
+        #endif
+    }
+
     @MainActor func testNavigationDrawerOverlaysPageAndDismissesAfterSelection() throws {
         #if os(iOS)
         continueAfterFailure = false
