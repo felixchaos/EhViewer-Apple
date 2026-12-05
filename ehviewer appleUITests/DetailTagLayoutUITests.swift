@@ -125,7 +125,6 @@ final class DetailTagLayoutUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchEnvironment["EH_FIXTURE_DETAIL_COVER"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         app.launch()
@@ -183,7 +182,6 @@ final class DetailTagLayoutUITests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchEnvironment["EH_FIXTURE_SIMILAR_GALLERY"] = mode
         app.launchArguments += ["-list_mode", "2", "-show_jpn_title", "YES"]
         app.launch()
@@ -786,7 +784,6 @@ final class DetailTagLayoutUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchEnvironment["EH_FIXTURE_DETAIL_LINKS"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         app.launch()

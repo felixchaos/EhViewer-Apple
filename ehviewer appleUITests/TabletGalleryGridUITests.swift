@@ -9,7 +9,6 @@ final class TabletGalleryGridUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_WATERFALL"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2", "-thumb_size", "1"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery.")
@@ -71,7 +70,6 @@ final class TabletGalleryGridUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_WATERFALL"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2", "-thumb_size", "1"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery.")
@@ -126,6 +124,81 @@ final class TabletGalleryGridUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testCompactGridUsesCoverSizeAndReturnsToTheTappedGallery() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+
+        func card(_ offset: Int) -> XCUIElement {
+            app.buttons["gallery-grid-900010000\(150 + offset)"].firstMatch
+        }
+        app.launchArguments = ["-list_mode", "2"]
+        app.launch()
+        try XCTSkipUnless((370...449).contains(app.frame.width), "Requires a compact 370–449 point window.")
+        let scroll = app.scrollViews["gallery-waterfall-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 8))
+        XCTAssertTrue(card(0).waitForExistence(timeout: 8))
+
+        func chooseCoverSize(_ title: String) {
+            let profile = app.buttons["我的"].firstMatch
+            XCTAssertTrue(profile.waitForExistence(timeout: 6))
+            profile.tap()
+            let lists = app.buttons["列表与缩略图"].firstMatch
+            XCTAssertTrue(lists.waitForExistence(timeout: 5))
+            if !lists.isHittable { app.scrollViews.firstMatch.swipeUp() }
+            lists.tap()
+            let size = app.descendants(matching: .any)["settings-picker-thumbnail-size"].firstMatch
+            let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.82))
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.31))
+            for _ in 0..<9 where !size.isHittable {
+                bottom.press(forDuration: 0.08, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(size.isHittable)
+            size.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            app.navigationBars.firstMatch.buttons.firstMatch.tap()
+            let home = app.buttons["首页"].firstMatch
+            XCTAssertTrue(home.waitForExistence(timeout: 5))
+            home.tap()
+            XCTAssertTrue(card(0).waitForExistence(timeout: 6))
+        }
+
+        chooseCoverSize("大")
+        XCTAssertTrue(card(3).waitForExistence(timeout: 6))
+        XCTAssertGreaterThan(card(3).frame.minY, card(0).frame.minY + 10)
+        let largeCoverWidth = card(0).frame.width
+
+        chooseCoverSize("小")
+        let compacted = NSPredicate { _, _ in card(0).frame.width < largeCoverWidth * 0.85 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: compacted, object: nil)],
+                                      timeout: 6), .completed)
+        for index in 1...3 {
+            XCTAssertTrue(card(index).isHittable)
+            XCTAssertGreaterThan(card(index).frame.minX, card(index - 1).frame.maxX)
+            XCTAssertEqual(card(index).frame.minY, card(0).frame.minY, accuracy: 2)
+        }
+
+        let tapped = card(2)
+        let position = tapped.frame
+        tapped.tap()
+        let back = app.buttons["gallery-detail-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts.matching(identifier: "Resume list filler 2")
+            .allElementsBoundByIndex.contains(where: \.isHittable))
+        back.tap()
+        XCTAssertTrue(tapped.waitForExistence(timeout: 5))
+        XCTAssertEqual(tapped.frame.minX, position.minX, accuracy: 2)
+        XCTAssertEqual(tapped.frame.minY, position.minY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires iOS compact gallery.")
+        #endif
+    }
+
     @MainActor func testWideGridFitsAnAdditionalCardAndOpensThatGallery() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -134,7 +207,6 @@ final class TabletGalleryGridUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2", "-thumb_size", "1"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires a wide gallery viewport.")

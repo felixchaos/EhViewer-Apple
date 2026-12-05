@@ -54,18 +54,6 @@ struct GalleryListView: View {
     @State private var selectedGridDestination: WorkspaceGalleryDestination?
     @State private var selectedSearchLink: GallerySearchLink?
 
-    private var usesTabletGrid: Bool {
-        #if os(iOS)
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.enabled,
-           ProcessInfo.processInfo.environment["EH_FIXTURE_TABLET_GRID"] == "1" { return true }
-        #endif
-        return UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        return false
-        #endif
-    }
-
     /// 搜索框聚焦态。用 @State 而非 @FocusState：焦点实际由
     /// UISearchTextField 持有，这里只是把它的状态镜像出来供布局使用。
     @State private var isSearchFocused: Bool = false
@@ -506,7 +494,7 @@ struct GalleryListView: View {
 
     private var usesGalleryContentDrawerSwipe: Bool {
         #if os(iOS)
-        usesTabletGrid && AppSettings.shared.listMode == .grid
+        AppSettings.shared.listMode == .grid && selectionBindings?.isSelecting.wrappedValue != true
         #else
         false
         #endif
@@ -710,7 +698,7 @@ struct GalleryListView: View {
         let presentation = AppSettings.shared.listMode
         let thumbnailSize = AppSettings.shared.thumbSize
         #if os(iOS)
-        if usesTabletGrid && presentation == .grid && !isBatchSelecting {
+        if presentation == .grid && !isBatchSelecting {
             waterfallList(thumbnailSize: thumbnailSize)
         } else {
             standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)

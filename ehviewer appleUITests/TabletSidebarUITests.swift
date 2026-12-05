@@ -13,7 +13,6 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DRAWER_BACKDROP"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments = ["-list_mode", "2"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
@@ -485,7 +484,6 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments = ["-list_mode", "2", "-show_eh_limits", "NO"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
@@ -923,7 +921,6 @@ final class TabletSidebarUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 696, "Requires wide navigation.")
@@ -974,7 +971,6 @@ final class TabletSidebarUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
@@ -1168,7 +1164,7 @@ final class TabletSidebarUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
+        app.launchEnvironment["EH_FIXTURE_PREVIEW_THUMB_SIZE"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
@@ -1192,12 +1188,12 @@ final class TabletSidebarUITests: XCTestCase {
             return size
         }
         func optionSelected(_ label: String, by size: XCUIElement) -> Bool {
-            (size.value as? String)?.contains(label) == true || size.label.contains(label)
+            (size.value as? String)?.contains(label) == true || size.staticTexts[label].exists
+                || size.label.replacingOccurrences(of: "缩略图大小", with: "").contains(label)
         }
 
         let size = try openThumbnailPicker()
-        let larger = !optionSelected("大", by: size)
-        let target = larger ? "大" : "小"
+        let target = "小"
         size.tap()
         let option = app.buttons.matching(NSPredicate(format: "label == %@", target)).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
@@ -1208,7 +1204,7 @@ final class TabletSidebarUITests: XCTestCase {
 
         let geometryChanged = NSPredicate { _, _ in
             guard card.isHittable else { return false }
-            return larger ? card.frame.width > width + 10 : card.frame.width < width - 10
+            return card.frame.width < width - 10
         }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: geometryChanged, object: nil)], timeout: 8), .completed)
         XCTAssertTrue(optionSelected(target, by: try openThumbnailPicker()))
@@ -1278,7 +1274,6 @@ final class TabletSidebarUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         if launch { app.launch() }
         return app

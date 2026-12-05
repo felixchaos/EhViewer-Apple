@@ -40,7 +40,6 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchArguments += ["-list_mode", "2"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")

@@ -307,7 +307,6 @@ final class FavoritesOfflineUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_FAST_LIBRARY"] = "1"
-        app.launchEnvironment["EH_FIXTURE_TABLET_GRID"] = "1"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
         app.launchArguments = ["-list_mode", "2", "-thumb_size", "1"]
         app.launch()
