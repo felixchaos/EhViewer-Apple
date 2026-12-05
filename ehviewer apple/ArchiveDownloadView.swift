@@ -5,24 +5,26 @@
 //  归档下载 — 对齐 Android GalleryDetailScene 的「Download Archive」对话框
 //  (issue #3「希望增加与原版一样的下载到 h@h 选项卡」)
 //
-//  两条路径，对应页面上的两块内容：
-//    · H@H 下载 — 把任务派给你自己的 H@H 客户端，由它在后台落盘，不消耗 GP
-//    · 归档下载 — 服务端现打一个 zip，消耗 GP / Credits，拿到直链后交给系统下载
+//  H@H 派发与服务器归档由两个独立入口打开。
 //
 
 import SwiftUI
 import EhModels
 import EhAPI
-import EhSettings
 
 struct ArchiveDownloadView: View {
+    enum Purpose: String {
+        case archive, hath
+        var title: String { self == .archive ? "归档下载" : "H@H 下载" }
+    }
+
     let gid: Int64
     let token: String
     /// 详情页解析出的 archiver_key 链接
     let archiveUrl: String
+    let purpose: Purpose
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
 
     @State private var isLoading = true
     @State private var loadError: String?
@@ -42,11 +44,11 @@ struct ArchiveDownloadView: View {
         NavigationStack {
             Group {
                 if isLoading {
-                    ProgressView("读取归档信息…")
+                    ProgressView("正在载入")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let loadError {
                     ContentUnavailableView {
-                        Label("读不到归档信息", systemImage: "archivebox")
+                        Label("读取失败", systemImage: "archivebox")
                     } description: {
                         Text(loadError)
                     } actions: {
@@ -56,13 +58,14 @@ struct ArchiveDownloadView: View {
                     form
                 }
             }
-            .navigationTitle("归档下载")
+            .navigationTitle(purpose.title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                        .accessibilityIdentifier("gallery-archive-close")
                 }
             }
             .task { await load() }
@@ -81,48 +84,37 @@ struct ArchiveDownloadView: View {
 
     private var form: some View {
         Form {
-            // 访客看到的是两块空壳，得说清楚为什么
-            if !AppSettings.shared.isLogin {
+            if purpose == .hath {
                 Section {
-                    Label("归档和 H@H 需要登录。", systemImage: "person.crop.circle.badge.exclamationmark")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Section {
-                if resolutions.isEmpty {
-                    Text(AppSettings.shared.isLogin
-                         ? "无可用 H@H 规格"
-                         : "登录后查看可用规格")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(resolutions) { item in
-                        Button {
-                            Task { await dispatchToHath(item) }
-                        } label: {
-                            HStack {
-                                Text(item.name)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                if dispatchingRes == item.res {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "arrow.down.circle")
-                                        .foregroundStyle(Color.accentColor)
+                    if resolutions.isEmpty {
+                        Text("无可用规格")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(resolutions) { item in
+                            Button {
+                                Task { await dispatchToHath(item) }
+                            } label: {
+                                HStack {
+                                    Text(item.name)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if dispatchingRes == item.res {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Image(systemName: "arrow.down.circle")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
                                 }
                             }
+                            .disabled(dispatchingRes != nil || paramOr.isEmpty)
                         }
-                        .disabled(dispatchingRes != nil)
                     }
+                } header: {
+                    Text("H@H 下载")
+                } footer: {
+                    Text("任务将发送至已绑定的 H@H 客户端。")
                 }
-            } header: {
-                Text("H@H 下载")
-            } footer: {
-                Text("H@H 在已绑定的客户端后台下载，不消耗 GP。客户端须在网站绑定。")
-            }
-
-            if let archiver {
+            } else if let archiver {
                 Section {
                     archiverRow(.original, cost: archiver.originalCost, size: archiver.originalSize,
                                 url: archiver.originalUrl)
@@ -134,7 +126,7 @@ struct ArchiveDownloadView: View {
                     if let funds = archiver.funds, !funds.isEmpty {
                         Text("余额：\(funds)")
                     } else {
-                        Text("服务端现打包，会消耗 GP 或 Credits。")
+                        Text("服务器归档可能消耗 GP 或 Credits。")
                     }
                 }
             }
@@ -173,24 +165,46 @@ struct ArchiveDownloadView: View {
         isLoading = true
         loadError = nil
 
-        // 两块内容来自同一个页面，但解析方式不同，分别取
-        async let listTask = try? await EhAPI.shared.getArchiveList(url: archiveUrl, gid: gid, token: token)
-        async let archiverTask = try? await EhAPI.shared.getArchiver(url: archiveUrl, gid: gid, token: token)
-        let (list, archiverData) = await (listTask, archiverTask)
-
-        if let list {
-            paramOr = list.paramOr
-            resolutions = list.archives.map { ArchiveResolution(res: $0.0, name: $0.1) }
+        defer { isLoading = false }
+        do {
+            switch purpose {
+            case .hath:
+                let list: ArchiveListResult
+                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                if let fixture = try EhOfflineUIFixture.galleryHathOptions(gid: gid) {
+                    list = fixture
+                } else {
+                    list = try await EhAPI.shared.getArchiveList(url: archiveUrl, gid: gid, token: token)
+                }
+                #else
+                list = try await EhAPI.shared.getArchiveList(url: archiveUrl, gid: gid, token: token)
+                #endif
+                guard !Task.isCancelled else { return }
+                paramOr = list.paramOr
+                resolutions = list.archives.map { ArchiveResolution(res: $0.0, name: $0.1) }
+            case .archive:
+                let result: ArchiverData
+                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                if let fixture = try EhOfflineUIFixture.galleryArchiveOptions(gid: gid) {
+                    result = fixture
+                } else {
+                    result = try await EhAPI.shared.getArchiver(url: archiveUrl, gid: gid, token: token)
+                }
+                #else
+                result = try await EhAPI.shared.getArchiver(url: archiveUrl, gid: gid, token: token)
+                #endif
+                guard !Task.isCancelled else { return }
+                archiver = result
+            }
+        } catch {
+            if !Task.isCancelled { loadError = EhError.localizedMessage(for: error) }
         }
-        archiver = archiverData
-
-        if list == nil && archiverData == nil {
-            loadError = "请求失败，检查网络或稍后再试。"
-        }
-        isLoading = false
     }
 
     private func dispatchToHath(_ item: ArchiveResolution) async {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        guard !EhOfflineUIFixture.enabled else { return }
+        #endif
         dispatchingRes = item.res
         defer { dispatchingRes = nil }
         do {
@@ -210,6 +224,9 @@ struct ArchiveDownloadView: View {
     }
 
     private func prepareArchive(kind: ArchiverKind, formUrl: String) async {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        guard !EhOfflineUIFixture.enabled else { return }
+        #endif
         preparingKind = kind
         defer { preparingKind = nil }
         do {

@@ -126,6 +126,39 @@ enum EhOfflineUIFixture {
         return ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_INFO"]
     }()
 
+    static var galleryResourceFixture: Bool { galleryInfoMode?.hasPrefix("resource-") == true }
+    private enum GalleryResourceFixtureError: Error { case rejected }
+    private static var galleryTorrentRequests = 0
+
+    static func galleryTorrents(gid: Int64) async throws -> [TorrentInfo]? {
+        guard enabled else { return nil }
+        guard galleryResourceFixture, gid == galleryInfoChild.gid else { throw GalleryResourceFixtureError.rejected }
+        galleryTorrentRequests += 1
+        if galleryInfoMode == "resource-signed", galleryTorrentRequests == 1 {
+            throw GalleryResourceFixtureError.rejected
+        }
+        return [.init(url: "https://fixture.invalid/atlas.torrent", name: "Field Atlas fixture", posted: "2025-05-06")]
+    }
+
+    static func galleryHathOptions(gid: Int64) throws -> ArchiveListResult? {
+        guard enabled else { return nil }
+        guard galleryInfoMode == "resource-signed", gid == galleryInfoChild.gid else { throw GalleryResourceFixtureError.rejected }
+        return ArchiveListResult(paramOr: "fixture", archives: [("1280x", "1280 px · 14 MB")])
+    }
+
+    static func galleryArchiveOptions(gid: Int64) throws -> ArchiverData? {
+        guard enabled else { return nil }
+        guard galleryInfoMode == "resource-signed", gid == galleryInfoChild.gid else { throw GalleryResourceFixtureError.rejected }
+        var data = ArchiverData()
+        data.originalSize = "24 MB"
+        data.originalCost = "12 GP"
+        data.originalUrl = "https://fixture.invalid/archive-original"
+        data.resampleSize = "14 MB"
+        data.resampleCost = "6 GP"
+        data.resampleUrl = "https://fixture.invalid/archive-resample"
+        return data
+    }
+
     private enum GalleryRatingFixtureError: Error { case requestFailed }
     private static var galleryRatingRequests = 0
 
@@ -459,10 +492,13 @@ enum EhOfflineUIFixture {
             let parentLink = galleryInfoMode == "unsafe"
                 ? "https://fixture.invalid/g/900010019002/112233aabb/"
                 : "https://e-hentai.org/g/900010019002/112233aabb/"
-            let ratingEnabled = galleryInfoMode == "rating-retry" || galleryInfoMode == "rating-wide"
+            let authorized = ["rating-retry", "rating-wide", "resource-signed"].contains(galleryInfoMode)
+            let noTorrents = galleryInfoMode == "resource-empty"
             GalleryCache.shared.putDetail(.init(info: galleryInfoChild,
-                apiUid: ratingEnabled ? 12 : -1, apiKey: ratingEnabled ? "fixture" : "", torrentCount: 2,
-                torrentUrl: "https://e-hentai.org/gallerytorrents.php?gid=900010019001&token=aabbccddee",
+                apiUid: authorized ? 12 : -1, apiKey: authorized ? "fixture" : "",
+                torrentCount: noTorrents ? 0 : 2,
+                torrentUrl: noTorrents ? nil : "https://e-hentai.org/gallerytorrents.php?gid=900010019001&token=aabbccddee",
+                archiveUrl: galleryResourceFixture ? "https://fixture.invalid/archiver.php" : nil,
                 parent: parentLink, visible: "Yes", language: "Japanese", size: "12.50 MB",
                 favoriteCount: 6, isFavorited: true, ratingCount: 17))
             GalleryCache.shared.putDetail(.init(info: galleryInfoParent))

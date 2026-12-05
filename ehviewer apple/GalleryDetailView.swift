@@ -151,10 +151,7 @@ struct GalleryDetailView: View {
     @State private var showRatingDialog = false
     @State private var showAllPreviews = false
     @State private var showFavoritePicker = false
-    @State private var showArchive = false
-    /// 归档与种子合并后的资源入口 sheet
-    @State private var showResourceSheet = false
-    @State private var showTorrents = false
+    @State private var resourceRoute: GalleryResourceRoute?
     @State private var downloadNetworkConfirmation: DownloadNetworkPrompt?
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     @State private var removalPrompt: DownloadRemovalPrompt?
@@ -193,6 +190,8 @@ struct GalleryDetailView: View {
                     .padding(.vertical, 10)
                 Divider()
                 if let detail = vm.detail {
+                    resourceActions(detail)
+                    Divider()
                     detailMetadataSummary(detail)
                     Divider()
                     similarityAction(GallerySimilarity.resolve(detail))
@@ -367,7 +366,6 @@ struct GalleryDetailView: View {
         .sheet(isPresented: $showRatingDialog) { ratingDialog }
         #endif
         .downloadNetworkPrompt($downloadNetworkConfirmation)
-        .sheet(isPresented: $showResourceSheet) { resourceSheet }
         .alert("移除离线文件？", isPresented: Binding(
             get: { removalPrompt != nil },
             set: { if !$0 { removalPrompt = nil } }
@@ -384,14 +382,12 @@ struct GalleryDetailView: View {
         } message: { _ in
             Text("仅删除离线下载。收藏和阅读进度不变。")
         }
-        .sheet(isPresented: $showArchive) {
-            if let archiveUrl = vm.detail?.archiveUrl, !archiveUrl.isEmpty {
-                ArchiveDownloadView(gid: gallery.gid, token: gallery.token, archiveUrl: archiveUrl)
-            }
-        }
-        .sheet(isPresented: $showTorrents) {
-            if let torrentUrl = vm.detail?.torrentUrl, !torrentUrl.isEmpty {
-                TorrentListView(gid: gallery.gid, token: gallery.token, torrentUrl: torrentUrl)
+        .sheet(item: $resourceRoute) { route in
+            switch route {
+            case .torrent(let gid, let token, let url):
+                TorrentListView(gid: gid, token: token, torrentUrl: url)
+            case .archive(let gid, let token, let url, let purpose):
+                ArchiveDownloadView(gid: gid, token: token, archiveUrl: url, purpose: purpose)
             }
         }
     }
@@ -527,7 +523,7 @@ struct GalleryDetailView: View {
 
                 // 评分放大成主要信息：这是详情页最常被扫的一个数字
                 Button {
-                    if vm.canRate {
+                    if vm.hasGalleryCredentials {
                         showRatingDialog = true
                     } else {
                         EhToast.info("请先登录")
@@ -639,89 +635,36 @@ struct GalleryDetailView: View {
             : CGSize(width: 120, height: 168)
     }
 
-    // MARK: - 资源入口 (归档 / 种子)
-
-    /// 归档与种子放主操作栏下面单独一行 —— 它们不是每本都有，
-    /// 塞进上面那排会让四个常用操作被挤窄
-    @ViewBuilder
-    private var resourceSheet: some View {
-        let torrentCount = vm.detail?.torrentCount ?? 0
-        let hasArchive = !(vm.detail?.archiveUrl ?? "").isEmpty
-        let hasTorrent = !(vm.detail?.torrentUrl ?? "").isEmpty && torrentCount > 0
-
-        return NavigationStack {
-            VStack(alignment: .leading, spacing: EhSpacing.section) {
-                if hasTorrent {
-                    resourceEntry(
-                        symbol: "arrow.down.doc",
-                        title: "种子",
-                        subtitle: "\(torrentCount) 个 · 不消耗配额",
-                        tint: EhColor.success
-                    ) {
-                        showResourceSheet = false
-                        showTorrents = true
-                    }
+    private func resourceActions(_ detail: GalleryDetail) -> some View {
+        GalleryResourceActions(
+            shareURL: shareURL(for: detail.info),
+            torrentCount: detail.torrentCount,
+            showTorrents: {
+                guard resourceRoute == nil else { return }
+                resourceRoute = .torrent(gid: gallery.gid, token: gallery.token,
+                    url: detail.torrentUrl.flatMap { $0.isEmpty ? nil : $0 })
+            },
+            showArchive: { purpose in
+                guard resourceRoute == nil else { return }
+                guard vm.hasGalleryCredentials else { EhToast.info("请先登录"); return }
+                guard let url = detail.archiveUrl, !url.isEmpty else {
+                    EhToast.info("无可用归档")
+                    return
                 }
-                if hasArchive {
-                    resourceEntry(
-                        symbol: "archivebox",
-                        title: "归档 / H@H",
-                        subtitle: "查看下载规格和要求",
-                        tint: EhColor.warning
-                    ) {
-                        showResourceSheet = false
-                        showArchive = true
-                    }
-                }
-
-                Text("种子可用性取决于做种状态，不消耗图片配额。归档费用和 H@H 要求以下载页面为准。")
-                    .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 0)
+                resourceRoute = .archive(gid: gallery.gid, token: gallery.token, url: url, purpose: purpose)
             }
-            .padding(EhSpacing.page)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(EhColor.sheetBackground)
-            .navigationTitle("资源下载")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showResourceSheet = false }
-                }
-            }
-        }
-        .presentationDetents([.height(320)])
-        .presentationCornerRadius(EhRadius.sheet)
+        )
     }
 
-    private func resourceEntry(
-        symbol: String, title: String, subtitle: String, tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: EhSpacing.row) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18))
-                    .foregroundStyle(tint)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(EhFont.body).foregroundStyle(EhColor.label)
-                    Text(subtitle).font(EhFont.meta).foregroundStyle(EhColor.secondaryLabel)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(EhColor.tertiaryLabel)
-            }
-            .padding(EhSpacing.page)
-            .ehCard()
-            .contentShape(Rectangle())
+    private func shareURL(for info: GalleryInfo) -> URL? {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.galleryResourceFixture {
+            return URL(string: "https://fixture.invalid/g/\(info.gid)/\(info.token)/")
         }
-        .buttonStyle(.plain)
+        #endif
+        let url = GalleryActionService.shared.galleryURL(gid: info.gid, token: info.token)
+        guard case .detail? = GallerySearchLink(url) else { return nil }
+        return URL(string: url)
     }
 
     // MARK: - Action Bar
@@ -732,15 +675,7 @@ struct GalleryDetailView: View {
         vm.hasReadingProgress ? "继续阅读" : "阅读"
     }
 
-    private var hasAnyResource: Bool {
-        let hasArchive = !(vm.detail?.archiveUrl ?? "").isEmpty
-        let hasTorrent = !(vm.detail?.torrentUrl ?? "").isEmpty && (vm.detail?.torrentCount ?? 0) > 0
-        return hasArchive || hasTorrent
-    }
-
     private var actionBar: some View {
-        // 四等分的操作栏里，四个动作在视觉上完全等重，但「阅读」的使用频率
-        // 远高于其余三个。改成一个占主导的主按钮加三个方钮，主次一眼可辨。
         HStack(spacing: 10) {
             Button {
                 Haptics.tap()
@@ -785,14 +720,6 @@ struct GalleryDetailView: View {
 
             detailDownloadControl
 
-            // 归档与种子并进一个「资源下载」sheet：两者都不是每本都有，
-            // 各占一个入口会让常用操作被挤窄，而它们的选择又需要成本对比
-            if hasAnyResource {
-                EhSquareIconButton(symbol: "archivebox") {
-                    Haptics.tap()
-                    showResourceSheet = true
-                }
-            }
         }
         .padding(.horizontal, EhSpacing.page)
         .padding(.vertical, 8)
@@ -1312,7 +1239,7 @@ class GalleryDetailViewModel {
     }
     var language: String? { detail?.language }
     var size: String? { detail?.size }
-    var canRate: Bool { detail?.apiUid ?? -1 > 0 && !(detail?.apiKey.isEmpty ?? true) }
+    var hasGalleryCredentials: Bool { detail?.apiUid ?? -1 > 0 && !(detail?.apiKey.isEmpty ?? true) }
 
     deinit {
         downloadPollingTask?.cancel()
@@ -1557,7 +1484,7 @@ class GalleryDetailViewModel {
     }
 
     func rateGallery(gid: Int64, token: String, rating: Float) async {
-        guard !ratingPending, let detail, canRate,
+        guard !ratingPending, let detail, hasGalleryCredentials,
               detail.info.gid == gid, detail.info.token == token,
               rating.isFinite, (0.5...5).contains(rating), (rating * 2).rounded() == rating * 2 else { return }
         ratingPending = true

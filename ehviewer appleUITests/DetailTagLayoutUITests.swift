@@ -434,6 +434,110 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed, file: file, line: line)
     }
 
+    @MainActor func testGalleryResourcesOpenSeparateRoutesAndReturn() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("resource-signed")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let share = app.buttons["gallery-detail-share"].firstMatch
+        let torrent = app.buttons["gallery-detail-torrents"].firstMatch
+        let archive = app.buttons["gallery-detail-archive"].firstMatch
+        let hath = app.buttons["gallery-detail-hath"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 8))
+        XCTAssertTrue(torrent.isHittable)
+        XCTAssertTrue(archive.isHittable)
+        XCTAssertTrue(hath.isHittable)
+        XCTAssertLessThan(share.frame.minX, torrent.frame.minX)
+        XCTAssertLessThan(torrent.frame.minX, archive.frame.minX)
+        XCTAssertLessThan(archive.frame.minX, hath.frame.minX)
+        XCTAssertTrue(app.buttons["gallery-detail-read"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["gallery-detail-download"].firstMatch.isHittable)
+        let anchor = torrent.frame.minY
+
+        torrent.tap()
+        let torrentBar = app.navigationBars["种子"]
+        XCTAssertTrue(torrentBar.waitForExistence(timeout: 8))
+        let retry = app.buttons["gallery-torrent-retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["Field Atlas fixture"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["2025-05-06"].firstMatch.isHittable)
+        app.buttons["gallery-torrent-close"].firstMatch.tap()
+        XCTAssertTrue(torrent.isHittable)
+        XCTAssertEqual(torrent.frame.minY, anchor, accuracy: 3)
+
+        archive.tap()
+        XCTAssertTrue(app.navigationBars["归档下载"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["24 MB · 12 GP"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["1280 px · 14 MB"].exists)
+        app.buttons["gallery-archive-close"].firstMatch.tap()
+        XCTAssertTrue(hath.isHittable)
+
+        hath.tap()
+        XCTAssertTrue(app.navigationBars["H@H 下载"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["1280 px · 14 MB"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["24 MB · 12 GP"].exists)
+        app.buttons["gallery-archive-close"].firstMatch.tap()
+        XCTAssertTrue(torrent.isHittable)
+        XCTAssertEqual(torrent.frame.minY, anchor, accuracy: 3)
+
+        share.tap()
+        let activity = app.otherElements["ActivityListView"].firstMatch
+        XCTAssertTrue(activity.waitForExistence(timeout: 10), app.debugDescription)
+        let close = activity.buttons["header.closeButton"].firstMatch
+        if close.isHittable {
+            close.tap()
+        } else {
+            // Dismiss the native sheet without choosing a destination or copying.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.18)).tap()
+        }
+        XCTAssertTrue(activity.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(share.isHittable)
+        XCTAssertEqual(share.frame.minY, anchor, accuracy: 3)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testWideGalleryResourcesHandleGuestAndEmptyTorrents() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchGalleryInformation("resource-empty")
+        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        home.tap()
+        let torrent = app.buttons["gallery-detail-torrents"].firstMatch
+        let archive = app.buttons["gallery-detail-archive"].firstMatch
+        let hath = app.buttons["gallery-detail-hath"].firstMatch
+        let detailScroll = app.scrollViews.firstMatch
+        XCTAssertTrue(torrent.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !torrent.isHittable { detailScroll.swipeUp() }
+        XCTAssertTrue(torrent.isHittable, app.debugDescription)
+        XCTAssertTrue(torrent.label.contains("0"))
+        torrent.tap()
+        XCTAssertTrue(app.staticTexts["无种子"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["gallery-torrent-retry"].exists)
+        app.buttons["gallery-torrent-close"].firstMatch.tap()
+        archive.tap()
+        let login = app.staticTexts["请先登录"].firstMatch
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["归档下载"].exists)
+        XCTAssertTrue(login.waitForNonExistence(timeout: 5))
+        hath.tap()
+        XCTAssertTrue(login.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["H@H 下载"].exists)
+        XCTAssertTrue(torrent.isHittable)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor private func launchGalleryInformation(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"

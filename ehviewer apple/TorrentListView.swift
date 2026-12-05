@@ -13,7 +13,7 @@ import EhAPI
 struct TorrentListView: View {
     let gid: Int64
     let token: String
-    let torrentUrl: String
+    let torrentUrl: String?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -36,6 +36,7 @@ struct TorrentListView: View {
                         Text(loadError)
                     } actions: {
                         Button("重试") { Task { await load() } }
+                            .accessibilityIdentifier("gallery-torrent-retry")
                     }
                 } else if torrents.isEmpty {
                     ContentUnavailableView(
@@ -56,6 +57,7 @@ struct TorrentListView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                        .accessibilityIdentifier("gallery-torrent-close")
                 }
             }
             .task { await load() }
@@ -112,12 +114,20 @@ struct TorrentListView: View {
     private func load() async {
         isLoading = true
         loadError = nil
+        defer { isLoading = false }
+        guard let torrentUrl else { torrents = []; return }
         do {
-            torrents = try await EhAPI.shared.getTorrentList(url: torrentUrl, gid: gid, token: token)
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if let fixture = try await EhOfflineUIFixture.galleryTorrents(gid: gid) {
+                torrents = fixture
+                return
+            }
+            #endif
+            let result = try await EhAPI.shared.getTorrentList(url: torrentUrl, gid: gid, token: token)
+            if !Task.isCancelled { torrents = result }
         } catch {
-            loadError = EhError.localizedMessage(for: error)
+            if !Task.isCancelled { loadError = EhError.localizedMessage(for: error) }
         }
-        isLoading = false
     }
 
     private func copy(_ text: String) {
