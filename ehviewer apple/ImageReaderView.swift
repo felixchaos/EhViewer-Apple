@@ -109,10 +109,6 @@ struct ImageReaderView: View {
         autoPageEnabled && isReaderSceneActive && vm.totalPages > 0
     }
 
-    // 时间显示
-    @State private var currentTime = Date()
-    @State private var timeTimer: Timer?
-
     // 垂直滚动模式
     @State private var isUpdatingFromScroll = false
     @State private var hasAppliedInitialScroll = false
@@ -246,7 +242,7 @@ struct ImageReaderView: View {
 
                 // HUD 显示 (时钟/电量/进度)
                 if !showOverlay {
-                    hudOverlay
+                    ReaderInformationHeader(page: displayedPage + 1, total: vm.totalPages)
                 }
 
                 // 新手教程
@@ -590,10 +586,6 @@ struct ImageReaderView: View {
         updateVolumePaging()
         #endif
 
-        timeTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
-            currentTime = Date()
-        }
-
         if readingDirection != .topToBottom && !hasAppliedInitialPage {
             let targetPage = vm.currentPage
             if targetPage > 0 {
@@ -651,7 +643,6 @@ struct ImageReaderView: View {
         volumePageTurner.stop()
         vm.discardSpreadComposition()
         #endif
-        timeTimer?.invalidate()
         pageChangeTask?.cancel()
         if vm.totalPages > 0 {
             vm.saveReadingProgress(for: gid)
@@ -1994,63 +1985,65 @@ struct ImageReaderView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - HUD Overlay
+}
 
-    /// 底部信息条：时钟 · 页码 · 电量，同一行。
-    ///
-    /// 此前时钟和电量各自贴在屏幕最底边，而页码在另一个浮层里居中——三者
-    /// 压在同一条边上互相挤，还盖住 Home Indicator。现在覆盖层
-    /// 跟随当前窗口安全区，比分别计算窗口边距稳妥。
-    ///
-    /// 翻页/跳页按钮已经删掉：它悬在画面正中偏下，遮挡太重，而翻页本来就能
-    /// 点两侧或滑动，跳页在工具栏的滑杆和目录网格里都有。这里只留页码。
-    private var hudOverlay: some View {
-        VStack {
-            Spacer()
-            HStack(spacing: EhSpacing.row) {
+// MARK: - Reader information header
+
+private struct ReaderInformationHeader: View {
+    let page: Int
+    let total: Int
+
+    /// Android's compact reading information: battery, page, clock. Unlike
+    /// the toolbar, this header doesn't own any touch region.
+    var body: some View {
+        ZStack(alignment: .top) {
+            HStack {
+                if AppSettings.shared.showBattery { batteryView }
+                Spacer(minLength: 0)
                 if AppSettings.shared.showClock {
-                    Text(currentTime, style: .time)
-                        .font(EhFont.mono(11))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-
-                Spacer(minLength: 8)
-
-                if vm.totalPages > 0 {
-                    Text("\(displayedPage + 1) / \(vm.totalPages)")
-                        .font(EhFont.mono(12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.35), in: Capsule())
-                }
-
-                Spacer(minLength: 8)
-
-                if AppSettings.shared.showBattery {
-                    batteryView
+                    TimelineView(.everyMinute) { context in
+                        Text(context.date, style: .time)
+                            .font(EhFont.mono(11))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .shadow(color: .black, radius: 2)
+                            .accessibilityIdentifier("reader-hud-clock")
+                    }
                 }
             }
-            .padding(.horizontal, EhSpacing.page)
-            .padding(.bottom, 10)
+            if AppSettings.shared.showProgress, total > 0 {
+                Text("\(page) / \(total)")
+                    .font(EhFont.mono(12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.35), in: Capsule())
+                    .accessibilityIdentifier("reader-hud-progress")
+            }
         }
+        .padding(.horizontal, EhSpacing.page)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
     }
 
-    private var batteryView: some View {
-        HStack(spacing: 2) {
-            #if os(iOS)
-            let level = Int(UIDevice.current.batteryLevel * 100)
-            let isCharging = UIDevice.current.batteryState == .charging
-            Image(systemName: isCharging ? "battery.100.bolt" : "battery.\(min(100, max(0, (level / 25) * 25)))")
-                .font(.caption)
-            Text("\(max(0, level))%")
-                .font(.caption.monospacedDigit())
-            #else
-            Image(systemName: "battery.100")
-                .font(.caption)
-            #endif
+    @ViewBuilder private var batteryView: some View {
+        #if os(iOS)
+        let fraction = UIDevice.current.batteryLevel
+        if (0...1).contains(fraction) {
+            let level = Int((fraction * 100).rounded())
+            let charging = UIDevice.current.batteryState == .charging
+            HStack(spacing: 3) {
+                Image(systemName: charging ? "battery.100.bolt" : "battery.\((level / 25) * 25)")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+                Text("\(level)%")
+                    .font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(.white.opacity(0.8))
+            .shadow(color: .black, radius: 2)
+            .accessibilityIdentifier("reader-hud-battery")
         }
-        .foregroundStyle(.white.opacity(0.7))
+        #endif
     }
 }
 
@@ -2105,14 +2098,17 @@ struct ReaderSettingsSheet: View {
                         get: { AppSettings.shared.showClock },
                         set: { AppSettings.shared.showClock = $0 }
                     ))
+                    .accessibilityIdentifier("reader-settings-show-clock")
                     Toggle("显示进度", isOn: Binding(
                         get: { AppSettings.shared.showProgress },
                         set: { AppSettings.shared.showProgress = $0 }
                     ))
+                    .accessibilityIdentifier("reader-settings-show-progress")
                     Toggle("显示电量", isOn: Binding(
                         get: { AppSettings.shared.showBattery },
                         set: { AppSettings.shared.showBattery = $0 }
                     ))
+                    .accessibilityIdentifier("reader-settings-show-battery")
                     Toggle("页面间距", isOn: Binding(
                         get: { AppSettings.shared.showPageInterval },
                         set: { AppSettings.shared.showPageInterval = $0 }

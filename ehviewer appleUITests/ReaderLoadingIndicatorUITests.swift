@@ -211,6 +211,71 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testReaderProgressOverlayRespectsSettingWithoutDisablingSeekOrBack() throws {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "horizontal", compactTapFixture: true)
+        let progress = app.staticTexts["reader-hud-progress"]
+        let clock = app.staticTexts["reader-hud-clock"]
+        let settingsDone = app.buttons["reader-settings-done"]
+        let showProgress = app.switches["reader-settings-show-progress"].firstMatch
+        let showClock = app.switches["reader-settings-show-clock"].firstMatch
+        let close = app.buttons["reader-close"]
+        let seek = app.sliders["reader-seek-slider"]
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.67))
+        let next = app.coordinate(withNormalizedOffset: CGVector(dx: 0.77, dy: 0.34))
+        let page2 = app.staticTexts["Fixture page 2"]
+        let page3 = app.staticTexts["Fixture page 3"]
+
+        func openSettings() {
+            upper.tap()
+            XCTAssertTrue(settingsDone.waitForExistence(timeout: 5))
+            for _ in 0..<3 where !showProgress.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(showProgress.isHittable)
+        }
+
+        XCTAssertTrue(page2.waitForExistence(timeout: 7))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        func set(_ toggle: XCUIElement, to enabled: Bool) {
+            let value = enabled ? "1" : "0"
+            if toggle.value as? String != value {
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            }
+            XCTAssertEqual(toggle.value as? String, value)
+        }
+
+        openSettings()
+        set(showProgress, to: true)
+        set(showClock, to: true)
+        settingsDone.tap()
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertTrue(progress.label.hasPrefix("2 /"))
+        XCTAssertTrue(clock.exists)
+        XCTAssertLessThan(progress.frame.midY, app.frame.height * 0.25)
+
+        openSettings()
+        XCTAssertEqual(showProgress.value as? String, "1")
+        set(showProgress, to: false)
+        settingsDone.tap()
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(clock.exists, "The clock is independent of page progress.")
+        next.tap()
+        XCTAssertTrue(page3.waitForExistence(timeout: 5))
+        XCTAssertFalse(progress.exists)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > 800 }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed)
+        XCTAssertTrue(page3.exists)
+        XCTAssertFalse(progress.exists)
+        lower.tap()
+        XCTAssertTrue(seek.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
+    }
+
     /// Exercise the tablet-only tap map on an offline landscape simulator.
     @MainActor func testTabletCenterSeparatesSettingsFromSeekAndKeepsBackReachable() throws {
         try checkSplitTabletCenter(legacy: false)
