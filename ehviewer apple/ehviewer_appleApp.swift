@@ -126,7 +126,9 @@ struct EhViewerApp: App {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if EhOfflineUIFixture.enabled {
                 Group {
-                    if EhOfflineUIFixture.readerEnabled {
+                    if EhOfflineUIFixture.inlineStartupLogin {
+                        RootView()
+                    } else if EhOfflineUIFixture.readerEnabled {
                         EhOfflineReaderFixtureHost()
                     } else {
                         MainTabView()

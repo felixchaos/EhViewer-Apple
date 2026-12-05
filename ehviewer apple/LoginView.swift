@@ -13,40 +13,11 @@ import EhCookie
 import EhParser
 import WebKit
 
-/// 登录方式 — 顺序即推荐顺序
-private enum LoginMethod: String, Identifiable, CaseIterable {
-    case web        // 内嵌浏览器
-    case password   // 账号密码
-    case cookie     // 粘贴 Cookie
+private enum LoginMethod: String, Identifiable {
+    case web, cookie
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .web:      return "网页登录"
-        case .password: return "账号密码登录"
-        case .cookie:   return "粘贴 Cookie 登录"
-        }
-    }
-
-    /// 一句话说清"这个方式会发生什么 / 什么时候该用它"
-    var blurb: String {
-        switch self {
-        case .web:      return "在应用内打开官网，可完成人机验证。"
-        case .password: return "使用账号与密码登录。可能需要人机验证。"
-        case .cookie:   return "从剪贴板导入或手动填写 Cookie。"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .web:      return "globe"
-        case .password: return "person.text.rectangle"
-        case .cookie:   return "doc.on.clipboard"
-        }
-    }
 }
-
 
 /// 凭据没能写进钥匙串时提醒用户。
 ///
@@ -65,32 +36,145 @@ struct LoginView: View {
     @Environment(\.dismiss) private var dismiss
     var allowsDismiss = false
 
+    private enum Field: Hashable { case username, password }
+
     @State private var method: LoginMethod?
-    #if os(iOS)
-    @State private var showCookiePage = false
+    @State private var username = ""
+    @State private var password = ""
+    @State private var showsPassword = false
+    @State private var isLoading = false
+    @State private var invalidField: Field?
+    @State private var errorMessage: String?
+    @State private var blockedByChallenge = false
+    @FocusState private var focus: Field?
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @State private var fixtureSubmissionCount = 0
     #endif
-    @State private var showGuestConfirm = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 28) {
-                    brand
-                    primaryAction
-                    secondaryMethods
-                    guestEntry
-                    registerFooter
+                VStack(spacing: 16) {
+                    Image("AppLogo")
+                        .resizable()
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .padding(.bottom, 6)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        TextField("用户名", text: $username)
+                            .textContentType(.username)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                            .textFieldStyle(.roundedBorder)
+                            .submitLabel(.next)
+                            .focused($focus, equals: .username)
+                            .accessibilityIdentifier("account-login-username")
+                            .onSubmit { focus = .password }
+                            .submitScope()
+                        if invalidField == .username {
+                            Text("请输入用户名").font(EhFont.caption).foregroundStyle(EhColor.danger)
+                                .accessibilityIdentifier("account-login-username-required")
+                        }
+
+                        HStack(spacing: 8) {
+                            Group {
+                                if showsPassword { TextField("密码", text: $password) }
+                                else { SecureField("密码", text: $password) }
+                            }
+                            .textFieldStyle(.roundedBorder)
+                            .textContentType(.password)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .focused($focus, equals: .password)
+                            .accessibilityIdentifier("account-login-password")
+                            .onSubmit(submitPassword)
+                            .submitScope()
+                            Button {
+                                showsPassword.toggle()
+                            } label: {
+                                Label(showsPassword ? "隐藏密码" : "显示密码",
+                                      systemImage: showsPassword ? "eye.slash" : "eye")
+                                    .labelStyle(.iconOnly)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("account-login-password-visibility")
+                        }
+                        if invalidField == .password {
+                            Text("请输入密码").font(EhFont.caption).foregroundStyle(EhColor.danger)
+                                .accessibilityIdentifier("account-login-password-required")
+                        }
+                    }
+                    .onChange(of: username) { if invalidField == .username { invalidField = nil } }
+                    .onChange(of: password) { if invalidField == .password { invalidField = nil } }
+
+                    if let errorMessage {
+                        VStack(spacing: 6) {
+                            Text(errorMessage)
+                                .font(EhFont.caption)
+                                .foregroundStyle(EhColor.danger)
+                                .accessibilityIdentifier("account-login-error")
+                                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                                .accessibilityValue(EhOfflineUIFixture.inlineLoginFlow ? String(fixtureSubmissionCount) : "")
+                                #endif
+                            if blockedByChallenge {
+                                Button("改用网页登录") { open(.web) }
+                                    .accessibilityIdentifier("account-login-web-fallback")
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 14) {
+                        Link("注册", destination: URL(string: EhURL.registerUrl)!)
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity)
+                        Button("登录", action: submitPassword)
+                            .buttonStyle(.borderedProminent)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("account-login-submit")
+                    }
+
+                    routeButton("网页登录", method: .web)
+                    routeButton("Cookie 登录", method: .cookie)
+                    Button("以访客身份浏览", action: enterGuestMode)
+                        .accessibilityIdentifier("account-login-guest")
                 }
+                .buttonStyle(.plain)
                 .frame(maxWidth: 420)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 32)
+                .padding(20)
+                .disabled(isLoading)
+            }
+            .accessibilityIdentifier("account-login-scroll")
+            .scrollDismissesKeyboard(.interactively)
+            .overlay {
+                if isLoading {
+                    ZStack {
+                        Color.black.opacity(0.16).ignoresSafeArea()
+                        ProgressView("正在登录")
+                            .padding(16)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityIdentifier("account-login-progress")
+                    }
+                }
             }
             .navigationTitle("登录")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(isPresented: $showCookiePage) {
-                CookieLoginView(isPushed: true).environment(appState)
+            .navigationDestination(item: $method) { method in
+                alternate(method, pushed: true)
+            }
+            #else
+            .sheet(item: $method) { method in
+                alternate(method, pushed: false)
             }
             #endif
             .toolbar {
@@ -98,304 +182,87 @@ struct LoginView: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") { dismiss() }
                             .accessibilityIdentifier("account-login-close")
+                            .disabled(isLoading)
                     }
                 }
             }
-            .sheet(item: $method) { method in
-                switch method {
-                case .web:      WebViewLoginView().environment(appState)
-                case .password: PasswordLoginView().environment(appState)
-                case .cookie:   CookieLoginView().environment(appState)
-                }
-            }
-            .confirmationDialog(
-                "以访客身份浏览？",
-                isPresented: $showGuestConfirm,
-                titleVisibility: .visible
-            ) {
-                Button("继续") { enterGuestMode() }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("访客可浏览 E-Hentai。云端收藏、账号配额和 ExHentai 需要登录。可在设置中登录。")
-            }
         }
+        .interactiveDismissDisabled(isLoading)
     }
 
-    // MARK: - 品牌区
-
-    private var brand: some View {
-        VStack(spacing: 10) {
-            // 用真正的 App 图标而不是 SF Symbol。
-            // AppIcon.appiconset 无法被 Image("AppIcon") 直接引用，
-            // 因此在 Assets 里另存了一份普通图片集 AppLogo。
-            Image("AppLogo")
-                .resizable()
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(EhColor.cardStroke, lineWidth: 0.5)
-                }
-
-            VStack(spacing: 4) {
-                Text("登录 E-Hentai")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(EhColor.label)
-                Text("登录可同步收藏、发表评论和查看配额。ExHentai 还需账号访问权限。可使用访客模式。")
-                    .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.top, 20)
-        .padding(.horizontal, 24)
+    private func routeButton(_ label: String, method: LoginMethod) -> some View {
+        Button(label) { open(method) }
+            .foregroundStyle(EhColor.accent)
+            .accessibilityIdentifier("account-login-method-\(method.rawValue)")
     }
 
-    // MARK: - 主推方式
-
-    /// 网页登录放主位: 表单登录经常被 Cloudflare Turnstile 拦，
-    /// 内嵌浏览器是唯一能稳定完成人机验证的路径
-    private var primaryAction: some View {
-        Button {
-            method = .web
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: LoginMethod.web.icon)
-                    .font(.title2)
-                    .frame(width: 28)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(LoginMethod.web.title)
-                            .font(.headline)
-                        Text("推荐")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.white.opacity(0.22), in: Capsule())
-                    }
-                    Text(LoginMethod.web.blurb)
-                        .font(.caption)
-                        .opacity(0.85)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .opacity(0.7)
-            }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(EhColor.onAccentFill)
-        .padding(.horizontal, EhSpacing.page)
-        .padding(.vertical, 14)
-        .background {
-            RoundedRectangle(cornerRadius: EhRadius.card, style: .continuous)
-                .fill(EhColor.accentFill)
-        }
+    private func open(_ method: LoginMethod) {
+        guard !isLoading else { return }
+        focus = nil
+        showsPassword = false
+        self.method = method
     }
 
-    // MARK: - 其他方式
-
-    private var secondaryMethods: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("其他方式")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
-
-            VStack(spacing: 0) {
-                ForEach([LoginMethod.password, .cookie]) { item in
-                    Button { open(item) } label: {
-                        methodRow(item)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("account-login-method-\(item.rawValue)")
-
-                    if item != .cookie { Divider().padding(.leading, 56) }
-                }
-            }
-            .background(rowBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    @ViewBuilder
+    private func alternate(_ method: LoginMethod, pushed: Bool) -> some View {
+        switch method {
+        case .web:
+            WebViewLoginView(isPushed: pushed).environment(appState)
+        case .cookie:
+            CookieLoginView(isPushed: pushed).environment(appState)
         }
-    }
-
-    private func open(_ item: LoginMethod) {
-        #if os(iOS)
-        if item == .cookie {
-            showCookiePage = true
-            return
-        }
-        #endif
-        method = item
-    }
-
-    private func methodRow(_ item: LoginMethod) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: item.icon)
-                .font(.title3)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                Text(item.blurb)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
-    }
-
-    // MARK: - 访客入口
-
-    /// 以前是一行灰色 caption，看起来不像能点。
-    /// 很多人只想逛 E-Hentai，这条路径值得一个真正的按钮。
-    private var guestEntry: some View {
-        Button {
-            showGuestConfirm = true
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "eye")
-                Text("以访客身份浏览")
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-    }
-
-    // MARK: - 注册
-
-    /// 单独隔开放最底部 —— 和上面的操作拉开距离，避免误触跳出 App
-    private var registerFooter: some View {
-        HStack(spacing: 4) {
-            Text("还没有账号？")
-                .foregroundStyle(.secondary)
-            Link("前往注册", destination: URL(string: EhURL.registerUrl)!)
-        }
-        .font(.footnote)
-        .padding(.top, 12)
-    }
-
-    private var rowBackground: some ShapeStyle {
-        #if os(iOS)
-        return Color(.secondarySystemGroupedBackground)
-        #else
-        return Color(nsColor: .controlBackgroundColor)
-        #endif
     }
 
     private func enterGuestMode() {
-        // 游客模式: 强制 E-Hentai，无法访问 ExHentai
+        guard !isLoading else { return }
+        focus = nil
         AppSettings.shared.gallerySite = .eHentai
         AppSettings.shared.skipSignIn = true
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if !EhOfflineUIFixture.inlineLoginFlow { EhCookieManager.shared.injectNWCookie() }
+        #else
         EhCookieManager.shared.injectNWCookie()
-        // 不写 isSignedIn —— 访客没有登录，写成 true 会让「我的」显示「已登录」
-        // 且拿不到登录入口。引导门禁读的是 AppState.canEnterApp。
+        #endif
         appState.checkLoginStatus()
         NotificationCenter.default.post(name: .ehGuestModeEntered, object: nil)
-    }
-}
-
-// MARK: - 账号密码登录
-
-struct PasswordLoginView: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var username = ""
-    @State private var password = ""
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-    @State private var blockedByChallenge = false
-    @State private var showWebFallback = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("用户名", text: $username)
-                        .textContentType(.username)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                        .disabled(isLoading)
-
-                    SecureField("密码", text: $password)
-                        .textContentType(.password)
-                        .disabled(isLoading)
-                        .onSubmit { Task { await signIn() } }
-                } footer: {
-                    Text("登录的是 E-Hentai 论坛账号（forums.e-hentai.org）。")
-                }
-
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-
-                        // 被人机验证拦下时给一条能走通的路，而不是只报错
-                        if blockedByChallenge {
-                            Button("改用网页登录") { showWebFallback = true }
-                        }
-                    }
-                }
-
-                Section {
-                    Button {
-                        Task { await signIn() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if isLoading {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("登录").bold()
-                            }
-                            Spacer()
-                        }
-                    }
-                    .disabled(username.isEmpty || password.isEmpty || isLoading)
-                }
-            }
-            .navigationTitle("账号密码登录")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
-            .sheet(isPresented: $showWebFallback) {
-                WebViewLoginView().environment(appState)
-            }
-        }
+        if allowsDismiss { dismiss() }
     }
 
-    /// 使用 EhAPI.signIn() + SignInParser 进行登录
-    private func signIn() async {
-        isLoading = true
+    private func submitPassword() {
+        guard !isLoading else { return }
         errorMessage = nil
+        blockedByChallenge = false
+        guard !username.isEmpty else {
+            invalidField = .username
+            focus = .username
+            return
+        }
+        guard !password.isEmpty else {
+            invalidField = .password
+            focus = .password
+            return
+        }
+        invalidField = nil
+        focus = nil
+        showsPassword = false
+        isLoading = true
+        let name = username, secret = password
+        Task { await signIn(username: name, password: secret) }
+    }
 
+    private func signIn(username: String, password: String) async {
         defer { isLoading = false }
-        let loginName = username
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.inlineLoginFlow {
+            fixtureSubmissionCount += 1
+            try? await Task.sleep(for: .seconds(3))
+            blockedByChallenge = true
+            errorMessage = "需要浏览器验证。"
+            return
+        }
+        #endif
         do {
-            _ = try await EhAPI.shared.signIn(username: loginName, password: password)
+            _ = try await EhAPI.shared.signIn(username: username, password: password)
             let cookies = EhCookieManager.shared
             cookies.syncLoginCookies()
             cookies.injectNWCookie()
@@ -405,32 +272,29 @@ struct PasswordLoginView: View {
                 errorMessage = "登录会话不可用。"
                 return
             }
-            profile.rememberLoginName(loginName, for: memberID)
+            profile.rememberLoginName(username, for: memberID)
             profile.broadcastSessionChange()
             AppSettings.shared.isLogin = true
             warnIfCredentialsNotPersisted()
+            self.password = ""
             appState.checkLoginStatus()
-            dismiss()
+            if allowsDismiss { dismiss() }
         } catch let error as EhParseError {
             switch error {
-            case .signInError(let msg):
-                errorMessage = msg
-            case .parseFailure(let msg):
-                errorMessage = "解析失败: \(msg)"
+            case .signInError(let msg): errorMessage = msg
+            case .parseFailure(let msg): errorMessage = "解析失败：\(msg)"
             }
-        } catch let ehError as EhError {
-            if case .cloudflare403 = ehError {
-                errorMessage = ehError.localizedDescription
+        } catch let error as EhError {
+            if case .cloudflare403 = error {
+                blockedByChallenge = true
+                errorMessage = "需要浏览器验证。"
             } else {
-                errorMessage = "网络错误: \(ehError.localizedDescription)"
+                errorMessage = "网络错误：\(error.localizedDescription)"
             }
         } catch {
-            errorMessage = "网络错误: \(error.localizedDescription)"
+            errorMessage = "网络错误：\(error.localizedDescription)"
         }
-
-        isLoading = false
     }
-
 }
 
 // MARK: - WebView 登录 (对齐 Android WebView 登录方式)
@@ -438,35 +302,34 @@ struct PasswordLoginView: View {
 struct WebViewLoginView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    var isPushed = false
 
     @State private var isLoading = true
     @State private var loginDetected = false
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                WebViewLogin(
-                    isLoading: $isLoading,
-                    onLoginDetected: {
-                        guard !loginDetected else { return }
-                        loginDetected = true
-                        AccountProfileStore.shared.beginImportedSession()
-                        warnIfCredentialsNotPersisted()
-                        AppSettings.shared.isLogin = true
-                        appState.checkLoginStatus()
-                        dismiss()
-                    }
-                )
+        if isPushed { page }
+        else { NavigationStack { page } }
+    }
 
-                if isLoading {
-                    ProgressView("加载中...")
-                }
+    private var page: some View {
+        Group {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.inlineLoginFlow {
+                Text("网页验证测试页").accessibilityIdentifier("account-login-local-web")
+            } else {
+                browser
             }
-            .navigationTitle("网页登录")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            #else
+            browser
             #endif
-            .toolbar {
+        }
+        .navigationTitle("网页登录")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            if !isPushed {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
@@ -474,9 +337,24 @@ struct WebViewLoginView: View {
         }
     }
 
+    private var browser: some View {
+        ZStack {
+            WebViewLogin(
+                isLoading: $isLoading,
+                onLoginDetected: {
+                    guard !loginDetected else { return }
+                    loginDetected = true
+                    AccountProfileStore.shared.beginImportedSession()
+                    warnIfCredentialsNotPersisted()
+                    AppSettings.shared.isLogin = true
+                    appState.checkLoginStatus()
+                    dismiss()
+                }
+            )
+            if isLoading { ProgressView("加载中…") }
+        }
+    }
 }
-
-// MARK: - WKWebView 封装 (对齐 Android WebView Cookie 提取)
 
 #if os(iOS)
 struct WebViewLogin: UIViewRepresentable {

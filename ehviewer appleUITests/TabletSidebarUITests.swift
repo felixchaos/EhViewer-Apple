@@ -78,6 +78,108 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testStartupLoginKeepsGateUntilGuestIsExplicit() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchDrawerStackFixture(launch: false)
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_INLINE_LOGIN_FLOW"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOGIN_STARTUP"] = "1"
+        app.launch()
+        let username = app.textFields["account-login-username"].firstMatch
+        let secret = app.secureTextFields["account-login-password"].firstMatch
+        let submit = app.buttons["account-login-submit"].firstMatch
+        let cookie = app.buttons["account-login-method-cookie"].firstMatch
+        let mainTabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+
+        XCTAssertTrue(username.waitForExistence(timeout: 8))
+        XCTAssertTrue(secret.exists)
+        XCTAssertFalse(mainTabs.exists)
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["account-login-username-required"].firstMatch.waitForExistence(timeout: 5))
+        username.typeText("fixture-user")
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["account-login-password-required"].firstMatch.waitForExistence(timeout: 5))
+
+        cookie.tap()
+        XCTAssertTrue(app.textFields["cookie-login-member"].firstMatch.waitForExistence(timeout: 7))
+        app.navigationBars["Cookie 登录"].buttons.firstMatch.tap()
+        XCTAssertTrue(username.waitForExistence(timeout: 7))
+        XCTAssertEqual(username.value as? String, "fixture-user")
+        XCTAssertFalse(mainTabs.exists)
+        XCTAssertFalse(app.buttons["account-login-close"].firstMatch.exists)
+
+        app.buttons["account-login-guest"].firstMatch.tap()
+        XCTAssertTrue(mainTabs.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(username.waitForNonExistence(timeout: 6))
+        #else
+        throw XCTSkip("Requires iOS login")
+        #endif
+    }
+
+    @MainActor func testDrawerInlineLoginKeyboardSubmitAndRetryKeepGallery() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture(launch: false)
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_INLINE_LOGIN_FLOW"] = "1"
+        app.launchArguments += ["-show_eh_limits", "NO"]
+        app.launch()
+        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        let anchor = gallery.frame
+        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        let name = app.buttons["android-drawer-account-name"].firstMatch
+        XCTAssertEqual(name.label, "未登录")
+        try tapCenter(of: name, in: app)
+        let username = app.textFields["account-login-username"].firstMatch
+        XCTAssertTrue(username.waitForExistence(timeout: 7))
+        username.tap()
+        username.typeText("fixture-user")
+        let web = app.buttons["account-login-method-web"].firstMatch
+        web.tap()
+        let offlineWeb = app.staticTexts["account-login-local-web"].firstMatch
+        XCTAssertTrue(offlineWeb.waitForExistence(timeout: 6))
+        app.navigationBars["网页登录"].buttons.firstMatch.tap()
+        XCTAssertTrue(username.waitForExistence(timeout: 6))
+        XCTAssertEqual(username.value as? String, "fixture-user")
+
+        let secret = app.secureTextFields["account-login-password"].firstMatch
+        let submit = app.buttons["account-login-submit"].firstMatch
+        let progress = app.descendants(matching: .any)["account-login-progress"].firstMatch
+        let error = app.staticTexts["account-login-error"].firstMatch
+        secret.tap()
+        secret.typeText("fixture-password\n")
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertTrue(error.waitForExistence(timeout: 8))
+        XCTAssertEqual(error.value as? String, "1")
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(progress.waitForNonExistence(timeout: 5))
+
+        submit.tap()
+        let retried = NSPredicate(format: "exists == true AND value == %@", "2")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: retried, object: error)],
+                                     timeout: 8), .completed)
+        let fallback = app.buttons["account-login-web-fallback"].firstMatch
+        XCTAssertTrue(fallback.exists)
+        fallback.tap()
+        XCTAssertTrue(offlineWeb.waitForExistence(timeout: 6))
+        app.navigationBars["网页登录"].buttons.firstMatch.tap()
+        app.buttons["account-login-close"].firstMatch.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 6))
+        XCTAssertEqual(name.label, "未登录")
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+        XCTAssertTrue(gallery.isHittable)
+        XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires wide iOS login")
+        #endif
+    }
+
     @MainActor func testDrawerCookieLoginRejectsIncompleteImportAndDoesNotChangeAccountOnBack() throws {
         #if os(iOS)
         continueAfterFailure = false

@@ -46,6 +46,13 @@ struct RootView: View {
 
     // MARK: - 同步计算初始页面 (消除白屏)
     init() {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.inlineStartupLogin {
+            _flowStep = State(initialValue: .login)
+            _appState = State(initialValue: AppState())
+            return
+        }
+        #endif
         let settings = AppSettings.shared
         let step = StartupGate().nextStep(
             showWarning: settings.showWarning,
