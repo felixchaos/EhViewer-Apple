@@ -84,6 +84,72 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testDownloadFastScrollStaysOnCompactPage() {
+        checkFastScroll(wide: false)
+    }
+
+    @MainActor func testDownloadFastScrollStaysOnWidePage() {
+        checkFastScroll(wide: true)
+    }
+
+    @MainActor private func checkFastScroll(wide: Bool) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        if wide { app.launchEnvironment["EH_FIXTURE_DOWNLOADS_WIDE"] = "1" }
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-detail_card_width", "1", "-download_list_pagination", "YES", "-download_page_size", "50"]
+        app.launch()
+
+        let page = app.staticTexts["downloads-page-indicator"].firstMatch
+        let thumb = app.descendants(matching: .any)["download-fast-scroll-thumb"].firstMatch
+        let list = wide ? app.scrollViews["downloads-active-grid"].firstMatch
+            : app.collectionViews["downloads-active-list"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 16))
+        let second = app.buttons["downloads-page-number-2"].firstMatch
+        XCTAssertTrue(second.isHittable)
+        second.tap()
+
+        let first = list.staticTexts["Pagination fixture 51"].firstMatch
+        let last = list.staticTexts["Pagination fixture 100"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertTrue(thumb.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(first.isHittable)
+        XCTAssertFalse(last.isHittable)
+        XCTAssertEqual(thumb.value as? String, "0%")
+
+        let from = thumb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50))
+        let trackTop = list.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.01))
+        let trackBottom = list.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.98))
+        from.press(forDuration: 0.1, thenDragTo: trackBottom, withVelocity: .slow, thenHoldForDuration: 0.25)
+        let bottom = NSPredicate { _, _ in last.exists && last.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: bottom, object: nil)],
+                                     timeout: 7), .completed, app.debugDescription)
+        XCTAssertEqual(page.value as? String, "第 2 / 11 页")
+        XCTAssertFalse(first.isHittable)
+
+        from.press(forDuration: 0.1, thenDragTo: trackTop, withVelocity: .slow, thenHoldForDuration: 0.25)
+        let top = NSPredicate { _, _ in first.exists && first.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: top, object: nil)],
+                                     timeout: 7), .completed, app.debugDescription)
+        XCTAssertEqual(page.value as? String, "第 2 / 11 页")
+
+        // A normal row action must be outside the handle's independent hit region.
+        XCTAssertTrue(app.buttons["download-cover-900030000051"].firstMatch.isHittable)
+        let fifth = app.buttons["downloads-page-number-5"].firstMatch
+        if fifth.isHittable { fifth.tap() }
+        let nextPage = app.buttons["downloads-page-next"].firstMatch
+        for _ in 0..<10 {
+            if !nextPage.isEnabled { break }
+            nextPage.tap()
+        }
+        XCTAssertTrue(waitForPage(page, "第 11 / 11 页", timeout: 5))
+        XCTAssertTrue(thumb.waitForNonExistence(timeout: 5), "A list that fits does not need a fast-scroll target.")
+    }
+
     @MainActor func testCoverDragReordersOnlyTheFilteredPageAndPersists() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
