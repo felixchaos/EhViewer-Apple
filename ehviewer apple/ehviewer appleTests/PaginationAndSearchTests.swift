@@ -806,3 +806,26 @@ struct TagWorkspaceScopeTests {
         #expect(first.localList(extra: "", filters: .init()).galleries.map(\.gid) == [1, 2])
     }
 }
+
+struct WorkspaceQueryEditorTests {
+    @Test func draftCannotAffectAppliedQueryOrAnotherWorkspace() {
+        var parent = WorkspaceQueryEditor("character:ICE crown  language:english")
+        var child = WorkspaceQueryEditor("")
+        parent.edit("unfinished")
+        child.edit("Exact Title")
+        #expect(parent.applied == "character:ICE crown  language:english")
+        #expect(child.applied.isEmpty)
+        let applied = child.apply("Exact Title")
+        #expect(applied)
+        parent.cancel()
+        #expect(parent.draft == parent.applied)
+        #expect(child.applied == "Exact Title")
+        child.edit("pending")
+        let reapplied = child.apply("Exact Title")
+        #expect(!reapplied)
+        #expect(child.draft == child.applied)
+        let cleared = child.apply("")
+        #expect(cleared)
+        #expect(parent.applied == "character:ICE crown  language:english")
+    }
+}

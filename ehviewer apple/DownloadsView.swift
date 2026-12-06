@@ -109,7 +109,8 @@ struct DownloadsView: View {
     /// 初值取自上次退出时的选择（对齐 Android Settings.getRecentDownloadLabel）——
     /// 这个设置此前声明了但从没被读写过，下载页每次打开都回到「全部」。
     @State private var selectedLabel: String? = AppSettings.shared.recentDownloadLabel
-    @State private var searchText = ""
+    @State private var queryEditor = WorkspaceQueryEditor("")
+    private var searchText: String { queryEditor.applied }
     @State private var isSearching = false
     @State private var statusFilter: DownloadStatusFilter = .all
     @State private var categoryFilter: DownloadListCategory = .all
@@ -262,7 +263,7 @@ struct DownloadsView: View {
             VStack(spacing: 0) {
                 // 紧凑页头：标题与动作同一行，避免系统大标题那条空导航栏带
                 EhPageHeader(title: "下载") {
-                    Button { isSearching = true } label: {
+                    Button(action: openDownloadSearch) {
                         Label("搜索下载", systemImage: "magnifyingglass").labelStyle(.iconOnly)
                     }
                     .accessibilityIdentifier("downloads-search-open")
@@ -304,7 +305,7 @@ struct DownloadsView: View {
                 labelPicker(base: base).disabled(isSelectMode)
                 if !searchText.isEmpty {
                     HStack(spacing: 8) {
-                        Button { isSearching = true } label: {
+                        Button(action: openDownloadSearch) {
                             Label(searchText, systemImage: "magnifyingglass")
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -409,8 +410,11 @@ struct DownloadsView: View {
                 if !allowed { showsLabelDrawer = false }
             }
             #endif
-            .sheet(isPresented: $isSearching) {
-                DownloadSearchEditor(initialQuery: searchText, onApply: applyDownloadSearch)
+            .sheet(isPresented: $isSearching, onDismiss: { queryEditor.cancel() }) {
+                DownloadSearchEditor(
+                    query: Binding(get: { queryEditor.draft }, set: { queryEditor.edit($0) }),
+                    onApply: submitDownloadSearch
+                )
             }
             // 批量移动标签 Sheet
             .sheet(isPresented: $showMoveLabelSheet) {
@@ -1096,7 +1100,7 @@ struct DownloadsView: View {
                     selectedLabel = nil
                     statusFilter = .all
                     if !categoryFilter.includes(gallery.category) { categoryFilter = .all }
-                    searchText = ""
+                    queryEditor.apply("")
                     isSearching = false
                     EhToast.success("已导入 \(gallery.pages) 页图片")
                     await calculateStorageSizes()
@@ -1111,10 +1115,21 @@ struct DownloadsView: View {
 
     // MARK: - 主工具栏菜单
 
+    private func openDownloadSearch() {
+        guard workspaceIsActive, !isSelectMode else { return }
+        queryEditor.cancel()
+        isSearching = true
+    }
+
+    private func submitDownloadSearch() {
+        guard workspaceIsActive, isSearching, !isSelectMode else { return }
+        let query = DownloadLocalSearch(queryEditor.draft).query
+        _ = GallerySearchHistory.record(query)
+        applyDownloadSearch(query)
+    }
+
     private func applyDownloadSearch(_ query: String) {
-        guard searchText != query else { return }
-        searchText = query
-        exitSelectMode()
+        if queryEditor.apply(query) { exitSelectMode() }
     }
 
     private func enterSelectMode() {
@@ -2414,14 +2429,9 @@ enum StorageUtils: Sendable {
 private struct DownloadSearchEditor: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
-    @State private var query: String
+    @Binding var query: String
     @State private var history = GallerySearchHistory.load()
-    let onApply: (String) -> Void
-
-    init(initialQuery: String, onApply: @escaping (String) -> Void) {
-        _query = State(initialValue: initialQuery)
-        self.onApply = onApply
-    }
+    let onApply: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -2478,9 +2488,7 @@ private struct DownloadSearchEditor: View {
     }
 
     private func apply() {
-        let value = DownloadLocalSearch(query).query
-        _ = GallerySearchHistory.record(value)
-        onApply(value)
+        onApply()
         close()
     }
 

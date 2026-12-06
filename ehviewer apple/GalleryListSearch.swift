@@ -149,6 +149,28 @@ nonisolated enum GallerySearchQuery {
     }
 }
 
+/// The draft belongs to a workspace, not to the view presenting its editor.
+nonisolated struct WorkspaceQueryEditor<Value: Equatable> {
+    private(set) var applied: Value
+    private(set) var draft: Value
+
+    init(_ applied: Value) {
+        self.applied = applied
+        draft = applied
+    }
+
+    mutating func edit(_ draft: Value) { self.draft = draft }
+    mutating func cancel() { draft = applied }
+
+    @discardableResult
+    mutating func apply(_ value: Value) -> Bool {
+        let changed = applied != value
+        applied = value
+        draft = value
+        return changed
+    }
+}
+
 /// Owned by one mounted gallery workspace. The typed field is not the
 /// request: cancel only restores the editor, and paging reads the commit.
 nonisolated struct GalleryQuerySession {
@@ -156,8 +178,8 @@ nonisolated struct GalleryQuerySession {
     private(set) var query: String
     private(set) var submittedQuery: String?
     private(set) var filters: GalleryListRequest.Filters
-    private(set) var draft: GallerySearchQuery.Field
-    private var appliedField: GallerySearchQuery.Field
+    private var editor: WorkspaceQueryEditor<GallerySearchQuery.Field>
+    var draft: GallerySearchQuery.Field { editor.draft }
     private var seeded: Bool
 
     init(query: String = "", filters: GalleryListRequest.Filters = .init(),
@@ -166,8 +188,7 @@ nonisolated struct GalleryQuerySession {
         self.query = query
         self.filters = filters
         let field = GallerySearchQuery.restoredField(query, knownQualifiers: knownQualifiers)
-        draft = field
-        appliedField = field
+        editor = .init(field)
         seeded = !query.isEmpty
     }
 
@@ -185,15 +206,14 @@ nonisolated struct GalleryQuerySession {
 
     private mutating func apply(_ query: String) {
         self.query = query
-        appliedField = GallerySearchQuery.restoredField(query, knownQualifiers: knownQualifiers)
-        draft = appliedField
+        editor.apply(GallerySearchQuery.restoredField(query, knownQualifiers: knownQualifiers))
     }
 
-    mutating func edit(_ field: GallerySearchQuery.Field) { draft = field }
-    mutating func cancelDraft() { draft = appliedField }
+    mutating func edit(_ field: GallerySearchQuery.Field) { editor.edit(field) }
+    mutating func cancelDraft() { editor.cancel() }
 
     func queryPickingTag(_ tag: String) -> String? {
-        draft.queryPickingTag(tag, lastApplied: appliedField)
+        draft.queryPickingTag(tag, lastApplied: editor.applied)
     }
 }
 
