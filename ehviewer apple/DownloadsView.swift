@@ -192,7 +192,12 @@ struct DownloadsView: View {
     @State private var showResetProgressConfirm = false
     /// 标签管理页：在标签列表中处理重命名和删除确认。
     @State private var showLabelManager = false
-    @State private var showMoveLabelSheet = false
+    @State private var groupMoveRequest: GroupMoveRequest?
+
+    private struct GroupMoveRequest: Identifiable {
+        let id = UUID()
+        let selection: [Int64: UUID]
+    }
 
     // MARK: - 单项删除确认 (Fix: 从 Row 移至父视图，避免 Timer 刷新销毁 @State)
     @State private var singleDeletionRequest: DeletionRequest?
@@ -422,8 +427,8 @@ struct DownloadsView: View {
                 )
             }
             // 批量移动标签 Sheet
-            .sheet(isPresented: $showMoveLabelSheet) {
-                batchMoveLabelSheet
+            .sheet(item: $groupMoveRequest) { request in
+                batchMoveLabelSheet(request)
             }
             // 批量删除确认
             .sheet(isPresented: $showLabelManager) {
@@ -519,8 +524,9 @@ struct DownloadsView: View {
             Text(offlineImportError ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: DownloadLabelCatalog.assignmentsDidChange)) { note in
-            guard let change = note.object as? DownloadLabelCatalog.Change else { return }
-            if selectedLabel == change.oldName { selectedLabel = change.newName ?? "" }
+            if let change = note.object as? DownloadLabelCatalog.Change, selectedLabel == change.oldName {
+                selectedLabel = change.newName ?? ""
+            }
             Task { await vm.loadTasks() }
         }
         .task {
@@ -655,7 +661,7 @@ struct DownloadsView: View {
                 batchPause(selected)
             }
             batchButton(symbol: "tag", title: "标签", enabled: !selected.isEmpty) {
-                showMoveLabelSheet = true
+                requestBatchGroupMove(selected)
             }
             batchButton(
                 symbol: "trash", title: "删除",
@@ -1149,7 +1155,7 @@ struct DownloadsView: View {
                 // 移动标签
                 if !labels.isEmpty {
                     Button {
-                        showMoveLabelSheet = true
+                        requestBatchGroupMove(selected)
                     } label: {
                         Label("移动标签 (\(selected.count))", systemImage: "tag")
                     }
@@ -1696,24 +1702,24 @@ struct DownloadsView: View {
 
     // MARK: - 批量移动标签 Sheet
 
-    private var batchMoveLabelSheet: some View {
+    private func batchMoveLabelSheet(_ request: GroupMoveRequest) -> some View {
         NavigationStack {
             List {
                 // 移到默认 (无标签)
                 Button {
-                    batchChangeLabel(nil)
-                    showMoveLabelSheet = false
+                    moveDownloads(request, toGroupID: nil)
                 } label: {
                     Label("默认", systemImage: "tray")
                 }
 
                 // 具体标签
                 ForEach(labels, id: \.id) { label in
-                    Button {
-                        batchChangeLabel(label.label)
-                        showMoveLabelSheet = false
-                    } label: {
-                        Label(label.label, systemImage: "tag")
+                    if let id = label.id {
+                        Button {
+                            moveDownloads(request, toGroupID: id)
+                        } label: {
+                            Label(label.label, systemImage: "tag")
+                        }
                     }
                 }
             }
@@ -1723,7 +1729,7 @@ struct DownloadsView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showMoveLabelSheet = false }
+                    Button("取消") { groupMoveRequest = nil }
                 }
             }
         }
@@ -1980,16 +1986,29 @@ struct DownloadsView: View {
         }
     }
 
-    private func batchChangeLabel(_ label: String?) {
-        let matches = shownTasks(in: tasksMatchingLabelCategoryAndSearch)
-        let visibleGids = Set(matches[downloadPage(count: matches.count).range].map(\.gallery.gid))
-        let targets = selectedGids.intersection(visibleGids)
+    private func requestBatchGroupMove(_ selected: Set<Int64>) {
+        let targets = Dictionary(uniqueKeysWithValues: vm.tasks.compactMap { task in
+            selected.contains(task.gallery.gid) ? (task.gallery.gid, task.recordIdentity) : nil
+        })
+        guard !targets.isEmpty else { return }
+        groupMoveRequest = .init(selection: targets)
+    }
+
+    private func moveDownloads(_ request: GroupMoveRequest, toGroupID id: Int64?) {
+        guard groupMoveRequest?.id == request.id else { return }
+        groupMoveRequest = nil
         Task {
-            await DownloadManager.shared.changeLabel(gids: Array(targets), label: label)
+            let result = await labelCatalog.move(request.selection, toGroupID: id)
             await vm.loadTasks()
-            exitSelectMode()
+            switch result {
+            case .moved: exitSelectMode()
+            case .staleSelection: EhToast.failure("所选下载已更改，请重新选择。")
+            case .missingDestination: EhToast.failure("目标分组已删除，下载分组未更改。")
+            case .failed: EhToast.failure("无法移动下载，原分组未更改。")
+            }
         }
     }
+
 }
 
 // MARK: - Download Task Row

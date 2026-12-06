@@ -461,6 +461,40 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    public enum DownloadGroupAssignment: Sendable {
+        case ungrouped
+        case registered(Int64)
+        // Migration and offline fixtures can contain historical label names
+        // without a catalog row; interactive moves use registered identities.
+        case legacy(String?)
+    }
+
+    public enum DownloadGroupAssignmentError: Error, Sendable {
+        case missingDestination
+        case missingDownload
+    }
+
+    /// Write only group membership. Either every selected row changes, or none do.
+    public func assignDownloads(gids: [Int64], to destination: DownloadGroupAssignment) throws -> String? {
+        try dbQueue.write { db in
+            let label: String?
+            switch destination {
+            case .ungrouped: label = nil
+            case .registered(let id):
+                guard let record = try DownloadLabelRecord.fetchOne(db, key: id) else {
+                    throw DownloadGroupAssignmentError.missingDestination
+                }
+                label = record.label
+            case .legacy(let name): label = name
+            }
+            for gid in gids {
+                try db.execute(sql: "UPDATE download SET label = ? WHERE gid = ?", arguments: [label, gid])
+                guard db.changesCount == 1 else { throw DownloadGroupAssignmentError.missingDownload }
+            }
+            return label
+        }
+    }
+
     /// Removing a label only removes the group, never its downloads.
     public func deleteDownloadLabel(id: Int64, expectedName: String) throws {
         try dbQueue.write { db in

@@ -3,7 +3,7 @@
 import Foundation
 import SwiftUI
 import UIKit
-import EhDownload
+@_spi(OfflineFixtures) import EhDownload
 import EhDatabase
 import EhModels
 import EhParser
@@ -413,7 +413,7 @@ enum EhOfflineUIFixture {
             }
             await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: data, extension: ".png")
             let label = index == 0 ? orphanedDownloadLabel : index == 3 ? "Other Fixture Label" : nil
-            await manager.changeLabel(gids: [gid], label: label)
+            await manager.seedLegacyDownloadGroup(gid: gid, label: label)
             guard await manager.getDownloadedPageCount(gid: gid) == 1 else { return false }
         }
         return true
@@ -466,9 +466,12 @@ enum EhOfflineUIFixture {
         }
     }
 
+    private static let downloadGroupMoveFixture =
+        ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_GROUP_MOVE"] == "1"
+
     static var downloadSortIDs: Set<Int64>? {
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1" else { return nil }
-        return [900010000025, 900010000026]
+        return downloadGroupMoveFixture ? [900010055030, 900010055031] : [900010000025, 900010000026]
     }
 
     static var downloadSortArchiveTitle: String? {
@@ -525,8 +528,12 @@ enum EhOfflineUIFixture {
            (0...2).contains(value) {
             AppSettings.shared.thumbSize = value
         }
-        if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] == "1" {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] == "1" ||
+            downloadGroupMoveFixture {
             AppSettings.shared.recentDownloadLabel = nil
+        }
+        if downloadGroupMoveFixture {
+            try? DownloadLabelCatalog.shared.create("Batch move fixture group")
         }
         if downloadPaginationFixture { seedDownloadPagination() }
         if downloadCoverRouteFixture {
@@ -954,12 +961,16 @@ enum EhOfflineUIFixture {
         let clearFinished = ProcessInfo.processInfo.environment["EH_FIXTURE_CLEAR_FINISHED"] == "1"
         let sort = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1"
         let completed = sort
-            ? GalleryInfo(gid: 900010000025, token: "fixture", title: "Sort Fixture Zebra", category: .manga, rating: 2, pages: 3)
+            ? GalleryInfo(gid: downloadGroupMoveFixture ? 900010055030 : 900010000025,
+                          token: "fixture", title: downloadGroupMoveFixture ? "Batch move first fixture" : "Sort Fixture Zebra",
+                          category: .manga, rating: 2, pages: 3)
             : clearFinished
                 ? GalleryInfo(gid: 900010000010, token: "fixture", title: "Synthetic cleared download", pages: 3)
                 : synthetic
         let paused = sort
-            ? GalleryInfo(gid: 900010000026, token: "fixture", title: "Sort Fixture Apple", category: .misc, rating: 4, pages: 2)
+            ? GalleryInfo(gid: downloadGroupMoveFixture ? 900010055031 : 900010000026,
+                          token: "fixture", title: downloadGroupMoveFixture ? "Batch move second fixture" : "Sort Fixture Apple",
+                          category: .misc, rating: 4, pages: 2)
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)
         for page in 0..<completed.pages {
             let color: UIColor = [.systemRed, .systemBlue, .systemGreen][page % 3]
@@ -1004,6 +1015,10 @@ enum EhOfflineUIFixture {
             if (clearFinished || sort), page == 0 {
                 await manager.saveWhileReading(gallery: paused, pageIndex: 0, data: bytes, extension: ".png")
             }
+        }
+        if downloadGroupMoveFixture {
+            await manager.seedLegacyDownloadGroup(gid: completed.gid, label: nil)
+            await manager.seedLegacyDownloadGroup(gid: paused.gid, label: nil)
         }
         let saved = await manager.getDownloadedPageCount(gid: completed.gid)
         let directory = await manager.localGalleryDirectory(gid: completed.gid)

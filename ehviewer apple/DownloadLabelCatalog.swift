@@ -105,6 +105,14 @@ final class DownloadLabelCatalog {
         apply(.init(oldName: record.label, newName: nil))
     }
 
+    func move(_ selection: [Int64: UUID], toGroupID id: Int64?) async -> DownloadManager.GroupMoveOutcome {
+        let result = await DownloadManager.shared.moveDownloads(matching: selection, toGroupID: id)
+        if case .moved = result {
+            NotificationCenter.default.post(name: Self.assignmentsDidChange, object: nil)
+        }
+        return result
+    }
+
     private func apply(_ change: Change) {
         if recentFilter == change.oldName { recentFilter = change.newName ?? "" }
         if defaultGroup == .named(change.oldName) {

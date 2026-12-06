@@ -547,18 +547,46 @@ public actor DownloadManager {
         }
     }
 
-    /// 更改下载标签 (对齐 Android DownloadManager.changeLabel)
-    public func changeLabel(gids: [Int64], label: String?) {
-        for gid in gids {
-            if let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) {
-                downloadQueue[index].label = label
-                // 同步到数据库
-                if var record = try? database.getDownload(gid: gid) {
-                    record.label = label
-                    try? database.updateDownload(record)
-                }
-            }
+    public enum GroupMoveOutcome: Equatable, Sendable {
+        case moved(Int)
+        case staleSelection
+        case missingDestination
+        case failed
+    }
+
+    /// Resolve an open chooser against the exact selected queue records.
+    /// A GID reused by another download does not inherit the selection.
+    public func moveDownloads(matching selection: [Int64: UUID], toGroupID id: Int64?) -> GroupMoveOutcome {
+        let destination = id.map(EhDatabase.DownloadGroupAssignment.registered) ?? .ungrouped
+        return commitGroupMove(matching: selection, to: destination)
+    }
+
+    @_spi(OfflineFixtures)
+    public func seedLegacyDownloadGroup(gid: Int64, label: String?) {
+        guard let task = downloadQueue.first(where: { $0.gallery.gid == gid }) else { return }
+        _ = commitGroupMove(matching: [gid: task.recordIdentity], to: .legacy(label))
+    }
+
+    private func commitGroupMove(matching selection: [Int64: UUID],
+                                 to destination: EhDatabase.DownloadGroupAssignment) -> GroupMoveOutcome {
+        guard !selection.isEmpty else { return .staleSelection }
+        let indices = downloadQueue.indices.filter { index in
+            let task = downloadQueue[index]
+            return selection[task.gallery.gid] == task.recordIdentity
         }
+        guard indices.count == selection.count else { return .staleSelection }
+        let label: String?
+        do {
+            label = try database.assignDownloads(gids: selection.keys.sorted(), to: destination)
+        } catch EhDatabase.DownloadGroupAssignmentError.missingDestination {
+            return .missingDestination
+        } catch EhDatabase.DownloadGroupAssignmentError.missingDownload {
+            return .staleSelection
+        } catch {
+            return .failed
+        }
+        for index in indices { downloadQueue[index].label = label }
+        return .moved(indices.count)
     }
 
     /// 更新下载进度 (由 SpiderInfoUpdater 调用，同步到队列以便 UI 读取)
