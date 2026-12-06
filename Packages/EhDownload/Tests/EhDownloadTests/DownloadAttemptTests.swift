@@ -407,6 +407,58 @@ import EhSpider
         await transfer.allowReturn()
     }
 
+    @Test func rejectedCompletionPreservesPagesAndLetsTheNextDownloadFinish() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("completion.sqlite")
+        let store = try EhDatabase(storageURL: databaseURL)
+        let a = fixture(554), b = fixture(555)
+        let first = HeldTransfer(gid: a.gid), next = HeldTransfer(gid: b.gid), retry = HeldTransfer(gid: a.gid)
+        let factory = TransferSequence([first, next, retry])
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in factory.take() })
+        // A reentrant callback must not reopen a terminal attempt as waiting.
+        let listener = RecordingListener(beforeFinish: { await manager.pauseActiveIfNeeded() })
+        await manager.setListener(listener)
+        #expect(await manager.startDownload(gallery: a) == .enqueued)
+        await first.waitUntilStarted()
+        #expect(await manager.startDownload(gallery: b) == .enqueued)
+        let page = manager.galleryDirectory(gid: a.gid, title: a.bestTitle).appendingPathComponent("00000001.png")
+        let original = Data([17, 23])
+        try original.write(to: page)
+
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(databaseURL.path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_first_completion BEFORE UPDATE OF state ON download
+            WHEN OLD.gid = \(a.gid) AND NEW.state = \(DownloadManager.stateFinish)
+            BEGIN SELECT RAISE(ABORT, 'Synthetic completion write failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+        await first.allowReturn()
+        await listener.waitUntilFinished()
+        #expect(await listener.successes == [false])
+        #expect(await manager.getTaskState(gid: a.gid) == DownloadManager.stateFailed)
+        #expect(try store.getDownload(gid: a.gid)?.state == DownloadManager.stateWait)
+        #expect(try Data(contentsOf: page) == original)
+        let restored = DownloadManager(database: try EhDatabase(storageURL: databaseURL), directory: root)
+        #expect(await restored.getTaskState(gid: a.gid) == DownloadManager.stateWait)
+        #expect(await restored.getDownloadedPageCount(gid: a.gid) == 1)
+
+        await next.allowReturn()
+        await listener.waitUntilFinished(count: 2)
+        #expect(await listener.finished == [a.gid, b.gid])
+        #expect(await listener.successes == [false, true])
+        #expect(try store.getDownload(gid: b.gid)?.state == DownloadManager.stateFinish)
+
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_first_completion", nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.resumeDownload(gid: a.gid) == .applied(1))
+        await retry.allowReturn()
+        await listener.waitUntilFinished(count: 3)
+        #expect(await listener.successes == [false, true, true])
+        #expect(try store.getDownload(gid: a.gid)?.state == DownloadManager.stateFinish)
+        #expect(try Data(contentsOf: page) == original)
+    }
+
     @Test func rejectedDeletionKeepsEverySelectedRecordAndLocalPage() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1020,17 +1072,26 @@ private actor HeldTransfer: DownloadTransfer {
 private actor RecordingListener: DownloadListener {
     private(set) var progress: [Int64] = []
     private(set) var finished: [Int64] = []
+    private(set) var successes: [Bool] = []
     private(set) var diskFullCount = 0
     private(set) var limitCount = 0
     private(set) var completions: [(gid: Int64, batchID: UUID, isFinal: Bool)] = []
     private var finishWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
+    private let beforeFinish: @Sendable () async -> Void
+
+    init(beforeFinish: @escaping @Sendable () async -> Void = {}) {
+        self.beforeFinish = beforeFinish
+    }
+
     func onDownloadStart(gid: Int64, title: String) {}
     func onDownloadProgress(gid: Int64, title: String, downloaded: Int, total: Int, speed: Int64) {
         progress.append(gid)
     }
-    func onDownloadFinish(gid: Int64, title: String, success: Bool, batchID: UUID, isBatchFinished: Bool) {
+    func onDownloadFinish(gid: Int64, title: String, success: Bool, batchID: UUID, isBatchFinished: Bool) async {
+        await beforeFinish()
         finished.append(gid)
+        successes.append(success)
         completions.append((gid, batchID, isBatchFinished))
         let ready = finishWaiters.filter { $0.count <= finished.count }
         finishWaiters.removeAll { $0.count <= finished.count }

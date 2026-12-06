@@ -540,7 +540,6 @@ public actor DownloadManager {
 
     /// 获取任务状态
     public func getTaskState(gid: Int64) -> Int {
-        if activeAttempt?.gid == gid { return Self.stateDownload }
         return downloadQueue.first(where: { $0.gallery.gid == gid })?.state ?? Self.stateInvalid
     }
 
@@ -786,13 +785,7 @@ public actor DownloadManager {
         // Recheck after any deferred deletion, and before the spider can
         // credit old files. A failed guard never touches numbered pages.
         guard (try? DownloadFolderQuality.prepare(transferDirectory, quality: quality)) == true else {
-            guard let failedIndex = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { return }
-            downloadQueue[failedIndex].state = Self.stateFailed
-            downloadQueue[failedIndex].downloadedPages = 0
-            try? database.updateDownloadState(gid: gid, state: Self.stateFailed)
-            let batchFinished = closeNotificationBatchIfIdle()
-            await listener?.onDownloadFinish(gid: gid, title: gallery.bestTitle,
-                                             success: false, batchID: attempt.batchID, isBatchFinished: batchFinished)
+            await settleDownload(attempt, title: gallery.bestTitle, downloaded: 0, completed: false)
             return
         }
 
@@ -847,21 +840,35 @@ public actor DownloadManager {
             }
         }
 
-        // All terminal disk, database and state writes require ownership.
-        guard activeAttempt == attempt,
-              let finalIndex = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { return }
+        guard activeAttempt == attempt else { return }
         try? SpiderInfoFile.write(finalInfo, to: dir)
+        await settleDownload(attempt, title: gallery.bestTitle, downloaded: finishedCount,
+                             completed: finishedCount == gallery.pages)
+    }
 
-        // 下载完成
-        let success = finishedCount == gallery.pages
-        downloadQueue[finalIndex].state = success ? Self.stateFinish : Self.stateFailed
-        downloadQueue[finalIndex].downloadedPages = finishedCount
-        downloadQueue[finalIndex].spider = nil  // 释放 spider 引用
-        try? database.updateDownloadState(gid: gallery.gid, state: downloadQueue[finalIndex].state)
-
+    /// The completion event observes the same committed state as the download
+    /// list. If storage rejects it, keep the existing files, stop this attempt
+    /// and expose a retry instead of publishing a successful completion.
+    private func settleDownload(_ attempt: Attempt, title: String, downloaded: Int, completed: Bool) async {
+        guard activeAttempt == attempt,
+              let index = downloadQueue.firstIndex(where: { $0.gallery.gid == attempt.gid }) else { return }
+        let committed = commitQueueStates([index], state: completed ? Self.stateFinish : Self.stateFailed)
+        if !committed {
+            // The persisted state is still waiting; use a retryable failure
+            // in this session so processQueue does not spin on the same task.
+            downloadQueue[index].state = Self.stateFailed
+        }
+        downloadQueue[index].downloadedPages = downloaded
+        downloadQueue[index].speed = 0
+        downloadQueue[index].spider = nil
+        // Close ownership before invoking a reentrant listener. The runner
+        // still owns its drain slot but late expiration cannot undo settlement.
+        activeAttempt = nil
+        startQueueAfterDrain = true
         let batchFinished = closeNotificationBatchIfIdle()
-        await listener?.onDownloadFinish(gid: gallery.gid, title: gallery.bestTitle,
-                                         success: success, batchID: attempt.batchID, isBatchFinished: batchFinished)
+        await listener?.onDownloadFinish(gid: attempt.gid, title: title,
+                                         success: committed && completed, batchID: attempt.batchID,
+                                         isBatchFinished: batchFinished)
     }
 
     fileprivate func reportPageProgress(
