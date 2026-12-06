@@ -7,6 +7,32 @@ import EhSpider
 @testable import EhDownload
 
 @Suite(.timeLimit(.minutes(1))) struct DownloadAttemptTests {
+    @Test func queueFallsBackWhenRememberedLabelWasDeletedButKeepsValidGroup() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try EhDatabase(inMemory: true)
+        try db.insertDownloadLabel("Keep")
+        let orphan = fixture(951), stale = fixture(952), valid = fixture(953)
+        try db.insertDownload(DownloadTaskPersistence.record(for: .init(
+            gallery: orphan, label: "Legacy", state: DownloadManager.stateFinish
+        )))
+        let transfer = HeldTransfer(gid: stale.gid)
+        let factory = TransferSequence([transfer])
+        let manager = DownloadManager(database: db, directory: root, makeTransfer: { _, _, _ in factory.take() })
+        let listener = RecordingListener()
+        await manager.setListener(listener)
+        #expect(await manager.startDownload(gallery: stale, label: "Gone", requiresExistingLabel: true) == .enqueued)
+        await transfer.waitUntilStarted()
+        #expect(await manager.startDownload(gallery: valid, label: "Keep", requiresExistingLabel: true) == .enqueued)
+        #expect(try db.getDownload(gid: stale.gid)?.label == nil)
+        #expect(try db.getDownload(gid: valid.gid)?.label == "Keep")
+        #expect(try db.getDownload(gid: orphan.gid)?.label == "Legacy")
+        #expect(try db.getAllDownloadLabels().map(\.label) == ["Keep"])
+        await manager.pauseDownload(gid: valid.gid)
+        await transfer.allowReturn()
+        await listener.waitUntilFinished(count: 1)
+    }
+
     enum BetweenTransfers: CaseIterable, Sendable {
         case pause, remove, continueBatch
     }

@@ -282,7 +282,8 @@ public actor DownloadManager {
     /// Classify and apply the request under one actor turn. An existing
     /// transfer retains its label, progress and files.
     @discardableResult
-    public func startDownload(gallery: GalleryInfo, label: String? = nil, quality: DownloadQuality? = nil) async -> StartOutcome {
+    public func startDownload(gallery: GalleryInfo, label: String? = nil, quality: DownloadQuality? = nil,
+                              requiresExistingLabel: Bool = false) async -> StartOutcome {
         guard !OfflineGallery.isImported(gid: gallery.gid, token: gallery.token) else {
             return .offlineImport
         }
@@ -301,9 +302,17 @@ public actor DownloadManager {
         }
 
         let selected = quality ?? AppSettings.shared.defaultDownloadQuality
-        let task = DownloadTask(gallery: gallery, label: label, quality: selected)
+        let task: DownloadTask
         do {
             if try retainedDownloadConflicts(with: gallery, quality: selected) { return .retainedFiles }
+            let assignedLabel: String?
+            if requiresExistingLabel, let label {
+                // A remembered or just-deleted group cannot create new orphaned rows.
+                assignedLabel = try database.containsDownloadLabel(label) ? label : nil
+            } else {
+                assignedLabel = label
+            }
+            task = DownloadTask(gallery: gallery, label: assignedLabel, quality: selected)
             try database.insertDownload(DownloadTaskPersistence.record(for: task))
         } catch {
             return .unavailable

@@ -846,6 +846,53 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(match.isHittable)
     }
 
+    @MainActor func testLegacyDownloadGroupAppearsInAllAndCanBeRestoredByExactName() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        let group = "Legacy " + String(UUID().uuidString.prefix(5))
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_ORPHAN"] = group
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let orphan = app.staticTexts["Crown Match"].firstMatch
+        let sibling = app.staticTexts["Crown Other Label"].firstMatch
+        let open = app.buttons["downloads-label-open"].firstMatch
+        XCTAssertTrue(orphan.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(sibling.exists)
+        open.tap()
+        let restored = app.buttons["downloads-label-custom-\(group)"].firstMatch
+        XCTAssertFalse(restored.exists)
+        app.buttons["downloads-label-default"].firstMatch.tap()
+        XCTAssertFalse(orphan.exists)
+        open.tap()
+        app.buttons["downloads-manage-labels"].firstMatch.tap()
+        app.buttons["download-label-manager-add"].tap()
+        let alert = app.alerts["新建标签"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+        let field = alert.textFields.firstMatch
+        field.tap()
+        field.typeText(group)
+        alert.buttons["创建"].tap()
+        XCTAssertTrue(app.buttons["manage-download-label-\(group)"].waitForExistence(timeout: 5))
+        app.buttons["download-label-manager-done"].tap()
+        open.tap()
+        restored.tap()
+        XCTAssertTrue(orphan.waitForExistence(timeout: 7))
+        XCTAssertFalse(sibling.exists)
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH_REOPEN"] = "1"
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        XCTAssertTrue(orphan.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(sibling.exists)
+        XCTAssertEqual(app.staticTexts["downloads-current-label"].firstMatch.label, group)
+    }
+
     @MainActor func testDownloadLabelDeleteConfirmsAndMovesTaskToDefaultWithoutRemovingDownload() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

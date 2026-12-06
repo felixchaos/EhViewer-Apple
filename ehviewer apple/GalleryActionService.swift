@@ -210,7 +210,8 @@ final class GalleryActionService {
     func startDownload(gallery: GalleryInfo, label: String? = nil, quality: DownloadQuality? = nil) async {
         let resolved = label ?? (AppSettings.shared.hasDefaultDownloadLabel
                                  ? AppSettings.shared.defaultDownloadLabel : nil)
-        let outcome = await DownloadManager.shared.startDownload(gallery: gallery, label: resolved, quality: quality)
+        let outcome = await DownloadManager.shared.startDownload(gallery: gallery, label: resolved, quality: quality,
+                                                                 requiresExistingLabel: true)
         switch outcome {
         case .enqueued, .resumed:
             NotificationCenter.default.post(name: .galleryDownloadChanged, object: nil,

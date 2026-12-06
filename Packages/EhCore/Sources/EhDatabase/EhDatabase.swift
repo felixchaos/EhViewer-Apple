@@ -308,6 +308,12 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    public func containsDownloadLabel(_ name: String) throws -> Bool {
+        try dbQueue.read { db in
+            try DownloadLabelRecord.filter(Column("label") == name).fetchCount(db) != 0
+        }
+    }
+
     public func insertDownloadLabel(_ label: String) throws {
         try dbQueue.write { db in
             var record = DownloadLabelRecord(label: label, date: Date())

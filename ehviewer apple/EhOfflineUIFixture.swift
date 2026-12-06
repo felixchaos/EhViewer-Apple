@@ -375,6 +375,8 @@ enum EhOfflineUIFixture {
         downloadSearchBase.map { base in Set((0..<(downloadWorkspaceFixture ? 6 : 5)).map { base + Int64($0) }) }
     }
 
+    private static let orphanedDownloadLabel = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_ORPHAN"]
+
     private static func seedDownloadSearch() async -> Bool {
         guard let base = downloadSearchBase else { return false }
         let manager = DownloadManager.shared
@@ -408,7 +410,8 @@ enum EhOfflineUIFixture {
                 ])
             }
             await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: data, extension: ".png")
-            await manager.changeLabel(gids: [gid], label: index == 3 ? "Other Fixture Label" : nil)
+            let label = index == 0 ? orphanedDownloadLabel : index == 3 ? "Other Fixture Label" : nil
+            await manager.changeLabel(gids: [gid], label: label)
             guard await manager.getDownloadedPageCount(gid: gid) == 1 else { return false }
         }
         return true
@@ -544,7 +547,15 @@ enum EhOfflineUIFixture {
         }
 
         if downloadSearchIDs != nil {
-            AppSettings.shared.recentDownloadLabel = nil
+            if orphanedDownloadLabel != nil {
+                if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SEARCH_REOPEN"] != "1" {
+                    AppSettings.shared.recentDownloadLabel = "Missing Legacy Selection"
+                    AppSettings.shared.defaultDownloadLabel = "Missing Legacy Selection"
+                    AppSettings.shared.hasDefaultDownloadLabel = true
+                }
+            } else {
+                AppSettings.shared.recentDownloadLabel = nil
+            }
             UserDefaults.standard.set([], forKey: "ehSearchHistory")
         }
         if advancedLinkFixture {

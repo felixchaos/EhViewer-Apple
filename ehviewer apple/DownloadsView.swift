@@ -473,15 +473,7 @@ struct DownloadsView: View {
             } message: { gallery in
                 Text("此项目从本地存储导入。\n\n\(gallery.bestTitle) · \(gallery.pages) 页")
             }
-            // 新建标签
-            .alert("新建标签", isPresented: $showNewLabelAlert) {
-                TextField("标签名称", text: $newLabelName)
-                Button("取消", role: .cancel) { newLabelName = "" }
-                Button("创建") {
-                    createLabel(newLabelName)
-                    newLabelName = ""
-                }
-            }
+
         }
         .onChange(of: pageScope) { _, scope in
             #if os(iOS)
@@ -534,7 +526,9 @@ struct DownloadsView: View {
         .task {
             await vm.loadTasks()
             resolveNotification()
-            loadLabels()
+            if loadLabels(), persistsPreferences, notification == nil {
+                reconcileRememberedLabels()
+            }
             await loadReadingProgress()
             await calculateStorageSizes()
         }
@@ -1825,6 +1819,16 @@ struct DownloadsView: View {
                 #if os(iOS)
                 ToolbarItem(placement: .navigationBarLeading) { EditButton() }
                 #endif
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        labelManagementError = nil
+                        newLabelName = ""
+                        showNewLabelAlert = true
+                    } label: {
+                        Label("新建标签", systemImage: "plus")
+                    }
+                    .accessibilityIdentifier("download-label-manager-add")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { showLabelManager = false }
                         .accessibilityIdentifier("download-label-manager-done")
@@ -1839,6 +1843,14 @@ struct DownloadsView: View {
             }
         } message: { record in
             Text("删除「\(record.label)」后，组内下载将移至默认分组。文件不会删除。")
+        }
+        .alert("新建标签", isPresented: $showNewLabelAlert) {
+            TextField("标签名称", text: $newLabelName)
+            Button("取消", role: .cancel) { newLabelName = "" }
+            Button("创建") {
+                createLabel(newLabelName)
+                newLabelName = ""
+            }
         }
         .onDisappear { labelManagementError = nil }
     }
@@ -1861,14 +1873,40 @@ struct DownloadsView: View {
         }
     }
 
-    private func loadLabels() {
-        labels = (try? EhDatabase.shared.getAllDownloadLabels()) ?? []
+    @discardableResult
+    private func loadLabels() -> Bool {
+        guard let loaded = try? EhDatabase.shared.getAllDownloadLabels() else { return false }
+        labels = loaded
+        return true
+    }
+
+    private func reconcileRememberedLabels() {
+        let known = Set(labels.map(\.label))
+        if let selection = selectedLabel, !selection.isEmpty, !known.contains(selection),
+           !vm.tasks.contains(where: { $0.label == selection }) {
+            selectedLabel = nil
+        }
+        if let remembered = AppSettings.shared.defaultDownloadLabel, !known.contains(remembered) {
+            AppSettings.shared.defaultDownloadLabel = nil
+        }
     }
 
     private func createLabel(_ name: String) {
-        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        try? EhDatabase.shared.insertDownloadLabel(name.trimmingCharacters(in: .whitespaces))
-        loadLabels()
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != "默认", name != "全部" else {
+            labelManagementError = "标签名称无效"
+            return
+        }
+        do {
+            if try EhDatabase.shared.containsDownloadLabel(name) {
+                labelManagementError = "标签名称已存在"
+                return
+            }
+            try EhDatabase.shared.insertDownloadLabel(name)
+            loadLabels()
+        } catch {
+            labelManagementError = "无法创建标签"
+        }
     }
 
     private func renameLabel(_ record: DownloadLabelRecord, newName: String) {
