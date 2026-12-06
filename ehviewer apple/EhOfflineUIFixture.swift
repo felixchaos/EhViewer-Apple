@@ -1171,6 +1171,11 @@ enum EhOfflineUIFixture {
                             .init(gid: workspaceCloudGid + 10, token: "fixture", title: "Workspace narrowed both tags")
                         ])
                     }
+                    if term.contains("fixture-child-query") {
+                        return GalleryListResult(galleries: [
+                            .init(gid: workspaceCloudGid + 11, token: "fixture", title: "Workspace child search match")
+                        ])
+                    }
                     if value("next") == "fixture-scope" {
                         return GalleryListResult(galleries: [
                             .init(gid: workspaceCloudGid + 2, token: "fixture",

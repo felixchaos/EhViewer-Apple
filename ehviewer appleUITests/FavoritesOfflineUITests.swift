@@ -1574,16 +1574,36 @@ final class FavoritesOfflineUITests: XCTestCase {
         let open = app.buttons["favorites-category-open"].firstMatch
         let close = app.buttons["favorites-category-close"].firstMatch
         XCTAssertFalse(app.buttons["favorites-slot-0"].exists)
-        header(app).buttons["搜索"].firstMatch.tap()
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("fixture-no-match\n")
-        let compact = app.buttons["favorites-main-menu"].firstMatch.exists
+        let search = app.buttons["favorites-search-open"].firstMatch
+        let field = app.textFields["favorites-search-field"].firstMatch
+        let cancel = app.buttons["favorites-search-cancel"].firstMatch
         let applied = app.buttons["favorites-applied-query"].firstMatch
-        if compact { XCTAssertTrue(applied.waitForExistence(timeout: 5)) }
-        let appliedQuery = (compact ? applied.value : field.value) as? String
-        XCTAssertTrue(appliedQuery?.hasPrefix("fixture-no-") == true)
-        XCTAssertFalse(initial.exists)
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("fixture-draft-only")
+        XCTAssertTrue(initial.exists, "Typing a draft must not filter the active collection.")
+        XCTAssertFalse(applied.exists)
+        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(initial.exists)
+
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "")
+        field.typeText("fixture-no-match")
+        app.buttons["favorites-search-apply"].firstMatch.tap()
+        XCTAssertTrue(applied.waitForExistence(timeout: 5))
+        let appliedQuery = applied.value as? String
+        XCTAssertEqual(appliedQuery, "fixture-no-match")
+        XCTAssertTrue(initial.waitForNonExistence(timeout: 5))
+
+        applied.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, appliedQuery)
+        field.typeText(" changed")
+        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(applied.value as? String, appliedQuery)
         open.tap()
         let all = app.buttons["favorites-slot--1"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 5))
@@ -1592,13 +1612,42 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(close.isHittable, "Selecting the same category should leave the drawer open.")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        XCTAssertEqual((compact ? applied.value : field.value) as? String, appliedQuery)
+        XCTAssertEqual(applied.value as? String, appliedQuery)
         chooseCategory(0, in: app)
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertFalse(applied.exists)
         XCTAssertTrue(app.staticTexts["Workspace cloud origin"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(initial.exists)
+    }
+
+    @MainActor func testFavoriteChildSearchKeepsCategoryTagAndParentList() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
+        chooseCategory(0, in: app)
+        let parent = app.staticTexts["Workspace cloud origin"].firstMatch
+        XCTAssertTrue(parent.waitForExistence(timeout: 8))
+        app.buttons["fixture first"].firstMatch.tap()
+        let child = app.staticTexts["Workspace cloud first layer"].firstMatch
+        XCTAssertTrue(child.waitForExistence(timeout: 8))
+        let search = app.buttons["favorites-workspace-search-open"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(search.isHittable, app.debugDescription)
+        search.tap()
+        let field = app.textFields["favorites-search-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("fixture-child-query")
+        XCTAssertTrue(child.exists)
+        let match = app.staticTexts["Workspace child search match"].firstMatch
+        XCTAssertFalse(match.exists)
+        app.buttons["favorites-search-apply"].firstMatch.tap()
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Incorrect favorites request"].exists)
+        XCTAssertFalse(app.staticTexts["Unexpected global workspace request"].exists)
+        XCTAssertEqual(app.buttons["favorites-applied-query"].firstMatch.value as? String, "fixture-child-query")
+        app.buttons["workspace-back"].firstMatch.tap()
+        XCTAssertTrue(parent.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["favorites-applied-query"].firstMatch.exists)
     }
 
     @MainActor func testCloudTagWorkspacesKeepScopeAndDoNotMoveTabBar() {

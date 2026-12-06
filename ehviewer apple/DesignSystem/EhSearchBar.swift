@@ -87,7 +87,7 @@ struct EhSearchBar: View {
                     .focused($macFocus)
                     .onSubmit(onSubmit)
                     .onChange(of: macFocus) { _, v in isFocused = v }
-                    .onChange(of: isFocused) { _, v in macFocus = v }
+                    .onChange(of: isFocused && acceptsInput, initial: true) { _, v in macFocus = v }
                 #endif
 
                 if !text.isEmpty || !tokens.isEmpty {
