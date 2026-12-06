@@ -9,6 +9,7 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
     let enabled: Bool
     var requiresOwnedHit = true
     var visibleLeadingEdge: CGFloat? = nil
+    var onBegin: () -> Void = {}
     var onProgress: (CGFloat) -> Void = { _ in }
     let onFinish: (Bool, CGFloat) -> Void
 
@@ -17,6 +18,7 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
     func updateUIView(_ anchor: Anchor, context: Context) {
         anchor.requiresOwnedHit = requiresOwnedHit
         anchor.visibleLeadingEdge = visibleLeadingEdge
+        anchor.onBegin = onBegin
         anchor.onProgress = onProgress
         anchor.onFinish = onFinish
         if anchor.edge.isEnabled != enabled { anchor.edge.isEnabled = enabled }
@@ -31,6 +33,7 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
     final class Anchor: UIView, UIGestureRecognizerDelegate {
         var requiresOwnedHit = true
         var visibleLeadingEdge: CGFloat?
+        var onBegin: () -> Void = {}
         var onProgress: (CGFloat) -> Void = { _ in }
         var onFinish: (Bool, CGFloat) -> Void = { _, _ in }
         private weak var owningHost: UIView?
@@ -113,7 +116,11 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
 
         @objc private func changed(_ gesture: InwardEdgeGesture) {
             switch gesture.state {
-            case .began, .changed: onProgress(min(bounds.width, gesture.distance))
+            case .began:
+                onBegin()
+                onProgress(min(bounds.width, gesture.distance))
+            case .changed:
+                onProgress(min(bounds.width, gesture.distance))
             case .ended:
                 onFinish(gesture.distance > 80 || gesture.releaseVelocity > 500, bounds.width)
             case .cancelled: onFinish(false, bounds.width)

@@ -361,3 +361,71 @@ struct GalleryWaterfallGeometryTests {
         #expect(visible == all.filter { $0.frame.intersects(window) })
     }
 }
+
+
+@MainActor
+struct WorkspaceNavigationSessionTests {
+    @Test func rootCannotPopAndStaleBackDoesNotTargetNewLayer() {
+        let session = WorkspaceNavigationSession(launchPage: { 0 })
+        let root = session.active.id
+        #expect(session.backTarget == nil)
+        session.openDrawerVisit(.history)
+        let priorTarget = session.backTarget!
+        session.openDrawerVisit(.downloads)
+        let downloads = session.active.id
+        #expect(!session.commitBack(priorTarget))
+        #expect(session.active.id == downloads)
+        #expect(session.commitBack(.layer(downloads)))
+        #expect(session.commitBack(priorTarget))
+        #expect(session.active.id == root)
+    }
+
+    @Test func drawerWinsOverLayerAndBackReturnsToTheSameVisit() {
+        let session = WorkspaceNavigationSession(launchPage: { 0 })
+        session.openDrawerVisit(.favorites)
+        let visit = session.active.id
+        session.setDrawerPresented(true)
+        let firstPresentation = session.backTarget!
+        guard case .drawer = firstPresentation else { Issue.record("The drawer must be the Back target"); return }
+        #expect(!session.commitBack(.layer(visit)))
+        session.setDrawerPresented(false)
+        session.setDrawerPresented(true)
+        #expect(!session.commitBack(firstPresentation))
+        #expect(session.commitBack(session.backTarget!))
+        #expect(session.backTarget == .layer(visit))
+        session.openDrawerVisit(.downloads)
+        session.openDrawerVisit(.favorites)
+        #expect(session.active.id == visit)
+        #expect(session.layers.count == 2)
+    }
+
+    @Test func repeatedNotificationsReplaceOnlyTheActiveNotificationVisit() {
+        let session = WorkspaceNavigationSession(launchPage: { 0 })
+        session.openDrawerVisit(.favorites)
+        let favorites = session.active.id
+        session.openDownloadNotification(.task(42))
+        let firstVisit = session.active.id
+        session.openDownloadNotification(.list)
+        #expect(session.layers.count == 3)
+        #expect(session.active.id != firstVisit)
+        #expect(session.active.downloadNotification == .list)
+        #expect(session.commitBack(.layer(session.active.id)))
+        #expect(session.active.id == favorites)
+    }
+
+    #if os(iOS)
+    @Test func localBackCommitsWithoutPoppingAndBlockedLayerCannotPop() {
+        let session = WorkspaceNavigationSession(launchPage: { 0 })
+        session.openDrawerVisit(.downloads)
+        let current = session.active
+        current.canGoBack = false
+        #expect(session.backTarget == nil)
+        current.hasLocalBack = true
+        #expect(session.backTarget == .local(current.id))
+        #expect(session.commitBack(.local(current.id)))
+        #expect(current.backRequest != nil)
+        #expect(session.active.id == current.id)
+        #expect(session.layers.count == 2)
+    }
+    #endif
+}

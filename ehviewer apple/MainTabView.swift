@@ -53,15 +53,14 @@ extension View {
 /// same identity so it can restore its exact tab, scroll and detail state.
 struct MainTabView: View {
     typealias Tab = MainTab
-    @State private var workspaces = [WorkspaceLayer()]
+    @State private var navigation = WorkspaceNavigationSession(launchPage: { AppSettings.shared.launchPage })
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.colorScheme) private var visibleScheme
     private let notificationInbox = DownloadNotificationInbox.shared
-    @State private var outgoingLayer: UUID?
     @State private var downloadSetup: DownloadSetupRequest?
     #if os(iOS)
     @State private var directReaderGallery: GalleryInfo?
-    @State private var isTabletSidebarPresented = false
+    @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
     @State private var drawerBackEdge: CGFloat?
     @State private var isDrawerSettingsPresented = false
     @State private var drawerAccountSheet: DrawerAccountSheet?
@@ -79,7 +78,7 @@ struct MainTabView: View {
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var active: WorkspaceLayer { workspaces.last! }
+    private var active: WorkspaceLayer { navigation.active }
 
     private var canOpenDownloadNotification: Bool {
         #if os(iOS)
@@ -91,13 +90,7 @@ struct MainTabView: View {
 
     private func openDownloadNotification() {
         guard canOpenDownloadNotification, let destination = notificationInbox.take() else { return }
-        let visit = WorkspaceLayer(drawerVisit: .downloads, downloadNotification: destination)
-        outgoingLayer = nil
-        if active.downloadNotification != nil {
-            workspaces[workspaces.count - 1] = visit
-        } else {
-            workspaces.append(visit)
-        }
+        navigation.openDownloadNotification(destination)
         #if os(iOS)
         setDrawerPresented(false)
         #endif
@@ -135,17 +128,17 @@ struct MainTabView: View {
             #if os(iOS)
             .onChange(of: showDrawerQuota) {
                 if !showDrawerQuota { drawerQuota.invalidate() }
-                else if isTabletSidebarPresented { refreshDrawerQuota() }
+                else if navigation.isDrawerPresented { refreshDrawerQuota() }
             }
             .onChange(of: accountProfile.memberID) {
                 if drawerAccountSheet?.id != DrawerAccountSheet.backdrop.id { drawerAccountSheet = nil }
-                if isTabletSidebarPresented { refreshDrawerQuota() }
+                if navigation.isDrawerPresented { refreshDrawerQuota() }
                 else { drawerQuota.invalidate() }
             }
             .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
                 accountProfile.synchronize()
                 drawerQuota.invalidate()
-                if isTabletSidebarPresented { refreshDrawerQuota() }
+                if navigation.isDrawerPresented { refreshDrawerQuota() }
             }
             .sheet(item: $drawerAccountSheet) { sheet in
                 switch sheet {
@@ -197,13 +190,13 @@ struct MainTabView: View {
         GeometryReader { geometry in
             #if os(iOS)
             let compact = !ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
-            let drawerOpen = isTabletSidebarPresented && downloadSetup == nil
+            let drawerOpen = navigation.isDrawerPresented && downloadSetup == nil
             #else
             let compact = false
             #endif
             let distance = compact && !reduceMotion ? geometry.size.width : 0
             ZStack {
-                ForEach(workspaces) { workspace in
+                ForEach(navigation.layers) { workspace in
                     let current = workspace.id == active.id
                     #if os(iOS)
                     let openDrawer: () -> Void = {
@@ -213,9 +206,9 @@ struct MainTabView: View {
                     #endif
                     VStack(spacing: 0) {
                         if let route = workspace.route {
-                            if current || outgoingLayer == workspace.id {
+                            if current || navigation.outgoingLayer == workspace.id {
                                 workspaceHeader(route,
-                                                depth: workspaces.prefix(while: { $0.id != workspace.id }).filter { $0.route != nil }.count + 1,
+                                                depth: navigation.layers.prefix(while: { $0.id != workspace.id }).filter { $0.route != nil }.count + 1,
                                                 canGoBack: current && workspace.hasBackAction)
                                     .accessibilityHidden(!current)
                             } else {
@@ -230,7 +223,7 @@ struct MainTabView: View {
                                 .accessibilityHidden(!current)
                         }
                         #if os(iOS)
-                        MainTabWorkspace(workspace: workspace, isTabletSidebarPresented: $isTabletSidebarPresented) { gallery in
+                        MainTabWorkspace(workspace: workspace, openDrawer: openDrawer) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
                                   directReaderGallery == nil else { return }
                             directReaderGallery = gallery
@@ -241,8 +234,8 @@ struct MainTabView: View {
                     }
                     .background(appearance.windowBackground)
                     .offset(x: current ? 0 : -distance * 0.26)
-                    .opacity(current || outgoingLayer == workspace.id ? 1 : 0)
-                    .zIndex(Double(workspaces.firstIndex { $0.id == workspace.id } ?? 0))
+                    .opacity(current || navigation.outgoingLayer == workspace.id ? 1 : 0)
+                    .zIndex(Double(navigation.layers.firstIndex { $0.id == workspace.id } ?? 0))
                     .allowsHitTesting(current && downloadSetup == nil && !isDirectReaderPresented)
                     .accessibilityElement(children: .contain)
                     .accessibilityHidden(!current || downloadSetup != nil || isDirectReaderPresented)
@@ -311,17 +304,17 @@ struct MainTabView: View {
             }
             .background {
                 LeadingEdgeBackBridge(
-                    enabled: (drawerOpen || (workspaces.count > 1 && active.hasBackAction))
-                        && downloadSetup == nil && !isDirectReaderPresented && !isDrawerSettingsPresented
-                        && drawerAccountSheet == nil,
+                    enabled: edgeBackAvailable,
                     // The visible drawer and workspace are sibling overlay
                     // branches, but share one edge route and one viewport.
                     requiresOwnedHit: false,
                     visibleLeadingEdge: drawerOpen ? drawerBackEdge : nil,
+                    onBegin: { edgeBackTarget = edgeBackAvailable ? navigation.backTarget : nil },
                     onFinish: { commit, _ in
-                        guard commit else { return }
-                        if drawerOpen { setDrawerPresented(false) }
-                        else { popWorkspace() }
+                        let beganWith = edgeBackTarget
+                        edgeBackTarget = nil
+                        guard commit, edgeBackAvailable, let beganWith else { return }
+                        commitBack(beganWith)
                     }
                 )
                 .allowsHitTesting(false)
@@ -331,6 +324,11 @@ struct MainTabView: View {
     }
 
     #if os(iOS)
+    private var edgeBackAvailable: Bool {
+        navigation.backTarget != nil && downloadSetup == nil && !isDirectReaderPresented
+            && !isDrawerSettingsPresented && drawerAccountSheet == nil
+    }
+
     private func navigationDrawer(width: CGFloat) -> some View {
         ZStack {
             Color.black.opacity(0.54).ignoresSafeArea()
@@ -351,15 +349,15 @@ struct MainTabView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Navigation Menu")
                 .accessibilityIdentifier("android-navigation-scrim")
-                .accessibilityAction(.escape) { setDrawerPresented(false) }
+                .accessibilityAction(.escape) { popWorkspace() }
             }
-            .accessibilityAction(.escape) { setDrawerPresented(false) }
+            .accessibilityAction(.escape) { popWorkspace() }
         }
     }
 
     private func setDrawerPresented(_ presented: Bool) {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-            isTabletSidebarPresented = presented
+            navigation.setDrawerPresented(presented)
             if !presented { drawerBackEdge = nil }
         }
     }
@@ -494,11 +492,9 @@ struct MainTabView: View {
             } else if tab.isAndroidDrawerRoot {
                 // Replace the shell as well as the route: its NavigationStack
                 // and list state may still hold a detail or a submitted search.
-                let root = WorkspaceLayer(rootDestination: tab)
-                outgoingLayer = nil
-                workspaces = [root]
+                navigation.replaceRoot(with: tab)
             } else if [.favorites, .history, .downloads].contains(tab) {
-                openDrawerVisit(tab)
+                navigation.openDrawerVisit(tab)
             } else {
                 active.navigation.selectFromSidebar(tab)
             }
@@ -514,20 +510,6 @@ struct MainTabView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("adaptive-tab-sidebar-item-\(tab)")
-    }
-
-    private func openDrawerVisit(_ tab: Tab) {
-        outgoingLayer = nil
-        // Favorites and Downloads reuse their previous visit; History is
-        // only a no-op when it is already the checked row.
-        if tab != .history, let index = workspaces.lastIndex(where: { $0.drawerVisit == tab }) {
-            // A compact tab change may have selected another tab in this
-            // visit since it was pushed. Reveal the destination, not that tab.
-            workspaces[index].navigation.selectFromSidebar(tab)
-            workspaces.removeSubrange((index + 1)..<workspaces.count)
-        } else {
-            workspaces.append(WorkspaceLayer(drawerVisit: tab))
-        }
     }
 
     #endif
@@ -559,28 +541,32 @@ struct MainTabView: View {
     }
 
     private func popWorkspace() {
-        guard workspaces.count > 1 else { return }
+        guard let target = navigation.backTarget else { return }
+        commitBack(target)
+    }
+
+    private func commitBack(_ target: WorkspaceNavigationSession.BackTarget) {
         #if os(iOS)
-        if active.hasLocalBack {
-            active.backRequest = UUID()
+        if case .drawer = target {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                if navigation.commitBack(target) { drawerBackEdge = nil }
+            }
             return
         }
         #endif
-        guard active.canGoBack else { return }
-        transition { workspaces.removeLast() }
+        transition { _ = navigation.commitBack(target) }
     }
 
     private func push(_ route: TagWorkspaceRoute) {
         if reduceMotion {
-            workspaces.append(WorkspaceLayer(route: route))
+            navigation.push(route)
             return
         }
         let departing = active.id
-        outgoingLayer = departing
         withAnimation(.easeInOut(duration: 0.28), completionCriteria: .logicallyComplete) {
-            workspaces.append(WorkspaceLayer(route: route))
+            navigation.push(route, keepingDepartureVisible: true)
         } completion: {
-            if outgoingLayer == departing { outgoingLayer = nil }
+            navigation.finishTransition(from: departing)
         }
     }
 
@@ -629,61 +615,6 @@ struct MainTabView: View {
     }
 }
 
-@MainActor @Observable
-private final class WorkspaceLayer: Identifiable {
-    let id = UUID()
-    let route: TagWorkspaceRoute?
-    let entryTab: MainTab?
-    let drawerVisit: MainTab?
-    let downloadNotification: DownloadNotificationDestination?
-    var navigation: MainTabNavigation
-    var canGoBack = true
-    var hasBackAction: Bool {
-        #if os(iOS)
-        canGoBack || hasLocalBack
-        #else
-        canGoBack
-        #endif
-    }
-    #if os(iOS)
-    var homeReselect: UUID?
-    var hasLocalBack = false
-    var backRequest: UUID?
-    #endif
-
-    init(route: TagWorkspaceRoute? = nil, rootDestination: MainTab? = nil, drawerVisit: MainTab? = nil,
-         downloadNotification: DownloadNotificationDestination? = nil) {
-        self.route = route
-        self.drawerVisit = drawerVisit
-        self.downloadNotification = downloadNotification
-        #if os(macOS)
-        var initialNavigation = MainTabNavigation(launchPage: AppSettings.shared.launchPage, usesHomeBrowseContainer: false)
-        #else
-        var initialNavigation = MainTabNavigation(launchPage: AppSettings.shared.launchPage)
-        #endif
-        if let route {
-            let initial: MainTab
-            switch route.origin.scope {
-            case .cloudFavorites, .localFavorites, .allFavorites: initial = .favorites
-            case .history: initial = .history
-            case .downloads: initial = .downloads
-            case .watched: initial = .subscription
-            case .loadedPopular: initial = .popular
-            case .loadedToplist: initial = .toplist
-            case .browse: initial = .home
-            }
-            initialNavigation.select(initial)
-            entryTab = initialNavigation.selection
-        } else {
-            if let destination = rootDestination ?? drawerVisit {
-                initialNavigation.selectFromSidebar(destination)
-            }
-            entryTab = nil
-        }
-        navigation = initialNavigation
-    }
-}
-
 private struct MainTabWorkspace: View {
     @Environment(\.ehAppearance) private var appearance
     @Bindable var workspace: WorkspaceLayer
@@ -706,7 +637,7 @@ private struct MainTabWorkspace: View {
     }
 
     #if os(iOS)
-    @Binding var isTabletSidebarPresented: Bool
+    let openDrawer: () -> Void
     let onRequestDirectRead: (GalleryInfo) -> Void
     @State private var mountedTabs: Set<Tab> = []
     @State private var nestedNavigation = false
@@ -905,7 +836,7 @@ private struct MainTabWorkspace: View {
             HStack(spacing: 0) {
                 if workspaceIsActive {
                     Button {
-                        isTabletSidebarPresented = true
+                        openDrawer()
                     } label: {
                         Image(systemName: "line.3.horizontal")
                             .font(.title3)
