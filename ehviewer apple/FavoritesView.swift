@@ -678,23 +678,30 @@ struct FavoritesView: View {
     private func cloudFavoritesList(slot: Int) -> some View {
         let hiddenEmpty = slot == -1 && !localFavorites.isEmpty
         let unifiedSource: TagWorkspaceOrigin? = slot == -1 ? localTagOrigin : nil
-        if let workspaceRoute {
-            GalleryListView(workspace: workspaceRoute.retargeted(to: .cloudFavorites(slot)),
-                            selection: externalSelection, selectedOrigin: selectedOrigin,
-                            externalQuery: searchText, embeddedFavorites: !isEmbedded,
-                            hidesEmptyState: hiddenEmpty,
-                            isSelecting: $isCloudSelecting, selectedGids: $cloudSelection,
-                            visibleGalleries: $cloudGalleries, tagOriginOverride: unifiedSource)
-        } else if let sel = externalSelection {
-            GalleryListView(mode: .favorites(slot: slot), selection: sel,
-                            searchKeyword: searchText.isEmpty ? nil : searchText, hidesOwnSearchBar: true,
-                            hidesEmptyState: hiddenEmpty, selectedOrigin: selectedOrigin,
-                            tagOriginOverride: unifiedSource)
-        } else {
-            GalleryListView(mode: .favorites(slot: slot), searchKeyword: searchText.isEmpty ? nil : searchText,
-                            hidesOwnSearchBar: true, hidesEmptyState: hiddenEmpty, embeddedFavorites: true,
-                            isSelecting: $isCloudSelecting, selectedGids: $cloudSelection,
-                            visibleGalleries: $cloudGalleries, tagOriginOverride: unifiedSource)
+        Group {
+            if let workspaceRoute {
+                GalleryListView(workspace: workspaceRoute.retargeted(to: .cloudFavorites(slot)),
+                                selection: externalSelection, selectedOrigin: selectedOrigin,
+                                externalQuery: searchText, embeddedFavorites: !isEmbedded,
+                                hidesEmptyState: hiddenEmpty,
+                                isSelecting: $isCloudSelecting, selectedGids: $cloudSelection,
+                                visibleGalleries: $cloudGalleries, tagOriginOverride: unifiedSource)
+            } else if let sel = externalSelection {
+                GalleryListView(mode: .favorites(slot: slot), selection: sel,
+                                searchKeyword: searchText.isEmpty ? nil : searchText, hidesOwnSearchBar: true,
+                                hidesEmptyState: hiddenEmpty, selectedOrigin: selectedOrigin,
+                                tagOriginOverride: unifiedSource)
+            } else {
+                GalleryListView(mode: .favorites(slot: slot), searchKeyword: searchText.isEmpty ? nil : searchText,
+                                hidesOwnSearchBar: true, hidesEmptyState: hiddenEmpty, embeddedFavorites: true,
+                                isSelecting: $isCloudSelecting, selectedGids: $cloudSelection,
+                                visibleGalleries: $cloudGalleries, tagOriginOverride: unifiedSource)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
+            isCloudSelecting = false
+            cloudSelection.removeAll()
+            cloudGalleries.removeAll()
         }
     }
 
@@ -834,9 +841,8 @@ struct FavoritesView: View {
             }
             for record in selected {
                 do {
-                    try await actions.addFavorite(gid: record.gid, token: record.token, slot: slot, context: context)
-                    guard actions.isCurrentCloudFavoriteContext(context) else { return }
-                    try actions.removeLocalFavorite(gid: record.gid)
+                    try await actions.moveLocalFavoriteToCloud(gid: record.gid, token: record.token,
+                                                               slot: slot, context: context)
                 } catch is CloudFavoriteContext.Superseded {
                     return
                 } catch {

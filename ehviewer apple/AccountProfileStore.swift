@@ -198,6 +198,7 @@ final class AccountProfileStore {
     }
 
     func broadcastSessionChange() {
+        GalleryStatusCache.shared.retireAccountSnapshots()
         NotificationCenter.default.post(name: Self.sessionDidChange, object: nil)
     }
 

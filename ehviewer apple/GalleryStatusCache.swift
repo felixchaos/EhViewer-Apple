@@ -18,6 +18,7 @@ import EhDownload
 import EhDatabase
 import EhModels
 import EhSettings
+import EhCookie
 
 @Observable
 @MainActor
@@ -69,12 +70,19 @@ final class GalleryStatusCache {
     }
 
     var cloudFavoriteContext: CloudFavoriteContext {
-        CloudFavoriteContext(generation: cloudFavoriteGeneration, siteID: AppSettings.shared.gallerySite.rawValue)
+        CloudFavoriteContext(generation: cloudFavoriteGeneration, siteID: AppSettings.shared.gallerySite.rawValue,
+                             accountRevision: EhCookieManager.shared.sessionRevision)
     }
 
     func resetCloudState() {
         cloudFavoriteGeneration = UUID()
         changedCloudSlots.removeAll()
+    }
+
+    func retireAccountSnapshots() {
+        resetCloudState()
+        GalleryCache.shared.clearAccountSnapshots()
+        UserDefaults.standard.removeObject(forKey: "fav_last_sync")
     }
 
     func reloadLocalFavorites() {

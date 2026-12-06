@@ -393,6 +393,9 @@ struct GalleryDetailView: View {
             vm.favoriteDidChange(local: note.userInfo?["local"] as? Bool,
                                  cloudSlot: note.userInfo?["cloudSlot"] as? Int)
         }
+        .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
+            vm.favoriteDidChange(local: nil, cloudSlot: -1)
+        }
         // Fix F3-2: 每次详情页出现时重新查询下载状态 (解决导航栈返回时状态不同步)
         .onAppear {
             Task {

@@ -439,6 +439,13 @@ struct GalleryListView: View {
                 onCancel: { pendingFavorite = nil }
             )
         }
+        .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
+            let reload = viewModel.retireAccountRows(mode: effectiveMode)
+            if reload && browseOriginIsCurrent {
+                if workspaceIsActive { viewModel.refresh(mode: effectiveMode) }
+                else { needsSiteRefresh = true }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: GallerySiteSession.didChange)) { _ in
             guard browseOriginIsCurrent else { return }
             guard workspaceIsActive else { needsSiteRefresh = true; return }
@@ -2357,6 +2364,13 @@ class GalleryListViewModel {
             url = workspaceRoute.preservingScope(of: url, extra: searchText, filters: currentFilters,
                                                  site: AppSettings.shared.gallerySite)
         }
+        let context = GalleryActionService.shared.cloudFavoriteContext
+        let result = try await fetchListResponse(url)
+        guard context == GalleryActionService.shared.cloudFavoriteContext else { throw CancellationError() }
+        return result
+    }
+
+    private func fetchListResponse(_ url: String) async throws -> GalleryListResult {
         if let listRequest { return try await listRequest(url) }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
@@ -2481,6 +2495,30 @@ class GalleryListViewModel {
             await fetchTask.value
             timeoutTask.cancel()
         }
+    }
+
+    /// Keep workspaces, queries and local rows; only clear account-owned data.
+    @discardableResult
+    func retireAccountRows(mode: GalleryListRequest.Source) -> Bool {
+        guard workspaceRoute?.origin.isLocal != true else { return false }
+        if case .favorites = mode {
+            listEpoch &+= 1
+            isLoading = false
+            errorMessage = nil
+            hasMore = false
+            nextHref = nil
+            prevHref = nil
+            if let route = workspaceRoute, route.origin.scope == .allFavorites {
+                galleries = route.localList(extra: searchText, filters: currentFilters).galleries
+            } else {
+                galleries = []
+            }
+            return true
+        }
+        for index in visibleGalleries.indices where visibleGalleries[index].favoriteSlot >= 0 {
+            visibleGalleries[index].favoriteSlot = -1
+        }
+        return false
     }
 
     func reloadFavoriteSearch(mode: GalleryListRequest.Source) {

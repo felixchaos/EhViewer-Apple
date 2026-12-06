@@ -93,14 +93,28 @@ final class GalleryActionService {
     /// to the account/site whose snapshot it belongs to.
     func mutateCloudFavorite(
         gid: Int64, token: String, slot: Int, context: CloudFavoriteContext,
-        onCommit: () -> Void = {}
+        request: (() async throws -> Void)? = nil,
+        onCommit: () throws -> Void = {}
     ) async throws {
         try await context.perform(current: { self.cloudFavoriteContext }, request: {
-            try await EhAPI.shared.addFavorites(gid: gid, token: token, dstCat: slot)
+            if let request { try await request() }
+            else { try await EhAPI.shared.addFavorites(gid: gid, token: token, dstCat: slot) }
         }, commit: {
             self.recordCloudFavorite(gid: gid, slot: slot)
-            onCommit()
+            try onCommit()
         })
+    }
+
+    /// A move deletes the local original only in the same guarded commit
+    /// that publishes the successful cloud write.
+    func moveLocalFavoriteToCloud(
+        gid: Int64, token: String, slot: Int, context: CloudFavoriteContext,
+        request: (() async throws -> Void)? = nil
+    ) async throws {
+        try await mutateCloudFavorite(gid: gid, token: token, slot: slot, context: context, request: request) {
+            try self.removeLocalFavorite(gid: gid)
+            AppSettings.shared.recentFavCat = slot
+        }
     }
 
     /// 添加云端收藏，失败时由调用方保留原收藏状态。

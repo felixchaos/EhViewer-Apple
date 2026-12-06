@@ -2087,8 +2087,6 @@ class SettingsViewModel {
     }
 
     func logout() async {
-        GalleryStatusCache.shared.resetCloudState()
-        GalleryCache.shared.clearAccountSnapshots()
         await EhCookieManager.shared.signOutAndWait()
         AccountProfileStore.shared.signOut()
         AppSettings.shared.isLogin = false

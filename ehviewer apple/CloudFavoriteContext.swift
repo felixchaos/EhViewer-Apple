@@ -1,17 +1,25 @@
 import Foundation
+import EhCookie
 
-/// A cloud favorite operation belongs to both a site and a cache generation.
-/// The generation prevents an old operation from appearing current after A → B → A.
+/// Bind cloud effects to the committed credentials and the site generation.
+/// Site cycles and same-member reimports retire the old context independently.
 struct CloudFavoriteContext: Equatable {
     let generation: UUID
     let siteID: Int
+    let accountRevision: EhCookieManager.SessionRevision?
+
+    init(generation: UUID, siteID: Int, accountRevision: EhCookieManager.SessionRevision? = nil) {
+        self.generation = generation
+        self.siteID = siteID
+        self.accountRevision = accountRevision
+    }
 
     enum Superseded: Error { case contextChanged }
 
     func perform(
         current: () -> Self,
         request: () async throws -> Void,
-        commit: () -> Void
+        commit: () throws -> Void
     ) async throws {
         guard self == current() else { throw Superseded.contextChanged }
         do {
@@ -22,6 +30,6 @@ struct CloudFavoriteContext: Equatable {
         }
         // Guard local effects; a request already dispatched may still succeed remotely.
         guard self == current() else { throw Superseded.contextChanged }
-        commit()
+        try commit()
     }
 }

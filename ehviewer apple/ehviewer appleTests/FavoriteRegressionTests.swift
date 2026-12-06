@@ -3,6 +3,8 @@ import Foundation
 import SwiftUI
 import Testing
 import EhModels
+import EhCookie
+import EhDatabase
 #if os(iOS)
 import UIKit
 #endif
@@ -63,6 +65,39 @@ struct FavoriteRegressionTests {
         #expect(requests == 0 && commits == 0)
         try await current.perform(current: { current }, request: { requests += 1 }, commit: { commits += 1 })
         #expect(requests == 1 && commits == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func delayedCloudMoveKeepsLocalOriginalAfterAccountReplacement(sameMember: Bool) async throws {
+        let credentials = EhCookieManager.shared
+        await credentials.signOutAndWait()
+        let gid: Int64 = sameMember ? -189326 : -189327
+        let db = EhDatabase.shared
+        try db.insertLocalFavorite(.init(gid: gid, token: "unused", title: "Local favorite fixture"))
+        defer {
+            try? db.deleteLocalFavorite(gid: gid)
+            GalleryStatusCache.shared.retireAccountSnapshots()
+        }
+        let actions = GalleryActionService.shared
+        await credentials.applyImportedLogin(memberId: "970201", passHash: "fixture-a", igneous: nil)
+        let previous = actions.cloudFavoriteContext
+        do {
+            try await actions.moveLocalFavoriteToCloud(gid: gid, token: "unused", slot: 4, context: previous) {
+                await credentials.applyImportedLogin(memberId: sameMember ? "970201" : "970202",
+                                                     passHash: "fixture-b", igneous: nil)
+            }
+            Issue.record("A delayed cloud success removed the local original")
+        } catch is CloudFavoriteContext.Superseded {
+            // B is already committed in the cookie store, before any UI notification.
+        }
+        #expect(try db.containsLocalFavorite(gid: gid))
+        let gallery = GalleryInfo(gid: gid, token: "unused", favoriteSlot: -1)
+        #expect(!GalleryStatusCache.shared.isFavorited(gallery))
+        let current = actions.cloudFavoriteContext
+        try await actions.moveLocalFavoriteToCloud(gid: gid, token: "unused", slot: 4, context: current) {}
+        #expect(!(try db.containsLocalFavorite(gid: gid)))
+        #expect(GalleryStatusCache.shared.isFavorited(gallery))
+        await credentials.signOutAndWait()
     }
 
     @Test func warmAndColdDetailsUseLiveLocalState() async {

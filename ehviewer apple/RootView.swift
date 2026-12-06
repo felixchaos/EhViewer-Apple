@@ -159,8 +159,6 @@ struct RootView: View {
             appState.checkLoginStatus(preserveRequestedSite: awaitingLogin && !AppSettings.shared.skipSignIn)
         }
         .onChange(of: appState.isSignedIn) { _, isSignedIn in
-            GalleryStatusCache.shared.resetCloudState()
-            GalleryCache.shared.clearAccountSnapshots()
             if isSignedIn {
                 if flowStep == .login { flowStep = .main }
                 // 登录后异步任务：获取资料 + ExH 检测。锁屏时不在这里推进引导。
@@ -168,10 +166,6 @@ struct RootView: View {
                     Task { await postLoginActions() }
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: GallerySiteSession.didChange)) { _ in
-            GalleryStatusCache.shared.resetCloudState()
-            GalleryCache.shared.clearAccountSnapshots()
         }
         .alert("ExHentai 可用", isPresented: $showExHAlert) {
             Button("切换到 ExHentai") {

@@ -58,6 +58,7 @@ enum GallerySiteSession {
     }
 
     private static func publishChange() {
+        GalleryStatusCache.shared.retireAccountSnapshots()
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 }
