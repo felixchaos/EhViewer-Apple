@@ -375,44 +375,62 @@ struct ReaderOpeningTests {
 }
 
 struct ReaderPagingCommitTests {
+    private func origin(_ page: Int = 1, surface: ReaderPagingCommit.Surface = .single,
+                        selection: UInt64 = 0, viewport: UInt64 = 0, layout: UInt64 = 0) -> ReaderPagingCommit.Origin {
+        .init(surface: surface, page: page, selection: selection, viewport: viewport, spreadLayout: layout)
+    }
+
     @Test func abortedGestureDoesNotCommitTransientCandidate() {
         var paging = ReaderPagingCommit()
-        paging.begin(from: 1)
-        // Moving/decelerating can cross other native anchors. No commit is
-        // requested until we're told which anchor actually settled.
-        paging.begin(from: 1)
-        #expect(paging.settle(logicalPage: 1, candidate: 1, totalPages: 5) == .unchanged)
-        #expect(paging.settle(logicalPage: 1, candidate: 2, totalPages: 5) == .unchanged)
+        paging.begin(origin())
+        paging.begin(origin())
+        #expect(paging.settle(at: origin(), candidate: 1, totalPages: 5) == .unchanged)
+        #expect(paging.settle(at: origin(), candidate: 2, totalPages: 5) == .unchanged)
     }
 
     @Test func settleCommitsOnlyTheLandingPageInEitherDirection() {
         var paging = ReaderPagingCommit()
-        paging.begin(from: 1)
-        paging.begin(from: 1) // interrupted inertia stays in the same session
-        #expect(paging.settle(logicalPage: 1, candidate: 3, totalPages: 5) == .move(to: 3))
-        paging.begin(from: 3)
-        #expect(paging.settle(logicalPage: 3, candidate: 2, totalPages: 5) == .move(to: 2))
+        paging.begin(origin())
+        paging.begin(origin())
+        #expect(paging.settle(at: origin(), candidate: 3, totalPages: 5) == .move(to: 3))
+        paging.begin(origin(3, selection: 1))
+        #expect(paging.settle(at: origin(3, selection: 1), candidate: 2, totalPages: 5) == .move(to: 2))
     }
 
-    @Test func concurrentExplicitJumpWinsEvenBeforeItsObserverRuns() {
+    @Test func explicitJumpWinsEvenWhenTheReaderReturnsToTheSamePageBeforeIdle() {
         var paging = ReaderPagingCommit()
-        paging.begin(from: 1)
-        #expect(paging.settle(logicalPage: 4, candidate: 2, totalPages: 5) == .restoreExplicitAnchor)
+        paging.begin(origin())
+        #expect(paging.settle(at: origin(4, selection: 1), candidate: 2, totalPages: 5) == .restoreExplicitAnchor)
 
-        paging.begin(from: 1)
-        paging.explicitPageChanged()
-        paging.begin(from: 1)
-        #expect(paging.settle(logicalPage: 1, candidate: 2, totalPages: 5) == .restoreExplicitAnchor)
+        paging.begin(origin())
+        paging.begin(origin(1, selection: 2))
+        #expect(paging.settle(at: origin(1, selection: 2), candidate: 2, totalPages: 5) == .restoreExplicitAnchor)
+    }
 
-        paging.begin(from: 1)
-        #expect(paging.settle(logicalPage: 1, candidate: 2, totalPages: 5) == .move(to: 2))
+    @Test func layoutAndInputChangesCannotCommitUnderTheNewGeometry() {
+        var paging = ReaderPagingCommit()
+        let spread = origin(surface: .spread)
+        paging.begin(spread)
+        #expect(paging.settle(at: origin(surface: .spread, layout: 1), candidate: 3, totalPages: 5) == .restoreExplicitAnchor)
+        paging.begin(origin())
+        #expect(paging.settle(at: origin(viewport: 1), candidate: 2, totalPages: 5) == .restoreExplicitAnchor)
+    }
+
+    @Test func outgoingViewportCannotConsumeOrCancelAnIncomingGesture() {
+        var paging = ReaderPagingCommit()
+        let spread = origin(surface: .spread, viewport: 1)
+        paging.begin(origin())
+        paging.begin(spread)
+        paging.cancel(.single)
+        #expect(paging.settle(at: origin(), candidate: 2, totalPages: 5) == .unchanged)
+        #expect(paging.settle(at: spread, candidate: 3, totalPages: 5) == .move(to: 3))
     }
 
     @Test func nilOrInvalidFinalAnchorDoesNotChangeProgress() {
         for candidate in [nil, -1, 5] {
             var paging = ReaderPagingCommit()
-            paging.begin(from: 1)
-            #expect(paging.settle(logicalPage: 1, candidate: candidate, totalPages: 5) == .unchanged)
+            paging.begin(origin())
+            #expect(paging.settle(at: origin(), candidate: candidate, totalPages: 5) == .unchanged)
         }
     }
 }

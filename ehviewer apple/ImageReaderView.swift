@@ -137,12 +137,8 @@ struct ImageReaderView: View {
     #endif
     @State private var verticalPageInterval: Bool = false
 
-    // Perf: 翻页去抖 — 快速滑动时取消上一次预加载，仅处理最终落地页
     #if os(iOS)
-    @State private var singlePagePaging = ReaderPagingCommit()
     @State private var zoomedSinglePages: Set<Int> = []
-    @State private var spreadPaging = ReaderPagingCommit()
-    @State private var spreadMovementRevision: UInt64?
     // The model's spread index remains the committed one during a swipe
     // so keyboard, tap and grid actions don't start from a transient ID.
     @State private var nativeSpreadAnchor: Int?
@@ -235,7 +231,7 @@ struct ImageReaderView: View {
                         #if os(macOS)
                         macOSPageReader(geometry: artworkGeometry)
                         #else
-                        horizontalPageReader(geometry: artworkGeometry)
+                        horizontalPageReader
                         #endif
                     }
                 }
@@ -804,148 +800,92 @@ struct ImageReaderView: View {
     // TabView(.page) 是非懒加载的 — 会一次性实例化所有子 View
     // LazyHStack 只创建可见区域内的 View，40 页画廊 → 仅 ~3 个 View
 
-    private func horizontalPageReader(geometry: GeometryProxy) -> some View {
-        Group {
-            if vm.isDoublePageEnabled {
-                // 双页模式: 按 spread 遍历，每个 spread 显示合成图
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(vm.spreads) { spread in
-                            spreadPageView(spread: spread)
-                                .containerRelativeFrame(.horizontal)
-                                .id(spread.id)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    #if os(iOS)
-                    .background(alignment: .topLeading) {
-                        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
-                            EmptyView()
-                        } else {
-                            ReaderLegacyScroll(onMovement: {
-                                beginSpreadPaging()
-                            }, onRest: settleSpreadPaging)
-                                .frame(width: 0, height: 0)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    #endif
-                }
-                .scrollTargetBehavior(.paging)
-                #if os(iOS)
-                .scrollPosition(id: $nativeSpreadAnchor)
-                .environment(\.layoutDirection, readingDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-                .onAppear { nativeSpreadAnchor = vm.currentSpreadIndex }
-                .onDisappear {
-                    spreadPaging = ReaderPagingCommit()
-                    spreadMovementRevision = nil
-                }
-                .onChange(of: vm.spreadLayoutRevision) { _, _ in
-                    // The same ordinal can now describe different pages.
-                    nativeSpreadAnchor = vm.currentSpreadIndex
-                }
-                .onChange(of: vm.currentPage) { _, _ in spreadPaging.explicitPageChanged() }
-                .onChange(of: vm.currentSpreadIndex) { _, newIndex in
-                    if nativeSpreadAnchor != newIndex {
-                        nativeSpreadAnchor = newIndex
-                    }
-                }
-                .modifier(ReaderNativePhase(onMovement: {
-                    beginSpreadPaging()
-                }, onRest: settleSpreadPaging))
-                #else
-                .scrollPosition(id: $vm.currentSpreadIndex)
-                #endif
-            } else {
-                // 单页模式
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(0..<vm.totalPages, id: \.self) { idx in
-                            pageImage(index: idx)
-                                .containerRelativeFrame(.horizontal)
-                                .id(idx)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    #if os(iOS)
-                    .background(alignment: .topLeading) {
-                        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
-                            EmptyView()
-                        } else {
-                            ReaderLegacyScroll(onMovement: {
-                                singlePagePaging.begin(from: vm.currentPage)
-                            }, onRest: settleSinglePagePaging)
-                                .frame(width: 0, height: 0)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    #endif
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $vm.lazyCurrentPage)
-                // 图片缩放时禁用翻页滚动，让 SwiftUIZoomableImage 的拖动手势控制平移
-                #if os(iOS)
-                .scrollDisabled(zoomedSinglePages.contains(vm.currentPage))
-                .environment(\.layoutDirection, readingDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-                .onDisappear {
-                    singlePagePaging = ReaderPagingCommit()
-                    zoomedSinglePages.removeAll()
-                }
-                .onChange(of: vm.currentPage) { _, newPage in
-                    singlePagePaging.explicitPageChanged()
-                    if vm.lazyCurrentPage != newPage {
-                        vm.lazyCurrentPage = newPage
-                    }
-                }
-                .modifier(ReaderNativePhase(onMovement: {
-                    singlePagePaging.begin(from: vm.currentPage)
-                }, onRest: settleSinglePagePaging))
-                #else
-                .scrollDisabled(isZoomed)
-                #endif
-            }
-        }
-    }
-
     #if os(iOS)
-    private func beginSpreadPaging() {
-        if spreadMovementRevision == nil {
-            spreadMovementRevision = vm.spreadLayoutRevision
+    private var horizontalPageReader: some View {
+        let surface: ReaderPagingCommit.Surface = vm.isDoublePageEnabled ? .spread : .single
+        let anchor = surface == .spread ? $nativeSpreadAnchor : Binding(
+            get: { vm.lazyCurrentPage }, set: { vm.lazyCurrentPage = $0 }
+        )
+        let zoomed = surface == .spread ? isZoomed : zoomedSinglePages.contains(vm.currentPage)
+        let blocked = zoomed || showSettings || showPageGrid
+        let onMovement: () -> Void = {
+            guard !blocked else { return }
+            vm.beginHorizontalPaging(surface)
         }
-        spreadPaging.begin(from: vm.currentPage)
-    }
-
-    private func settleSpreadPaging() {
-            defer { spreadMovementRevision = nil }
-            if let revision = spreadMovementRevision, revision != vm.spreadLayoutRevision {
-                spreadPaging.explicitPageChanged()
-            }
-            let candidate = vm.pageTurnTarget(forSpreadID: nativeSpreadAnchor)
-            switch spreadPaging.settle(
-                logicalPage: vm.currentPage, candidate: candidate, totalPages: vm.totalPages
-            ) {
-            case .move(let page):
+        let onRest: () -> Void = {
+            switch vm.settleHorizontalPaging(surface, anchor: anchor.wrappedValue) {
+            case .move(let page) where !blocked:
                 navigate(.horizontalViewport(page))
-            case .restoreExplicitAnchor:
-                nativeSpreadAnchor = vm.currentSpreadIndex
+            case .move, .restoreExplicitAnchor:
+                anchor.wrappedValue = surface == .spread ? vm.currentSpreadIndex : vm.currentPage
             case .unchanged:
                 break
             }
-    }
+        }
 
-    private func settleSinglePagePaging() {
-            switch singlePagePaging.settle(
-                logicalPage: vm.currentPage, candidate: vm.lazyCurrentPage, totalPages: vm.totalPages
-            ) {
-            case .move(let page):
-                navigate(.horizontalViewport(page))
-            case .restoreExplicitAnchor:
-                vm.lazyCurrentPage = vm.currentPage
-            case .unchanged:
-                break
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                switch surface {
+                case .spread:
+                    ForEach(vm.spreads) { spread in
+                        spreadPageView(spread: spread)
+                            .containerRelativeFrame(.horizontal)
+                            .id(spread.id)
+                    }
+                case .single:
+                    ForEach(0..<vm.totalPages, id: \.self) { page in
+                        pageImage(index: page)
+                            .containerRelativeFrame(.horizontal)
+                            .id(page)
+                    }
+                }
             }
+            .scrollTargetLayout()
+            .background(alignment: .topLeading) {
+                if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
+                    EmptyView()
+                } else {
+                    ReaderLegacyScroll(onMovement: onMovement, onRest: onRest)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: anchor)
+        .scrollDisabled(blocked)
+        .environment(\.layoutDirection, readingDirection == .rightToLeft ? .rightToLeft : .leftToRight)
+        .onAppear {
+            if surface == .spread { nativeSpreadAnchor = vm.currentSpreadIndex }
+        }
+        .onDisappear {
+            vm.cancelHorizontalPaging(surface)
+            if surface == .single { zoomedSinglePages.removeAll() }
+            else { isZoomed = false }
+        }
+        .onChange(of: vm.currentSpreadIndex) { _, index in
+            if surface == .spread, nativeSpreadAnchor != index {
+                nativeSpreadAnchor = index
+                isZoomed = false
+            }
+        }
+        .onChange(of: vm.spreadLayoutRevision) { _, _ in
+            // A recycled ordinal can refer to different pages.
+            if surface == .spread { nativeSpreadAnchor = vm.currentSpreadIndex }
+        }
+        .onChange(of: blocked) { _, blocked in
+            if blocked { vm.invalidateHorizontalPaging() }
+        }
+        .modifier(ReaderNativePhase(onMovement: onMovement, onRest: onRest))
+        .accessibilityScrollAction { edge in
+            switch edge {
+            case .leading: handleKeyNavigation(forward: false)
+            case .trailing: handleKeyNavigation(forward: true)
+            default: break
+            }
+        }
+        .id(surface)
     }
-
     #endif
 
     // MARK: - macOS Page Reader
@@ -1046,7 +986,10 @@ struct ImageReaderView: View {
                 handleTapZone(location: location, viewSize: viewSize)
             },
             onZoomChanged: { zoomed in
-                isZoomed = zoomed
+                if active {
+                    if zoomed { vm.invalidateHorizontalPaging() }
+                    isZoomed = zoomed
+                }
             }
         )
         #if os(iOS)
@@ -1452,8 +1395,12 @@ struct ImageReaderView: View {
                         handleTapZone(location: location, viewSize: viewSize)
                     },
                     onZoomChanged: { zoomed in
-                        if zoomed { zoomedSinglePages.insert(index) }
-                        else { zoomedSinglePages.remove(index) }
+                        if zoomed {
+                            if vm.currentPage == index { vm.invalidateHorizontalPaging() }
+                            zoomedSinglePages.insert(index)
+                        } else {
+                            zoomedSinglePages.remove(index)
+                        }
                     }
                 )
                 // 单页菜单（对齐 Android GalleryActivity.showPageDialog）。
@@ -2443,7 +2390,8 @@ private struct ReaderNativePhase: ViewModifier {
         if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
             content.onScrollPhaseChange { _, phase in
                 switch phase {
-                case .tracking, .interacting, .decelerating, .animating: onMovement()
+                case .tracking, .interacting, .decelerating: onMovement()
+                case .animating: break
                 case .idle: onRest()
                 @unknown default: break
                 }

@@ -1,35 +1,39 @@
-/// Logical page state is deliberately separate from the native ScrollView's
-/// live anchor. Scroll moves with the finger; history/chrome commit on rest.
+/// One owner for a horizontal interaction, independent of how scrolling is observed.
 struct ReaderPagingCommit {
+    enum Surface: Hashable { case single, spread }
+
+    struct Origin: Equatable {
+        let surface: Surface
+        let page: Int
+        let selection: UInt64
+        let viewport: UInt64
+        let spreadLayout: UInt64
+    }
+
     enum Outcome: Equatable {
         case unchanged
         case move(to: Int)
         case restoreExplicitAnchor
     }
 
-    private var originalPage: Int?
-    private var superseded = false
+    private var origin: Origin?
 
-    /// Covers touch tracking, panning, deceleration, and a second touch that
-    /// interrupts deceleration. Don't start a new session until the view rests.
-    mutating func begin(from logicalPage: Int) {
-        if originalPage == nil {
-            originalPage = logicalPage
-            superseded = false
-        }
+    mutating func begin(_ candidate: Origin) {
+        // Tracking, dragging and a touch that interrupts inertia all belong to
+        // the same interaction until that surface rests or is removed.
+        if origin?.surface != candidate.surface { origin = candidate }
     }
 
-    mutating func explicitPageChanged() {
-        if originalPage != nil { superseded = true }
+    mutating func cancel(_ surface: Surface) {
+        if origin?.surface == surface { origin = nil }
     }
 
-    mutating func settle(logicalPage: Int, candidate: Int?, totalPages: Int) -> Outcome {
-        defer { self = ReaderPagingCommit() }
-        guard let originalPage else { return .unchanged }
-        // Compare the origin as well as the change event; a programmatic
-        // jump can arrive in the same transaction as the idle callback.
-        guard !superseded, originalPage == logicalPage else { return .restoreExplicitAnchor }
-        guard let candidate, candidate >= 0, candidate < totalPages, candidate != logicalPage else {
+    mutating func settle(at current: Origin, candidate: Int?, totalPages: Int) -> Outcome {
+        // Idle from an outgoing viewport cannot consume the incoming gesture.
+        guard let origin, origin.surface == current.surface else { return .unchanged }
+        self.origin = nil
+        guard origin == current else { return .restoreExplicitAnchor }
+        guard let candidate, (0..<totalPages).contains(candidate), candidate != current.page else {
             return .unchanged
         }
         return .move(to: candidate)

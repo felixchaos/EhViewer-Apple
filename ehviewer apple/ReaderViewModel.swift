@@ -180,6 +180,41 @@ class ReaderViewModel {
     private(set) var verticalPositionRequest: VerticalPositionRequest?
     @ObservationIgnored private var acceptsPageInput = false
     @ObservationIgnored private var pageTurnTask: Task<Void, Never>?
+    @ObservationIgnored private var horizontalPaging = ReaderPagingCommit()
+    @ObservationIgnored private var viewportRevision: UInt64 = 0
+    @ObservationIgnored private var viewportSize: CGSize?
+
+    private func pagingOrigin(_ surface: ReaderPagingCommit.Surface) -> ReaderPagingCommit.Origin {
+        .init(surface: surface, page: currentPage, selection: pageSelectionGeneration,
+              viewport: viewportRevision, spreadLayout: surface == .spread ? spreadLayoutRevision : 0)
+    }
+
+    private func acceptsHorizontalPaging(_ surface: ReaderPagingCommit.Surface) -> Bool {
+        acceptsPageInput && totalPages > 0 && layoutReadingDirection != .topToBottom &&
+            (surface == .spread) == isDoublePageEnabled
+    }
+
+    func beginHorizontalPaging(_ surface: ReaderPagingCommit.Surface) {
+        guard acceptsHorizontalPaging(surface) else { return }
+        horizontalPaging.begin(pagingOrigin(surface))
+    }
+
+    func cancelHorizontalPaging(_ surface: ReaderPagingCommit.Surface) {
+        horizontalPaging.cancel(surface)
+    }
+
+    func invalidateHorizontalPaging() {
+        viewportRevision &+= 1
+    }
+
+    func settleHorizontalPaging(_ surface: ReaderPagingCommit.Surface, anchor: Int?) -> ReaderPagingCommit.Outcome {
+        guard acceptsHorizontalPaging(surface) else {
+            horizontalPaging.cancel(surface)
+            return .unchanged
+        }
+        let candidate = surface == .spread ? pageTurnTarget(forSpreadID: anchor) : anchor
+        return horizontalPaging.settle(at: pagingOrigin(surface), candidate: candidate, totalPages: totalPages)
+    }
 
     func startPageInput() {
         acceptsPageInput = true
@@ -187,6 +222,7 @@ class ReaderViewModel {
 
     func stopPageInput() {
         acceptsPageInput = false
+        horizontalPaging = ReaderPagingCommit()
         pageTurnTask?.cancel()
         pageTurnTask = nil
         preloadTask?.cancel()
@@ -516,6 +552,11 @@ class ReaderViewModel {
     }
 
     func updateLayout(screenWidth: CGFloat, screenHeight: CGFloat) {
+        let size = CGSize(width: screenWidth, height: screenHeight)
+        if size != viewportSize {
+            viewportSize = size
+            invalidateHorizontalPaging()
+        }
         windowDefaultsToSpreads = screenWidth > screenHeight && screenWidth > 700
         resolveDoublePageMode()
     }
@@ -523,6 +564,7 @@ class ReaderViewModel {
     func updateReadingDirection(_ direction: ReadingDirection) {
         guard layoutReadingDirection != direction else { return }
         layoutReadingDirection = direction
+        invalidateHorizontalPaging()
         if direction == .topToBottom {
             verticalScrollPage = currentPage
             verticalPositionRequest = currentPage > 0 ? .init(page: currentPage, waitsForLayout: true) : nil
@@ -542,6 +584,7 @@ class ReaderViewModel {
     private func applyDoublePageMode(_ enabled: Bool) {
         guard enabled != isDoublePageEnabled else { return }
         isDoublePageEnabled = enabled
+        invalidateHorizontalPaging()
         #if os(iOS)
         if !enabled { discardSpreadComposition() }
         #endif
@@ -1021,6 +1064,7 @@ class ReaderViewModel {
         discardSpreadComposition()
         #endif
         readerImageSession &+= 1
+        horizontalPaging = ReaderPagingCommit()
         pageTurnTask?.cancel()
         pageTurnTask = nil
         verticalPositionRequest = nil
