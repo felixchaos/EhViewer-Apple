@@ -47,9 +47,8 @@ public actor DownloadManager {
 
     private struct FileDeletion {
         let gid: Int64
-        let title: String?
         let pages: Int
-        let confirmedDirectory: URL?
+        let directory: URL
     }
 
     // Batch execution order is independent of display and persisted metadata.
@@ -436,62 +435,80 @@ public actor DownloadManager {
         processQueue()
     }
 
-    /// 删除下载 (可选删除文件)
-    public func deleteDownload(gid: Int64, deleteFiles: Bool = false) {
-        deleteDownload(gid: gid, deleteFiles: deleteFiles, confirmedDirectory: nil)
+    public enum DeletionOutcome: Equatable, Sendable {
+        case deleted(Int)
+        case stale
+        case failed
     }
 
-    private func deleteDownload(gid: Int64, deleteFiles: Bool, confirmedDirectory: URL?) {
-        let task = downloadQueue.first(where: { $0.gallery.gid == gid })
-        if let identity = task?.recordIdentity { batchWaitingOrder.removeAll { $0 == identity } }
-        if activeAttempt?.gid == gid { retireActiveAttempt() }
-        downloadQueue.removeAll { $0.gallery.gid == gid }
-        try? database.deleteDownload(gid: gid)
-        // 列表行上的「已下载」标记要跟着消失
-        NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"),
-                                        object: nil,
-                                        userInfo: ["gid": gid, "downloading": false])
-
-        if deleteFiles {
-            let deletion = FileDeletion(
-                gid: gid, title: task?.gallery.bestTitle, pages: task?.gallery.pages ?? 0,
-                confirmedDirectory: confirmedDirectory
-            )
-            if runner?.attempt.gid == gid {
-                // The old transfer may already be in a disk write. Delete
-                // after it drains and before any replacement starts.
-                if pendingFileDeletion == nil { pendingFileDeletion = deletion }
-            } else {
-                removeFiles(deletion)
-            }
-        }
-
-        _ = closeNotificationBatchIfIdle()
-        processQueue()
+    @discardableResult
+    public func deleteDownload(gid: Int64, deleteFiles: Bool = false) -> DeletionOutcome {
+        guard let task = downloadQueue.first(where: { $0.gallery.gid == gid }) else { return .stale }
+        return commitDeletion([task], withFiles: deleteFiles, root: finishedDeletionRoot)
     }
 
-    /// Delete only the same completed tasks shown for confirmation. Rechecking
-    /// and deleting happen on this actor without a suspension between them.
-    public func deleteFinishedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL) {
+    /// Delete only the same completed tasks shown for confirmation.
+    @discardableResult
+    public func deleteFinishedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL) -> DeletionOutcome {
         deleteConfirmedDownloads(matching: identities, in: confirmedRoot, withFiles: true, onlyFinished: true)
     }
 
     /// A filter change or replacement with the same GID must not add a task
     /// to an already-confirmed deletion.
-    public func deleteConfirmedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL, withFiles: Bool) {
+    @discardableResult
+    public func deleteConfirmedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL,
+                                         withFiles: Bool) -> DeletionOutcome {
         deleteConfirmedDownloads(matching: identities, in: confirmedRoot, withFiles: withFiles, onlyFinished: false)
     }
 
-    private func deleteConfirmedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL, withFiles: Bool, onlyFinished: Bool) {
+    private func deleteConfirmedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL,
+                                          withFiles: Bool, onlyFinished: Bool) -> DeletionOutcome {
         let currentRoot = finishedDeletionRoot
-        guard confirmedRoot.isFileURL, confirmedRoot.path == currentRoot.path else { return }
-        for gid in identities.keys.sorted() {
-            guard let task = downloadQueue.first(where: { $0.gallery.gid == gid }),
-                  task.recordIdentity == identities[gid],
-                  !onlyFinished || getTaskState(gid: gid) == Self.stateFinish else { continue }
-            let name = Self.galleryDirectoryName(gid: gid, title: task.gallery.bestTitle)
-            deleteDownload(gid: gid, deleteFiles: withFiles, confirmedDirectory: currentRoot.appendingPathComponent(name))
+        guard confirmedRoot.isFileURL, confirmedRoot.path == currentRoot.path else { return .stale }
+        let targets = downloadQueue.filter { task in
+            let gid = task.gallery.gid
+            return identities[gid] == task.recordIdentity
+                && (!onlyFinished || getTaskState(gid: gid) == Self.stateFinish)
         }
+        return commitDeletion(targets, withFiles: withFiles, root: currentRoot)
+    }
+
+    private func commitDeletion(_ targets: [DownloadTask], withFiles: Bool, root: URL) -> DeletionOutcome {
+        guard !targets.isEmpty else { return .stale }
+        // Do not erase real files when the persistent database could not open.
+        guard !withFiles || !database.isDegraded || directoryOverride != nil else { return .failed }
+        let gids = targets.map { $0.gallery.gid }.sorted()
+        do {
+            try database.deleteRegisteredDownloads(gids: gids)
+        } catch {
+            return .failed
+        }
+
+        let removed = Set(gids)
+        let identities = Set(targets.map(\.recordIdentity))
+        batchWaitingOrder.removeAll { identities.contains($0) }
+        if let activeAttempt, removed.contains(activeAttempt.gid) { retireActiveAttempt() }
+        downloadQueue.removeAll { removed.contains($0.gallery.gid) }
+
+        for task in targets {
+            let gid = task.gallery.gid
+            if withFiles {
+                let title = task.gallery.bestTitle
+                let folder = root.appendingPathComponent(Self.galleryDirectoryName(gid: gid, title: title))
+                let deletion = FileDeletion(gid: gid, pages: task.gallery.pages, directory: folder)
+                if runner?.attempt.gid == gid {
+                    // Wait for all of the retired transfer's writes to drain.
+                    if pendingFileDeletion == nil { pendingFileDeletion = deletion }
+                } else {
+                    removeFiles(deletion)
+                }
+            }
+            NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"),
+                                            object: nil, userInfo: ["gid": gid, "downloading": false])
+        }
+        _ = closeNotificationBatchIfIdle()
+        processQueue()
+        return .deleted(gids.count)
     }
 
     private func removeFiles(_ deletion: FileDeletion) {
@@ -501,20 +518,7 @@ public actor DownloadManager {
             if directoryOverride == nil { SpiderDen.clearCache(forGid: deletion.gid, pages: deletion.pages) }
         }
         // Deferred cleanup must not pick up a later Settings change.
-        if let directory = deletion.confirmedDirectory {
-            try? FileManager.default.removeItem(at: directory)
-        } else if let title = deletion.title, !title.isEmpty {
-            try? FileManager.default.removeItem(at: galleryDirectory(gid: deletion.gid, title: title))
-        } else {
-            let prefix = "\(deletion.gid)-"
-            if let contents = try? FileManager.default.contentsOfDirectory(
-                at: downloadDirectory, includingPropertiesForKeys: nil
-            ) {
-                for item in contents where item.lastPathComponent.hasPrefix(prefix) {
-                    try? FileManager.default.removeItem(at: item)
-                }
-            }
-        }
+        try? FileManager.default.removeItem(at: deletion.directory)
     }
 
     public func getAllTasks() -> [DownloadTask] {

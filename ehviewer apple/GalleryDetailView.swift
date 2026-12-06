@@ -436,9 +436,10 @@ struct GalleryDetailView: View {
             Button("取消", role: .cancel) {}
             Button("移除下载文件", role: .destructive) {
                 Task {
-                    await DownloadManager.shared.deleteFinishedDownloads(
+                    let outcome = await DownloadManager.shared.deleteFinishedDownloads(
                         matching: [prompt.gid: prompt.identity], in: prompt.root
                     )
+                    outcome.reportFailure()
                     vm.downloadState = await DownloadManager.shared.getTaskState(gid: prompt.gid)
                 }
             }

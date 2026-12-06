@@ -195,7 +195,7 @@ struct DownloadsView: View {
     @State private var showMoveLabelSheet = false
 
     // MARK: - 单项删除确认 (Fix: 从 Row 移至父视图，避免 Timer 刷新销毁 @State)
-    @State private var deletingTaskGid: Int64? = nil
+    @State private var singleDeletionRequest: DeletionRequest?
     @State private var showSingleDeleteConfirm = false
     // 分享 (issue #2)
     @State private var showOfflineImportPicker = false
@@ -448,7 +448,7 @@ struct DownloadsView: View {
                 Button("删除记录和文件", role: .destructive) {
                     guard let request = finishedDeletionRequest else { return }
                     finishedDeletionRequest = nil
-                    vm.clearFinished(matching: request.targets, in: request.root)
+                    performDeletion(request, withFiles: true, onlyFinished: true)
                 }
                 Button("取消", role: .cancel) {
                     finishedDeletionRequest = nil
@@ -458,20 +458,9 @@ struct DownloadsView: View {
             }
             // 单项删除确认 (Fix: 放在父视图，不受 Timer 刷新影响)
             .confirmationDialog("确认删除下载？", isPresented: $showSingleDeleteConfirm, titleVisibility: .visible) {
-                Button("仅删除记录", role: .destructive) {
-                    if let gid = deletingTaskGid {
-                        vm.deleteTask(gid: gid, withFiles: false)
-                        storage.remove(gid: gid, withFiles: false)
-                    }
-                    deletingTaskGid = nil
-                }
-                Button("删除记录和文件", role: .destructive) {
-                    if let gid = deletingTaskGid {
-                        vm.deleteTask(gid: gid, withFiles: true)
-                        storage.remove(gid: gid, withFiles: true)
-                    }
-                    deletingTaskGid = nil
-                }
+                Button("仅删除记录", role: .destructive) { deleteSingle(withFiles: false) }
+                Button("删除记录和文件", role: .destructive) { deleteSingle(withFiles: true) }
+                Button("取消", role: .cancel) { singleDeletionRequest = nil }
             }
             .navigationDestination(item: $coverDetail) { $0.view() }
             .alert("本地导入信息", isPresented: Binding(
@@ -1620,7 +1609,8 @@ struct DownloadsView: View {
                     pause: { vm.pauseTask(gid: gid) },
                     resume: { vm.resumeTask(gid: gid) },
                     requestDelete: {
-                        deletingTaskGid = gid
+                        singleDeletionRequest = .init(targets: [gid: task.recordIdentity],
+                                                      root: DownloadManager.shared.finishedDeletionRoot)
                         showSingleDeleteConfirm = true
                     },
                     share: { Task { await shareGallery(task.gallery) } },
@@ -1961,10 +1951,32 @@ struct DownloadsView: View {
     private func batchDelete(withFiles: Bool) {
         guard let request = pendingBatchDeletion else { return }
         pendingBatchDeletion = nil
+        performDeletion(request, withFiles: withFiles, exitsSelection: true)
+    }
+
+    private func deleteSingle(withFiles: Bool) {
+        guard let request = singleDeletionRequest else { return }
+        singleDeletionRequest = nil
+        performDeletion(request, withFiles: withFiles)
+    }
+
+    private func performDeletion(_ request: DeletionRequest, withFiles: Bool, onlyFinished: Bool = false,
+                                 exitsSelection: Bool = false) {
         Task {
-            await DownloadManager.shared.deleteConfirmedDownloads(matching: request.targets, in: request.root, withFiles: withFiles)
+            let outcome = if onlyFinished {
+                await DownloadManager.shared.deleteFinishedDownloads(matching: request.targets, in: request.root)
+            } else {
+                await DownloadManager.shared.deleteConfirmedDownloads(matching: request.targets, in: request.root,
+                                                                      withFiles: withFiles)
+            }
             await vm.loadTasks()
-            exitSelectMode()
+            switch outcome {
+            case .deleted:
+                if exitsSelection { exitSelectMode() }
+                await calculateStorageSizes()
+            case .stale, .failed:
+                outcome.reportFailure()
+            }
         }
     }
 
@@ -2283,13 +2295,6 @@ class DownloadsViewModel {
         }
     }
 
-    func deleteTask(gid: Int64, withFiles: Bool = false) {
-        Task {
-            await DownloadManager.shared.deleteDownload(gid: gid, deleteFiles: withFiles)
-            await loadTasks()
-        }
-    }
-
     func pauseAll() {
         Task {
             // 使用 DownloadManager 的批量暂停，避免逐个暂停时 processQueue 不断启动下一个
@@ -2312,11 +2317,14 @@ class DownloadsViewModel {
         }
     }
 
-    func clearFinished(matching targets: [Int64: UUID], in root: URL) {
-        guard !targets.isEmpty else { return }
-        Task {
-            await DownloadManager.shared.deleteFinishedDownloads(matching: targets, in: root)
-            await loadTasks()
+}
+
+extension DownloadManager.DeletionOutcome {
+    @MainActor func reportFailure() {
+        switch self {
+        case .deleted: break
+        case .stale: EhToast.failure("下载记录或存储位置已更改，请重新选择。")
+        case .failed: EhToast.failure("无法删除下载记录。本地文件未删除。")
         }
     }
 }

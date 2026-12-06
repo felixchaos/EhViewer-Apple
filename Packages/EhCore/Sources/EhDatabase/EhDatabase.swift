@@ -152,6 +152,22 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    public enum DownloadDeletionError: Error, Sendable {
+        case recordMissing
+    }
+
+    /// Remove only registered downloads, in one transaction. If any row
+    /// cannot be deleted, the entire confirmed set must remain registered.
+    public func deleteRegisteredDownloads(gids: [Int64]) throws {
+        try dbQueue.write { db in
+            for gid in gids {
+                guard try DownloadRecord.deleteOne(db, key: gid) else {
+                    throw DownloadDeletionError.recordMissing
+                }
+            }
+        }
+    }
+
     // MARK: - Android library import
 
     public func previewAndroidLibrary(_ source: AndroidLibraryImport, historyLimit: Int)
