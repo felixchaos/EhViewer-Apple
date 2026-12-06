@@ -177,6 +177,12 @@ enum EhDatabaseSchema {
             }
         }
 
+        migrator.registerMigration("v7") { db in
+            try db.alter(table: "quickSearch") { t in
+                t.add(column: "sortPosition", .integer)
+            }
+        }
+
         return migrator
     }
 }

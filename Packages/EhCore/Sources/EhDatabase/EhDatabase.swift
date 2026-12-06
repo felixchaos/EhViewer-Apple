@@ -282,9 +282,34 @@ public final class EhDatabase: Sendable {
 
     // MARK: - 快速搜索操作
 
+    private static var orderedQuickSearches: QueryInterfaceRequest<QuickSearchRecord> {
+        // Explicitly placed searches first. Legacy and newly saved searches
+        // retain insertion order without rewriting their creation timestamps.
+        QuickSearchRecord.order(Column("sortPosition") == nil, Column("sortPosition").asc,
+                                Column("date").asc, Column("id").asc)
+    }
+
     public func getAllQuickSearches() throws -> [QuickSearchRecord] {
         try dbQueue.read { db in
-            try QuickSearchRecord.order(Column("date").asc).fetchAll(db)
+            try Self.orderedQuickSearches.fetchAll(db)
+        }
+    }
+
+    public enum QuickSearchOrderError: Error {
+        case staleOrder
+    }
+
+    public func reorderQuickSearches(from expectedIDs: [Int64], to desiredIDs: [Int64]) throws {
+        try dbQueue.write { db in
+            let storedIDs = try Self.orderedQuickSearches.fetchAll(db).compactMap(\.id)
+            guard expectedIDs == storedIDs,
+                  desiredIDs.count == storedIDs.count,
+                  Set(desiredIDs) == Set(storedIDs) else { throw QuickSearchOrderError.staleOrder }
+            guard storedIDs != desiredIDs else { return }
+            for (position, id) in desiredIDs.enumerated() {
+                try db.execute(sql: "UPDATE quickSearch SET sortPosition = ? WHERE id = ?",
+                               arguments: [position, id])
+            }
         }
     }
 
@@ -295,8 +320,12 @@ public final class EhDatabase: Sendable {
     }
 
     public func deleteQuickSearch(id: Int64) throws {
+        try deleteQuickSearches(ids: [id])
+    }
+
+    public func deleteQuickSearches(ids: [Int64]) throws {
         try dbQueue.write { db in
-            _ = try QuickSearchRecord.deleteOne(db, key: id)
+            for id in ids { _ = try QuickSearchRecord.deleteOne(db, key: id) }
         }
     }
 
@@ -867,6 +896,7 @@ public struct QuickSearchRecord: Codable, FetchableRecord, PersistableRecord, Se
     /// nil identifies legacy records, whose dormant mode and bounds stay ignored.
     public var browseSnapshotVersion: Int?
     public var date: Date
+    public var sortPosition: Int?
 
     public init(name: String? = nil, mode: Int = 0, category: Int = 0, keyword: String? = nil,
                 date: Date = .init()) {

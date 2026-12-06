@@ -570,6 +570,19 @@ enum EhOfflineUIFixture {
             UserDefaults.standard.set(["draft-kept l:\"english$\"", "draft-remove", "unrelated-history", "l:\"english$\" ice"], forKey: "ehSearchHistory")
         }
 
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_QUICK_SEARCH_ORDER"] == "1" {
+            let database = EhDatabase.shared
+            let names = ["Order Fixture One", "Order Fixture Two", "Order Fixture Three"]
+            let existing = (try? database.getAllQuickSearches()) ?? []
+            try? database.deleteQuickSearches(ids: existing.filter { names.contains($0.name ?? "") }.compactMap(\.id))
+            for (index, name) in names.enumerated() {
+                var row = QuickSearchRecord(name: name, keyword: "neutral \(index)",
+                                            date: Date(timeIntervalSince1970: Double(index)))
+                // Fixtures only: put the three test rows above prior test saves.
+                row.sortPosition = index - 3
+                try? database.insertQuickSearch(row)
+            }
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_READING_FILTER"] == "1" {
             AppSettings.shared.colorFilter = true
             AppSettings.shared.colorFilterColor = 0x80112233

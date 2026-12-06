@@ -40,6 +40,47 @@ struct QuickSearchPersistenceTests {
             #expect(record.pageTo == 0)
         }
     }
+    @Test func reorderedSearchesKeepDatesAndConditionsAfterMigrationAndReopen() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("v6.sqlite")
+        do {
+            let legacy = try DatabaseQueue(path: url.path)
+            try EhDatabaseSchema.makeMigrator().migrate(legacy, upTo: "v6")
+            try legacy.write { db in
+                try db.execute(sql: """
+                    INSERT INTO quickSearch (name, mode, category, keyword, minRating, pageFrom, pageTo,
+                                             date, browseSnapshotVersion)
+                    VALUES ('first', 5, 4, 'one', 4, 20, 60, 1700000000, 1),
+                           ('second', 0, 2, 'two', 0, 0, 0, 1700000000, null)
+                    """)
+            }
+        }
+        let db = try EhDatabase(storageURL: url)
+        let original = try db.getAllQuickSearches()
+        #expect(original.map(\.name) == ["first", "second"])
+        let originalIDs = original.compactMap(\.id)
+        let reordered = Array(originalIDs.reversed())
+        try db.reorderQuickSearches(from: originalIDs, to: reordered)
+        #expect(throws: EhDatabase.QuickSearchOrderError.staleOrder) {
+            try db.reorderQuickSearches(from: originalIDs, to: originalIDs)
+        }
+        #expect(throws: EhDatabase.QuickSearchOrderError.staleOrder) {
+            try db.reorderQuickSearches(from: reordered, to: [reordered[0], reordered[0]])
+        }
+        try db.insertQuickSearch(QuickSearchRecord(name: "new"))
+        let reopened = try EhDatabase(storageURL: url)
+        var rows = try reopened.getAllQuickSearches()
+        #expect(rows.map(\.name) == ["second", "first", "new"])
+        for index in 0..<2 {
+            rows[index].sortPosition = nil
+            #expect(rows[index] == original[1 - index])
+        }
+        try reopened.deleteQuickSearches(ids: [reordered[0]])
+        #expect(try reopened.getAllQuickSearches().map(\.name) == ["first", "new"])
+    }
+
     @Test func migrationPreservesLegacyRowsAndStoresFullSnapshot() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

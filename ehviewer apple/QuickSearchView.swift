@@ -212,10 +212,22 @@ struct QuickSearchView: View {
 
 struct QuickSearchDrawerContent: View {
     @State private var vm = QuickSearchViewModel()
+    @State private var pendingDeletion: [QuickSearchRecord] = []
+    #if os(iOS)
+    @State private var editMode: EditMode = .inactive
+    #endif
     @Binding var selectedSearch: QuickSearchRecord?
     let currentSearch: QuickSearchRecord?
     let onDismiss: () -> Void
     var onSubscriptions: (() -> Void)? = nil
+
+    private var isManaging: Bool {
+        #if os(iOS)
+        editMode.isEditing
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -230,6 +242,15 @@ struct QuickSearchDrawerContent: View {
                         .foregroundStyle(EhColor.label)
                 }
                 Spacer()
+                #if os(iOS)
+                if !vm.searches.isEmpty {
+                    Button(editMode.isEditing ? "完成" : "管理") {
+                        editMode = editMode.isEditing ? .inactive : .active
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("quick-search-manage")
+                }
+                #endif
                 // The drawer saves the applied request, not an unsubmitted edit.
                 Button {
                     guard let currentSearch else { return }
@@ -274,32 +295,58 @@ struct QuickSearchDrawerContent: View {
             } else {
                 List {
                     ForEach(vm.searches, id: \.id) { search in
-                        Button {
-                            selectedSearch = search
-                            onDismiss()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(search.name ?? QuickSearchView.translateKeyword(search.keyword) ?? "未命名")
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                if let scope = BrowseQuickSearchSnapshot.scopeTitle(search) {
-                                    Text(scope).font(.caption).foregroundStyle(EhColor.secondaryLabel)
+                        let title = search.name ?? QuickSearchView.translateKeyword(search.keyword) ?? "未命名"
+                        HStack(spacing: 8) {
+                            Button {
+                                guard !isManaging else { return }
+                                selectedSearch = search
+                                onDismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(title)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                    if let scope = BrowseQuickSearchSnapshot.scopeTitle(search) {
+                                        Text(scope).font(.caption).foregroundStyle(EhColor.secondaryLabel)
+                                    }
+                                    if let keyword = search.keyword, !keyword.isEmpty, search.name != nil {
+                                        Text(QuickSearchView.translateKeyword(keyword) ?? keyword)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
                                 }
-                                if let keyword = search.keyword, !keyword.isEmpty,
-                                   search.name != nil {
-                                    Text(QuickSearchView.translateKeyword(keyword) ?? keyword)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            if isManaging {
+                                Button(role: .destructive) {
+                                    pendingDeletion = [search]
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .frame(width: 36, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("删除 \(title)")
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
-                    .onDelete { vm.delete(at: $0) }
+                    .onMove { from, to in
+                        if !vm.move(from: from, to: to) {
+                            EhToast.failure("未能保存排序")
+                        }
+                    }
+                    #if os(macOS)
+                    .onDelete { offsets in
+                        pendingDeletion = offsets.compactMap { vm.searches.indices.contains($0) ? vm.searches[$0] : nil }
+                    }
+                    #endif
                 }
+                #if os(iOS)
+                .environment(\.editMode, $editMode)
+                #endif
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
             }
@@ -315,6 +362,24 @@ struct QuickSearchDrawerContent: View {
                 .ignoresSafeArea()
         }
         .task { vm.loadSearches() }
+        .alert("删除快速搜索？", isPresented: Binding(
+            get: { !pendingDeletion.isEmpty },
+            set: { if !$0 { pendingDeletion = [] } }
+        ), presenting: pendingDeletion) { records in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                if !vm.delete(records) { EhToast.failure("未能删除快速搜索") }
+                #if os(iOS)
+                if vm.searches.isEmpty { editMode = .inactive }
+                #endif
+            }
+        } message: { records in
+            if records.count == 1, let record = records.first {
+                Text(record.name ?? record.keyword ?? "未命名")
+            } else {
+                Text("将删除 \(records.count) 项已保存的搜索。")
+            }
+        }
     }
 }
 
@@ -602,16 +667,42 @@ class QuickSearchViewModel {
         }
     }
 
-    func delete(at offsets: IndexSet) {
-        for index in offsets {
-            guard let id = searches[index].id else { continue }
-            do {
-                try EhDatabase.shared.deleteQuickSearch(id: id)
-            } catch {
-                debugLog("Failed to delete quick search: \(error)")
-            }
+    func move(from offsets: IndexSet, to destination: Int) -> Bool {
+        let database = EhDatabase.shared
+        let previous = searches.compactMap(\.id)
+        guard !database.isDegraded, previous.count == searches.count,
+              offsets.allSatisfy(searches.indices.contains),
+              (0...searches.count).contains(destination) else { return false }
+        var reordered = previous
+        reordered.move(fromOffsets: offsets, toOffset: destination)
+        do {
+            try database.reorderQuickSearches(from: previous, to: reordered)
+            loadSearches()
+            return true
+        } catch {
+            debugLog("Failed to reorder quick searches: \(error)")
+            loadSearches()
+            return false
         }
-        searches.remove(atOffsets: offsets)
+    }
+
+    func delete(at offsets: IndexSet) {
+        let records = offsets.compactMap { searches.indices.contains($0) ? searches[$0] : nil }
+        if !delete(records) { EhToast.failure("未能删除快速搜索") }
+    }
+
+    func delete(_ records: [QuickSearchRecord]) -> Bool {
+        let database = EhDatabase.shared
+        guard !database.isDegraded else { return false }
+        do {
+            try database.deleteQuickSearches(ids: records.compactMap(\.id))
+            loadSearches()
+            return true
+        } catch {
+            debugLog("Failed to delete quick searches: \(error)")
+            loadSearches()
+            return false
+        }
     }
 }
 
