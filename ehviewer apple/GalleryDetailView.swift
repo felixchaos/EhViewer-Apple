@@ -1535,8 +1535,7 @@ class GalleryDetailViewModel {
 
     /// 在 loadDetail 成功后调用 — 避免 body 每次重算时读 UserDefaults
     func checkReadingProgress(gid: Int64) {
-        let key = "reading_progress_\(gid)"
-        hasReadingProgress = UserDefaults.standard.object(forKey: key) != nil
+        hasReadingProgress = ReaderProgressStore().savedPage(for: gid) != nil
     }
 
     func startDownload(gallery: GalleryInfo, quality: DownloadQuality? = nil) async {

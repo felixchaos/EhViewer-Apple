@@ -301,7 +301,7 @@ struct GalleryPreviewsView: View {
     
     /// 已读到的页索引（0-based）。与列表行、详情页读同一个键。
     private var readUpTo: Int {
-        UserDefaults.standard.integer(forKey: "reading_progress_\(gid)")
+        ReaderProgressStore().savedPage(for: gid) ?? 0
     }
 
     @ViewBuilder

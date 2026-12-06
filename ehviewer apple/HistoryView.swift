@@ -397,16 +397,14 @@ struct HistoryView: View {
     private func resumeReading(_ record: HistoryRecord) {
         resumeItem = ReaderLaunchItem(
             gid: record.gid, token: record.token, pages: record.pages, previewSet: nil,
-            initialPage: UserDefaults.standard.object(forKey: "reading_progress_\(record.gid)") as? Int
+            initialPage: ReaderProgressStore().savedPage(for: record.gid)
         )
     }
 
     /// 0...1 的阅读进度；没读过或页数未知则不显示
     private func readProgress(for record: HistoryRecord) -> Double? {
         guard record.pages > 0,
-              let index = UserDefaults.standard.object(
-                forKey: "reading_progress_\(record.gid)"
-              ) as? Int, index > 0 else { return nil }
+              let index = ReaderProgressStore().savedPage(for: record.gid), index > 0 else { return nil }
         return Double(index + 1) / Double(record.pages)
     }
 

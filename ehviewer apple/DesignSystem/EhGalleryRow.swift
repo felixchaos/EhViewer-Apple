@@ -366,7 +366,7 @@ extension EhGalleryRow {
             meta.append(.init("\(gallery.pages)P"))
         }
         if settings.showReadProgress, gallery.pages > 0 {
-            let index = UserDefaults.standard.integer(forKey: "reading_progress_\(gallery.gid)")
+            let index = ReaderProgressStore().savedPage(for: gallery.gid) ?? 0
             if index > 0 {
                 meta.append(.init("读至 \(index + 1)", color: EhColor.accent))
             }

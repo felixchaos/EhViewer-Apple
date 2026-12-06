@@ -227,7 +227,6 @@ struct DownloadsView: View {
 
     // MARK: - 存储信息
     @State private var storage = DownloadStorageSnapshot()
-    @State private var readingProgress: [Int64: Int] = [:]  // gid -> page index
 
     init(workspaceRoute: TagWorkspaceRoute? = nil, persistsPreferences: Bool = true,
          notification: DownloadNotificationDestination? = nil) {
@@ -533,7 +532,6 @@ struct DownloadsView: View {
             if loadLabels(), persistsPreferences, notification == nil {
                 reconcileRememberedLabels()
             }
-            await loadReadingProgress()
             await calculateStorageSizes()
         }
         // 在别处点了下载要立刻出现在这一页。
@@ -738,23 +736,6 @@ struct DownloadsView: View {
     /// 格式化文件大小
     static func formatFileSize(_ bytes: Int64) -> String {
         StorageUtils.formatFileSize(bytes)
-    }
-
-    // MARK: - 阅读进度
-
-    private func loadReadingProgress() async {
-        let tasks = vm.tasks
-        let progress: [Int64: Int] = await Task.detached {
-            var result: [Int64: Int] = [:]
-            for task in tasks {
-                let key = "reading_progress_\(task.gallery.gid)"
-                if let page = UserDefaults.standard.object(forKey: key) as? Int {
-                    result[task.gallery.gid] = page
-                }
-            }
-            return result
-        }.value
-        readingProgress = progress
     }
 
     // MARK: - 过滤后的任务列表
@@ -1591,7 +1572,7 @@ struct DownloadsView: View {
                     Image(systemName: selectedGids.contains(gid) ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                         .foregroundStyle(selectedGids.contains(gid) ? Color.accentColor : Color.secondary)
-                    DownloadTaskRow(task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid])
+                    DownloadTaskRow(task: task, storageSize: storage.sizes[gid])
                 }
                 .contentShape(Rectangle())
             }
@@ -1606,7 +1587,7 @@ struct DownloadsView: View {
             let imported = OfflineGallery.isImported(gid: gid, token: task.gallery.token)
             let scopeID = coverDragScopeID
             DownloadTaskRow(
-                task: task, readingPage: readingProgress[gid], storageSize: storage.sizes[gid],
+                task: task, storageSize: storage.sizes[gid],
                 onTagTap: tagTap,
                 coverAction: .init(
                     title: imported ? "本地导入信息" : "查看画廊详情",
@@ -1874,18 +1855,13 @@ struct DownloadsView: View {
         vm.tasks.filter { $0.label == label }.count
     }
 
-    /// 重置所有下载画廊的阅读进度 (对齐 Android DownloadManager.resetAllReadingProgress)
-    ///
-    /// 阅读进度存在 UserDefaults 的 reading_progress_<gid> 里，
-    /// 只清进度，不动已下载的文件。
+    /// Reset saved pages for the download queue, without changing files or History.
     private func resetAllReadingProgress() {
-        for task in vm.tasks {
-            UserDefaults.standard.removeObject(forKey: "reading_progress_\(task.gallery.gid)")
+        let gids = Set(vm.tasks.map { $0.gallery.gid })
+        if ReaderProgressStore().resetSavedPages(for: gids) {
+            NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
         }
-        Task {
-            await loadReadingProgress()
-            EhToast.success("已重置 \(vm.tasks.count) 本的阅读进度")
-        }
+        EhToast.success("已重置 \(gids.count) 本的阅读进度")
     }
 
     @discardableResult
@@ -2049,7 +2025,6 @@ struct DownloadsView: View {
 
 struct DownloadTaskRow: View {
     let task: DownloadTask
-    let readingPage: Int?      // 阅读进度 (当前页索引)
     let storageSize: Int64?    // 画廊占用空间 (字节)
     var onTagTap: ((String) -> Void)? = nil
     var coverAction: EhGalleryRow.CoverAction? = nil
@@ -2063,12 +2038,6 @@ struct DownloadTaskRow: View {
         let requestDelete: () -> Void
         let share: () -> Void
         let airDrop: () -> Void
-    }
-
-    /// 已读比例，画在封面底部
-    private var readProgressFraction: Double? {
-        guard let page = readingPage, task.gallery.pages > 0 else { return nil }
-        return Double(page + 1) / Double(task.gallery.pages)
     }
 
     /// 状态色：完成绿 / 下载中琥珀 / 失败红 / 其余次级

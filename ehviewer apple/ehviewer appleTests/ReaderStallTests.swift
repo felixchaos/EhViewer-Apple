@@ -359,6 +359,24 @@ struct ReaderOpeningTests {
         }
     }
 
+    @Test func resettingDownloadPagesOnlyRefreshesMatchedResume() throws {
+        try withStore { progress, _ in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            progress.save(3, for: 41)
+            progress.save(0, for: 42)
+            progress.save(5, for: 43)
+            progress.setRecentGallery(42, at: now)
+            #expect(!progress.resetSavedPages(for: [41]))
+            #expect(progress.savedPage(for: 41) == nil)
+            #expect(progress.savedPage(for: 42) == 0)
+            #expect(progress.resetSavedPages(for: [42, 99]))
+            #expect(progress.savedPage(for: 42) == nil)
+            #expect(progress.savedPage(for: 43) == 5)
+            #expect(progress.recentGalleryID(now: now, maxAge: 86_400) == 42)
+            #expect(!progress.resetSavedPages(for: [42]))
+        }
+    }
+
     @Test func clearingRecentGalleryPreservesSavedFirstPageAndOtherPages() throws {
         try withStore { progress, defaults in
             let now = Date(timeIntervalSince1970: 1_800_000_000)

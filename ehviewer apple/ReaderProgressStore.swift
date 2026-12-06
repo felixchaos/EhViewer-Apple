@@ -19,6 +19,17 @@ nonisolated struct ReaderProgressStore {
         defaults.set(page, forKey: key(for: galleryID))
     }
 
+    /// Clears only the selected saved pages, leaving History and the recent target intact.
+    /// Returns true when the Home resume snapshot needs to be refreshed.
+    @discardableResult
+    func resetSavedPages(for galleryIDs: Set<Int64>) -> Bool {
+        let refreshResume = recentGalleryID.map { galleryIDs.contains($0) && savedPage(for: $0) != nil } ?? false
+        for galleryID in galleryIDs {
+            defaults.removeObject(forKey: key(for: galleryID))
+        }
+        return refreshResume
+    }
+
     var recentGalleryID: Int64? {
         (defaults.object(forKey: Self.recentGalleryKey) as? NSNumber)?.int64Value
     }
