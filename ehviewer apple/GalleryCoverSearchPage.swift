@@ -66,7 +66,9 @@ struct GalleryCoverSearchPage: View {
             }
         }
         .navigationTitle("封面搜索")
+        #if os(iOS)
         .ehHidesTabBar()
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)

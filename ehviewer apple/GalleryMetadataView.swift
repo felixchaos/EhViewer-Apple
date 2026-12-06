@@ -87,7 +87,9 @@ struct GalleryMetadataView: View {
         }
         .accessibilityIdentifier("gallery-info-scroll")
         .navigationTitle("画廊信息")
+        #if os(iOS)
         .ehHidesTabBar()
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
