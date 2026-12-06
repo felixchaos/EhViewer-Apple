@@ -104,6 +104,49 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         XCTAssertNotNil(waitForMetrics(app) { abs($0.width - fit.width) <= 2 && abs($0.x) <= 2 })
     }
 
+    @MainActor func testFreshVerticalDragPersistsAcrossPageBoundaryAndReopensThere() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openVerticalReader(legacy: true, splitCenter: true)
+        let controls = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.62))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.76))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.23))
+        let close = app.buttons["reader-close"]
+        let pages = app.buttons["reader-pages"]
+        func revealDirectory() {
+            if !close.isHittable { controls.tap() }
+            if !pages.isHittable { controls.tap() }
+            XCTAssertTrue(pages.waitForExistence(timeout: 5))
+            pages.tap()
+        }
+        // Scroll beyond the first synthetic image using real drags, not a jump
+        // command. The visible top ID must make it all the way to persistence.
+        let before = try XCTUnwrap(waitForMetrics(app) { $0.width > 0 })
+        if close.isHittable {
+            controls.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+        for _ in 0..<4 {
+            bottom.press(forDuration: 0.08, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        }
+        let after = try XCTUnwrap(waitForMetrics(app) { $0.y > before.y + 1_150 },
+                                  "The drag must reach the following image before checking progress.")
+        let tracking = app.staticTexts["Fixture vertical reader"].value as? String
+        print("Vertical fresh drag offset \(before.y) -> \(after.y), position \(tracking ?? "unknown")")
+        revealDirectory()
+        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
+        let title = app.navigationBars.firstMatch.identifier
+        XCTAssertNotEqual(title, "跳转到第 1 页")
+        XCTAssertTrue(title.hasPrefix("跳转到第 "), title)
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        let resume = app.buttons["继续阅读"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        revealDirectory()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testLegacyVerticalZoomCanScrollAndRestoreToolbar() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openVerticalReader(legacy: true)

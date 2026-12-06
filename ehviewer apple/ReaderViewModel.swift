@@ -183,6 +183,23 @@ class ReaderViewModel {
     @ObservationIgnored private var horizontalPaging = ReaderPagingCommit()
     @ObservationIgnored private var viewportRevision: UInt64 = 0
     @ObservationIgnored private var viewportSize: CGSize?
+    #if os(iOS)
+    @ObservationIgnored private var verticalViewportNeedsInput = true
+
+    /// ScrollView can publish a different top ID while preserving the same
+    /// artwork offset through a resize, pinch, or explicit page placement.
+    func requireFreshVerticalViewportInput() {
+        verticalViewportNeedsInput = true
+    }
+
+    /// Only a fresh native drag or an explicit viewport step releases the
+    /// layout hold. Programmatic repositioning is not a reading action.
+    func beginVerticalViewportInput() {
+        guard acceptsPageInput, layoutReadingDirection == .topToBottom else { return }
+        verticalViewportNeedsInput = false
+    }
+    #endif
+
 
     private func pagingOrigin(_ surface: ReaderPagingCommit.Surface) -> ReaderPagingCommit.Origin {
         .init(surface: surface, page: currentPage, selection: pageSelectionGeneration,
@@ -222,6 +239,9 @@ class ReaderViewModel {
 
     func stopPageInput() {
         acceptsPageInput = false
+        #if os(iOS)
+        requireFreshVerticalViewportInput()
+        #endif
         horizontalPaging = ReaderPagingCommit()
         pageTurnTask?.cancel()
         pageTurnTask = nil
@@ -263,6 +283,9 @@ class ReaderViewModel {
             keepsChrome = false
         case let .verticalViewport(page):
             guard layoutReadingDirection == .topToBottom else { return nil }
+            #if os(iOS)
+            guard !verticalViewportNeedsInput else { return nil }
+            #endif
             target = page
             viewportIsVertical = true
             keepsChrome = false
@@ -275,6 +298,9 @@ class ReaderViewModel {
         verticalScrollPage = target
         syncSpreadIndex()
         if !viewportIsVertical && layoutReadingDirection == .topToBottom {
+            #if os(iOS)
+            requireFreshVerticalViewportInput()
+            #endif
             verticalPositionRequest = .init(page: target, waitsForLayout: false)
         }
         progress.save(target, for: gid)
@@ -556,6 +582,9 @@ class ReaderViewModel {
         if size != viewportSize {
             viewportSize = size
             invalidateHorizontalPaging()
+            #if os(iOS)
+            requireFreshVerticalViewportInput()
+            #endif
         }
         windowDefaultsToSpreads = screenWidth > screenHeight && screenWidth > 700
         resolveDoublePageMode()
@@ -566,6 +595,9 @@ class ReaderViewModel {
         layoutReadingDirection = direction
         invalidateHorizontalPaging()
         if direction == .topToBottom {
+            #if os(iOS)
+            requireFreshVerticalViewportInput()
+            #endif
             verticalScrollPage = currentPage
             verticalPositionRequest = currentPage > 0 ? .init(page: currentPage, waitsForLayout: true) : nil
         } else {
@@ -1021,8 +1053,11 @@ class ReaderViewModel {
         // presentation anchors coherent even when the logical page stays put.
         lazyCurrentPage = currentPage
         verticalScrollPage = currentPage
-        if layoutReadingDirection == .topToBottom, currentPage > 0 {
-            verticalPositionRequest = .init(page: currentPage, waitsForLayout: true)
+        if layoutReadingDirection == .topToBottom {
+            #if os(iOS)
+            requireFreshVerticalViewportInput()
+            #endif
+            verticalPositionRequest = currentPage > 0 ? .init(page: currentPage, waitsForLayout: true) : nil
         }
         if isDoublePageEnabled {
             syncSpreadIndex()

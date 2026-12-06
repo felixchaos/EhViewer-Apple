@@ -47,7 +47,7 @@ final class ReaderVerticalMediaScroll {
     }
 
     /// Returns true when the vertical scroll view handled the step, including at its ends.
-    func step(forward: Bool, pageSpacing: CGFloat) -> Bool {
+    func step(forward: Bool, pageSpacing: CGFloat, onMovement: () -> Void) -> Bool {
         guard let scroll = containingScrollView(), scroll.bounds.height > 0 else { return false }
         let insets = scroll.adjustedContentInset
         let top = -insets.top
@@ -58,6 +58,7 @@ final class ReaderVerticalMediaScroll {
         let stride = max(1, viewport - pageSpacing)
         let target = min(bottom, max(top, current + (forward ? stride : -stride)))
         if abs(target - current) > 0.5 {
+            onMovement()
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target),
                                     animated: !UIAccessibility.isReduceMotionEnabled)
         }
@@ -79,6 +80,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
     let target: ReaderVerticalMediaScroll
     let onPinch: (UIGestureRecognizer.State, CGFloat, UnitPoint) -> Void
     let onLegacyTap: (Int, CGPoint, CGSize) -> Void
+    let onFreshDrag: () -> Void
 
     func makeUIView(context: Context) -> AnchorView {
         let anchor = AnchorView()
@@ -87,6 +89,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
         anchor.target = target
         anchor.onPinch = onPinch
         anchor.onLegacyTap = onLegacyTap
+        anchor.onFreshDrag = onFreshDrag
         target.anchor = anchor
         return anchor
     }
@@ -94,6 +97,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
     func updateUIView(_ anchor: AnchorView, context: Context) {
         anchor.onPinch = onPinch
         anchor.onLegacyTap = onLegacyTap
+        anchor.onFreshDrag = onFreshDrag
         anchor.attachToCurrentScrollView()
     }
 
@@ -106,6 +110,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
         weak var target: ReaderVerticalMediaScroll?
         var onPinch: ((UIGestureRecognizer.State, CGFloat, UnitPoint) -> Void)?
         var onLegacyTap: ((Int, CGPoint, CGSize) -> Void)?
+        var onFreshDrag: (() -> Void)?
         private var tapRecognizers: [UITapGestureRecognizer] = []
         private weak var scroll: UIScrollView?
         private weak var pinch: UIPinchGestureRecognizer?
@@ -131,6 +136,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
             let recognizer = UIPinchGestureRecognizer(target: self, action: #selector(didPinch(_:)))
             recognizer.delegate = self
             next.addGestureRecognizer(recognizer)
+            next.panGestureRecognizer.addTarget(self, action: #selector(didPan(_:)))
             scroll = next
             pinch = recognizer
             if ReaderLegacyGesturePath.enabled {
@@ -147,6 +153,7 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
 
         func detach() {
             contentSizeObservation = nil
+            scroll?.panGestureRecognizer.removeTarget(self, action: #selector(didPan(_:)))
             if let pinch {
                 if pinch.state == .began || pinch.state == .changed { onPinch?(.cancelled, 1, .center) }
                 scroll?.removeGestureRecognizer(pinch)
@@ -177,6 +184,14 @@ struct ReaderVerticalMediaScrollAnchor: UIViewRepresentable {
             onLegacyTap?(tap.numberOfTapsRequired,
                          CGPoint(x: point.x - scroll.bounds.minX, y: point.y - scroll.bounds.minY),
                          scroll.bounds.size)
+        }
+
+        @objc private func didPan(_ pan: UIPanGestureRecognizer) {
+            guard pan.state == .began else { return }
+            // Indirect/pointer drags may have zero direct touches; pinches
+            // still must not reopen the viewport's progress writes.
+            guard pan.numberOfTouches <= 1, pinch?.state != .began, pinch?.state != .changed else { return }
+            onFreshDrag?()
         }
 
         @objc private func didPinch(_ gesture: UIPinchGestureRecognizer) {

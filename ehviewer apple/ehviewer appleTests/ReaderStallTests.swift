@@ -193,11 +193,28 @@ struct ReaderNavigationCommandTests {
         #expect(vm.navigate(.step(forward: false, automatic: false), progress: progress)?.page == 6)
         #expect(vm.verticalPositionRequest?.page == 6)
         let request = vm.verticalPositionRequest
+        #if os(iOS)
+        #expect(vm.navigate(.verticalViewport(5), progress: progress) == nil)
+        #expect(progress.savedPage(for: 91) == 6)
+        vm.beginVerticalViewportInput()
+        #endif
         #expect(vm.navigate(.verticalViewport(5), progress: progress)?.page == 5)
         #expect(vm.verticalPositionRequest == request)
         #expect(vm.navigate(.verticalViewport(5), progress: progress) == nil)
         #expect(vm.navigate(.seek(-1), progress: progress) == nil)
         #expect(progress.savedPage(for: 91) == 5)
+        #if os(iOS)
+        vm.requireFreshVerticalViewportInput()
+        #expect(vm.navigate(.verticalViewport(8), progress: progress) == nil)
+        #expect(progress.savedPage(for: 91) == 5)
+        vm.beginVerticalViewportInput()
+        #expect(vm.navigate(.verticalViewport(4), progress: progress)?.page == 4)
+        vm.updateLayout(screenWidth: 830, screenHeight: 410)
+        #expect(vm.navigate(.verticalViewport(6), progress: progress) == nil)
+        #expect(progress.savedPage(for: 91) == 4)
+        vm.beginVerticalViewportInput()
+        #expect(vm.navigate(.verticalViewport(5), progress: progress)?.page == 5)
+        #endif
 
         vm.stopPageInput()
         #expect(vm.navigate(.jump(2), progress: progress) == nil)

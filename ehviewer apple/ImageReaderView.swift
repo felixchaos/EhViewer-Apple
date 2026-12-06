@@ -614,9 +614,12 @@ struct ImageReaderView: View {
     }
 
     private func stepFromPagingKey(forward: Bool) {
-        if readingDirection == .topToBottom,
-           verticalMediaScroll.step(forward: forward, pageSpacing: verticalPageInterval ? 8 * verticalZoom : 0) {
-            return
+        if readingDirection == .topToBottom {
+            guard !verticalPinchActive, !showSettings, !showPageGrid else { return }
+            if verticalMediaScroll.step(forward: forward, pageSpacing: verticalPageInterval ? 8 * verticalZoom : 0,
+                                        onMovement: vm.beginVerticalViewportInput) {
+                return
+            }
         }
         handleKeyNavigation(forward: forward)
     }
@@ -1169,6 +1172,10 @@ struct ImageReaderView: View {
                         } else if !verticalPinchActive {
                             handleSettledVerticalTap(at: location, size: size)
                         }
+                    } onFreshDrag: {
+                        if !verticalPinchActive && !showSettings && !showPageGrid {
+                            vm.beginVerticalViewportInput()
+                        }
                     }
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
@@ -1186,6 +1193,13 @@ struct ImageReaderView: View {
             .modifier(ReaderNativeWidthChange {
                 Task { @MainActor in verticalMediaScroll.applyZoomAfterLayout() }
             })
+            .accessibilityScrollAction { edge in
+                switch edge {
+                case .top: stepFromPagingKey(forward: false)
+                case .bottom: stepFromPagingKey(forward: true)
+                default: break
+                }
+            }
             .simultaneousGesture(
                 SpatialTapGesture(count: 2).onEnded { value in
                     handleVerticalDoubleTap(at: value.location, size: geometry.size, viewportWidth: viewportWidth)
@@ -1249,6 +1263,7 @@ struct ImageReaderView: View {
         switch phase {
         case .began:
             if let anchor = verticalMediaScroll.zoomAnchor(at: location, scale: verticalZoom) {
+                vm.requireFreshVerticalViewportInput()
                 verticalPinch = (verticalZoom, anchor)
                 verticalPinchActive = true
             }
@@ -1274,6 +1289,7 @@ struct ImageReaderView: View {
                                  viewportWidth: CGFloat) {
         let next = min(3, max(1, requested))
         guard abs(next - verticalZoom) * viewportWidth > 0.5 else { return }
+        vm.requireFreshVerticalViewportInput()
         verticalMediaScroll.prepareZoom(width: viewportWidth * next, offset: anchor.offset(at: next))
         verticalZoom = next
     }
