@@ -109,7 +109,7 @@ struct ReaderResizeTests {
     @Test func unfoldingAndRefoldingPreserveTheSecondaryLogicalPage() {
         let vm = ReaderViewModel()
         vm.totalPages = 10
-        vm.currentPage = 4
+        vm.applyOpeningPage(4, galleryID: vm.gid)
         vm.lazyCurrentPage = 4
         vm.computeSpreads()
 
@@ -131,7 +131,7 @@ struct ReaderResizeTests {
     @Test func rotationKeepsCoverAndVerticalAnchorAndHonorsManualMode() {
         let vm = ReaderViewModel()
         vm.totalPages = 10
-        vm.currentPage = 0
+        vm.applyOpeningPage(0, galleryID: vm.gid)
         vm.verticalScrollPage = 0
         vm.updateLayout(screenWidth: 820, screenHeight: 650)
         #expect(vm.spreads.first?.pages == [0])
@@ -145,7 +145,7 @@ struct ReaderResizeTests {
     @Test func verticalLayoutDoesNotAutoPairAndKeepsManualSinglePageOnReturn() {
         let vm = ReaderViewModel()
         vm.totalPages = 5
-        vm.currentPage = 2
+        vm.applyOpeningPage(2, galleryID: vm.gid)
         vm.updateReadingDirection(.topToBottom)
         vm.updateLayout(screenWidth: 820, screenHeight: 650)
         vm.computeSpreads()
@@ -165,11 +165,52 @@ struct ReaderResizeTests {
 }
 
 @MainActor
+struct ReaderNavigationCommandTests {
+    @Test func controlsAndViewportsShareOneSelectionAndOneProgressWritePath() throws {
+        let suite = "reader-command-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let progress = ReaderProgressStore(defaults: defaults)
+        let vm = ReaderViewModel()
+        _ = vm.prepareForGallery(targetGid: 91, targetToken: "fixture")
+        vm.totalPages = 10
+        vm.startPageInput()
+        defer { vm.stopPageInput() }
+        vm.updateLayout(screenWidth: 1024, screenHeight: 680)
+
+        #expect(vm.navigate(.seek(4), progress: progress)?.hidesChrome == false)
+        #expect(progress.savedPage(for: 91) == 4)
+        #expect(vm.currentSpreadIndex == vm.spreadIndex(for: 4))
+        #expect(vm.navigate(.step(forward: true, automatic: true), progress: progress)?.page == 5)
+        #expect(vm.navigate(.horizontalViewport(7), progress: progress)?.hidesChrome == true)
+        #expect(progress.savedPage(for: 91) == 7)
+
+        vm.updateReadingDirection(.topToBottom)
+        vm.updateLayout(screenWidth: 410, screenHeight: 830)
+        #expect(vm.currentPage == 7)
+        #expect(progress.savedPage(for: 91) == 7)
+        #expect(vm.navigate(.horizontalViewport(0), progress: progress) == nil)
+        #expect(vm.navigate(.step(forward: false, automatic: false), progress: progress)?.page == 6)
+        #expect(vm.verticalPositionRequest?.page == 6)
+        let request = vm.verticalPositionRequest
+        #expect(vm.navigate(.verticalViewport(5), progress: progress)?.page == 5)
+        #expect(vm.verticalPositionRequest == request)
+        #expect(vm.navigate(.verticalViewport(5), progress: progress) == nil)
+        #expect(vm.navigate(.seek(-1), progress: progress) == nil)
+        #expect(progress.savedPage(for: 91) == 5)
+
+        vm.stopPageInput()
+        #expect(vm.navigate(.jump(2), progress: progress) == nil)
+        #expect(progress.savedPage(for: 91) == 5)
+    }
+}
+
+@MainActor
 struct ReaderWidePageTests {
     private func makeReader() -> ReaderViewModel {
         let vm = ReaderViewModel()
         vm.totalPages = 9
-        vm.currentPage = 4
+        vm.applyOpeningPage(4, galleryID: vm.gid)
         vm.updateLayout(screenWidth: 1024, screenHeight: 680)
         return vm
     }
@@ -307,7 +348,7 @@ struct ReaderOpeningTests {
             vm.gid = 42
             vm.token = "fixture"
             vm.totalPages = 12
-            vm.currentPage = 1
+            vm.applyOpeningPage(1, galleryID: vm.gid)
             vm.isDoublePageEnabled = true
             vm.computeSpreads()
             progress.save(7, for: 42)
@@ -1121,7 +1162,7 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         let second = page(CGSize(width: 32, height: 32), color: .blue)
         let model = ReaderViewModel()
         model.totalPages = 5
-        model.currentPage = 2
+        model.applyOpeningPage(2, galleryID: model.gid)
         model.cachedImages[1] = first
         model.cachedImages[2] = second
         model.setDoublePagePreference(true)
@@ -1337,7 +1378,7 @@ struct ReaderNavigationMaintenanceTests {
         let vm = ReaderViewModel()
         vm.totalPages = 120
         vm.updateLayout(screenWidth: 1024, screenHeight: 768)
-        vm.currentPage = 3
+        vm.applyOpeningPage(3, galleryID: vm.gid)
         let oldLoad = HeldReaderCacheLookup()
         let newestPrefetch = HeldReaderCacheLookup()
         var preloadAnchors: [Int] = []
@@ -1349,7 +1390,7 @@ struct ReaderNavigationMaintenanceTests {
             }, prefetch: { preloadAnchors.append($0) })
         }
         await oldLoad.waitUntilStarted()
-        vm.currentPage = 83
+        vm.applyOpeningPage(83, galleryID: vm.gid)
         await vm.onPageChange(83, load: { page in
             vm.cachedImages[page] = PlatformImage()
         }, prefetch: { page in
@@ -1376,7 +1417,7 @@ struct ReaderNavigationMaintenanceTests {
         let vm = ReaderViewModel()
         vm.totalPages = 120
         vm.updateLayout(screenWidth: 1024, screenHeight: 768)
-        vm.currentPage = 83
+        vm.applyOpeningPage(83, galleryID: vm.gid)
         let secondaryHTML = HeldReaderCacheLookup()
         var resolvingSecondary = false
         var secondaryURLReady = false
@@ -1418,7 +1459,7 @@ struct ReaderNavigationMaintenanceTests {
     @Test func returningToSamePageDoesNotReviveOlderMaintenance() async {
         let vm = ReaderViewModel()
         vm.totalPages = 120
-        vm.currentPage = 3
+        vm.applyOpeningPage(3, galleryID: vm.gid)
         let oldLoad = HeldReaderCacheLookup()
         var preloadAnchors: [Int] = []
         let old = Task {
@@ -1426,8 +1467,8 @@ struct ReaderNavigationMaintenanceTests {
                                   prefetch: { preloadAnchors.append($0) })
         }
         await oldLoad.waitUntilStarted()
-        vm.currentPage = 83
-        vm.currentPage = 3
+        vm.applyOpeningPage(83, galleryID: vm.gid)
+        vm.applyOpeningPage(3, galleryID: vm.gid)
         // Re-selecting the same page already supersedes old work, even before the
         // new callback is scheduled on the actor.
         await oldLoad.finish()

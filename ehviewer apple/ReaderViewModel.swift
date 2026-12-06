@@ -143,7 +143,7 @@ class ReaderViewModel {
 
     // MARK: - Page State
 
-    var currentPage: Int = 0 {
+    private(set) var currentPage: Int = 0 {
         didSet {
             if currentPage != oldValue { pageSelectionGeneration &+= 1 }
         }
@@ -157,6 +157,105 @@ class ReaderViewModel {
     var lazyCurrentPage: Int? = 0
     /// Perf P0-2: 垂直滚动模式页码追踪 (scrollPosition 绑定)
     var verticalScrollPage: Int? = 0
+
+    enum PageCommand {
+        case step(forward: Bool, automatic: Bool)
+        case jump(Int)
+        case seek(Int)
+        case horizontalViewport(Int)
+        case verticalViewport(Int)
+    }
+
+    struct PageTurn {
+        let page: Int
+        let hidesChrome: Bool
+    }
+
+    struct VerticalPositionRequest: Equatable {
+        let page: Int
+        let waitsForLayout: Bool
+        let id = UUID()
+    }
+
+    private(set) var verticalPositionRequest: VerticalPositionRequest?
+    @ObservationIgnored private var acceptsPageInput = false
+    @ObservationIgnored private var pageTurnTask: Task<Void, Never>?
+
+    func startPageInput() {
+        acceptsPageInput = true
+    }
+
+    func stopPageInput() {
+        acceptsPageInput = false
+        pageTurnTask?.cancel()
+        pageTurnTask = nil
+        preloadTask?.cancel()
+        pageMaintenanceGeneration &+= 1
+    }
+
+    /// The reader session is the only writer of logical page and reading progress.
+    /// Page controls send intents; viewport bindings never persist their positions.
+    @discardableResult
+    func navigate(_ command: PageCommand, progress: ReaderProgressStore = .init()) -> PageTurn? {
+        guard acceptsPageInput, totalPages > 0 else { return nil }
+        let target: Int
+        let viewportIsVertical: Bool
+        let keepsChrome: Bool
+        switch command {
+        case let .step(forward, automatic):
+            if isDoublePageEnabled {
+                let next = spreadIndex(for: currentPage) + (forward ? 1 : -1)
+                guard spreads.indices.contains(next) else { return nil }
+                target = spreads[next].primaryPage
+            } else {
+                target = currentPage + (forward ? 1 : -1)
+            }
+            viewportIsVertical = false
+            keepsChrome = automatic
+        case let .jump(page):
+            target = max(0, min(totalPages - 1, page))
+            viewportIsVertical = false
+            keepsChrome = false
+        case let .seek(page):
+            target = page
+            viewportIsVertical = false
+            keepsChrome = true
+        case let .horizontalViewport(page):
+            guard layoutReadingDirection != .topToBottom else { return nil }
+            target = page
+            viewportIsVertical = false
+            keepsChrome = false
+        case let .verticalViewport(page):
+            guard layoutReadingDirection == .topToBottom else { return nil }
+            target = page
+            viewportIsVertical = true
+            keepsChrome = false
+        }
+        guard (0..<totalPages).contains(target), currentPage != target else { return nil }
+
+        let previous = currentPage
+        currentPage = target
+        lazyCurrentPage = target
+        verticalScrollPage = target
+        syncSpreadIndex()
+        if !viewportIsVertical && layoutReadingDirection == .topToBottom {
+            verticalPositionRequest = .init(page: target, waitsForLayout: false)
+        }
+        progress.save(target, for: gid)
+        pageTurnTask?.cancel()
+        preloadTask?.cancel()
+        let selection = pageSelectionGeneration
+        let session = readerImageSession
+        pageTurnTask = Task { [weak self] in
+            if viewportIsVertical {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.acceptsPageInput,
+                  self.readerImageSession == session, self.pageSelectionGeneration == selection else { return }
+            await self.onPageChange(target)
+        }
+        return PageTurn(page: target, hidesChrome: !keepsChrome && target > previous)
+    }
 
     // MARK: - Double Page
 
@@ -424,7 +523,12 @@ class ReaderViewModel {
     func updateReadingDirection(_ direction: ReadingDirection) {
         guard layoutReadingDirection != direction else { return }
         layoutReadingDirection = direction
-        if direction == .topToBottom { verticalScrollPage = currentPage }
+        if direction == .topToBottom {
+            verticalScrollPage = currentPage
+            verticalPositionRequest = currentPage > 0 ? .init(page: currentPage, waitsForLayout: true) : nil
+        } else {
+            verticalPositionRequest = nil
+        }
         resolveDoublePageMode()
     }
 
@@ -540,12 +644,6 @@ class ReaderViewModel {
     /// 查找某页所在的 spread 索引
     func spreadIndex(for page: Int) -> Int {
         spreads.firstIndex(where: { $0.pages.contains(page) }) ?? 0
-    }
-
-    /// 获取某 spread 的主页码
-    func pageForSpread(_ idx: Int) -> Int {
-        guard idx >= 0 && idx < spreads.count else { return 0 }
-        return spreads[idx].primaryPage
     }
 
     // MARK: - Composite Image (双页合成)
@@ -862,7 +960,9 @@ class ReaderViewModel {
 
         // A cached gallery may still open at a different thumbnail or at the
         // saved resume page. Cache identity is not a navigation policy.
+        let previous = currentPage
         applyOpeningPage(initialPage, galleryID: gid)
+        if currentPage != previous { saveReadingProgress(for: gid) }
         if needsLoad {
             await loadCurrentPage()
         } else {
@@ -878,6 +978,9 @@ class ReaderViewModel {
         // presentation anchors coherent even when the logical page stays put.
         lazyCurrentPage = currentPage
         verticalScrollPage = currentPage
+        if layoutReadingDirection == .topToBottom, currentPage > 0 {
+            verticalPositionRequest = .init(page: currentPage, waitsForLayout: true)
+        }
         if isDoublePageEnabled {
             syncSpreadIndex()
         }
@@ -918,6 +1021,9 @@ class ReaderViewModel {
         discardSpreadComposition()
         #endif
         readerImageSession &+= 1
+        pageTurnTask?.cancel()
+        pageTurnTask = nil
+        verticalPositionRequest = nil
         for page in activeDownloadPages() { cancelDownload(page) }
         // 页面状态
         currentPage = 0

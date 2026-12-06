@@ -83,7 +83,6 @@ struct ImageReaderView: View {
     @State private var pageShare: ReaderPageExport?
     @State private var pressedSpreadPage: Int?
     #endif
-    @State private var hasAppliedInitialPage = false
     @State private var isZoomed = false
     @State private var showTutorial = false
 
@@ -93,7 +92,6 @@ struct ImageReaderView: View {
     @State private var seekValue: Double = 0
     @State private var readerSeekCycle: UUID?
     @State private var readerSeekTimedOut = false
-    @State private var readerSeekCommitPage: Int?
 
     private var readerSeekDeadline: UUID? {
         guard usesSplitReaderControls, showOverlay, !readerSeekTimedOut, !isSeeking,
@@ -109,7 +107,6 @@ struct ImageReaderView: View {
 
     // 自动翻页
     @State private var autoPageEnabled = false
-    @State private var automaticAdvancePage: Int?
     private var isReaderSceneActive: Bool {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if fixtureReaderInactive { return false }
@@ -123,8 +120,6 @@ struct ImageReaderView: View {
     }
 
     // 垂直滚动模式
-    @State private var isUpdatingFromScroll = false
-    @State private var hasAppliedInitialScroll = false
     @State private var lastScrollChangeTime: Date = .distantPast
     /// Perf P0-2: 一次性缓存 showPageInterval 设置，避免滚动路径上读 UserDefaults
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -143,7 +138,6 @@ struct ImageReaderView: View {
     @State private var verticalPageInterval: Bool = false
 
     // Perf: 翻页去抖 — 快速滑动时取消上一次预加载，仅处理最终落地页
-    @State private var pageChangeTask: Task<Void, Never>?
     #if os(iOS)
     @State private var singlePagePaging = ReaderPagingCommit()
     @State private var zoomedSinglePages: Set<Int> = []
@@ -300,14 +294,6 @@ struct ImageReaderView: View {
         #else
         .toolbar(.hidden)
         #endif
-        // Only logical page changes affect progress. A resize can remap both
-        // scroll anchors without being a page turn.
-        .onChange(of: vm.currentPage) { oldPage, newPage in
-            let automatic = automaticAdvancePage == newPage
-            automaticAdvancePage = nil
-            if !automatic { enterFullscreenOnAdvance(from: oldPage, to: newPage) }
-            vm.saveReadingProgress(for: gid)
-        }
         .onAppear(perform: setupReader)
         .onDisappear(perform: cleanupReader)
         .task(id: canAutoPage) {
@@ -447,11 +433,7 @@ struct ImageReaderView: View {
                 seed: previewSet, localDirectory: vm.pagePreviewDirectory
             ) { target in
                 showPageGrid = false
-                vm.currentPage = target
-                vm.lazyCurrentPage = target
-                vm.verticalScrollPage = target
-                if vm.isDoublePageEnabled { vm.syncSpreadIndex() }
-                Task { await vm.onPageChange(target) }
+                navigate(.jump(target))
             }
         }
         // 跳页弹窗已随浮动导航一起删除：跳页现在走顶栏的目录网格
@@ -583,6 +565,7 @@ struct ImageReaderView: View {
     }
 
     private func setupReader() {
+        vm.startPageInput()
         readingDirection = ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.largeReaderPages { readingDirection = .leftToRight }
@@ -611,16 +594,6 @@ struct ImageReaderView: View {
         updateReaderBrightness()
         updateVolumePaging()
         #endif
-
-        if readingDirection != .topToBottom && !hasAppliedInitialPage {
-            let targetPage = vm.currentPage
-            if targetPage > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    self.vm.currentPage = targetPage
-                }
-            }
-            hasAppliedInitialPage = true
-        }
 
         let tutorialKey = "reader_tutorial_shown"
         if !UserDefaults.standard.bool(forKey: tutorialKey) {
@@ -670,7 +643,7 @@ struct ImageReaderView: View {
         volumePageTurner.stop()
         vm.discardSpreadComposition()
         #endif
-        pageChangeTask?.cancel()
+        vm.stopPageInput()
         if vm.totalPages > 0 {
             vm.saveReadingProgress(for: gid)
             #if os(iOS)
@@ -755,20 +728,6 @@ struct ImageReaderView: View {
         }
     }
 
-    /// 往后翻就收起工具条，进入全屏。
-    ///
-    /// 只在「前进」时收，不在回退时展开：读者往下读是连续动作，工具条留在
-    /// 那里一直挡着；而往回翻常常是为了找刚才那一页，这时候突然弹出工具条
-    /// 反而更碍事。要用工具条点一下屏幕中间就行。
-    private func enterFullscreenOnAdvance(from old: Int?, to new: Int?) {
-        if usesSplitReaderControls, let new, readerSeekCommitPage == new {
-            readerSeekCommitPage = nil
-            return
-        }
-        guard let new, let old, new > old, showOverlay else { return }
-        withAnimation(.easeInOut(duration: 0.2)) { showOverlay = false }
-    }
-
     // MARK: - Navigation
 
     #if os(iOS)
@@ -791,57 +750,29 @@ struct ImageReaderView: View {
         if forward { goToNextPage() } else { goToPreviousPage() }
     }
 
-    private func goToNextPage(automatically: Bool = false) {
-        if vm.isDoublePageEnabled {
-            // 双页模式: 按 spread 翻页
-            guard let currentIdx = vm.currentSpreadIndex else { return }
-            let nextSpread = currentIdx + 1
-            guard vm.spreads.indices.contains(currentIdx) else { return }
-            guard nextSpread < vm.spreads.count else {
+    private func navigate(_ command: ReaderViewModel.PageCommand) {
+        guard let turn = vm.navigate(command) else {
+            if case .step(forward: true, automatic: _) = command, vm.totalPages > 0 {
                 autoPageEnabled = false
-                return
             }
-            let nextPage = vm.pageForSpread(nextSpread)
-            if automatically { automaticAdvancePage = nextPage }
-            // 不使用 withAnimation: ScrollView 自带翻页动画，额外动画会导致闪烁
-            vm.currentPage = nextPage
-            vm.currentSpreadIndex = nextSpread
-            Task { await vm.onPageChange(nextPage) }
-        } else {
-            guard vm.totalPages > 0 else { return }
-            guard vm.currentPage < vm.totalPages - 1 else {
-                autoPageEnabled = false
-                return
-            }
-            if automatically { automaticAdvancePage = vm.currentPage + 1 }
-            vm.currentPage += 1
-            Task { await vm.onPageChange(vm.currentPage) }
+            return
         }
+        if case .verticalViewport = command { lastScrollChangeTime = Date() }
+        if turn.hidesChrome, showOverlay {
+            withAnimation(.easeInOut(duration: 0.2)) { showOverlay = false }
+        }
+    }
+
+    private func goToNextPage(automatically: Bool = false) {
+        navigate(.step(forward: true, automatic: automatically))
     }
 
     private func goToPreviousPage() {
-        if vm.isDoublePageEnabled {
-            guard let currentIdx = vm.currentSpreadIndex else { return }
-            let prevSpread = currentIdx - 1
-            guard prevSpread >= 0 else { return }
-            let prevPage = vm.pageForSpread(prevSpread)
-            vm.currentPage = prevPage
-            vm.currentSpreadIndex = prevSpread
-            Task { await vm.onPageChange(prevPage) }
-        } else {
-            guard vm.currentPage > 0 else { return }
-            vm.currentPage -= 1
-            Task { await vm.onPageChange(vm.currentPage) }
-        }
+        navigate(.step(forward: false, automatic: false))
     }
 
     private func goToPage(_ page: Int) {
-        let target = max(0, min(vm.totalPages - 1, page))
-        vm.currentPage = target
-        if vm.isDoublePageEnabled {
-            vm.syncSpreadIndex()
-        }
-        Task { await vm.onPageChange(target) }
+        navigate(.jump(page))
     }
 
     // MARK: - Auto Page
@@ -994,8 +925,7 @@ struct ImageReaderView: View {
                 logicalPage: vm.currentPage, candidate: candidate, totalPages: vm.totalPages
             ) {
             case .move(let page):
-                vm.currentSpreadIndex = nativeSpreadAnchor
-                commitSettledHorizontalPage(page)
+                navigate(.horizontalViewport(page))
             case .restoreExplicitAnchor:
                 nativeSpreadAnchor = vm.currentSpreadIndex
             case .unchanged:
@@ -1008,7 +938,7 @@ struct ImageReaderView: View {
                 logicalPage: vm.currentPage, candidate: vm.lazyCurrentPage, totalPages: vm.totalPages
             ) {
             case .move(let page):
-                commitSettledHorizontalPage(page)
+                navigate(.horizontalViewport(page))
             case .restoreExplicitAnchor:
                 vm.lazyCurrentPage = vm.currentPage
             case .unchanged:
@@ -1016,11 +946,6 @@ struct ImageReaderView: View {
             }
     }
 
-    private func commitSettledHorizontalPage(_ page: Int) {
-        vm.currentPage = page
-        pageChangeTask?.cancel()
-        pageChangeTask = Task { await vm.onPageChange(page) }
-    }
     #endif
 
     // MARK: - macOS Page Reader
@@ -1043,9 +968,6 @@ struct ImageReaderView: View {
                 onPrevious: { goToPreviousPage() },
                 isZoomed: isZoomed
             )
-        }
-        .onChange(of: vm.currentPage) { _, newPage in
-            Task { await vm.onPageChange(newPage) }
         }
     }
     #endif
@@ -1335,44 +1257,23 @@ struct ImageReaderView: View {
                 handleSettledVerticalTap(at: value.location, size: geometry.size)
             })
             #endif
-            .onAppear {
-                if vm.currentPage > 0 && !hasAppliedInitialScroll {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        var transaction = Transaction()
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            proxy.scrollTo(vm.currentPage, anchor: .top)
-                        }
-                        vm.verticalScrollPage = vm.currentPage
-                        hasAppliedInitialScroll = true
-                    }
-                }
+            .onChange(of: vm.verticalScrollPage) { _, visiblePage in
+                if let visiblePage { navigate(.verticalViewport(visiblePage)) }
             }
-            .onChange(of: vm.verticalScrollPage) { _, newPage in
-                // 滚动引起的页码变化 → 同步 currentPage
-                guard let page = newPage, page != vm.currentPage else { return }
-                isUpdatingFromScroll = true
-                vm.currentPage = page
-                lastScrollChangeTime = Date()
-                // Perf: 去抖预加载 — 快速滚动时只处理最终落地页，避免大量并发预加载
-                pageChangeTask?.cancel()
-                pageChangeTask = Task {
-                    try? await Task.sleep(nanoseconds: 100_000_000) // 100ms debounce
-                    guard !Task.isCancelled else { return }
-                    await vm.onPageChange(page)
+            .task(id: vm.verticalPositionRequest) { [request = vm.verticalPositionRequest] in
+                guard let request else { return }
+                // A lazy stack can receive its resume anchor before its first
+                // layout pass. Delay placement only, never logical selection.
+                if request.waitsForLayout {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 }
-                DispatchQueue.main.async {
-                    self.isUpdatingFromScroll = false
-                }
-            }
-            .onChange(of: vm.currentPage) { _, newPage in
-                // 外部翻页 (键盘/slider/浮动按钮) → 滚动到目标页
-                if !isUpdatingFromScroll {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        proxy.scrollTo(newPage, anchor: .top)
-                    }
-                    vm.verticalScrollPage = newPage
-                }
+                guard !Task.isCancelled, request == vm.verticalPositionRequest,
+                      request.page == vm.currentPage else { return }
+                // A programmatic jump must not animate through intermediate
+                // visible IDs, which are otherwise legitimate scroll input.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { proxy.scrollTo(request.page, anchor: .top) }
             }
         }
     }
@@ -1992,13 +1893,7 @@ struct ImageReaderView: View {
     private func finishReaderSeek(_ target: Int) {
         isSeeking = false
         if usesSplitReaderControls { readerSeekCycle = UUID() }
-        guard target != vm.currentPage, target >= 0, target < vm.totalPages else { return }
-        if usesSplitReaderControls { readerSeekCommitPage = target }
-        vm.currentPage = target
-        vm.lazyCurrentPage = target
-        vm.verticalScrollPage = target
-        if vm.isDoublePageEnabled { vm.syncSpreadIndex() }
-        Task { await vm.onPageChange(target) }
+        navigate(.seek(target))
     }
 
     private func modeBlock(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
