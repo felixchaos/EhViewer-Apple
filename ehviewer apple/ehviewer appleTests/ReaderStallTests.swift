@@ -1542,3 +1542,85 @@ struct ReaderIdleTimerOwnershipTests {
         #expect(flag.writes == [true, false])
     }
 }
+
+#if os(iOS)
+@MainActor
+struct ReaderSeekSliderTests {
+    private final class Recording {
+        var begins = 0
+        var previews: [Int] = []
+        var finishes: [Int] = []
+        var cancels = 0
+
+        func attach(page: Int, maximum: Int, rtl: Bool) -> (UISlider, TabletReaderSeekSlider.Coordinator) {
+            let slider = TabletReaderSeekSlider(
+                page: page, maximum: maximum, reversesTrack: rtl,
+                onBegin: { self.begins += 1 },
+                onPreview: { self.previews.append($0) },
+                onFinish: { self.finishes.append($0) },
+                onCancel: { self.cancels += 1 }
+            )
+            let coordinator = slider.makeCoordinator()
+            let control = slider.makeControl(coordinator: coordinator)
+            control.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+            control.maximumValue = Float(maximum)
+            control.value = Float(page)
+            return (control, coordinator)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func semanticAdjustmentCommitsExactlyOneLogicalPage(rtl: Bool) {
+        let recording = Recording()
+        let (control, coordinator) = recording.attach(page: 2, maximum: 4, rtl: rtl)
+        control.accessibilityIncrement()
+        #expect(recording.finishes == [3])
+        #expect(control.value == 3)
+        control.accessibilityDecrement()
+        #expect(recording.finishes == [3, 2])
+        #expect(control.value == 2)
+        #expect(recording.previews.isEmpty)
+        #expect(recording.begins == 0)
+        #expect(!coordinator.tracking)
+    }
+
+    @Test func longGalleryHasSinglePageStepsAndStopsAtTheEnds() {
+        let recording = Recording()
+        let (control, coordinator) = recording.attach(page: 399, maximum: 400, rtl: true)
+        control.accessibilityIncrement()
+        control.accessibilityIncrement()
+        #expect(recording.finishes == [400])
+        control.accessibilityDecrement()
+        #expect(recording.finishes == [400, 399])
+        control.value = 0
+        control.accessibilityDecrement()
+        #expect(recording.finishes == [400, 399])
+        #expect(!coordinator.tracking)
+    }
+
+    @Test func cancelledTouchRestoresPositionButOutsideReleaseCommits() {
+        let recording = Recording()
+        let (control, coordinator) = recording.attach(page: 2, maximum: 4, rtl: true)
+        control.sendActions(for: .touchDown)
+        control.value = 3.8
+        control.sendActions(for: .valueChanged)
+        #expect(recording.previews == [4])
+        #expect(recording.finishes.isEmpty)
+        control.sendActions(for: .touchCancel)
+        #expect(!coordinator.tracking)
+        #expect(control.value == 2)
+        #expect(recording.cancels == 1)
+        #expect(recording.finishes.isEmpty)
+
+        control.sendActions(for: .touchDown)
+        control.value = 1.1
+        control.sendActions(for: .valueChanged)
+        control.sendActions(for: .touchUpOutside)
+        #expect(!coordinator.tracking)
+        #expect(recording.begins == 2)
+        #expect(recording.previews == [4, 1])
+        #expect(recording.finishes == [1])
+        #expect(control.value == 1)
+    }
+}
+#endif

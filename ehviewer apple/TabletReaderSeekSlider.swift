@@ -16,8 +16,11 @@ struct TabletReaderSeekSlider: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UISlider {
-        let slider = UISlider()
-        let coordinator = context.coordinator
+        makeControl(coordinator: context.coordinator)
+    }
+
+    func makeControl(coordinator: Coordinator) -> UISlider {
+        let slider = PageStepSlider()
         slider.accessibilityIdentifier = "reader-seek-slider"
         slider.accessibilityLabel = String(localized: "阅读进度")
         slider.minimumTrackTintColor = UIColor(EhColor.accentFill)
@@ -35,6 +38,21 @@ struct TabletReaderSeekSlider: UIViewRepresentable {
         slider.semanticContentAttribute = reversesTrack ? .forceRightToLeft : .forceLeftToRight
         slider.maximumValue = Float(maximum)
         slider.setValue(Float(page), animated: false)
+    }
+
+    private final class PageStepSlider: UISlider {
+        override func accessibilityIncrement() { adjustPage(by: 1) }
+        override func accessibilityDecrement() { adjustPage(by: -1) }
+
+        private func adjustPage(by step: Float) {
+            // Semantic actions move through logical pages, regardless of visual direction.
+            // Reuse valueChanged so an adjustment commits without a touch sequence.
+            guard isEnabled, !isTracking else { return }
+            let target = min(maximumValue, max(minimumValue, value.rounded() + step))
+            guard value != target else { return }
+            setValue(target, animated: false)
+            sendActions(for: .valueChanged)
+        }
     }
 
     final class Coordinator: NSObject {
