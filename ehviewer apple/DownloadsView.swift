@@ -1926,10 +1926,9 @@ struct DownloadsView: View {
         let targets = eligibleForPause(selected)
         guard !targets.isEmpty else { return }
         Task {
-            for gid in targets {
-                await DownloadManager.shared.pauseDownload(gid: gid)
-            }
+            let outcome = await DownloadManager.shared.pauseBatch(gids: targets)
             await vm.loadTasks()
+            if vm.reportQueueCommandFailure(outcome, message: "无法暂停下载。") { return }
             exitSelectMode()
         }
     }
@@ -1939,8 +1938,9 @@ struct DownloadsView: View {
         guard !targets.isEmpty else { return }
         let ordered = selectedInDisplayOrder.filter { targets.contains($0) }
         Task {
-            await DownloadManager.shared.resumeBatch(gids: ordered, ascending: AppSettings.shared.downloadOrderAscending)
+            let outcome = await DownloadManager.shared.resumeBatch(gids: ordered, ascending: AppSettings.shared.downloadOrderAscending)
             await vm.loadTasks()
+            if vm.reportQueueCommandFailure(outcome, message: "无法恢复下载。") { return }
             exitSelectMode()
         }
     }
@@ -2302,31 +2302,41 @@ class DownloadsViewModel {
 
     func pauseTask(gid: Int64) {
         Task {
-            await DownloadManager.shared.pauseDownload(gid: gid)
+            let outcome = await DownloadManager.shared.pauseDownload(gid: gid)
             await loadTasks()
+            reportQueueCommandFailure(outcome, message: "无法暂停下载。")
         }
     }
 
     func resumeTask(gid: Int64) {
         Task {
-            await DownloadManager.shared.resumeDownload(gid: gid)
+            let outcome = await DownloadManager.shared.resumeDownload(gid: gid)
             await loadTasks()
+            reportQueueCommandFailure(outcome, message: "无法恢复下载。")
         }
     }
 
     func pauseAll() {
         Task {
-            // 使用 DownloadManager 的批量暂停，避免逐个暂停时 processQueue 不断启动下一个
-            await DownloadManager.shared.pauseAllDownloads()
+            let outcome = await DownloadManager.shared.pauseAllDownloads()
             await loadTasks()
+            reportQueueCommandFailure(outcome, message: "无法暂停下载。")
         }
     }
 
     func resumeAll() {
         Task {
-            await DownloadManager.shared.resumeBatch(ascending: AppSettings.shared.downloadOrderAscending)
+            let outcome = await DownloadManager.shared.resumeBatch(ascending: AppSettings.shared.downloadOrderAscending)
             await loadTasks()
+            reportQueueCommandFailure(outcome, message: "无法恢复下载。")
         }
+    }
+
+    @discardableResult
+    func reportQueueCommandFailure(_ outcome: DownloadManager.QueueCommandOutcome, message: String) -> Bool {
+        guard outcome == .failed else { return false }
+        EhToast.failure(message)
+        return true
     }
 
     var finishedDeletionSnapshot: [Int64: UUID] {

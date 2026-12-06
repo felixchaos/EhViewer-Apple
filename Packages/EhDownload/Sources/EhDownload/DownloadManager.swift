@@ -54,6 +54,7 @@ public actor DownloadManager {
     // Batch execution order is independent of display and persisted metadata.
     // The identities prevent a removed record from giving its slot to a replacement.
     private var batchWaitingOrder: [UUID] = []
+    private var suspendedAfterDiskFull = false
     private var activeAttempt: Attempt?
     private var notificationBatchID: UUID?
     // A retired attempt no longer accepts updates, but keeps the transfer
@@ -325,7 +326,7 @@ public actor DownloadManager {
                 return .offlineImport
             }
             switch task.state {
-            case Self.stateNone, Self.stateFailed: return resumeDownload(at: index) ? .resumed : .unavailable
+            case Self.stateNone, Self.stateFailed: return resumeDownload(gid: gallery.gid) == .applied(1) ? .resumed : .unavailable
             case Self.stateWait: return .alreadyWaiting
             case Self.stateDownload: return .alreadyDownloading
             case Self.stateFinish: return .alreadyFinished
@@ -344,55 +345,67 @@ public actor DownloadManager {
             return .unavailable
         }
         downloadQueue.append(task)
+        suspendedAfterDiskFull = false
         processQueue()
         return .enqueued
     }
 
-    /// 暂停下载
-    public func pauseDownload(gid: Int64) {
-        guard let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }),
-              downloadQueue[index].canPause else { return }
-        let wasActive = activeAttempt?.gid == gid
-        let identity = downloadQueue[index].recordIdentity
-        batchWaitingOrder.removeAll { $0 == identity }
-        if wasActive { retireActiveAttempt() }
-        downloadQueue[index].state = Self.stateNone
-        downloadQueue[index].spider = nil
-        try? database.updateDownloadState(gid: gid, state: Self.stateNone)
-        _ = closeNotificationBatchIfIdle()
-        if wasActive { processQueue() }
+    public enum QueueCommandOutcome: Equatable, Sendable {
+        case applied(Int)
+        case unchanged
+        case failed
     }
 
-    /// 暂停所有下载（磁盘满时紧急调用）
-    public func pauseAllDownloads() {
-        retireActiveAttempt()
-        startQueueAfterDrain = false
-        recoverForegroundAfterDrain = false
-        batchWaitingOrder.removeAll()
+    @discardableResult
+    public func pauseDownload(gid: Int64) -> QueueCommandOutcome {
+        pauseBatch(gids: [gid])
+    }
 
-        // 暂停队列中所有等待/下载中的任务
-        for i in downloadQueue.indices {
-            if downloadQueue[i].canPause {
-                downloadQueue[i].state = Self.stateNone
-                downloadQueue[i].spider = nil
-                try? database.updateDownloadState(gid: downloadQueue[i].gallery.gid, state: Self.stateNone)
-            }
+    /// Save the selected states together before cancelling any owned transfer.
+    @discardableResult
+    public func pauseBatch(gids: Set<Int64>) -> QueueCommandOutcome {
+        pause(gids: gids)
+    }
+
+    @discardableResult
+    public func pauseAllDownloads() -> QueueCommandOutcome {
+        pause(gids: nil)
+    }
+
+    private func pause(gids: Set<Int64>?) -> QueueCommandOutcome {
+        let targets = downloadQueue.indices.filter { index in
+            let task = downloadQueue[index]
+            return task.canPause && (gids?.contains(task.gallery.gid) ?? true)
         }
-        notificationBatchID = nil
-        print("[DownloadManager] ⚠️ 所有下载已暂停（磁盘空间不足）")
+        guard !targets.isEmpty else { return .unchanged }
+        guard commitQueueStates(targets, state: Self.stateNone) else { return .failed }
+        let paused = Set(targets.map { downloadQueue[$0].recordIdentity })
+        let activeWasPaused = targets.contains { downloadQueue[$0].gallery.gid == activeAttempt?.gid }
+        batchWaitingOrder.removeAll { paused.contains($0) }
+        if activeWasPaused { retireActiveAttempt() }
+        for index in targets {
+            downloadQueue[index].spider = nil
+            downloadQueue[index].speed = 0
+        }
+        if gids == nil {
+            startQueueAfterDrain = false
+            recoverForegroundAfterDrain = false
+            batchWaitingOrder.removeAll()
+        }
+        _ = closeNotificationBatchIfIdle()
+        if activeWasPaused && gids != nil { processQueue() }
+        return .applied(targets.count)
     }
 
-    /// 恢复下载
-    public func resumeDownload(gid: Int64) {
-        guard let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { return }
-        resumeDownload(at: index)
+    @discardableResult
+    public func resumeDownload(gid: Int64) -> QueueCommandOutcome {
+        resumeBatch(gids: [gid], ascending: true)
     }
 
-    /// Re-evaluate all targets in one actor turn. A selected batch follows the
-    /// provided visible order; all-start follows the manager's normal order.
-    /// Global reverse-start puts the new batch ahead of existing waiters,
-    /// as on Android. The running transfer never changes.
-    public func resumeBatch(gids: [Int64]? = nil, ascending: Bool) {
+    /// A selected batch follows visible order; all-start follows normal queue
+    /// order. Global reverse-start puts the new batch ahead of existing waiters.
+    @discardableResult
+    public func resumeBatch(gids: [Int64]? = nil, ascending: Bool) -> QueueCommandOutcome {
         let existingOrder = orderedWaitingIndices().map { downloadQueue[$0].recordIdentity }
         let chosen: [Int]
         if let gids {
@@ -407,26 +420,26 @@ public actor DownloadManager {
             chosen = Array(downloadQueue.indices)
         }
         let order = ascending ? chosen : Array(chosen.reversed())
-        let added = order.compactMap { index in
-            resumeDownload(at: index, startImmediately: false) ? downloadQueue[index].recordIdentity : nil
-        }
-        if !added.isEmpty {
+        let targets = order.filter { downloadQueue[$0].canResume }
+        if !targets.isEmpty {
+            guard commitQueueStates(targets, state: Self.stateWait) else { return .failed }
+            let added = targets.map { downloadQueue[$0].recordIdentity }
             batchWaitingOrder = gids == nil && !ascending ? added + existingOrder : existingOrder + added
         }
+        if gids == nil || !targets.isEmpty { suspendedAfterDiskFull = false }
         processQueue()
+        return targets.isEmpty ? .unchanged : .applied(targets.count)
     }
 
-    @discardableResult
-    private func resumeDownload(at index: Int, startImmediately: Bool = true) -> Bool {
-        guard downloadQueue[index].canResume else { return false }
-        let gid = downloadQueue[index].gallery.gid
+    /// The actor never yields between persistence and applying the same change
+    /// to its queue. Running itself is transient; its stored state is waiting.
+    private func commitQueueStates(_ targets: [Int], state: Int) -> Bool {
         do {
-            try database.updateDownloadState(gid: gid, state: Self.stateWait)
+            try database.updateRegisteredDownloadStates(gids: targets.map { downloadQueue[$0].gallery.gid }, state: state)
         } catch {
             return false
         }
-        downloadQueue[index].state = Self.stateWait
-        if startImmediately { processQueue() }
+        for index in targets { downloadQueue[index].state = state }
         return true
     }
 
@@ -627,7 +640,7 @@ public actor DownloadManager {
             }
             downloadQueue[index].state = Self.stateWait
             downloadQueue[index].spider = nil
-            try? database.updateDownloadState(gid: attempt.gid, state: Self.stateWait)
+            downloadQueue[index].speed = 0
         }
         // If activation raced ahead of the expiration callback, its first
         // kick saw an active attempt. Recheck after restoring the waiting state.
@@ -679,7 +692,7 @@ public actor DownloadManager {
     }
 
     private func processQueue(foregroundOnly: Bool = false) {
-        guard activeAttempt == nil else { return }
+        guard !suspendedAfterDiskFull, activeAttempt == nil else { return }
         let next = if batchWaitingOrder.isEmpty {
             downloadQueue.firstIndex { $0.state == Self.stateWait && Self.isRunnable($0) }
         } else {
@@ -871,7 +884,12 @@ public actor DownloadManager {
 
     fileprivate func reportDiskFull(for attempt: Attempt) async {
         guard activeAttempt == attempt else { return }
-        pauseAllDownloads()
+        if pauseAllDownloads() == .failed {
+            // A full disk can also reject SQLite writes. Stop I/O anyway,
+            // leave persisted waiting states intact and require explicit retry.
+            suspendedAfterDiskFull = true
+            await pauseForExpiration(of: attempt)
+        }
         await listener?.onDiskFull()
     }
 

@@ -327,6 +327,86 @@ import EhSpider
         await transfer.allowReturn()
     }
 
+    @Test func batchPauseAndResumeCommitAllRegisteredStatesOrNone() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("queue-commands.sqlite")
+        let store = try EhDatabase(storageURL: databaseURL)
+        let a = fixture(551), b = fixture(552)
+        let transfer = HeldTransfer(gid: a.gid)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in transfer })
+        #expect(await manager.startDownload(gallery: a) == .enqueued)
+        await transfer.waitUntilStarted()
+        #expect(await manager.startDownload(gallery: b) == .enqueued)
+
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(databaseURL.path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_second_pause BEFORE UPDATE OF state ON download
+            WHEN OLD.gid = \(b.gid) AND NEW.state = \(DownloadManager.stateNone)
+            BEGIN SELECT RAISE(ABORT, 'Synthetic second pause failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.pauseBatch(gids: [a.gid, b.gid]) == .failed)
+        #expect(await manager.pauseAllDownloads() == .failed)
+        #expect(await manager.getTaskState(gid: a.gid) == DownloadManager.stateDownload)
+        #expect(await manager.getTaskState(gid: b.gid) == DownloadManager.stateWait)
+        for gallery in [a, b] {
+            #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateWait)
+        }
+
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_second_pause", nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.pauseBatch(gids: [a.gid, b.gid]) == .applied(2))
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_second_resume BEFORE UPDATE OF state ON download
+            WHEN OLD.gid = \(b.gid) AND NEW.state = \(DownloadManager.stateWait)
+            BEGIN SELECT RAISE(ABORT, 'Synthetic second resume failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+
+        #expect(await manager.resumeBatch(gids: [a.gid, b.gid], ascending: true) == .failed)
+        for gallery in [a, b] {
+            #expect(await manager.getTaskState(gid: gallery.gid) == DownloadManager.stateNone)
+            #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateNone)
+        }
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_second_resume", nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.resumeBatch(gids: [a.gid, b.gid], ascending: true) == .applied(2))
+        for gallery in [a, b] {
+            #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateWait)
+        }
+        #expect(await manager.pauseAllDownloads() == .applied(2))
+        await transfer.allowReturn()
+    }
+
+    @Test func diskFullStopsTransferEvenWhenPauseCannotBePersisted() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("disk-full.sqlite")
+        let store = try EhDatabase(storageURL: databaseURL)
+        let gallery = fixture(553)
+        let transfer = HeldTransfer(gid: gallery.gid)
+        let listener = RecordingListener()
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in transfer })
+        await manager.setListener(listener)
+        #expect(await manager.startDownload(gallery: gallery) == .enqueued)
+        await transfer.waitUntilStarted()
+
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(databaseURL.path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_pause BEFORE UPDATE OF state ON download
+            BEGIN SELECT RAISE(ABORT, 'Synthetic storage failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+        await transfer.emitLateEvents()
+        #expect(await listener.diskFullCount == 1)
+        await manager.resumeAllWaiting()
+        #expect(await manager.getTaskState(gid: gallery.gid) == DownloadManager.stateWait)
+        #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateWait)
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_pause", nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.pauseAllDownloads() == .applied(1))
+        await transfer.allowReturn()
+    }
+
     @Test func rejectedDeletionKeepsEverySelectedRecordAndLocalPage() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

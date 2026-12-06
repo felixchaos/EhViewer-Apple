@@ -138,10 +138,18 @@ public final class EhDatabase: Sendable {
     }
 
     public func updateDownloadState(gid: Int64, state: Int) throws {
+        try updateRegisteredDownloadStates(gids: [gid], state: state)
+    }
+
+    public enum DownloadStateWriteError: Error, Sendable {
+        case recordMissing
+    }
+
+    public func updateRegisteredDownloadStates(gids: [Int64], state: Int) throws {
         try dbQueue.write { db in
-            if var record = try DownloadRecord.fetchOne(db, key: gid) {
-                record.state = state
-                try record.update(db)
+            for gid in gids {
+                try db.execute(sql: "UPDATE download SET state = ? WHERE gid = ?", arguments: [state, gid])
+                guard db.changesCount == 1 else { throw DownloadStateWriteError.recordMissing }
             }
         }
     }
