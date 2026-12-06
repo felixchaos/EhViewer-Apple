@@ -2200,6 +2200,59 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(app.alerts["分享失败"].exists)
     }
 
+    @MainActor func testDownloadGroupMovePreservesSelectionOnCancelThenMovesBothRows() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_GROUP_MOVE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let a = app.staticTexts["Batch move first fixture"].firstMatch
+        let b = app.staticTexts["Batch move second fixture"].firstMatch
+        XCTAssertTrue(a.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(b.exists)
+        app.buttons["downloads-actions"].firstMatch.tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let done = app.buttons["downloads-selection-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        a.tap()
+        b.tap()
+        let move = app.buttons["标签"].firstMatch
+        let group = app.buttons["Batch move fixture group"].firstMatch
+        let chooser = app.navigationBars["移动到标签"].firstMatch
+        move.tap()
+        XCTAssertTrue(chooser.waitForExistence(timeout: 6), app.debugDescription)
+        chooser.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(chooser.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(done.isHittable)
+        XCTAssertTrue(move.isEnabled)
+
+        move.tap()
+        XCTAssertTrue(chooser.waitForExistence(timeout: 6))
+        let lists = app.collectionViews
+        let chooserList = lists.element(boundBy: lists.count - 1)
+        for _ in 0..<12 where !group.isHittable { chooserList.swipeUp(velocity: .fast) }
+        XCTAssertTrue(group.isHittable, app.debugDescription)
+        group.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 6))
+
+        app.buttons["downloads-label-open"].firstMatch.tap()
+        let filter = app.buttons["downloads-label-custom-Batch move fixture group"].firstMatch
+        let close = app.buttons["downloads-label-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        let drawerList = lists.element(boundBy: lists.count - 1)
+        for _ in 0..<12 where !filter.isHittable { drawerList.swipeUp(velocity: .fast) }
+        XCTAssertTrue(filter.isHittable, app.debugDescription)
+        XCTAssertTrue(filter.label.hasSuffix("2"), app.debugDescription)
+        filter.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(a.exists)
+        XCTAssertTrue(b.exists)
+    }
+
     @MainActor func testSingleDownloadDeletionKeepsOtherFixtureAndCanCancel() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

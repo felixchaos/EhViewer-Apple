@@ -371,6 +371,54 @@ import EhSpider
         for path in pageLocations { #expect(!FileManager.default.fileExists(atPath: path.path)) }
     }
 
+    @Test func groupMoveRollsBackOnSecondWriteAndRejectsReplacedSelection() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("group-move.sqlite")
+        let store = try EhDatabase(storageURL: databaseURL)
+        try store.insertDownloadLabel("Target")
+        let targetID = try #require(try store.getAllDownloadLabels().first?.id)
+        let a = fixture(58), b = fixture(59)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in
+            preconditionFailure("The group move test must never start a transfer")
+        })
+        let bytes = Data([0x01, 0x02])
+        for gallery in [a, b] {
+            try #require(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: bytes, extension: ".png"))
+        }
+        let selection = Dictionary(uniqueKeysWithValues: await manager.getAllTasks().map { ($0.gallery.gid, $0.recordIdentity) })
+        let initial = try #require(try store.getDownload(gid: a.gid))
+        let pageURL = manager.galleryDirectory(gid: a.gid, title: a.bestTitle).appendingPathComponent("00000001.png")
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(databaseURL.path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_second_move BEFORE UPDATE OF label ON download WHEN OLD.gid = \(b.gid)
+            BEGIN SELECT RAISE(ABORT, 'Synthetic group assignment failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.moveDownloads(matching: selection, toGroupID: targetID) == .failed)
+        #expect(try store.getAllDownloads().allSatisfy { $0.label == nil })
+        #expect(await manager.getAllTasks().allSatisfy { $0.label == nil })
+        #expect(try Data(contentsOf: pageURL) == bytes)
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_second_move", nil, nil, nil) == SQLITE_OK)
+
+        try await manager.renameLabel(id: targetID, from: "Target", to: "Renamed")
+        #expect(await manager.moveDownloads(matching: selection, toGroupID: targetID) == .moved(2))
+        let moved = try #require(try store.getDownload(gid: a.gid))
+        #expect(moved.label == "Renamed" && moved.date == initial.date && moved.state == initial.state)
+        #expect(try Data(contentsOf: pageURL) == bytes)
+        try await manager.deleteLabel(id: targetID, expectedName: "Renamed")
+        try store.insertDownloadLabel("Renamed")
+        #expect(await manager.moveDownloads(matching: selection, toGroupID: targetID) == .missingDestination)
+
+        let freshGroup = try #require(try store.getAllDownloadLabels().first?.id)
+        #expect(await manager.deleteDownload(gid: b.gid, deleteFiles: true) == .deleted(1))
+        try #require(await manager.saveWhileReading(gallery: b, pageIndex: 0, data: bytes, extension: ".png"))
+        #expect(await manager.moveDownloads(matching: selection, toGroupID: freshGroup) == .staleSelection)
+        #expect(try store.getAllDownloads().allSatisfy { $0.label == nil })
+        #expect(await manager.getAllTasks().allSatisfy { $0.label == nil })
+    }
+
     @Test func resumingFailedTaskKeepsItsGroupAndUsesTheQueue() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
