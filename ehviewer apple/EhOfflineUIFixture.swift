@@ -685,6 +685,20 @@ enum EhOfflineUIFixture {
             }
             UserDefaults.standard.set(fastLibraryFixture, forKey: libraryMarker)
         }
+        let searchHistoryFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_HISTORY_SEARCH"] == "1"
+        let historySearchRecords = [
+            HistoryRecord(gid: 900010055001, token: "fixture", title: "History search willow",
+                          titleJpn: "Yanagi fixture", uploader: "Uploader cedar", pages: 3),
+            HistoryRecord(gid: 900010055002, token: "fixture", title: "History search pine",
+                          titleJpn: "Matsu fixture", uploader: "Uploader maple", pages: 3)
+        ]
+        for record in historySearchRecords {
+            if searchHistoryFixture {
+                try? EhDatabase.shared.insertHistory(record)
+            } else {
+                try? EhDatabase.shared.deleteHistory(gid: record.gid)
+            }
+        }
         if historyTagFixtureEnabled {
             try? EhDatabase.shared.insertHistory(.init(gid: historyGallery.gid, token: historyGallery.token,
                                                        title: historyGallery.title ?? "", date: Date()))

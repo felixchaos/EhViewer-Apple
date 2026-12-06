@@ -13,6 +13,7 @@ import EhSettings
 
 struct HistoryView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     #if os(iOS)
     @Environment(\.displayScale) private var displayScale
@@ -26,9 +27,9 @@ struct HistoryView: View {
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
     @State private var vm = HistoryViewModel()
-    @State private var searchText = ""
-    /// 搜索以按钮形态存在，点开才展开输入框——设计稿的默认状态没有搜索栏
+    private var searchText: String { vm.searchText }
     @State private var isSearching = false
+    @State private var searchFocus = false
     /// 点续读钮时直接开阅读器，不经详情页
     @State private var resumeItem: ReaderLaunchItem?
     /// 待选收藏夹的画廊（没设默认收藏夹时）
@@ -61,6 +62,9 @@ struct HistoryView: View {
         .task {
             vm.loadHistory()
         }
+        .onChange(of: workspaceIsActive) { _, active in
+            if !active { searchFocus = false }
+        }
         // 阅读器/详情页写入历史后要跟着变——此前切回历史页还是旧的
         .onReceive(NotificationCenter.default.publisher(for: .galleryHistoryChanged)) { _ in
             vm.loadHistory()
@@ -71,12 +75,28 @@ struct HistoryView: View {
     }
 
     private var historyInnerContent: some View {
-        let records = filteredRecords
+        let records = vm.visibleRecords(in: workspaceRoute)
         return VStack(spacing: 0) {
+            if isSearching {
+                EhSearchBar(
+                    text: Binding(get: { vm.searchText }, set: { vm.applyLiveQuery($0) }),
+                    tokens: .constant([]), placeholder: "搜索历史",
+                    acceptsInput: workspaceIsActive, fieldAccessibilityID: "history-search-field",
+                    isFocused: $searchFocus, onSubmit: { searchFocus = false },
+                    onClear: { vm.applyLiveQuery("") }, onCancel: closeHistorySearch
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
             // 紧凑页头：标题与动作同一行。系统大标题会先留一条空导航栏带
             // 再放标题，两处加起来白白吃掉近百点垂直空间。
             EhPageHeader(title: "阅读历史") {
-                EhSearchToggleButton(isActive: $isSearching)
+                Button(action: toggleHistorySearch) {
+                    Image(systemName: isSearching ? "magnifyingglass.circle.fill" : "magnifyingglass")
+                }
+                .accessibilityLabel(isSearching ? "关闭搜索" : "搜索")
+                .accessibilityIdentifier(workspaceRoute == nil ? "history-search-toggle" : "history-workspace-search-toggle")
+                .accessibilityHidden(!workspaceIsActive)
+                .disabled(!workspaceIsActive)
                 if !vm.records.isEmpty {
                     Button("清空", role: .destructive) { vm.showClearConfirm = true }
                         .font(.system(size: 15))
@@ -104,9 +124,11 @@ struct HistoryView: View {
                 }
             }
         }
-            // 去掉 .searchable：iOS 26 把搜索栏放在屏幕**底部**，
-            // 于是它和浮起导航条重叠，键盘弹出后也没有收起的落点。
-            .ehPageSearch(isActive: $isSearching, text: $searchText, placeholder: "搜索历史")
+            .ehTopAlignedPage()
+            .animation(.easeInOut(duration: 0.2), value: isSearching)
+            .onChange(of: searchFocus) { _, focused in
+                if workspaceIsActive, !focused, searchText.isEmpty { closeHistorySearch() }
+            }
             .ehCompactHeader()
             #if os(iOS)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
@@ -127,36 +149,24 @@ struct HistoryView: View {
             }
     }
 
-    private var filteredRecords: [HistoryRecord] {
-        if let workspaceRoute {
-            let candidates = vm.records.map { record -> GalleryInfo in
-                var gallery = record.toGalleryInfo()
-                if let detail = GalleryCache.shared.getDetail(gid: gallery.gid), !detail.tags.isEmpty {
-                    gallery.simpleTags = detail.tags.flatMap { group in
-                        group.tags.map { "\(group.groupName):\($0)" }
-                    }
-                }
-                return gallery
-            }
-            let route = workspaceRoute.retargeted(to: .history, candidates: candidates)
-            let gids = Set(route.localList(extra: searchText, filters: route.origin.filters).galleries.map(\.gid))
-            return vm.records.filter { gids.contains($0.gid) }
+    private func toggleHistorySearch() {
+        guard workspaceIsActive else { return }
+        if isSearching {
+            closeHistorySearch()
+        } else {
+            isSearching = true
+            searchFocus = true
         }
-        if searchText.isEmpty {
-            return vm.records
-        }
-        let q = searchText.lowercased()
-        return vm.records.filter {
-            $0.title.lowercased().contains(q) ||
-            ($0.titleJpn?.lowercased().contains(q) ?? false) ||
-            ($0.uploader?.lowercased().contains(q) ?? false)
-        }
+    }
+
+    private func closeHistorySearch() {
+        isSearching = false
+        searchFocus = false
+        vm.applyLiveQuery("")
     }
 
     /// 按「今天 / 昨天 / 更早」分组。
     ///
-    /// 历史页去掉了搜索框（见 body 处的说明），检索改由时间分组承担——
-    /// 找一本刚看过的书，「今天」这一段比在搜索框里回忆标题快。
     private func groupedRecords(_ records: [HistoryRecord]) -> [(title: String, records: [HistoryRecord])] {
         let cal = Calendar.current
         var today: [HistoryRecord] = []
@@ -525,6 +535,39 @@ extension HistoryRecord {
 class HistoryViewModel {
     var records: [HistoryRecord] = []
     var showClearConfirm = false
+
+    private var queryEditor = WorkspaceQueryEditor("")
+    var searchText: String { queryEditor.applied }
+
+    /// History is intentionally live: changes are applied immediately, unlike
+    /// in the staged Favorites and Downloads editors.
+    func applyLiveQuery(_ query: String) { queryEditor.apply(query) }
+
+    func visibleRecords(in workspaceRoute: TagWorkspaceRoute?) -> [HistoryRecord] {
+        if let workspaceRoute {
+            let candidates = records.map { record -> GalleryInfo in
+                var gallery = record.toGalleryInfo()
+                if let detail = GalleryCache.shared.getDetail(gid: gallery.gid), !detail.tags.isEmpty {
+                    gallery.simpleTags = detail.tags.flatMap { group in
+                        group.tags.map { "\(group.groupName):\($0)" }
+                    }
+                }
+                return gallery
+            }
+            let route = workspaceRoute.retargeted(to: .history, candidates: candidates)
+            let gids = Set(route.localList(extra: searchText, filters: route.origin.filters).galleries.map(\.gid))
+            return records.filter { gids.contains($0.gid) }
+        }
+        if searchText.isEmpty {
+            return records
+        }
+        let q = searchText.lowercased()
+        return records.filter {
+            $0.title.lowercased().contains(q) ||
+            ($0.titleJpn?.lowercased().contains(q) ?? false) ||
+            ($0.uploader?.lowercased().contains(q) ?? false)
+        }
+    }
 
     func loadHistory() {
         do {

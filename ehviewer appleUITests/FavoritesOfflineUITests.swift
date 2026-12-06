@@ -123,6 +123,43 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
+    @MainActor func testHistoryLiveSearchMatchesBothTitlesAndUploaderAndClosesCleanly() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_SEARCH"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launchArguments = ["-show_jpn_title", "NO"]
+        app.launch()
+
+        let willow = app.staticTexts["History search willow"].firstMatch
+        let pine = app.staticTexts["History search pine"].firstMatch
+        XCTAssertTrue(willow.waitForExistence(timeout: 8))
+        XCTAssertTrue(pine.exists)
+        let toggle = app.buttons["history-search-toggle"].firstMatch
+        let field = app.textFields["history-search-field"].firstMatch
+
+        for query in ["WILLOW", "yanagi", "CEDAR"] {
+            toggle.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText(query)
+            XCTAssertTrue(willow.waitForExistence(timeout: 5))
+            XCTAssertTrue(pine.waitForNonExistence(timeout: 5), "History must filter before submit for \(query).")
+            app.buttons["取消"].firstMatch.tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(pine.waitForExistence(timeout: 5))
+        }
+        toggle.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("fixture missing")
+        XCTAssertTrue(app.staticTexts["无匹配记录"].firstMatch.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(willow.waitForExistence(timeout: 5))
+        XCTAssertTrue(pine.exists)
+    }
+
     @MainActor func testHistoryRotationKeepsScrolledResultsAndDetail() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

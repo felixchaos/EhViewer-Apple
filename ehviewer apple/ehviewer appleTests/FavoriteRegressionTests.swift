@@ -165,7 +165,7 @@ struct FavoriteRegressionTests {
                     }
                 if probe.populated { Color.gray.frame(height: 90) }
             }
-            .ehPageSearch(isActive: .constant(false), text: .constant(""), placeholder: "Fixture")
+            .ehTopAlignedPage()
         }
         .frame(width: probe.width, height: 360)
         .coordinateSpace(name: "viewport")
