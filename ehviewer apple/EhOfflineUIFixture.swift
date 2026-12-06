@@ -394,6 +394,9 @@ enum EhOfflineUIFixture {
         }.pngData()
         guard let data else { return false }
         try? EhDatabase.shared.insertDownloadLabel("Other Fixture Label")
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_LABEL_RENAME"] == "1" {
+            try? EhDatabase.shared.insertDownloadLabel("Reserved Fixture Label")
+        }
         for (index, value) in values.enumerated() {
             let gid = base + Int64(index)
             let gallery = GalleryInfo(gid: gid, token: "fixture", title: value.0, titleJpn: value.1, pages: 1,

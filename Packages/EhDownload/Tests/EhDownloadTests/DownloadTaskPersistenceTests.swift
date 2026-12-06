@@ -8,6 +8,49 @@ import Testing
 @Suite struct DownloadTaskPersistenceTests {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
+    @Test func conflictingRenameKeepsDownloadsAndValidRenameSurvivesReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("labels.sqlite")
+        let db = try EhDatabase(storageURL: url)
+        try db.insertDownloadLabel("Alpha")
+        try db.insertDownloadLabel("Beta")
+        let initial = try db.getAllDownloadLabels()
+        let alpha = try #require(initial.first { $0.label == "Alpha" })
+        let id = try #require(alpha.id)
+        for (gid, label) in [(Int64(10), "Alpha"), (Int64(20), "Beta")] {
+            let gallery = GalleryInfo(gid: gid, token: "fixture", title: "Neutral \(gid)", pages: 2)
+            try db.insertDownload(DownloadTaskPersistence.record(
+                for: .init(gallery: gallery, label: label, state: DownloadManager.stateNone, quality: .x1600),
+                date: now
+            ))
+        }
+        let originalQuality = try #require(try db.getDownload(gid: 10)?.quality)
+        let manager = DownloadManager(database: db, directory: directory.appendingPathComponent("downloads"))
+        await #expect(throws: EhDatabase.DownloadLabelRenameError.duplicateName) {
+            try await manager.renameLabel(id: id, from: "Alpha", to: "Beta")
+        }
+        #expect(try db.getDownload(gid: 10)?.label == "Alpha")
+        #expect(await manager.getAllTasks().first { $0.gallery.gid == 10 }?.label == "Alpha")
+
+        try await manager.renameLabel(id: id, from: "Alpha", to: "New Name")
+        await #expect(throws: EhDatabase.DownloadLabelRenameError.missingOrChanged) {
+            try await manager.renameLabel(id: id, from: "Alpha", to: "Stale")
+        }
+        let reopen = try EhDatabase(storageURL: url)
+        let renamed = try #require(try reopen.getAllDownloadLabels().first { $0.id == id })
+        #expect(renamed.label == "New Name")
+        #expect(renamed.date == alpha.date)
+        let saved = try #require(try reopen.getDownload(gid: 10))
+        #expect(saved.label == "New Name")
+        #expect(saved.title == "Neutral 10")
+        #expect(saved.date == now)
+        #expect(saved.quality == originalQuality)
+        #expect(try reopen.getDownload(gid: 20)?.label == "Beta")
+        #expect(await manager.getAllTasks().first { $0.gallery.gid == 10 }?.label == "New Name")
+    }
+
     @Test func storedDownloadAndReadingTaskKeepMetadataOnColdReopen() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

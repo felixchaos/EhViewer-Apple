@@ -361,6 +361,26 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    public enum DownloadLabelRenameError: Error, Sendable {
+        case missingOrChanged
+        case duplicateName
+    }
+
+    /// A label and its download references change together or not at all.
+    public func renameDownloadLabel(id: Int64, from oldName: String, to newName: String) throws {
+        try dbQueue.write { db in
+            guard var record = try DownloadLabelRecord.fetchOne(db, key: id),
+                  record.label == oldName else { throw DownloadLabelRenameError.missingOrChanged }
+            guard newName != oldName else { return }
+            if try DownloadLabelRecord.filter(Column("label") == newName).fetchOne(db) != nil {
+                throw DownloadLabelRenameError.duplicateName
+            }
+            record.label = newName
+            try record.update(db)
+            try db.execute(sql: "UPDATE download SET label = ? WHERE label = ?", arguments: [newName, oldName])
+        }
+    }
+
     /// 按给定顺序重排下载标签。
     ///
     /// 表里没有 position 列，getAllDownloadLabels 是按 date 升序取的，

@@ -846,6 +846,58 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(match.isHittable)
     }
 
+    @MainActor func testDownloadLabelRenameRejectsDuplicateAndKeepsSelectedGroup() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_LABEL_RENAME"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let member = app.staticTexts["Crown Other Label"].firstMatch
+        let other = app.staticTexts["Crown Match"].firstMatch
+        let open = app.buttons["downloads-label-open"].firstMatch
+        let manage = app.buttons["downloads-manage-labels"].firstMatch
+        let source = "Other Fixture Label"
+        let updated = "Fixture " + String(UUID().uuidString.prefix(5))
+        XCTAssertTrue(member.waitForExistence(timeout: 8), app.debugDescription)
+        open.tap()
+        app.buttons["downloads-label-custom-\(source)"].firstMatch.tap()
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        XCTAssertFalse(other.exists)
+        open.tap()
+        manage.tap()
+
+        func rename(_ name: String) {
+            let sourceRow = app.buttons["manage-download-label-\(source)"].firstMatch
+            XCTAssertTrue(sourceRow.waitForExistence(timeout: 5), app.debugDescription)
+            sourceRow.tap()
+            let alert = app.alerts["重命名标签"].firstMatch
+            XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+            let field = alert.textFields.firstMatch
+            field.tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: source.count) + name)
+            alert.buttons["确定"].tap()
+        }
+        rename("Reserved Fixture Label")
+        let error = app.staticTexts["download-label-rename-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(error.label, "标签名称已存在")
+        XCTAssertTrue(app.buttons["manage-download-label-\(source)"].exists)
+        rename(updated)
+        XCTAssertTrue(app.buttons["manage-download-label-\(updated)"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["manage-download-label-\(source)"].exists)
+        app.buttons["download-label-manager-done"].tap()
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        XCTAssertFalse(other.exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(member.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(other.exists)
+    }
+
     @MainActor func testDownloadLocalSearchKeepsLabelAndUsesExplicitApply() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

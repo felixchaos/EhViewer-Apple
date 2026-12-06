@@ -491,6 +491,15 @@ public actor DownloadManager {
         return downloadQueue.first(where: { $0.gallery.gid == gid })?.state ?? Self.stateInvalid
     }
 
+    /// Serialize the storage transaction and queue update with other download actions.
+    public func renameLabel(id: Int64, from oldName: String, to newName: String) throws {
+        try database.renameDownloadLabel(id: id, from: oldName, to: newName)
+        guard oldName != newName else { return }
+        for index in downloadQueue.indices where downloadQueue[index].label == oldName {
+            downloadQueue[index].label = newName
+        }
+    }
+
     /// 更改下载标签 (对齐 Android DownloadManager.changeLabel)
     public func changeLabel(gids: [Int64], label: String?) {
         for gid in gids {

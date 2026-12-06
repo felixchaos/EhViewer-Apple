@@ -217,6 +217,7 @@ struct DownloadsView: View {
     @State private var showRenameLabelAlert = false
     @State private var renamingLabel: DownloadLabelRecord?
     @State private var renameText = ""
+    @State private var labelRenameError: String?
     @State private var showDeleteLabelConfirm = false
     @State private var deletingLabel: DownloadLabelRecord?
 
@@ -481,17 +482,6 @@ struct DownloadsView: View {
                 Button("创建") {
                     createLabel(newLabelName)
                     newLabelName = ""
-                }
-            }
-            // 重命名标签
-            .alert("重命名标签", isPresented: $showRenameLabelAlert) {
-                TextField("新名称", text: $renameText)
-                Button("取消", role: .cancel) { renameText = "" }
-                Button("确定") {
-                    if let label = renamingLabel {
-                        renameLabel(label, newName: renameText)
-                    }
-                    renameText = ""
                 }
             }
             // 删除标签确认
@@ -1005,6 +995,7 @@ struct DownloadsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("downloads-manage-labels")
                 Button { showsLabelDrawer = false } label: {
                     Label("关闭下载分组", systemImage: "xmark")
                         .labelStyle(.iconOnly)
@@ -1782,6 +1773,11 @@ struct DownloadsView: View {
     private var labelManagerSheet: some View {
         NavigationStack {
             List {
+                if let labelRenameError {
+                    Text(labelRenameError)
+                        .foregroundStyle(EhColor.secondaryLabel)
+                        .accessibilityIdentifier("download-label-rename-error")
+                }
                 if labels.isEmpty {
                     Text("无下载标签。可新建标签以分组下载。")
                         .font(EhFont.caption)
@@ -1789,6 +1785,7 @@ struct DownloadsView: View {
                 } else {
                     ForEach(labels, id: \.id) { record in
                         Button {
+                            labelRenameError = nil
                             renamingLabel = record
                             renameText = record.label
                             showRenameLabelAlert = true
@@ -1803,6 +1800,7 @@ struct DownloadsView: View {
                                     .foregroundStyle(EhColor.tertiaryLabel)
                             }
                         }
+                        .accessibilityIdentifier("manage-download-label-\(record.label)")
                     }
                     .onMove { source, destination in
                         var reordered = labels
@@ -1821,6 +1819,16 @@ struct DownloadsView: View {
                 }
             }
             .navigationTitle("下载标签")
+            .alert("重命名标签", isPresented: $showRenameLabelAlert) {
+                TextField("新名称", text: $renameText)
+                Button("取消", role: .cancel) { renameText = "" }
+                Button("确定") {
+                    if let label = renamingLabel {
+                        renameLabel(label, newName: renameText)
+                    }
+                    renameText = ""
+                }
+            }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -1830,9 +1838,11 @@ struct DownloadsView: View {
                 #endif
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { showLabelManager = false }
+                        .accessibilityIdentifier("download-label-manager-done")
                 }
             }
         }
+        .onDisappear { labelRenameError = nil }
     }
 
     private func taskCount(for label: String) -> Int {
@@ -1864,23 +1874,31 @@ struct DownloadsView: View {
     }
 
     private func renameLabel(_ record: DownloadLabelRecord, newName: String) {
-        guard !newName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        let oldLabel = record.label
-        var updated = record
-        updated.label = newName.trimmingCharacters(in: .whitespaces)
-        try? EhDatabase.shared.updateDownloadLabel(updated)
-
-        // 更新使用旧标签的下载任务
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = record.id, name != record.label else { return }
+        guard !name.isEmpty, name != "默认", name != "全部" else {
+            labelRenameError = "标签名称无效"
+            return
+        }
         Task {
-            let tasksWithOldLabel = await DownloadManager.shared.getAllTasks().filter { $0.label == oldLabel }
-            await DownloadManager.shared.changeLabel(gids: tasksWithOldLabel.map { $0.gallery.gid }, label: updated.label)
-            await vm.loadTasks()
+            do {
+                try await DownloadManager.shared.renameLabel(id: id, from: record.label, to: name)
+                if AppSettings.shared.recentDownloadLabel == record.label {
+                    AppSettings.shared.recentDownloadLabel = name
+                }
+                if AppSettings.shared.defaultDownloadLabel == record.label {
+                    AppSettings.shared.defaultDownloadLabel = name
+                }
+                if selectedLabel == record.label { selectedLabel = name }
+                loadLabels()
+                await vm.loadTasks()
+            } catch EhDatabase.DownloadLabelRenameError.duplicateName {
+                labelRenameError = "标签名称已存在"
+            } catch {
+                labelRenameError = "无法重命名标签"
+                loadLabels()
+            }
         }
-
-        if selectedLabel == oldLabel {
-            selectedLabel = updated.label
-        }
-        loadLabels()
     }
 
     private func deleteLabel(_ record: DownloadLabelRecord) {
