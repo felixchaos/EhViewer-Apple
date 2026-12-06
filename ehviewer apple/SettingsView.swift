@@ -959,6 +959,7 @@ struct SettingsView: View {
             ))
 
             if AppSettings.shared.colorFilter {
+                let currentColor = AppSettings.shared.colorFilterColor
                 Picker("滤镜强度", selection: Binding(
                     get: { AppSettings.shared.colorFilterColor },
                     set: { AppSettings.shared.colorFilterColor = $0 }
@@ -966,7 +967,12 @@ struct SettingsView: View {
                     Text("轻").tag(0x14000000)
                     Text("中").tag(0x20000000)
                     Text("强").tag(0x40000000)
+                    if ![0x14000000, 0x20000000, 0x40000000].contains(currentColor) {
+                        let opacity = ((currentColor >> 24) & 0xff) * 100 / 255
+                        Text("自定（\(opacity)%）").tag(currentColor)
+                    }
                 }
+                .accessibilityIdentifier("settings-reading-filter-strength")
             }
         }
     }

@@ -92,7 +92,8 @@ struct SettingsBackupTests {
                 "reading_fullscreen": false, "gallery_show_clock": true, "gallery_show_progress": true,
                 "gallery_show_battery": false, "show_page_interval": true, "volume_page": false,
                 "reverse_volume_page": false, "screen_rotation": 0, "auto_page_interval": 6,
-                "color_filter": false, "default_favorite_2": -2, "thumb_size": 1, "detail_size": 2,
+                "color_filter": false, "color_filter_color": 0xC0112233,
+                "default_favorite_2": -2, "thumb_size": 1, "detail_size": 2,
                 "detail_card_width": 1,
                 "thumb_resolution": 1, "fix_thumb_url": true, "enable_secure": false, "security_delay": 30,
                 "save_parse_error_body": false, "history_info_size": 200, "theme": 2, "launch_page": 1,
@@ -128,6 +129,30 @@ struct SettingsBackupTests {
                 let roundTripJSON = try JSONSerialization.data(withJSONObject: roundTripObject, options: .sortedKeys)
                 #expect(roundTripJSON == expectedJSON)
             }
+        }
+    }
+
+    @Test func oldBackupWithoutFilterColorPreservesCustomValue() throws {
+        try withIsolatedDefaults { defaults in
+            defaults.set(0xC0112233, forKey: AppSettings.colorFilterColorKey)
+            let report = try SettingsBackup.restoreJSON(Data(#"{"color_filter":true}"#.utf8), into: defaults)
+            #expect(report.appliedCount == 1)
+            #expect(defaults.bool(forKey: "color_filter"))
+            #expect(defaults.integer(forKey: AppSettings.colorFilterColorKey) == 0xC0112233)
+        }
+    }
+
+    @Test(arguments: ["-1", "4294967296", "true", "1.5"])
+    func malformedFilterColorDoesNotChangeFilterEnablement(_ invalid: String) throws {
+        try withIsolatedDefaults { defaults in
+            defaults.set(false, forKey: "color_filter")
+            defaults.set(0xC0112233, forKey: AppSettings.colorFilterColorKey)
+            let archive = Data("{\"color_filter\":true,\"color_filter_color\":\(invalid)}".utf8)
+            #expect(throws: SettingsBackup.RestoreError.invalidValue(key: AppSettings.colorFilterColorKey)) {
+                _ = try SettingsBackup.restoreJSON(archive, into: defaults)
+            }
+            #expect(!defaults.bool(forKey: "color_filter"))
+            #expect(defaults.integer(forKey: AppSettings.colorFilterColorKey) == 0xC0112233)
         }
     }
 

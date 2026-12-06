@@ -526,10 +526,12 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.colorFilter) { _defaults.set(newValue, forKey: "color_filter") } }
     }
 
-    /// 色彩滤镜颜色
+    /// Complete ARGB value, including the opacity set by the reader slider.
+    public static let colorFilterColorKey = "color_filter_color"
+
     public var colorFilterColor: Int {
-        get { readPreference(\.colorFilterColor) { _defaults.object(forKey: "color_filter_color") as? Int ?? 0x20000000 } }
-        set { updatePreference(\.colorFilterColor) { _defaults.set(newValue, forKey: "color_filter_color") } }
+        get { readPreference(\.colorFilterColor) { _defaults.object(forKey: Self.colorFilterColorKey) as? Int ?? 0x20000000 } }
+        set { updatePreference(\.colorFilterColor) { _defaults.set(newValue, forKey: Self.colorFilterColorKey) } }
     }
 
     // MARK: - 收藏

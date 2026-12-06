@@ -570,9 +570,14 @@ enum EhOfflineUIFixture {
             UserDefaults.standard.set(["draft-kept l:\"english$\"", "draft-remove", "unrelated-history", "l:\"english$\" ice"], forKey: "ehSearchHistory")
         }
 
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_READING_FILTER"] == "1" {
+            AppSettings.shared.colorFilter = true
+            AppSettings.shared.colorFilterColor = 0x80112233
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_SETTINGS_BACKUP"] == "1" {
             // Set a typed preference rather than a UserDefaults argument string.
             AppSettings.shared.historyInfoSize = 731
+            AppSettings.shared.colorFilterColor = 0x80112233
         }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_READ_CACHE_CLEAR_FAILURE"] == "1" {
             seedBlockedReadingCache()

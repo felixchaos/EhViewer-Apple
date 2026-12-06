@@ -1470,6 +1470,67 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testReadingSettingsPreserveCustomFilterAcrossCompactAndWideRoutes() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_READING_FILTER"] = "1"
+        app.launch()
+
+        let profile = app.buttons["我的"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        let compactReading = app.buttons["阅读"].firstMatch
+        XCTAssertTrue(compactReading.waitForExistence(timeout: 5))
+        compactReading.tap()
+        let strength = app.descendants(matching: .any)["settings-reading-filter-strength"].firstMatch
+
+        func revealStrength(at x: CGFloat) {
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.81))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.28))
+            for _ in 0..<12 where !strength.isHittable {
+                lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(strength.isHittable, app.debugDescription)
+        }
+
+        func hasValue(_ value: String) -> Bool {
+            (strength.value as? String)?.hasSuffix(value) == true
+                || strength.label.hasSuffix(value)
+                || strength.staticTexts.containing(NSPredicate(format: "label ENDSWITH %@", value)).firstMatch.exists
+        }
+
+        revealStrength(at: 0.5)
+        XCTAssertTrue(hasValue("自定（50%）"), strength.debugDescription)
+        strength.tap()
+        let strong = app.buttons.matching(NSPredicate(format: "label == %@", "强")).firstMatch
+        XCTAssertTrue(strong.waitForExistence(timeout: 5), app.debugDescription)
+        strong.tap()
+        XCTAssertTrue(hasValue("强"), strength.debugDescription)
+
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_READING_FILTER")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+        try selectDrawerDestination("settings", in: app)
+        let wideReading = app.buttons["drawer-settings-reading"]
+        XCTAssertTrue(wideReading.waitForExistence(timeout: 5))
+        wideReading.tap()
+        revealStrength(at: 0.74)
+        XCTAssertTrue(hasValue("强"), strength.debugDescription)
+        let filter = app.switches["色彩滤镜 (护眼)"].firstMatch
+        XCTAssertTrue(filter.isHittable)
+        filter.tap()
+        XCTAssertTrue(strength.waitForNonExistence(timeout: 5))
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor func testSettingsBackupShareCancelsAndExportsCurrentSnapshot() throws {
         #if os(iOS)
         continueAfterFailure = false
