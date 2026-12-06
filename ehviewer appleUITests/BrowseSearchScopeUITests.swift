@@ -3,33 +3,55 @@ import XCTest
 final class BrowseSearchScopeUITests: XCTestCase {
     @MainActor func testSubscriptionKeywordUsesWatchedEndpoint() {
         continueAfterFailure = false
-        let app = launch()
+        let app = launch(listMode: 2)
         app.buttons["订阅"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
-        typeKeyword(in: app, submit: true)
-        XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 8),
+        XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
+        typeKeyword(in: app, submit: true, placeholder: "搜索订阅")
+        XCTAssertTrue(gallery(named: "Scoped fixture result", in: app).waitForExistence(timeout: 8),
                       "Submitting in Subscriptions must request /watched with the keyword.")
-        XCTAssertFalse(app.staticTexts["Global fixture result"].exists)
+        XCTAssertFalse(gallery(named: "Global fixture result", in: app).exists)
     }
 
     @MainActor func testExplicitFullSiteSearchFromSubscriptionUsesGlobalEndpoint() {
         continueAfterFailure = false
-        let app = launch()
+        let app = launch(listMode: 2)
         app.buttons["订阅"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
-        typeKeyword(in: app, submit: false)
+        XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
+        typeKeyword(in: app, submit: false, placeholder: "搜索订阅")
         let global = app.buttons["浏览-搜全站"]
         XCTAssertTrue(global.waitForExistence(timeout: 6))
         global.tap()
-        XCTAssertTrue(app.staticTexts["Global fixture result"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["Scoped fixture result"].exists)
+        XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(gallery(named: "Scoped fixture result", in: app).exists)
     }
 
     @MainActor func testHomeKeywordRemainsGlobal() {
         continueAfterFailure = false
         let app = launch()
         typeKeyword(in: app, submit: true)
-        XCTAssertTrue(app.staticTexts["Global fixture result"].waitForExistence(timeout: 8))
+        XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testWideListSubscriptionSearchKeepsOnlyTheActiveField() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(listMode: 0)
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide iPhone layout")
+        let field = app.textFields["browse-query-field"].firstMatch
+        XCTAssertEqual(field.placeholderValue, "搜索标签或标题")
+        let subscription = app.buttons.matching(identifier: "订阅").allElementsBoundByIndex
+            .first(where: \.isHittable) ?? app.buttons["订阅"].firstMatch
+        subscription.tap()
+        XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
+        typeKeyword(in: app, submit: true, placeholder: "搜索订阅")
+        XCTAssertTrue(gallery(named: "Scoped fixture result", in: app).waitForExistence(timeout: 8))
+        XCTAssertFalse(gallery(named: "Global fixture result", in: app).exists)
+        XCTAssertEqual(app.textFields.matching(identifier: "browse-query-field").count, 1)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
     }
 
     @MainActor func testAdvancedEditorBackRestoresFormThenScrolledGallery() throws {
@@ -314,25 +336,35 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(element.isHittable, app.debugDescription)
     }
 
-    @MainActor private func launch(chinese: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(chinese: Bool = false, listMode: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
         app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
+        if let listMode { app.launchArguments += ["-list_mode", String(listMode)] }
         if chinese {
             app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         }
         app.launch()
-        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(gallery(named: "Synthetic Gallery", in: app).waitForExistence(timeout: 8), app.debugDescription)
         return app
     }
 
-    @MainActor private func typeKeyword(in app: XCUIApplication, submit: Bool) {
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 6))
+    @MainActor private func gallery(named title: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
+    @MainActor private func typeKeyword(in app: XCUIApplication, submit: Bool, placeholder: String = "搜索标签或标题") {
+        let fields = app.textFields.matching(identifier: "browse-query-field")
+        let field = fields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(fields.count, 1, app.debugDescription)
+        XCTAssertEqual(app.textFields.count, 1, "A retained source must not expose its native field.")
+        XCTAssertEqual(field.placeholderValue, placeholder)
+        XCTAssertTrue(field.isHittable)
         field.tap()
-        let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
-        XCTAssertTrue(focused.waitForExistence(timeout: 5))
+        let focused = fields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), app.debugDescription)
         focused.typeText(submit ? "offlineparity\n" : "offlineparity")
     }
 }

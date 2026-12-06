@@ -1341,9 +1341,11 @@ struct GalleryListView: View {
                 placeholder: workspaceRoute != nil ? "在此工作区追加筛选" : (searchesSubscriptions ? "搜索订阅" : "搜索标签或标题"),
                 showsCancelButton: !usesCompactBrowseNavigation,
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
+                acceptsInput: browsePageVisible && workspaceIsActive,
+                fieldAccessibilityID: "browse-query-field",
                 isFocused: Binding(
-                    get: { isSearchFocused && browsePageVisible },
-                    set: { isSearchFocused = $0 && browsePageVisible }
+                    get: { isSearchFocused && browsePageVisible && workspaceIsActive },
+                    set: { isSearchFocused = $0 && browsePageVisible && workspaceIsActive }
                 ),
                 onSubmit: { submitSearch() },
                 onClear: { clearSearchField() },
@@ -1373,8 +1375,8 @@ struct GalleryListView: View {
                 .padding(.trailing, EhSpacing.page)
             }
         }
-        .onChange(of: browsePageVisible) { _, visible in
-            if !visible { isSearchFocused = false }
+        .onChange(of: browsePageVisible && workspaceIsActive) { _, active in
+            if !active { isSearchFocused = false }
         }
         .onChange(of: isSearchFocused) { _, focused in
             if focused { viewModel.loadSearchHistory() }

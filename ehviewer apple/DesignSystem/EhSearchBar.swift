@@ -34,6 +34,8 @@ struct EhSearchBar: View {
     var placeholder: String = "搜索标签或标题"
     var showsCancelButton: Bool = true
     var showsClearForEmpty: Bool = false
+    var acceptsInput = true
+    var fieldAccessibilityID: String? = nil
 
     /// 聚焦状态。这里用普通 Binding 而不是 @FocusState.Binding：
     /// iOS 侧的焦点由 UISearchTextField 自己持有，而 @FocusState.Binding
@@ -59,17 +61,27 @@ struct EhSearchBar: View {
                     .foregroundStyle(EhColor.tertiaryLabel)
 
                 #if os(iOS)
-                EhTokenSearchField(
-                    text: $text,
-                    tokens: $tokens,
-                    placeholder: placeholder,
-                    isFocused: $isFocused,
-                    onSubmit: onSubmit
-                )
-                .frame(height: 24)
+                if acceptsInput {
+                    EhTokenSearchField(
+                        text: $text,
+                        tokens: $tokens,
+                        placeholder: placeholder,
+                        accessibilityID: fieldAccessibilityID,
+                        isFocused: $isFocused,
+                        onSubmit: onSubmit
+                    )
+                    .frame(height: 24)
+                } else {
+                    // Keep the retained page's geometry, not its native input
+                    // view. Hidden SwiftUI wrappers may still expose UIKit
+                    // fields to focus and accessibility.
+                    Color.clear.frame(height: 24).accessibilityHidden(true)
+                }
                 #else
                 TextField(placeholder, text: $text)
                     .textFieldStyle(.plain)
+                    .disabled(!acceptsInput)
+                    .accessibilityHidden(!acceptsInput)
                     .focused($macFocus)
                     .onSubmit(onSubmit)
                     .onChange(of: macFocus) { _, v in isFocused = v }
@@ -151,6 +163,7 @@ struct EhTokenSearchField: UIViewRepresentable {
     @Binding var text: String
     @Binding var tokens: [String]
     let placeholder: String
+    let accessibilityID: String?
     @Binding var isFocused: Bool
     var onSubmit: () -> Void
 
@@ -196,6 +209,9 @@ struct EhTokenSearchField: UIViewRepresentable {
 
     func updateUIView(_ field: UISearchTextField, context: Context) {
         context.coordinator.parent = self
+
+        field.accessibilityIdentifier = accessibilityID
+        if field.placeholder != placeholder { field.placeholder = placeholder }
 
         if field.text != text {
             field.text = text
