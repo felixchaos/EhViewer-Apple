@@ -124,6 +124,8 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [visibleAgain], timeout: 7), .completed,
                        "Expected \(anchorLabel) at \(anchorY), got \(restored.frame). \(app.debugDescription)")
         XCTAssertEqual(restored.frame.midY, anchorY, accuracy: 2)
+        XCTAssertFalse(app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch.exists,
+                       "Returning to the retained source must not focus its restored search field.")
     }
 
     @MainActor func testLoadingAndRetryKeepWatchedSearchAvailable() throws {

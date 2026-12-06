@@ -35,6 +35,7 @@ struct EhSearchBar: View {
     var showsCancelButton: Bool = true
     var showsClearForEmpty: Bool = false
     var acceptsInput = true
+    var allowsProgrammaticFocus = true
     var fieldAccessibilityID: String? = nil
 
     /// 聚焦状态。这里用普通 Binding 而不是 @FocusState.Binding：
@@ -68,6 +69,7 @@ struct EhSearchBar: View {
                         placeholder: placeholder,
                         accessibilityID: fieldAccessibilityID,
                         isFocused: $isFocused,
+                        allowsProgrammaticFocus: allowsProgrammaticFocus,
                         onSubmit: onSubmit
                     )
                     .frame(height: 24)
@@ -165,6 +167,7 @@ struct EhTokenSearchField: UIViewRepresentable {
     let placeholder: String
     let accessibilityID: String?
     @Binding var isFocused: Bool
+    var allowsProgrammaticFocus: Bool
     var onSubmit: () -> Void
 
     func makeUIView(context: Context) -> UISearchTextField {
@@ -229,7 +232,7 @@ struct EhTokenSearchField: UIViewRepresentable {
             }
         }
 
-        if isFocused && !field.isFirstResponder {
+        if allowsProgrammaticFocus && isFocused && !field.isFirstResponder {
             field.becomeFirstResponder()
         } else if !isFocused && field.isFirstResponder {
             field.resignFirstResponder()

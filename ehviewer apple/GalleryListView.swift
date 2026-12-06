@@ -1340,6 +1340,10 @@ struct GalleryListView: View {
                 showsCancelButton: !usesBrowseRowNavigation,
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
                 acceptsInput: browsePageVisible && workspaceIsActive,
+                // This always-visible field takes focus only from native user
+                // interaction. Its mirrored focus flag is not a new request
+                // when a retained source is shown or its field is remounted.
+                allowsProgrammaticFocus: false,
                 fieldAccessibilityID: "browse-query-field",
                 isFocused: Binding(
                     get: { isSearchFocused && browsePageVisible && workspaceIsActive },
