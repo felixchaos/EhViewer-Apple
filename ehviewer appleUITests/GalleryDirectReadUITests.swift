@@ -174,7 +174,15 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(pages.waitForExistence(timeout: 8))
         pages.tap()
         XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        app.buttons["2"].tap()
+        let nextThumbnail = app.buttons["reader-directory-page-2"].firstMatch
+        XCTAssertTrue(nextThumbnail.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(nextThumbnail.isHittable, app.debugDescription)
+        nextThumbnail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(nextThumbnail.waitForNonExistence(timeout: 5), app.debugDescription)
+        let progress = app.staticTexts["reader-hud-progress"].firstMatch
+        let committed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2 / 3"),
+                                                   object: progress)
+        XCTAssertEqual(XCTWaiter.wait(for: [committed], timeout: 5), .completed, app.debugDescription)
         showReaderControls(app)
         app.buttons["reader-close"].tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),

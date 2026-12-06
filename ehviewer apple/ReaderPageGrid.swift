@@ -145,6 +145,7 @@ private struct ReaderPageGridCell: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(index + 1)")
+        .accessibilityIdentifier("reader-directory-page-\(index + 1)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue(thumbnailAccessibilityValue)
         .task {

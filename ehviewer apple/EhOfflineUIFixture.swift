@@ -333,6 +333,7 @@ enum EhOfflineUIFixture {
         guard let mode = coldReaderMode else { return }
         let defaults = UserDefaults.standard
         defaults.set(true, forKey: "reader_tutorial_shown")
+        defaults.set(true, forKey: "gallery_show_progress")
         if mode == "reset" || mode == "missing-reset" || mode == "scrolled-reset" {
             let gallery = mode == "missing-reset" ? missingCountGallery : coldGallery
             try? EhDatabase.shared.deleteHistory(gid: gallery.gid)
