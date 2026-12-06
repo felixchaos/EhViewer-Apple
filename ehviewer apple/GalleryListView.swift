@@ -84,6 +84,7 @@ struct GalleryListView: View {
     /// 搜索框聚焦态。用 @State 而非 @FocusState：焦点实际由
     /// UISearchTextField 持有，这里只是把它的状态镜像出来供布局使用。
     @State private var isSearchFocused: Bool = false
+    @State private var usesShortBrowseSearchPrompt = false
     /// 跳页模式切换 (对齐 Android JumpDateSelector: DATE_PICKER_TYPE / DATE_NODE_TYPE)
     /// 跳页模式: 0 = 快捷跳转, 1 = 日期选择, 2 = 页码跳转
     @State private var jumpMode: Int = 0
@@ -1312,6 +1313,12 @@ struct GalleryListView: View {
         #endif
     }
 
+    private var browseSearchPrompt: String {
+        if workspaceRoute != nil { return "在此工作区追加筛选" }
+        if searchesSubscriptions { return "搜索订阅" }
+        return usesShortBrowseSearchPrompt ? "搜索" : "搜索标签或标题"
+    }
+
     private var searchBarView: some View {
         HStack(spacing: 0) {
             #if os(iOS)
@@ -1338,7 +1345,7 @@ struct GalleryListView: View {
             EhSearchBar(
                 text: $searchFieldText,
                 tokens: $searchTokens,
-                placeholder: workspaceRoute != nil ? "在此工作区追加筛选" : (searchesSubscriptions ? "搜索订阅" : "搜索标签或标题"),
+                placeholder: browseSearchPrompt,
                 showsCancelButton: !usesCompactBrowseNavigation,
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
                 acceptsInput: browsePageVisible && workspaceIsActive,
@@ -1374,6 +1381,9 @@ struct GalleryListView: View {
                 .accessibilityIdentifier("gallery-right-drawer-open")
                 .padding(.trailing, EhSpacing.page)
             }
+        }
+        .onGeometryChange(for: Bool.self, of: { $0.size.width < 360 }) {
+            usesShortBrowseSearchPrompt = $0
         }
         .onChange(of: browsePageVisible && workspaceIsActive) { _, active in
             if !active { isSearchFocused = false }

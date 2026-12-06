@@ -131,9 +131,17 @@ struct EhViewerApp: App {
                     } else if EhOfflineUIFixture.readerEnabled {
                         EhOfflineReaderFixtureHost()
                     } else {
-                        MainTabView()
-                            .environment(AppState())
-                            .ehToastHost()
+                        let paneWidth = ProcessInfo.processInfo.environment["EH_FIXTURE_PANE_WIDTH"]
+                            .flatMap(Int.init)
+                            .flatMap { (320...1200).contains($0) ? CGFloat($0) : nil }
+                        let workspace = MainTabView().environment(AppState()).ehToastHost()
+                        if let paneWidth {
+                            // Exercise the production width breakpoints on a
+                            // native tablet without changing the system window.
+                            workspace.frame(width: paneWidth).clipped()
+                        } else {
+                            workspace
+                        }
                     }
                 }
                 .ehAppAppearance()

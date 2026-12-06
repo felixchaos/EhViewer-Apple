@@ -32,6 +32,31 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
     }
 
+    @MainActor func testNarrowPaneKeepsSearchAndDrawerReachable() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(listMode: 2, paneWidth: 320)
+        let field = app.textFields["browse-query-field"].firstMatch
+        let advanced = app.buttons["gallery-advanced-options"].firstMatch
+        let drawer = app.buttons["gallery-right-drawer-open"].firstMatch
+        let bottomBar = app.otherElements["workspace-floating-tabs"].firstMatch
+        XCTAssertTrue(field.isHittable && advanced.isHittable && drawer.isHittable && bottomBar.isHittable,
+                      app.debugDescription)
+        XCTAssertLessThanOrEqual(drawer.frame.maxX - field.frame.minX, 320)
+        XCTAssertEqual(field.placeholderValue, "搜索")
+        drawer.tap()
+        let close = app.buttons["gallery-right-drawer-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6), app.debugDescription)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        typeKeyword(in: app, submit: true, placeholder: "搜索")
+        XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor func testWideListSubscriptionSearchKeepsOnlyTheActiveField() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -336,12 +361,13 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(element.isHittable, app.debugDescription)
     }
 
-    @MainActor private func launch(chinese: Bool = false, listMode: Int? = nil) -> XCUIApplication {
+    @MainActor private func launch(chinese: Bool = false, listMode: Int? = nil, paneWidth: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
         app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
         if let listMode { app.launchArguments += ["-list_mode", String(listMode)] }
+        if let paneWidth { app.launchEnvironment["EH_FIXTURE_PANE_WIDTH"] = String(paneWidth) }
         if chinese {
             app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         }
