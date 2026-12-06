@@ -997,19 +997,35 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_LABEL_RENAME"] = "1"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
         app.launch()
-        let member = app.staticTexts["Crown Other Label"].firstMatch
-        let other = app.staticTexts["Crown Match"].firstMatch
+        let list = app.collectionViews["downloads-active-list"].firstMatch
+        let member = list.staticTexts["Crown Other Label"].firstMatch
+        let other = list.staticTexts["Crown Match"].firstMatch
         let open = app.buttons["downloads-label-open"].firstMatch
-        let manage = app.buttons["downloads-manage-labels"].firstMatch
         let source = "Other Fixture Label"
         let updated = "Fixture " + String(UUID().uuidString.prefix(5))
         XCTAssertTrue(member.waitForExistence(timeout: 8), app.debugDescription)
+        let actions = app.buttons["downloads-actions"].firstMatch
+        actions.tap()
+        let defaultMenu = app.buttons["downloads-default-label-menu"].firstMatch
+        XCTAssertTrue(defaultMenu.waitForExistence(timeout: 5), app.debugDescription)
+        defaultMenu.tap()
+        app.buttons[source].firstMatch.tap()
         open.tap()
         app.buttons["downloads-label-custom-\(source)"].firstMatch.tap()
         XCTAssertTrue(member.waitForExistence(timeout: 5))
         XCTAssertFalse(other.exists)
-        open.tap()
-        manage.tap()
+        let tag = list.cells.containing(.staticText, identifier: "Crown Other Label").firstMatch
+            .buttons["gallery-row-tag-character:ice crown"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 5))
+        tag.tap()
+        let pinned = app.buttons["downloads-pinned-label"].firstMatch
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(pinned.label, source)
+        let childActions = app.buttons.matching(identifier: "downloads-actions").allElementsBoundByIndex
+            .first(where: \.isHittable)
+        XCTAssertNotNil(childActions)
+        childActions?.tap()
+        app.buttons["管理下载标签"].firstMatch.tap()
 
         func rename(_ name: String) {
             let sourceRow = app.buttons["manage-download-label-\(source)"].firstMatch
@@ -1031,11 +1047,27 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.buttons["manage-download-label-\(updated)"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["manage-download-label-\(source)"].exists)
         app.buttons["download-label-manager-done"].tap()
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+        XCTAssertEqual(pinned.label, updated)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
         XCTAssertFalse(other.exists)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(member.waitForExistence(timeout: 7), app.debugDescription)
+        app.buttons["workspace-back"].firstMatch.tap()
+        let group = app.staticTexts["downloads-current-label"].firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertEqual(group.label, updated)
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
         XCTAssertFalse(other.exists)
+        actions.tap()
+        XCTAssertTrue(defaultMenu.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(defaultMenu.label.contains(updated), defaultMenu.label)
+        defaultMenu.tap()
+        app.buttons["每次询问"].firstMatch.tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let grid = app.scrollViews["downloads-active-grid"].firstMatch
+        let wideMember = grid.staticTexts["Crown Other Label"].firstMatch
+        XCTAssertTrue(wideMember.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(grid.staticTexts["Crown Match"].exists)
+        XCTAssertEqual(app.staticTexts["downloads-current-label"].firstMatch.label, updated)
     }
 
     @MainActor func testDownloadLocalSearchKeepsLabelAndUsesExplicitApply() {
