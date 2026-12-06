@@ -544,7 +544,7 @@ struct ImageReaderView: View {
         }
         #if os(iOS)
         .accessibilityAction(.escape, closeReader)
-        .modifier(ReaderInteractiveBack(onDismiss: closeReader))
+        .modifier(ReaderInteractiveBack(enabled: !showSettings && !showPageGrid, onDismiss: closeReader))
         #endif
     }
 
@@ -1198,9 +1198,11 @@ struct ImageReaderView: View {
             .accessibilityLabel(pages.count > 1 ? "正在加载双页图片" : "正在加载图片")
             .accessibilityValue(progress.map { "\(min(99, Int($0 * 100)))%" } ?? "")
             .accessibilityIdentifier("reader-image-loading")
+            .allowsHitTesting(false)
         } else {
             Image(systemName: "photo")
                 .foregroundStyle(.white.opacity(0.32))
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
     }
@@ -1686,9 +1688,9 @@ struct ImageReaderView: View {
                 Image(systemName: "hand.tap")
                     .font(.title)
                 if usesSplitReaderControls {
-                    Text("中央上半部：阅读设置")
+                    Text("中央上方：阅读设置")
                         .font(.caption.bold())
-                    Text("中央下半部：页码与返回")
+                    Text("点按屏幕中央：显示工具栏")
                         .font(.caption.bold())
                 } else {
                     Text("单击: 显示/隐藏工具栏")
@@ -2268,7 +2270,7 @@ private struct ViewSizePreferenceKey: PreferenceKey {
 /// 纯 SwiftUI 可缩放图片 — 不使用 UIScrollView，彻底避免与父 ScrollView 的手势冲突
 ///
 /// 手势架构:
-/// 1. 未放大时保留当前的点按和双击处理；放大后由同一组互斥手势区分平移、双击、单击。
+/// 1. 单击与双击互斥。未放大时拖动交给翻页，放大后拖动优先平移。
 /// 2. 双指缩放 (MagnifyGesture): 始终以 .simultaneousGesture 挂载，不阻塞父 ScrollView
 /// 3. 拖动平移 (DragGesture): 通过 overlay + allowsHitTesting(isZoomed) 控制
 ///    - 1x 时 overlay 不接收触摸 → 父 ScrollView 自由滚动/翻页
@@ -2288,9 +2290,6 @@ private struct SwiftUIZoomableImage: View {
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
     @State private var viewSize: CGSize = .zero
-    /// 手动双击检测
-    @State private var lastTapTime: Date = .distantPast
-    @State private var pendingSingleTap: Task<Void, Never>?
     /// 防止双指缩放时触发拖动平移
     @State private var isPinching: Bool = false
 
@@ -2321,16 +2320,9 @@ private struct SwiftUIZoomableImage: View {
                 }
             }
             #endif
-            // ── 非缩放时的手势 (overlay 不拦截, 这些生效) ──
-            // 单击/双击: 统一 SpatialTapGesture + 300ms 手动检测
-            .gesture(
-                SpatialTapGesture(count: 1)
-                    .onEnded { value in
-                        handleTap(at: value.location)
-                    }
-            )
-            // 双指缩放: simultaneousGesture 不阻塞父 ScrollView
-            .simultaneousGesture(magnifyGesture)
+            // At fit, the pager owns drags. Only a confirmed tap can
+            // toggle chrome or turn the page; no delayed synthetic taps.
+            .gesture(confirmedTapGesture, including: isZoomed ? .subviews : .all)
             // ── 缩放后的拖动 overlay ──
             // allowsHitTesting: 1x 时不拦截 → 父 ScrollView 正常; >1x 时拦截 → 拖动平移
             .overlay {
@@ -2356,15 +2348,15 @@ private struct SwiftUIZoomableImage: View {
                                     lastOffset = offset
                                 }
                             }
-                            .exclusively(before: zoomedTapGesture)
+                            .exclusively(before: confirmedTapGesture)
                     )
-                    .simultaneousGesture(magnifyGesture)
             }
+            .simultaneousGesture(magnifyGesture)
     }
 
     // MARK: - Gesture Definitions
 
-    /// 双指缩放手势 (抽取为计算属性, base 和 overlay 复用)
+    /// One pinch recognizer serves both fitted and zoomed artwork.
     private var magnifyGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
@@ -2382,14 +2374,9 @@ private struct SwiftUIZoomableImage: View {
             }
     }
 
-    private var zoomedTapGesture: some Gesture {
+    private var confirmedTapGesture: some Gesture {
         SpatialTapGesture(count: 2)
-            .onEnded { _ in
-                pendingSingleTap?.cancel()
-                pendingSingleTap = nil
-                lastTapTime = .distantPast
-                toggleDoubleTapZoom()
-            }
+            .onEnded { _ in toggleDoubleTapZoom() }
             .exclusively(before:
                 SpatialTapGesture(count: 1)
                     .onEnded { value in onSingleTap?(value.location, viewSize) }
@@ -2404,31 +2391,6 @@ private struct SwiftUIZoomableImage: View {
                 onZoomChanged?(true)
             } else {
                 resetZoom()
-            }
-        }
-    }
-
-    /// 手动双击/单击检测: 300ms 窗口
-    /// - 第二次点击在 300ms 内 → 双击 (缩放切换)
-    /// - 超过 300ms 无第二次 → 单击 (工具栏/翻页)
-    private func handleTap(at location: CGPoint) {
-        let now = Date()
-        let interval = now.timeIntervalSince(lastTapTime)
-        lastTapTime = now
-
-        if interval < 0.3 {
-            // ── 双击 ──
-            pendingSingleTap?.cancel()
-            pendingSingleTap = nil
-            toggleDoubleTapZoom()
-        } else {
-            // ── 可能是单击 — 等 300ms 确认不是双击 ──
-            pendingSingleTap?.cancel()
-            let size = viewSize
-            pendingSingleTap = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                onSingleTap?(location, size)
             }
         }
     }

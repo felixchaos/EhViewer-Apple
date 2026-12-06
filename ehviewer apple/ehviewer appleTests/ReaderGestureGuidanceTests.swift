@@ -6,13 +6,16 @@ import Testing
 
 @MainActor
 struct ReaderGestureGuidanceTests {
-    @Test func touchCanvasMatchesAndroidThirdsAndDesktopKeepsItsLegacyMap() {
+    @Test func touchCanvasKeepsSideThirdsAndReservesTheCenterForControls() {
         let screen = CGSize(width: 300, height: 800)
         let touch = ReaderArtworkTapMap.androidTouch
         #expect(touch.target(at: CGPoint(x: 99, y: 20), in: screen) == .left)
         #expect(touch.target(at: CGPoint(x: 100, y: 20), in: screen) == .settings)
-        #expect(touch.target(at: CGPoint(x: 199, y: 399), in: screen) == .settings)
-        #expect(touch.target(at: CGPoint(x: 100, y: 400), in: screen) == .controls)
+        #expect(touch.target(at: CGPoint(x: 199, y: 266), in: screen) == .settings)
+        #expect(touch.target(at: CGPoint(x: 199, y: 267), in: screen) == .controls)
+        for y in [360.0, 399.0, 400.0, 440.0] {
+            #expect(touch.target(at: CGPoint(x: 150, y: y), in: screen) == .controls)
+        }
         #expect(touch.target(at: CGPoint(x: 200, y: 799), in: screen) == .right)
         #expect(touch.target(at: CGPoint(x: 300, y: 400), in: screen) == .none)
         let desktop = ReaderArtworkTapMap.desktop

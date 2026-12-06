@@ -282,7 +282,17 @@ private struct EhTabBarAutoHideModifier: ViewModifier {
                 if !isUserScrolling { lastOffset = nil }
             }
             .onChange(of: active) { _, _ in clear() }
-            .onDisappear { clear() }
+            .onDisappear {
+                // A pushed detail still leaves the Browse source mounted.
+                // Blowing away its chrome decision resizes the list before
+                // the interactive pop can reveal the original viewport.
+                if fillsWindow && active {
+                    lastOffset = nil
+                    isUserScrolling = false
+                } else {
+                    clear()
+                }
+            }
         } else {
             content
         }
@@ -290,7 +300,7 @@ private struct EhTabBarAutoHideModifier: ViewModifier {
 
     private func recordOffset(_ offset: CGFloat, previous: CGFloat, viewportChanged: Bool) {
         guard active else { return }
-        if offset < 40 {
+        if offset < 40, !viewportChanged {
             lastOffset = offset
             visibility?.setHidden(false, owner: owner)
             return
@@ -372,8 +382,9 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
                          isEnabled ? EhSize.tabBarHeight + EhSize.tabBarBottomInset : 0)
             .environment(\.ehTabBarScrollVisibility, enablesScrollChrome ? scrollVisibility : nil)
             .onPreferenceChange(EhHidesTabBarKey.self) { hidden in
+                // A destination can hide the tab bar independently of
+                // the underlying Browse list's retained scroll/chrome state.
                 isHiddenByDestination = hidden
-                if hidden { scrollVisibility.reset() }
             }
             .onChange(of: selection) { _, _ in scrollVisibility.reset() }
             .onChange(of: enablesScrollChrome) { _, _ in scrollVisibility.reset() }

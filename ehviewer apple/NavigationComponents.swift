@@ -60,79 +60,78 @@ struct AppBackButton: View {
     }
 }
 
-// MARK: - 2. 边缘滑动返回手势修复
+// MARK: - 2. Native navigation-stack Back
 
-/// 修复 SwiftUI 隐藏原生返回按钮后边缘滑动返回手势失效的问题
-///
-/// 原理: 在 UINavigationController 上重新启用 interactivePopGestureRecognizer
-/// 并将其 delegate 替换为自定义实现，确保在任何自定义导航栏下都能滑动返回
-///
-/// 使用方式:
-/// ```swift
-/// NavigationStack {
-///     content
-/// }
-/// .enableEdgeSwipeBack()
-/// ```
 #if os(iOS)
-struct EdgeSwipeBackModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .background(EdgeSwipeBackHelper())
+/// Keep UIKit's interactive pop for an actual pushed destination. Only
+/// borrow its delegate while that destination hides the native Back bar.
+private struct NativeCompactPopHelper: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> NativeCompactPopController {
+        NativeCompactPopController()
+    }
+
+    func updateUIViewController(_ controller: NativeCompactPopController, context: Context) {
+        controller.activateIfCurrent()
+    }
+
+    static func dismantleUIViewController(_ controller: NativeCompactPopController, coordinator: ()) {
+        controller.restore()
     }
 }
 
-/// UIKit 辅助视图 — 查找最近的 UINavigationController 并启用滑动返回
-private struct EdgeSwipeBackHelper: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        EdgeSwipeBackViewController()
-    }
-    
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
-}
+private final class NativeCompactPopController: UIViewController, UIGestureRecognizerDelegate {
+    private weak var borrowed: UIGestureRecognizer?
+    private weak var previousDelegate: UIGestureRecognizerDelegate?
+    private var wasEnabled = false
 
-private class EdgeSwipeBackViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        enableInteractivePopGesture()
+        activateIfCurrent()
     }
-    
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        enableInteractivePopGesture()
+        activateIfCurrent()
     }
-    
-    private func enableInteractivePopGesture() {
-        guard let nav = navigationController else { return }
-        // 仅在有多个视图控制器时启用 (栈顶不需要)
-        guard nav.viewControllers.count > 1 else { return }
-        // 如果 delegate 已被清除或是系统默认的，替换为允许手势的 delegate
-        if nav.interactivePopGestureRecognizer?.isEnabled == false {
-            nav.interactivePopGestureRecognizer?.isEnabled = true
-        }
-        // 确保手势识别器的 delegate 不会阻止手势
-        if nav.interactivePopGestureRecognizer?.delegate !== nav {
-            nav.interactivePopGestureRecognizer?.delegate = nav
-        }
-    }
-}
 
-// MARK: - UINavigationController + InteractivePopGesture
-
-/// 让 UINavigationController 自身作为滑动返回手势的 delegate
-/// 这样即使隐藏了原生返回按钮，边缘滑动返回依然有效
-extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 导航栈只有一个 VC 时禁止滑动 (没有上一页可返回)
-        viewControllers.count > 1
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        restore()
     }
-    
-    public func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        // 允许与其他手势同时识别，避免冲突
-        false
+
+    func activateIfCurrent() {
+        guard let navigationController, navigationController.viewControllers.count > 1,
+              let root = navigationController.topViewController?.viewIfLoaded,
+              let helper = viewIfLoaded, helper.window != nil, helper.isDescendant(of: root),
+              let pop = navigationController.interactivePopGestureRecognizer else { return }
+        if pop.delegate !== self {
+            if let previous = pop.delegate as? NativeCompactPopController {
+                previous.restore()
+            }
+            borrowed = pop
+            previousDelegate = pop.delegate
+            wasEnabled = pop.isEnabled
+            pop.delegate = self
+        }
+        pop.isEnabled = true
+    }
+
+    func restore() {
+        guard let pop = borrowed else { return }
+        if pop.delegate === self {
+            pop.delegate = previousDelegate
+            pop.isEnabled = wasEnabled
+        }
+        borrowed = nil
+        previousDelegate = nil
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let navigationController, navigationController.viewControllers.count > 1,
+              navigationController.transitionCoordinator == nil,
+              let root = navigationController.topViewController?.viewIfLoaded,
+              let helper = viewIfLoaded, helper.window != nil else { return false }
+        return helper.isDescendant(of: root)
     }
 }
 #endif
@@ -140,16 +139,16 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 // MARK: - 3. View 扩展
 
 extension View {
-    /// 启用边缘滑动返回手势 (修复隐藏原生返回按钮后手势失效)
+    /// Restore the native gesture only where a custom Back button is used.
     @ViewBuilder
-    func enableEdgeSwipeBack() -> some View {
+    func enableEdgeSwipeBack(_ hidesNativeBackBar: Bool) -> some View {
         #if os(iOS)
-        self.modifier(EdgeSwipeBackModifier())
+        if hidesNativeBackBar { self.background(NativeCompactPopHelper()) } else { self }
         #else
         self
         #endif
     }
-    
+
     /// 紧凑导航栏修饰符 — 强制 inline 标题 + 隐藏大标题空间
     @ViewBuilder
     func compactNavigationBar() -> some View {

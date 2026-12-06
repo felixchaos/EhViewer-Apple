@@ -6,6 +6,7 @@ import UIKit
 /// Moves only the reader presentation. Its owner stays mounted, so the
 /// existing list/detail and scroll position are what the drag reveals.
 struct ReaderInteractiveBack: ViewModifier {
+    var enabled = true
     let onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -15,7 +16,7 @@ struct ReaderInteractiveBack: ViewModifier {
     func body(content: Content) -> some View {
         content.offset(x: offset).allowsHitTesting(!finishing)
             .background {
-                ReaderBackBridge(enabled: !finishing, onProgress: updateOffset, onFinish: finish)
+                LeadingEdgeBackBridge(enabled: enabled && !finishing, onProgress: updateOffset, onFinish: finish)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea(.container)
                     .allowsHitTesting(false)

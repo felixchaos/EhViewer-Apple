@@ -1,6 +1,52 @@
 import XCTest
 
 final class ReaderZoomOwnershipUITests: XCTestCase {
+    @MainActor func testFittedReaderPagesRepeatedlyAndZoomedReaderRevealsBackAtCenter() throws {
+        XCUIDevice.shared.orientation = .portrait
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1"
+        app.launch()
+        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 8))
+        read.tap()
+
+        let first = app.staticTexts["reader-zoom-page-1"]
+        let second = app.staticTexts["reader-zoom-page-2"]
+        let third = app.staticTexts["reader-zoom-page-3"]
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.46))
+        let close = app.buttons["reader-close"]
+        XCTAssertTrue(waitForVisible(first, label: "Fit", in: app))
+        swipeForward(in: app)
+        XCTAssertTrue(waitForVisible(second, label: "Fit", in: app))
+        swipeForward(in: app)
+        XCTAssertTrue(waitForVisible(third, label: "Fit", in: app))
+
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.21, dy: 0.50))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.50))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(waitForVisible(second, label: "Fit", in: app))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(waitForVisible(first, label: "Fit", in: app))
+
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        center.doubleTap()
+        XCTAssertTrue(waitForVisible(first, label: "Zoomed", in: app))
+        XCTAssertFalse(close.exists, "Double tap zoom must not also show chrome.")
+        center.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["reader-settings-done"].exists)
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+    }
+
     @MainActor func testJumpFromZoomedPageDoesNotLockTheNextPage() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_GESTURES"] == "1")
         continueAfterFailure = false

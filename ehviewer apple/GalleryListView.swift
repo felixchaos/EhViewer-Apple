@@ -22,7 +22,16 @@ private struct EhOpenCompactDrawerKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
 
+private struct EhOpenBrowseDrawerKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
 extension EnvironmentValues {
+    var ehOpenBrowseDrawer: (() -> Void)? {
+        get { self[EhOpenBrowseDrawerKey.self] }
+        set { self[EhOpenBrowseDrawerKey.self] = newValue }
+    }
+
     var ehOpenCompactDrawer: (() -> Void)? {
         get { self[EhOpenCompactDrawerKey.self] }
         set { self[EhOpenCompactDrawerKey.self] = newValue }
@@ -45,7 +54,7 @@ struct GalleryListView: View {
     @Environment(\.ehTabBarScrollVisibility) private var compactScrollVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.galleryViewportSize) private var galleryViewport
-    @Environment(\.ehOpenCompactDrawer) private var openCompactDrawer
+    @Environment(\.ehOpenBrowseDrawer) private var openBrowseDrawer
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
@@ -1305,9 +1314,9 @@ struct GalleryListView: View {
         return initialSavedSearch?.initialFilters.mode == .subscription
     }
 
-    private var usesCompactBrowseNavigation: Bool {
+    private var usesBrowseRowNavigation: Bool {
         #if os(iOS)
-        browseSource != nil && browsePageVisible && workspaceIsActive && openCompactDrawer != nil
+        browseSource != nil && browsePageVisible && workspaceIsActive && openBrowseDrawer != nil
         #else
         false
         #endif
@@ -1322,13 +1331,13 @@ struct GalleryListView: View {
     private var searchBarView: some View {
         HStack(spacing: 0) {
             #if os(iOS)
-            if usesCompactBrowseNavigation {
+            if usesBrowseRowNavigation {
                 Button {
                     if isSearchFocused {
                         isSearchFocused = false
                         restoreAppliedSearchField()
                     } else {
-                        openCompactDrawer?()
+                        openBrowseDrawer?()
                     }
                 } label: {
                     Image(systemName: isSearchFocused ? "chevron.backward" : "line.3.horizontal")
@@ -1346,7 +1355,7 @@ struct GalleryListView: View {
                 text: $searchFieldText,
                 tokens: $searchTokens,
                 placeholder: browseSearchPrompt,
-                showsCancelButton: !usesCompactBrowseNavigation,
+                showsCancelButton: !usesBrowseRowNavigation,
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
                 acceptsInput: browsePageVisible && workspaceIsActive,
                 fieldAccessibilityID: "browse-query-field",

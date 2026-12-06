@@ -3,16 +3,20 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Observe the physical window edge before either the pager or a loaded image
-/// can claim the drag. Scope the recognizer to this reader's presentation.
-struct ReaderBackBridge: UIViewRepresentable {
+/// Shared leading-edge Back for app-owned surfaces. UIKit NavigationStack
+/// routes keep their own native interactive pop rather than registering here.
+struct LeadingEdgeBackBridge: UIViewRepresentable {
     let enabled: Bool
-    let onProgress: (CGFloat) -> Void
+    var requiresOwnedHit = true
+    var visibleLeadingEdge: CGFloat? = nil
+    var onProgress: (CGFloat) -> Void = { _ in }
     let onFinish: (Bool, CGFloat) -> Void
 
     func makeUIView(context: Context) -> Anchor { Anchor() }
 
     func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.requiresOwnedHit = requiresOwnedHit
+        anchor.visibleLeadingEdge = visibleLeadingEdge
         anchor.onProgress = onProgress
         anchor.onFinish = onFinish
         if anchor.edge.isEnabled != enabled { anchor.edge.isEnabled = enabled }
@@ -25,9 +29,11 @@ struct ReaderBackBridge: UIViewRepresentable {
 
     @MainActor
     final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var requiresOwnedHit = true
+        var visibleLeadingEdge: CGFloat?
         var onProgress: (CGFloat) -> Void = { _ in }
         var onFinish: (Bool, CGFloat) -> Void = { _, _ in }
-        private weak var readerHost: UIView?
+        private weak var owningHost: UIView?
 
         fileprivate lazy var edge: InwardEdgeGesture = {
             let gesture = InwardEdgeGesture(target: self, action: #selector(changed(_:)))
@@ -65,33 +71,44 @@ struct ReaderBackBridge: UIViewRepresentable {
                 }
                 node = current.next
             }
-            guard let host else { return }
-            guard edge.view !== window || readerHost !== host else { return }
+            guard let host = requiresOwnedHit ? host : window else { return }
+            guard edge.view !== window || owningHost !== host else { return }
             detach()
-            readerHost = host
+            owningHost = host
             window.addGestureRecognizer(edge)
         }
 
         func detach() {
             edge.view?.removeGestureRecognizer(edge)
-            readerHost = nil
+            owningHost = nil
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let readerHost, let window, let hit = touch.view else { return false }
+            guard let owningHost, let window, let hit = touch.view else { return false }
             let viewport = convert(bounds, to: window)
             let point = touch.location(in: window)
-            guard hit === readerHost || hit.isDescendant(of: readerHost)
-                    || (point.x < viewport.minX && readerHost.isDescendant(of: hit)) else { return false }
-            return point.x >= window.bounds.minX && point.x < window.bounds.minX + 24
+            if requiresOwnedHit {
+                guard hit === owningHost || hit.isDescendant(of: owningHost)
+                        || (point.x < viewport.minX && owningHost.isDescendant(of: hit)) else { return false }
+            }
+            // A touch just inside the landscape safe-area inset must work,
+            // as well as a touch on artwork that extends behind the inset.
+            // For a centered/narrow pane, start from that pane instead of
+            // reserving the unrelated physical window edge.
+            let safeLeading = window.safeAreaLayoutGuide.layoutFrame.minX
+            let startsNearWindowEdge = viewport.minX <= safeLeading + 1
+            let leading = startsNearWindowEdge ? window.bounds.minX : viewport.minX
+            let panelLeading = visibleLeadingEdge ?? viewport.minX
+            let trailing = min(viewport.maxX, max(viewport.minX, safeLeading, panelLeading) + 24)
+            return point.x >= leading && point.x < trailing
                 && point.y >= viewport.minY && point.y <= viewport.maxY
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let readerHost, let scroll = other.view as? UIScrollView,
+            guard let owningHost, let scroll = other.view as? UIScrollView,
                   other === scroll.panGestureRecognizer else { return false }
-            return scroll.isDescendant(of: readerHost)
+            return scroll.isDescendant(of: owningHost)
         }
 
         @objc private func changed(_ gesture: InwardEdgeGesture) {
@@ -167,6 +184,16 @@ private final class InwardEdgeGesture: UIGestureRecognizer {
         previousTimestamp = 0
     }
 
-    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // A scroll/pager under the active app surface cannot take away Back.
+        // Leave system-level and other modal gestures to normal UIKit arbitration.
+        // The shell passes the current top-level drawer/workspace as its
+        // scope; stale UIKit pop/scroll recognizers below must not consume
+        // it. The bridge still gives up vertical and interior gestures.
+        if (delegate as? LeadingEdgeBackBridge.Anchor)?.requiresOwnedHit == false { return false }
+        if let scroll = preventingGestureRecognizer.view as? UIScrollView,
+           preventingGestureRecognizer === scroll.panGestureRecognizer { return false }
+        return super.canBePrevented(by: preventingGestureRecognizer)
+    }
 }
 #endif

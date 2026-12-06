@@ -1640,7 +1640,17 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
         XCTAssertEqual(workspaceBackButtons.count, 1, "A suspended workspace must not advertise Back in accessibility.")
         XCTAssertTrue(workspaceBack.isHittable)
-        workspaceBack.tap()
+        let depth = app.staticTexts["workspace-depth"].firstMatch
+        XCTAssertEqual(depth.label, "工作区第 3 层")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.018, dy: 0.51))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.51))
+        let long = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.51))
+        start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.35)
+        XCTAssertEqual(depth.label, "工作区第 3 层", "An incomplete edge swipe must retain the top workspace.")
+        start.press(forDuration: 0.05, thenDragTo: long, withVelocity: .fast, thenHoldForDuration: 0)
+        let parentDepth = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "工作区第 2 层"), object: depth)
+        XCTAssertEqual(XCTWaiter.wait(for: [parentDepth], timeout: 8), .completed,
+                       "Edge Back must pop exactly one workspace.")
         XCTAssertTrue(layer1.waitForExistence(timeout: 8))
         let cursor = app.staticTexts["Workspace retained cursor"].firstMatch
         if !cursor.exists { app.swipeUp() }

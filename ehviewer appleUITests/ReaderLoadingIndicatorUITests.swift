@@ -505,7 +505,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
         let close = app.buttons["reader-close"]
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50))
         center.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 3), "The center tap must reveal Back before the image appears.")
         XCTAssertTrue(indicator.exists, "The toolbar must come back while artwork is still loading.")
@@ -526,7 +526,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(spread.waitForExistence(timeout: 24))
         let close = app.buttons["reader-close"]
         XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.46))
         center.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 3), "Fitted spread artwork must reveal Back on a center tap.")
         XCTAssertTrue(close.isHittable)

@@ -1117,6 +1117,46 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testWideGalleryMenuSharesSearchRowAndExitsDraftBeforeOpeningDrawer() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture()
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
+
+        let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let menu = menus.firstMatch
+        let search = app.textFields["browse-query-field"].firstMatch
+        let advanced = app.buttons["gallery-advanced-options"].firstMatch
+        let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        XCTAssertTrue(search.isHittable && menu.isHittable && advanced.isHittable)
+        XCTAssertEqual(menus.allElementsBoundByIndex.filter { $0.isHittable }.count, 1)
+        XCTAssertEqual(menu.frame.midY, search.frame.midY, accuracy: 3)
+        XCTAssertEqual(advanced.frame.midY, search.frame.midY, accuracy: 3)
+        XCTAssertLessThan(menu.frame.maxX, search.frame.minX)
+
+        search.tap()
+        search.typeText("unsaved fixture draft")
+        XCTAssertEqual(menu.label, "退出搜索编辑")
+        try tapCenter(of: menu, in: app)
+        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+        XCTAssertFalse(drawer.exists)
+        XCTAssertNotEqual(search.value as? String, "unsaved fixture draft")
+        XCTAssertEqual(menu.label, "打开导航菜单")
+
+        try tapCenter(of: menu, in: app)
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(search.isHittable)
+        XCTAssertEqual(menu.frame.midY, search.frame.midY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
     @MainActor func testNavigationDrawerOverlaysPageAndDismissesAfterSelection() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -1194,19 +1234,22 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(detailTitle.exists)
 
         let menu = app.buttons["adaptive-tab-sidebar-toggle"]
-        let leadingX = menu.frame.minX - app.frame.minX + 8
         menu.tap()
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        // Derive the gesture from the actual rendered drawer, not a menu
+        // button on the covered navigation surface.
+        let leadingX = drawer.frame.minX - app.frame.minX + 8
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let y = app.frame.height * 0.47
+        let y = drawer.frame.midY - app.frame.minY
         let start = origin.withOffset(CGVector(dx: leadingX, dy: y))
         let short = origin.withOffset(CGVector(dx: leadingX + 40, dy: y))
         let long = origin.withOffset(CGVector(dx: leadingX + 180, dy: y))
         start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.25)
         XCTAssertTrue(drawer.exists, "An incomplete Back swipe must not close the drawer.")
         start.press(forDuration: 0.05, thenDragTo: long, withVelocity: .fast, thenHoldForDuration: 0)
-        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5),
+                      "Unconsumed drawer edge: panel \(drawer.frame), window \(app.frame), start (\(leadingX), \(y))")
         XCTAssertTrue(detailBack.isHittable, "The first Back action must leave the same detail open.")
         XCTAssertTrue(detailTitle.isHittable)
 

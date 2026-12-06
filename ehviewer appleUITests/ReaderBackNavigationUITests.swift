@@ -95,6 +95,27 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
     }
 
+    @MainActor func testLandscapeReaderBackAcceptsTheUsableLeadingEdge() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try launch(legacy: true)
+        let menu = app.buttons["adaptive-tab-sidebar-toggle"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        // Target the safe-area edge beside the physical cutout rather than
+        // the first 24 points of the entire screen.
+        let usableLeading = menu.frame.minX - app.frame.minX
+        try XCTSkipUnless(usableLeading > 24, "Requires a landscape display with a leading inset.")
+        let fromX = (usableLeading + 2) / app.frame.width
+        enterDetail(app).tap()
+        let artwork = app.descendants(matching: .any)["reader-drawn-page-1"].firstMatch
+        XCTAssertTrue(artwork.waitForExistence(timeout: 8))
+        edgeDrag(in: app, to: fromX + 0.037, atY: 0.38, fromX: fromX, velocity: .slow, hold: 0.4)
+        XCTAssertTrue(artwork.exists, "A short held drag from the usable edge must cancel.")
+        edgeDrag(in: app, to: 0.78, atY: 0.38, fromX: fromX, velocity: .fast, hold: 0)
+        XCTAssertTrue(artwork.waitForNonExistence(timeout: 6), "The same usable edge must commit a deliberate drag.")
+        XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
+    }
+
     @MainActor func testLeftEdgeStillScrollsVerticallyWithControlsVisible() throws {
         let app = try launch(vertical: true)
         enterDetail(app).tap()

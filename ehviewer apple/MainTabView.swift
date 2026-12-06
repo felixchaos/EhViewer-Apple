@@ -62,6 +62,7 @@ struct MainTabView: View {
     #if os(iOS)
     @State private var directReaderGallery: GalleryInfo?
     @State private var isTabletSidebarPresented = false
+    @State private var drawerBackEdge: CGFloat?
     @State private var isDrawerSettingsPresented = false
     @State private var drawerAccountSheet: DrawerAccountSheet?
     @State private var drawerQuota = DrawerImageQuota()
@@ -204,6 +205,12 @@ struct MainTabView: View {
             ZStack {
                 ForEach(workspaces) { workspace in
                     let current = workspace.id == active.id
+                    #if os(iOS)
+                    let openDrawer: () -> Void = {
+                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
+                        setDrawerPresented(true)
+                    }
+                    #endif
                     VStack(spacing: 0) {
                         if let route = workspace.route {
                             if current || outgoingLayer == workspace.id {
@@ -243,10 +250,8 @@ struct MainTabView: View {
                     .environment(\.ehWorkspaceIsActive, current)
                     .environment(\.galleryViewportSize, geometry.size)
                     #if os(iOS)
-                    .environment(\.ehOpenCompactDrawer, compact ? {
-                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
-                        setDrawerPresented(true)
-                    } : nil)
+                    .environment(\.ehOpenBrowseDrawer, openDrawer)
+                    .environment(\.ehOpenCompactDrawer, compact ? openDrawer : nil)
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
@@ -304,6 +309,23 @@ struct MainTabView: View {
                     navigationDrawer(width: min(280, max(0, geometry.size.width - 56)))
                 }
             }
+            .background {
+                LeadingEdgeBackBridge(
+                    enabled: (drawerOpen || (workspaces.count > 1 && active.hasBackAction))
+                        && downloadSetup == nil && !isDirectReaderPresented && !isDrawerSettingsPresented
+                        && drawerAccountSheet == nil,
+                    // The visible drawer and workspace are sibling overlay
+                    // branches, but share one edge route and one viewport.
+                    requiresOwnedHit: false,
+                    visibleLeadingEdge: drawerOpen ? drawerBackEdge : nil,
+                    onFinish: { commit, _ in
+                        guard commit else { return }
+                        if drawerOpen { setDrawerPresented(false) }
+                        else { popWorkspace() }
+                    }
+                )
+                .allowsHitTesting(false)
+            }
             #endif
         }
     }
@@ -316,6 +338,9 @@ struct MainTabView: View {
                 .accessibilityHidden(true)
             HStack(spacing: 0) {
                 adaptiveSidebar(width: width)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) {
+                        drawerBackEdge = $0
+                    }
                 Button {
                     setDrawerPresented(false)
                 } label: {
@@ -328,21 +353,6 @@ struct MainTabView: View {
                 .accessibilityIdentifier("android-navigation-scrim")
                 .accessibilityAction(.escape) { setDrawerPresented(false) }
             }
-            // Keep short edge drags from being interpreted as drawer-row taps.
-            .overlay(alignment: .leading) {
-                Color.clear
-                    .frame(width: 28)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 12)
-                            .onEnded { value in
-                                let delta = value.translation
-                                guard delta.width >= 80, delta.width > abs(delta.height) * 1.6 else { return }
-                                setDrawerPresented(false)
-                            }
-                    )
-                    .accessibilityHidden(true)
-            }
             .accessibilityAction(.escape) { setDrawerPresented(false) }
         }
     }
@@ -350,6 +360,7 @@ struct MainTabView: View {
     private func setDrawerPresented(_ presented: Bool) {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
             isTabletSidebarPresented = presented
+            if !presented { drawerBackEdge = nil }
         }
     }
 
@@ -776,7 +787,11 @@ private struct MainTabWorkspace: View {
         #else
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                if ResponsiveLayout.usesTabSidebar(width: geometry.size.width) {
+                // The gallery browser hosts its menu in its search row at
+                // every width. Keep the standalone entry on other destinations
+                // (including gallery detail) that do not display that row.
+                if ResponsiveLayout.usesTabSidebar(width: geometry.size.width),
+                   selectedTab != .home || nestedNavigation {
                     tabletSidebarToolbar
                 }
                 ZStack {

@@ -450,15 +450,8 @@ class ZoomableScrollView: UIScrollView {
             let velocity = panGesture.velocity(in: self)
             let isHorizontalPan = abs(velocity.x) > abs(velocity.y)
 
-            // ① 左边缘右滑 → 始终透传，让 EdgeSwipeDismissView 处理返回导航
-            // 无论缩放/滚动状态，边缘返回手势优先级最高
-            if isHorizontalPan, let window = self.window {
-                let locationInWindow = panGesture.location(in: window)
-                if locationInWindow.x < 30 && velocity.x > 0 {
-                    return false
-                }
-            }
-
+            // The reader's scoped edge recognizer arbitrates Back. This
+            // zoom view only decides whether the artwork can actually pan.
             if !allowsPan { return false }
 
             // ③ 滚动启用 (放大 或 1x 内容溢出):

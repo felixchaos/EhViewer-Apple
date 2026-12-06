@@ -332,7 +332,7 @@ struct GalleryDetailView: View {
                     .padding(.trailing, 12)
             }
         }
-        .enableEdgeSwipeBack()
+        .enableEdgeSwipeBack(usesCompactDetailToolbar)
         #else
         .toolbar {
             ToolbarItem(placement: .primaryAction) { detailMenu(floating: false) }

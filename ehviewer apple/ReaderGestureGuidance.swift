@@ -35,6 +35,7 @@ nonisolated enum ReaderArtworkTapMap {
     enum Target: Equatable { case settings, controls, left, right, none }
 
     var sideFraction: CGFloat { self == .androidTouch ? 1 / 3 : 0.30 }
+    var settingsHeightFraction: CGFloat { 1.0 / 3.0 }
     var verticalDeadZone: CGFloat { self == .androidTouch ? 0 : 0.20 }
 
     func target(at point: CGPoint, in size: CGSize) -> Target {
@@ -44,7 +45,7 @@ nonisolated enum ReaderArtworkTapMap {
         if self == .desktop, y <= verticalDeadZone || y >= 1 - verticalDeadZone { return .none }
         if x < sideFraction { return .left }
         if self == .androidTouch ? x >= 2.0 / 3.0 : x > 1 - sideFraction { return .right }
-        if self == .androidTouch && y < 0.5 { return .settings }
+        if self == .androidTouch && y < settingsHeightFraction { return .settings }
         return .controls
     }
 }
