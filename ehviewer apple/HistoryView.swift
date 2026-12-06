@@ -309,7 +309,7 @@ struct HistoryView: View {
                         .contextMenu { historyActions(record, gallery: gallery, local: local) }
                     }
                     .onDelete { indices in
-                        for index in indices { vm.deleteByGid(group.records[index].gid) }
+                        vm.delete(gids: Set(indices.map { group.records[$0].gid }))
                     }
                 } header: {
                     Text(group.title).ehSectionHeader()
@@ -577,22 +577,12 @@ class HistoryViewModel {
         }
     }
 
-    func delete(at offsets: IndexSet) {
-        for index in offsets {
-            let record = records[index]
-            do {
-                try EhDatabase.shared.deleteHistory(gid: record.gid)
-            } catch {
-                debugLog("Failed to delete history: \(error)")
-            }
-        }
-        records.remove(atOffsets: offsets)
-    }
+    func deleteByGid(_ gid: Int64) { delete(gids: [gid]) }
 
-    func deleteByGid(_ gid: Int64) {
+    func delete(gids: Set<Int64>) {
         do {
-            try EhDatabase.shared.deleteHistory(gid: gid)
-            records.removeAll { $0.gid == gid }
+            try ReadingHistoryStore.remove(gids)
+            records.removeAll { gids.contains($0.gid) }
         } catch {
             debugLog("Failed to delete history: \(error)")
         }
@@ -600,29 +590,10 @@ class HistoryViewModel {
 
     func clearAll() {
         do {
-            try EhDatabase.shared.clearHistory()
+            try ReadingHistoryStore.clear()
             records.removeAll()
         } catch {
             debugLog("Failed to clear history: \(error)")
-        }
-    }
-
-    func addRecord(_ gallery: GalleryInfo) {
-        var record = HistoryRecord(
-            gid: gallery.gid, token: gallery.token,
-            title: gallery.bestTitle, category: gallery.category.rawValue,
-            pages: gallery.pages, mode: 0, date: Date()
-        )
-        record.titleJpn = gallery.titleJpn
-        record.thumb = gallery.thumb
-        record.uploader = gallery.uploader
-        record.rating = gallery.rating
-        do {
-            try EhDatabase.shared.insertHistory(record)
-            // 重新加载以保持顺序
-            loadHistory()
-        } catch {
-            debugLog("Failed to add history: \(error)")
         }
     }
 }

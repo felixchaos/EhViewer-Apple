@@ -2,8 +2,10 @@ import Foundation
 
 /// Reading progress persisted by gallery ID. The on-disk key and zero-based
 /// page index are shared with the existing history, detail and preview UI.
-struct ReaderProgressStore {
+nonisolated struct ReaderProgressStore {
     private let defaults: UserDefaults
+    private static let recentGalleryKey = "eh_last_reading_gid"
+    private static let recentTimeKey = "eh_last_reading_time"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -15,6 +17,28 @@ struct ReaderProgressStore {
 
     func save(_ page: Int, for galleryID: Int64) {
         defaults.set(page, forKey: key(for: galleryID))
+    }
+
+    var recentGalleryID: Int64? {
+        (defaults.object(forKey: Self.recentGalleryKey) as? NSNumber)?.int64Value
+    }
+
+    func recentGalleryID(now: Date, maxAge: TimeInterval) -> Int64? {
+        let age = now.timeIntervalSince1970 - defaults.double(forKey: Self.recentTimeKey)
+        guard (0..<maxAge).contains(age) else { return nil }
+        return recentGalleryID
+    }
+
+    func setRecentGallery(_ galleryID: Int64, at date: Date) {
+        defaults.set(galleryID, forKey: Self.recentGalleryKey)
+        defaults.set(date.timeIntervalSince1970, forKey: Self.recentTimeKey)
+    }
+
+    /// Removing a History row invalidates the Home shortcut, not the saved
+    /// reading page still used by detail, downloads and the reader.
+    func clearRecentGallery() {
+        defaults.removeObject(forKey: Self.recentGalleryKey)
+        defaults.removeObject(forKey: Self.recentTimeKey)
     }
 
     /// Nil means to keep the current page. In particular, an explicit but

@@ -129,6 +129,36 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testClearingHistoryInvalidatesMountedHomeResume() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
+        app.launch()
+        let resume = app.buttons["home-continue-reading"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        XCTAssertTrue(resume.label.contains("Previous visit fixture") ||
+                      resume.staticTexts["Previous visit fixture"].exists)
+
+        let history = app.buttons["历史"].firstMatch
+        XCTAssertTrue(history.isHittable)
+        history.tap()
+        let row = app.collectionViews["history-compact-list"].firstMatch.staticTexts["Previous visit fixture"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        app.buttons["清空"].firstMatch.tap()
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), app.debugDescription)
+        sheet.buttons["清空"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 5))
+
+        app.buttons["首页"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(resume.waitForNonExistence(timeout: 5),
+                      "A retained Home list must not offer a resume target deleted from History.")
+    }
+
     @MainActor func testHomeResumeReopensLatestProgressWithoutRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -1539,30 +1539,6 @@ class GalleryDetailViewModel {
         hasReadingProgress = UserDefaults.standard.object(forKey: key) != nil
     }
 
-    /// 自动记录浏览历史 (对齐 Android EhDB.putHistoryInfo)
-    private func recordHistory(info: GalleryInfo) {
-        var record = HistoryRecord(
-            gid: info.gid, token: info.token,
-            title: info.bestTitle, category: info.category.rawValue,
-            pages: info.pages, mode: 0, date: Date()
-        )
-        record.titleJpn = info.titleJpn
-        record.thumb = info.thumb
-        record.posted = info.posted
-        record.uploader = info.uploader
-        record.rating = info.rating
-        record.simpleTags = info.simpleTags
-        record.simpleLanguage = info.simpleLanguage
-        do {
-            try EhDatabase.shared.insertHistory(record)
-            // 限制历史记录数量 (对齐 Android Settings.getHistoryInfoSize())
-            try EhDatabase.shared.trimHistory(maxCount: AppSettings.shared.historyInfoSize)
-            NotificationCenter.default.post(name: .galleryHistoryChanged, object: nil)
-        } catch {
-            debugLog("Failed to record history: \(error)")
-        }
-    }
-
     func startDownload(gallery: GalleryInfo, quality: DownloadQuality? = nil) async {
         await GalleryActionService.shared.startDownload(gallery: gallery, quality: quality)
         let state = await DownloadManager.shared.getTaskState(gid: gallery.gid)

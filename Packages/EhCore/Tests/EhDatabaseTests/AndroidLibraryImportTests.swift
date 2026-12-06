@@ -132,11 +132,35 @@ import Testing
             #expect(withRoom.history.overHistoryLimit == 1)
             #expect(try target.getAllHistory().map(\.gid) == [3, 1]) // newer import first
 
-            // Same two calls made on a normal read by ImageReaderView.
+            // Same bounded write used by the reader after a successful open.
             try target.insertHistory(HistoryRecord(gid: 9, token: "fresh", title: "normal read",
-                                                   date: Date(timeIntervalSince1970: 1_900_000_000)))
-            try target.trimHistory(maxCount: 2)
+                                                   date: Date(timeIntervalSince1970: 1_900_000_000)),
+                                     retainingNewestAtMost: 2)
             #expect(try target.getAllHistory().map(\.gid) == [9, 3])
+        }
+    }
+
+    @Test func historyUpsertAndRetentionRollBackTogether() throws {
+        try withFiles { _, targetPath in
+            let target = try EhDatabase(storageURL: targetPath)
+            try target.insertHistory(.init(gid: 1, token: "old", title: "old title",
+                                           date: Date(timeIntervalSince1970: 1_600_000_000)))
+            let external = try DatabaseQueue(path: targetPath.path)
+            try external.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER reject_history_trim BEFORE DELETE ON history
+                    BEGIN SELECT RAISE(ABORT, 'synthetic trim error'); END
+                    """)
+            }
+            let reading = HistoryRecord(gid: 2, token: "new", title: "new title",
+                                        date: Date(timeIntervalSince1970: 1_900_000_000))
+            #expect(throws: DatabaseError.self) {
+                try target.insertHistory(reading, retainingNewestAtMost: 1)
+            }
+            #expect(try target.getAllHistory().map(\.gid) == [1])
+            try external.write { db in try db.execute(sql: "DROP TRIGGER reject_history_trim") }
+            try target.insertHistory(reading, retainingNewestAtMost: 1)
+            #expect(try target.getAllHistory().map(\.gid) == [2])
         }
     }
 

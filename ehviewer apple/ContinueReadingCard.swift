@@ -19,13 +19,10 @@ struct ContinueReadingSnapshot: Sendable {
 
     static func load() async -> Self? {
         await Task.detached(priority: .userInitiated) {
-            let defaults = UserDefaults.standard
-            let age = Date().timeIntervalSince1970 - defaults.double(forKey: "eh_last_reading_time")
-            guard (0..<86400).contains(age),
-                  let gid = (defaults.object(forKey: "eh_last_reading_gid") as? NSNumber)?.int64Value,
+            let progress = ReaderProgressStore()
+            guard let gid = progress.recentGalleryID(now: Date(), maxAge: 86_400),
                   let record = try? EhDatabase.shared.getHistory(gid: gid) else { return nil }
-            let progress = defaults.object(forKey: "reading_progress_\(gid)") as? Int
-            return Self(record: record, progress: progress)
+            return Self(record: record, progress: progress.savedPage(for: gid))
         }.value
     }
 }

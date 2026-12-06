@@ -359,6 +359,23 @@ struct ReaderOpeningTests {
         }
     }
 
+    @Test func clearingRecentGalleryPreservesSavedFirstPageAndOtherPages() throws {
+        try withStore { progress, defaults in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            progress.save(0, for: 42)
+            progress.save(3, for: 43)
+            progress.setRecentGallery(42, at: now)
+            #expect(progress.recentGalleryID(now: now, maxAge: 86_400) == 42)
+            #expect(progress.recentGalleryID(now: now.addingTimeInterval(86_400), maxAge: 86_400) == nil)
+
+            progress.clearRecentGallery()
+            #expect(defaults.object(forKey: "eh_last_reading_gid") == nil)
+            #expect(defaults.object(forKey: "eh_last_reading_time") == nil)
+            #expect(progress.savedPage(for: 42) == 0)
+            #expect(progress.savedPage(for: 43) == 3)
+        }
+    }
+
     @Test func sameGalleryReentryResynchronizesAllReaderAnchors() throws {
         try withStore { progress, _ in
             let vm = ReaderViewModel()

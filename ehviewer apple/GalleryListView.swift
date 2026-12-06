@@ -396,7 +396,7 @@ struct GalleryListView: View {
             continueReading = snapshot
             isRefreshingContinueReading = false
         }
-        .onReceive(NotificationCenter.default.publisher(for: .continueReadingProgressSaved)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .continueReadingChanged)) { _ in
             guard case .home = mode else { return }
             isRefreshingContinueReading = true
             continueReadingRevision &+= 1

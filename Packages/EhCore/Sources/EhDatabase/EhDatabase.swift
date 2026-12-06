@@ -210,9 +210,10 @@ public final class EhDatabase: Sendable {
 
     // MARK: - 历史记录操作
 
-    public func insertHistory(_ record: HistoryRecord) throws {
+    public func insertHistory(_ record: HistoryRecord, retainingNewestAtMost maxCount: Int? = nil) throws {
         try dbQueue.write { db in
-            try record.save(db)  // INSERT OR REPLACE
+            try record.save(db)
+            if let maxCount { try Self.trimHistory(in: db, maxCount: maxCount) }
         }
     }
 
@@ -231,8 +232,15 @@ public final class EhDatabase: Sendable {
     }
 
     public func deleteHistory(gid: Int64) throws {
+        try deleteHistory(gids: [gid])
+    }
+
+    public func deleteHistory(gids: Set<Int64>) throws {
+        guard !gids.isEmpty else { return }
         try dbQueue.write { db in
-            _ = try HistoryRecord.deleteOne(db, key: gid)
+            for gid in gids {
+                _ = try HistoryRecord.deleteOne(db, key: gid)
+            }
         }
     }
 
@@ -244,19 +252,15 @@ public final class EhDatabase: Sendable {
 
     /// 限制历史记录数量 (对齐 Android Settings.getHistoryInfoSize() / EhDB.trimHistory)
     public func trimHistory(maxCount: Int) throws {
-        try dbQueue.write { db in
-            let total = try HistoryRecord.fetchCount(db)
-            if total > maxCount {
-                // 删除最旧的多余记录
-                let excess = total - maxCount
-                let oldest = try HistoryRecord
-                    .order(Column("date").asc)
-                    .limit(excess)
-                    .fetchAll(db)
-                for record in oldest {
-                    _ = try HistoryRecord.deleteOne(db, key: record.gid)
-                }
-            }
+        try dbQueue.write { db in try Self.trimHistory(in: db, maxCount: maxCount) }
+    }
+
+    private static func trimHistory(in db: Database, maxCount: Int) throws {
+        let excess = try HistoryRecord.fetchCount(db) - max(0, maxCount)
+        guard excess > 0 else { return }
+        let oldest = try HistoryRecord.order(Column("date").asc).limit(excess).fetchAll(db)
+        for record in oldest {
+            _ = try HistoryRecord.deleteOne(db, key: record.gid)
         }
     }
 

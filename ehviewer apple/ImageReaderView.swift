@@ -646,8 +646,8 @@ struct ImageReaderView: View {
         if vm.totalPages > 0 {
             vm.saveReadingProgress(for: gid)
             #if os(iOS)
-            if (UserDefaults.standard.object(forKey: "eh_last_reading_gid") as? NSNumber)?.int64Value == gid {
-                NotificationCenter.default.post(name: .continueReadingProgressSaved, object: nil)
+            if ReaderProgressStore().recentGalleryID == gid {
+                NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
             }
             #endif
         }
@@ -717,11 +717,7 @@ struct ImageReaderView: View {
             return
         }
         do {
-            try EhDatabase.shared.insertHistory(record)
-            UserDefaults.standard.set(gid, forKey: "eh_last_reading_gid")
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "eh_last_reading_time")
-            try? EhDatabase.shared.trimHistory(maxCount: AppSettings.shared.historyInfoSize)
-            NotificationCenter.default.post(name: .galleryHistoryChanged, object: nil)
+            try ReadingHistoryStore.recordRead(record)
         } catch {
             debugLog("Failed to record reading history: \(error)")
         }
