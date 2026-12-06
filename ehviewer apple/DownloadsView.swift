@@ -706,7 +706,7 @@ struct DownloadsView: View {
     private func calculateStorageSizes() async {
         let request = storage.begin()
         let tasks = vm.tasks
-        let manager = DownloadManager.shared
+        let manager = AppDownloadRuntime.manager
         let root = manager.finishedDeletionRoot
         let scan = Task.detached(priority: .utility) {
             var sizes: [Int64: Int64] = [:]
@@ -1079,9 +1079,9 @@ struct DownloadsView: View {
                 defer { isImportingOfflineImages = false }
                 do {
                     let gallery = if fromArchive {
-                        try await DownloadManager.shared.importImageArchive(folder)
+                        try await AppDownloadRuntime.manager.importImageArchive(folder)
                     } else {
-                        try await DownloadManager.shared.importImageFolder(folder)
+                        try await AppDownloadRuntime.manager.importImageFolder(folder)
                     }
                     await vm.loadTasks()
                     selectLabel(nil)
@@ -1313,7 +1313,7 @@ struct DownloadsView: View {
                 let completed = vm.finishedDeletionSnapshot.filter { workspaceRoute == nil || visibleGids.contains($0.key) }
                 Button(role: .destructive) {
                     guard !completed.isEmpty else { return }
-                    finishedDeletionRequest = .init(targets: completed, root: DownloadManager.shared.finishedDeletionRoot)
+                    finishedDeletionRequest = .init(targets: completed, root: AppDownloadRuntime.manager.finishedDeletionRoot)
                     showClearFinishedConfirm = true
                 } label: {
                     Label(workspaceRoute == nil ? "清空已完成" : "清空当前已完成", systemImage: "trash")
@@ -1616,7 +1616,7 @@ struct DownloadsView: View {
                     resume: { vm.resumeTask(gid: gid) },
                     requestDelete: {
                         singleDeletionRequest = .init(targets: [gid: task.recordIdentity],
-                                                      root: DownloadManager.shared.finishedDeletionRoot)
+                                                      root: AppDownloadRuntime.manager.finishedDeletionRoot)
                         showSingleDeleteConfirm = true
                     },
                     share: { Task { await shareGallery(task.gallery) } },
@@ -1926,7 +1926,7 @@ struct DownloadsView: View {
         let targets = eligibleForPause(selected)
         guard !targets.isEmpty else { return }
         Task {
-            let outcome = await DownloadManager.shared.pauseBatch(gids: targets)
+            let outcome = await AppDownloadRuntime.manager.pauseBatch(gids: targets)
             await vm.loadTasks()
             if vm.reportQueueCommandFailure(outcome, message: "无法暂停下载。") { return }
             exitSelectMode()
@@ -1938,7 +1938,7 @@ struct DownloadsView: View {
         guard !targets.isEmpty else { return }
         let ordered = selectedInDisplayOrder.filter { targets.contains($0) }
         Task {
-            let outcome = await DownloadManager.shared.resumeBatch(gids: ordered, ascending: AppSettings.shared.downloadOrderAscending)
+            let outcome = await AppDownloadRuntime.manager.resumeBatch(gids: ordered, ascending: AppSettings.shared.downloadOrderAscending)
             await vm.loadTasks()
             if vm.reportQueueCommandFailure(outcome, message: "无法恢复下载。") { return }
             exitSelectMode()
@@ -1950,7 +1950,7 @@ struct DownloadsView: View {
             selected.contains(task.gallery.gid) ? (task.gallery.gid, task.recordIdentity) : nil
         })
         guard !targets.isEmpty else { return }
-        pendingBatchDeletion = .init(targets: targets, root: DownloadManager.shared.finishedDeletionRoot)
+        pendingBatchDeletion = .init(targets: targets, root: AppDownloadRuntime.manager.finishedDeletionRoot)
         showBatchDeleteConfirm = true
     }
 
@@ -1970,9 +1970,9 @@ struct DownloadsView: View {
                                  exitsSelection: Bool = false) {
         Task {
             let outcome = if onlyFinished {
-                await DownloadManager.shared.deleteFinishedDownloads(matching: request.targets, in: request.root)
+                await AppDownloadRuntime.manager.deleteFinishedDownloads(matching: request.targets, in: request.root)
             } else {
-                await DownloadManager.shared.deleteConfirmedDownloads(matching: request.targets, in: request.root,
+                await AppDownloadRuntime.manager.deleteConfirmedDownloads(matching: request.targets, in: request.root,
                                                                       withFiles: withFiles)
             }
             await vm.loadTasks()
@@ -2153,7 +2153,7 @@ struct DownloadTaskRow: View {
         if task.state == DownloadManager.stateFinish {
             Button {
                 let dirName = DownloadManager.galleryDirectoryName(gid: task.gallery.gid, title: task.gallery.bestTitle)
-                let dir = DownloadManager.shared.downloadDirectory
+                let dir = AppDownloadRuntime.manager.downloadDirectory
                     .appendingPathComponent(dirName)
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: dir.path)
             } label: {
@@ -2269,7 +2269,7 @@ class DownloadsViewModel {
     private var refreshTimer: Timer?
 
     func loadTasks() async {
-        tasks = await DownloadManager.shared.getAllTasks()
+        tasks = await AppDownloadRuntime.manager.getAllTasks()
         updateRefreshTimer()
     }
 
@@ -2283,7 +2283,7 @@ class DownloadsViewModel {
             refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 Task { @MainActor in
-                    self.tasks = await DownloadManager.shared.getAllTasks()
+                    self.tasks = await AppDownloadRuntime.manager.getAllTasks()
                     // 如果没有活跃下载了，停止定时器
                     let stillActive = self.tasks.contains(where: {
                         $0.state == DownloadManager.stateDownload || $0.state == DownloadManager.stateWait
@@ -2302,7 +2302,7 @@ class DownloadsViewModel {
 
     func pauseTask(gid: Int64) {
         Task {
-            let outcome = await DownloadManager.shared.pauseDownload(gid: gid)
+            let outcome = await AppDownloadRuntime.manager.pauseDownload(gid: gid)
             await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法暂停下载。")
         }
@@ -2310,7 +2310,7 @@ class DownloadsViewModel {
 
     func resumeTask(gid: Int64) {
         Task {
-            let outcome = await DownloadManager.shared.resumeDownload(gid: gid)
+            let outcome = await AppDownloadRuntime.manager.resumeDownload(gid: gid)
             await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法恢复下载。")
         }
@@ -2318,7 +2318,7 @@ class DownloadsViewModel {
 
     func pauseAll() {
         Task {
-            let outcome = await DownloadManager.shared.pauseAllDownloads()
+            let outcome = await AppDownloadRuntime.manager.pauseAllDownloads()
             await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法暂停下载。")
         }
@@ -2326,7 +2326,7 @@ class DownloadsViewModel {
 
     func resumeAll() {
         Task {
-            let outcome = await DownloadManager.shared.resumeBatch(ascending: AppSettings.shared.downloadOrderAscending)
+            let outcome = await AppDownloadRuntime.manager.resumeBatch(ascending: AppSettings.shared.downloadOrderAscending)
             await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法恢复下载。")
         }

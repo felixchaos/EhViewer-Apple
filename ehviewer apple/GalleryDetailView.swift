@@ -396,7 +396,7 @@ struct GalleryDetailView: View {
         // Fix F3-2: 每次详情页出现时重新查询下载状态 (解决导航栈返回时状态不同步)
         .onAppear {
             Task {
-                let dlState = await DownloadManager.shared.getTaskState(gid: gallery.gid)
+                let dlState = await AppDownloadRuntime.manager.getTaskState(gid: gallery.gid)
                 vm.downloadState = dlState
             }
         }
@@ -436,11 +436,11 @@ struct GalleryDetailView: View {
             Button("取消", role: .cancel) {}
             Button("移除下载文件", role: .destructive) {
                 Task {
-                    let outcome = await DownloadManager.shared.deleteFinishedDownloads(
+                    let outcome = await AppDownloadRuntime.manager.deleteFinishedDownloads(
                         matching: [prompt.gid: prompt.identity], in: prompt.root
                     )
                     outcome.reportFailure()
-                    vm.downloadState = await DownloadManager.shared.getTaskState(gid: prompt.gid)
+                    vm.downloadState = await AppDownloadRuntime.manager.getTaskState(gid: prompt.gid)
                 }
             }
         } message: { _ in
@@ -897,7 +897,7 @@ struct GalleryDetailView: View {
     }
 
     private func prepareDownloadedFileRemoval() async {
-        let manager = DownloadManager.shared
+        let manager = AppDownloadRuntime.manager
         let root = manager.finishedDeletionRoot
         let tasks = await manager.getAllTasks()
         guard let task = tasks.first(where: { $0.gallery.gid == gallery.gid }),
@@ -1419,7 +1419,7 @@ class GalleryDetailViewModel {
                 throw EhError.parseError("Unexpected gallery identity")
             }
 
-            let dlState = await DownloadManager.shared.getTaskState(gid: gid)
+            let dlState = await AppDownloadRuntime.manager.getTaskState(gid: gid)
             guard isCurrent() else { return }
             if !isCached {
                 GalleryCache.shared.putDetail(result)
@@ -1543,7 +1543,7 @@ class GalleryDetailViewModel {
     }
 
     func refreshDownloadState(gid: Int64) async {
-        downloadState = await DownloadManager.shared.getTaskState(gid: gid)
+        downloadState = await AppDownloadRuntime.manager.getTaskState(gid: gid)
         startDownloadPollingIfNeeded(gid: gid)
     }
 
@@ -1562,7 +1562,7 @@ class GalleryDetailViewModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled, let self = self else { break }
-                let newState = await DownloadManager.shared.getTaskState(gid: gid)
+                let newState = await AppDownloadRuntime.manager.getTaskState(gid: gid)
                 self.downloadState = newState
                 // 状态不再是“进行中”时停止轮询
                 if newState != DownloadManager.stateDownload && newState != DownloadManager.stateWait {

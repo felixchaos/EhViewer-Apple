@@ -1151,7 +1151,7 @@ class ReaderViewModel {
         let gallery = gid
         let session = readerImageSession
         let galleryToken = token
-        let dir = await DownloadManager.shared.readerLocalGalleryDirectory(gid: gallery, token: galleryToken)
+        let dir = await AppDownloadRuntime.manager.readerLocalGalleryDirectory(gid: gallery, token: galleryToken)
         guard !Task.isCancelled, gid == gallery, readerImageSession == session else { return }
         downloadDir = dir
     }
@@ -1824,7 +1824,7 @@ class ReaderViewModel {
         var ext = "." + url.pathExtension.lowercased()
         if url.pathExtension.isEmpty { ext = Self.imageExtension(for: data) }
 
-        await DownloadManager.shared.saveWhileReading(
+        await AppDownloadRuntime.manager.saveWhileReading(
             gallery: info, pageIndex: index, data: data, extension: ext
         )
     }

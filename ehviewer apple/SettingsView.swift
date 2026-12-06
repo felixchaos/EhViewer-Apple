@@ -2209,7 +2209,7 @@ class SettingsViewModel {
         restoreResultMessage = nil
 
         Task {
-            let downloadDir = DownloadManager.shared.downloadDirectory
+            let downloadDir = AppDownloadRuntime.manager.downloadDirectory
             var restoredCount = 0
             var errorCount = 0
 
@@ -2249,7 +2249,7 @@ class SettingsViewModel {
                 // 跳过已在数据库中的
                 if existingGids.contains(spiderInfo.gid) { continue }
                 do {
-                    let manager = DownloadManager.shared
+                    let manager = AppDownloadRuntime.manager
                     let restored = if OfflineGallery.isImported(gid: spiderInfo.gid, token: spiderInfo.token) {
                         try await manager.restoreOfflineGallery(spiderInfo, from: dir)
                     } else {
@@ -2280,7 +2280,7 @@ class SettingsViewModel {
         cleanResultMessage = nil
 
         Task {
-            let downloadDir = DownloadManager.shared.downloadDirectory
+            let downloadDir = AppDownloadRuntime.manager.downloadDirectory
             let fm = FileManager.default
 
             guard let contents = try? fm.contentsOfDirectory(
@@ -2351,7 +2351,7 @@ class SettingsViewModel {
     /// 确认清除冗余数据 — 实际删除孤立目录
     func confirmCleanRedundancy() {
         Task {
-            let downloadDir = DownloadManager.shared.downloadDirectory
+            let downloadDir = AppDownloadRuntime.manager.downloadDirectory
             let fm = FileManager.default
 
             guard let contents = try? fm.contentsOfDirectory(

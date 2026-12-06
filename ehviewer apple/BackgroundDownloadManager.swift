@@ -103,14 +103,14 @@ final class BackgroundDownloadManager: NSObject, @unchecked Sendable {
         task.expirationHandler = {
             // BGProcessingTask 过期时, 暂停活跃下载 (保留 stateWait 以便恢复)
             Task {
-                await DownloadManager.shared.pauseActiveIfNeeded()
+                await AppDownloadRuntime.manager.pauseActiveIfNeeded()
             }
             task.setTaskCompleted(success: false)
         }
 
         // 恢复下载队列中等待的任务
         Task {
-            await DownloadManager.shared.resumeAllWaiting()
+            await AppDownloadRuntime.manager.resumeAllWaiting()
             // 等待当前任务完成或被系统打断
             // BGProcessingTask 最多有几分钟的执行时间
             try? await Task.sleep(for: .seconds(2))

@@ -224,7 +224,7 @@ struct RootView: View {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             guard !EhOfflineUIFixture.enabled else { return }
             #endif
-            Task { await DownloadManager.shared.recoverForegroundQueue() }
+            Task { await AppDownloadRuntime.manager.recoverForegroundQueue() }
         }
         #elseif os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in

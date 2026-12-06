@@ -32,7 +32,7 @@ nonisolated enum GalleryArchiveExporter {
 
     /// Retain independent snapshots even when their suggested filenames match.
     static func exportZip(for gallery: GalleryInfo) async throws -> URL {
-        guard let dir = await DownloadManager.shared.localGalleryDirectory(gid: gallery.gid) else {
+        guard let dir = await AppDownloadRuntime.manager.localGalleryDirectory(gid: gallery.gid) else {
             throw ExportError.notDownloaded
         }
         return try await exportZip(from: dir, pageCount: gallery.pages, title: gallery.bestTitle)

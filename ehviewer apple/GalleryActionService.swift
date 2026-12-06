@@ -202,7 +202,7 @@ final class GalleryActionService {
     }
 
     func planDownloadPlacement(for galleries: [GalleryInfo]) async -> DownloadPlacementPlan {
-        let hasNew = await DownloadManager.shared.hasNewGallery(in: galleries)
+        let hasNew = await AppDownloadRuntime.manager.hasNewGallery(in: galleries)
         let catalog = DownloadLabelCatalog.shared
         catalog.reload()
         // Use a concrete placement rather than meaning “read the default again later”.
@@ -222,7 +222,7 @@ final class GalleryActionService {
                   quality: DownloadQuality? = nil) async {
         var seen = Set<Int64>()
         for gallery in galleries where seen.insert(gallery.gid).inserted {
-            let outcome = await DownloadManager.shared.startDownload(gallery: gallery, placement: placement,
+            let outcome = await AppDownloadRuntime.manager.startDownload(gallery: gallery, placement: placement,
                                                                      quality: quality)
             showDownloadOutcome(outcome, gid: gallery.gid)
         }

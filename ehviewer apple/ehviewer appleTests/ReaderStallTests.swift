@@ -847,7 +847,7 @@ struct ReaderDirectResponsePipelineTests {
         config.protocolClasses = [ReaderDirectFixtureProtocol.self]
         let session = URLSession(configuration: config)
         let original = AppSettings.shared.syncDownloadWhileReading
-        let manager = DownloadManager.shared
+        let manager = AppDownloadRuntime.manager
         let gid = Int64.random(in: 900020000000..<900029999999)
         let gallery = GalleryInfo(gid: gid, token: "fixture", title: "Reader sync fixture", pages: 3)
         let protected = GalleryInfo(gid: gid + 10000000, token: "fixture", title: "Protected quality fixture", pages: 1)
@@ -927,7 +927,7 @@ struct ReaderDirectResponsePipelineTests {
         config.protocolClasses = [ReaderDirectFixtureProtocol.self]
         let session = URLSession(configuration: config)
         let original = AppSettings.shared.syncDownloadWhileReading
-        let manager = DownloadManager.shared
+        let manager = AppDownloadRuntime.manager
         let gid = Int64.random(in: 900030000000..<900039999999)
         let gallery = GalleryInfo(gid: gid, token: "fixture", title: "Cold direct open", titleJpn: " ")
         let folder = manager.galleryDirectory(gid: gid, title: "Cold direct open")

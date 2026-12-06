@@ -82,7 +82,7 @@ struct EhViewerApp: App {
         // 设置通知代理
         UNUserNotificationCenter.current().delegate = DownloadNotificationService.shared
 
-        // 请求通知权限并设置下载监听器
+        // System delivery permission never gates the internal download bridge.
         Task { @MainActor in
             // 把本地设置同步成服务端的 uconfig Cookie
             // (图片分辨率 / 排除语言 / 排除命名空间 / 默认分类 / 预览尺寸都靠它生效)
@@ -93,9 +93,6 @@ struct EhViewerApp: App {
             #endif
 
             _ = await DownloadNotificationService.shared.requestAuthorization()
-
-            // 注册下载通知桥接器
-            await DownloadManager.shared.setListener(DownloadNotificationBridge.shared)
         }
         
         // 标签数据库自动更新 (对齐 Android MainActivity.onCreate -> EhTagDatabase.update(this))

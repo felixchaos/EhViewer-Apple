@@ -10,6 +10,12 @@ import Foundation
 import EhDownload
 import EhSettings
 
+/// The application owns exactly one queue. Construct it with the bridge
+/// before foreground, background or user commands can reach it.
+enum AppDownloadRuntime {
+    static let manager = DownloadManager(listener: DownloadNotificationBridge.shared)
+}
+
 /// 桥接 DownloadManager 的监听器到 Live Activity + 通知
 final class DownloadNotificationBridge: DownloadListener, @unchecked Sendable {
     static let shared = DownloadNotificationBridge()

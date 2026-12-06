@@ -326,8 +326,8 @@ struct ProfileHomeView: View {
         }
         // 目录遍历是同步 IO，放到后台线程，别卡住这一屏的首次渲染
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        let downloadDir = await DownloadManager.shared.downloadDirectory
-        downloadCount = await DownloadManager.shared.getAllTasks().count
+        let downloadDir = await AppDownloadRuntime.manager.downloadDirectory
+        downloadCount = await AppDownloadRuntime.manager.getAllTasks().count
 
         let sizes = await Task.detached(priority: .utility) {
             (cache: Self.directorySize(cacheDir), downloads: Self.directorySize(downloadDir))

@@ -381,7 +381,7 @@ enum EhOfflineUIFixture {
 
     private static func seedDownloadSearch() async -> Bool {
         guard let base = downloadSearchBase else { return false }
-        let manager = DownloadManager.shared
+        let manager = AppDownloadRuntime.manager
         var values: [(String, String?, [String])] = [
             ("Crown Match", nil, ["character:ice crown", "language:english"]),
             ("Crown Wrong Namespace", nil, ["artist:ice crown", "language:english"]),
@@ -827,7 +827,7 @@ enum EhOfflineUIFixture {
     }
 
     private static func seedRetainedDownloadFiles(for gallery: GalleryInfo) {
-        let directory = DownloadManager.shared.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle)
+        let directory = AppDownloadRuntime.manager.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 96)).image { context in
             UIColor.systemBlue.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 64, height: 96))
@@ -915,7 +915,7 @@ enum EhOfflineUIFixture {
             guard let fixturePath = ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER_PATH"],
                   fixturePath.hasPrefix("/tmp/eh-reader-large-pages.") else { return false }
             let directory = URL(fileURLWithPath: fixturePath, isDirectory: true)
-            let manager = DownloadManager.shared
+            let manager = AppDownloadRuntime.manager
             for page in 0..<synthetic.pages {
                 let url = directory.appendingPathComponent(String(format: "%03d.png", page + 1))
                 guard let data = try? Data(contentsOf: url) else { return false }
@@ -957,7 +957,7 @@ enum EhOfflineUIFixture {
         }
         // A real download record and images enter through the usual persistence API.
         // Open the fixture UI only once all pages are available, so it cannot fall back to the network.
-        let manager = DownloadManager.shared
+        let manager = AppDownloadRuntime.manager
         let clearFinished = ProcessInfo.processInfo.environment["EH_FIXTURE_CLEAR_FINISHED"] == "1"
         let sort = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1"
         let completed = sort

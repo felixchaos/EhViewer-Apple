@@ -11,8 +11,6 @@ import UIKit
 // 下载队列管理 Actor
 
 public actor DownloadManager {
-    public static let shared = DownloadManager()
-
     // MARK: - 状态常量
 
     public static let stateInvalid = -1
@@ -69,7 +67,7 @@ public actor DownloadManager {
     private let makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)?
 
     /// 下载监听器（用于通知集成）
-    public weak var listener: DownloadListener?
+    private weak var listener: DownloadListener?
 
     /// 下载目录
     public nonisolated var downloadDirectory: URL {
@@ -90,9 +88,16 @@ public actor DownloadManager {
         downloadDirectory.standardizedFileURL.resolvingSymlinksInPath()
     }
 
+    /// Compose the queue with its internal event consumer before any caller
+    /// can start work. Notification permission is a platform concern.
+    public init(listener: DownloadListener) {
+        self.init(database: .shared, listener: listener)
+    }
+
     init(
         database: EhDatabase = .shared,
         directory: URL? = nil,
+        listener: DownloadListener? = nil,
         isApplicationActive: @escaping @MainActor @Sendable () -> Bool = {
             #if os(iOS)
             UIApplication.shared.applicationState == .active
@@ -103,6 +108,7 @@ public actor DownloadManager {
         makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)? = nil
     ) {
         self.database = database
+        self.listener = listener
         self.directoryOverride = directory
         self.makeTransfer = makeTransfer
         self.isApplicationActive = isApplicationActive
@@ -616,7 +622,7 @@ public actor DownloadManager {
     }
 
     /// 设置下载监听器
-    public func setListener(_ listener: DownloadListener?) {
+    func setListener(_ listener: DownloadListener?) {
         self.listener = listener
     }
 

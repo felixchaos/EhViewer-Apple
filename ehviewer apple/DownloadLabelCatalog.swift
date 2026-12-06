@@ -92,7 +92,7 @@ final class DownloadLabelCatalog {
         guard let id = record.id, name != record.label else { return }
         isMutating = true
         defer { isMutating = false }
-        try await DownloadManager.shared.renameLabel(id: id, from: record.label, to: name)
+        try await AppDownloadRuntime.manager.renameLabel(id: id, from: record.label, to: name)
         apply(.init(oldName: record.label, newName: name))
     }
 
@@ -101,12 +101,12 @@ final class DownloadLabelCatalog {
         guard let id = record.id else { return }
         isMutating = true
         defer { isMutating = false }
-        try await DownloadManager.shared.deleteLabel(id: id, expectedName: record.label)
+        try await AppDownloadRuntime.manager.deleteLabel(id: id, expectedName: record.label)
         apply(.init(oldName: record.label, newName: nil))
     }
 
     func move(_ selection: [Int64: UUID], toGroupID id: Int64?) async -> DownloadManager.GroupMoveOutcome {
-        let result = await DownloadManager.shared.moveDownloads(matching: selection, toGroupID: id)
+        let result = await AppDownloadRuntime.manager.moveDownloads(matching: selection, toGroupID: id)
         if case .moved = result {
             NotificationCenter.default.post(name: Self.assignmentsDidChange, object: nil)
         }

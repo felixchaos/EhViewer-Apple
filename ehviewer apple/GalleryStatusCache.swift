@@ -85,7 +85,7 @@ final class GalleryStatusCache {
 
     /// App 启动时灌一次。
     func reload() async {
-        let tasks = await DownloadManager.shared.getAllTasks()
+        let tasks = await AppDownloadRuntime.manager.getAllTasks()
         // 只要建过任务就算「下载过」——半途暂停的也在本地留了页，
         // 列表里标出来比假装没有更有用
         downloadedGids = Set(tasks.map { $0.gallery.gid })

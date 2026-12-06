@@ -226,7 +226,7 @@ struct DownloadSetupView: View {
         retainedConflicts = []
         let selected = quality
         submission = Task { @MainActor in
-            let conflicts = await DownloadManager.shared.retainedDownloadConflicts(galleries: request.galleries,
+            let conflicts = await AppDownloadRuntime.manager.retainedDownloadConflicts(galleries: request.galleries,
                                                                                 quality: selected)
             guard !Task.isCancelled else { return }
             if !conflicts.isEmpty {

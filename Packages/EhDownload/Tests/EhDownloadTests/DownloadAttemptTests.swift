@@ -407,6 +407,35 @@ import EhSpider
         await transfer.allowReturn()
     }
 
+    @Test(arguments: [false, true])
+    func composedListenerReceivesFirstRecoveredTaskExactlyOnce(foreground: Bool) async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(557)
+        try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: gallery)))
+        let transfer = HeldTransfer(gid: gallery.gid)
+        let factory = TransferSequence([transfer])
+        let listener = RecordingListener(beforeFinish: {
+            #expect((try? store.getDownload(gid: gallery.gid)?.state) == DownloadManager.stateFinish)
+        })
+        let manager = DownloadManager(database: store, directory: root, listener: listener,
+                                      isApplicationActive: { true }, makeTransfer: { _, _, _ in factory.take() })
+
+        // Both lifecycle entries may arrive before the UI starts. Neither
+        // waits for, asks for, or receives a notification-permission result.
+        if foreground { await manager.recoverForegroundQueue() }
+        else { await manager.resumeAllWaiting() }
+        await transfer.waitUntilStarted()
+        await manager.recoverForegroundQueue()
+        await manager.resumeAllWaiting()
+        await transfer.allowReturn()
+        await listener.waitUntilFinished()
+        #expect(await listener.started == [gallery.gid])
+        #expect(await listener.finished == [gallery.gid])
+        #expect(await listener.successes == [true])
+    }
+
     @Test func rejectedCompletionPreservesPagesAndLetsTheNextDownloadFinish() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1128,6 +1157,7 @@ private actor HeldTransfer: DownloadTransfer {
 }
 
 private actor RecordingListener: DownloadListener {
+    private(set) var started: [Int64] = []
     private(set) var progress: [Int64] = []
     private(set) var finished: [Int64] = []
     private(set) var successes: [Bool] = []
@@ -1142,7 +1172,7 @@ private actor RecordingListener: DownloadListener {
         self.beforeFinish = beforeFinish
     }
 
-    func onDownloadStart(gid: Int64, title: String) {}
+    func onDownloadStart(gid: Int64, title: String) { started.append(gid) }
     func onDownloadProgress(gid: Int64, title: String, downloaded: Int, total: Int, speed: Int64) {
         progress.append(gid)
     }
