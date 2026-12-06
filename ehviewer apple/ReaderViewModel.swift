@@ -1150,7 +1150,8 @@ class ReaderViewModel {
     func setupLocalGallery() async {
         let gallery = gid
         let session = readerImageSession
-        let dir = await DownloadManager.shared.localGalleryDirectory(gid: gallery)
+        let galleryToken = token
+        let dir = await DownloadManager.shared.readerLocalGalleryDirectory(gid: gallery, token: galleryToken)
         guard !Task.isCancelled, gid == gallery, readerImageSession == session else { return }
         downloadDir = dir
     }

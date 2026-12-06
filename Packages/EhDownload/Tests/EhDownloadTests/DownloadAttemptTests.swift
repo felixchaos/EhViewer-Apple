@@ -459,6 +459,64 @@ import EhSpider
         #expect(try Data(contentsOf: page) == original)
     }
 
+    @Test func readerSyncRetriesRegistrationAndReconcilesLocalReopenWithoutStartingTransfer() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("reader-sync.sqlite")
+        let store = try EhDatabase(storageURL: databaseURL)
+        var gallery = fixture(556)
+        gallery.pages = 2
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in
+            preconditionFailure("Reader sync must not start a whole-gallery download")
+        })
+        let dir = manager.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle)
+        let first = Data([7, 8]), last = Data([9, 10])
+        let firstURL = dir.appendingPathComponent("00000001.png")
+        let lastURL = dir.appendingPathComponent("00000002.png")
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(databaseURL.path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_reader_insert BEFORE INSERT ON download
+            BEGIN SELECT RAISE(ABORT, 'Synthetic registration failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+        #expect(!(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: first, extension: ".png")))
+        #expect(await manager.getAllTasks().isEmpty)
+        #expect(try store.getDownload(gid: gallery.gid) == nil)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+
+        try #require(sqlite3_exec(connection, """
+            DROP TRIGGER refuse_reader_insert;
+            CREATE TRIGGER refuse_reader_completion BEFORE UPDATE OF state ON download
+            WHEN NEW.state = \(DownloadManager.stateFinish)
+            BEGIN SELECT RAISE(ABORT, 'Synthetic reader completion failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: first, extension: ".png"))
+        #expect(await manager.saveWhileReading(gallery: gallery, pageIndex: 1, data: last, extension: ".png"))
+        #expect(await manager.getTaskState(gid: gallery.gid) == DownloadManager.stateNone)
+        #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateNone)
+        #expect(try Data(contentsOf: firstURL) == first)
+        #expect(try Data(contentsOf: lastURL) == last)
+
+        let reopened = DownloadManager(database: try EhDatabase(storageURL: databaseURL), directory: root)
+        #expect(await reopened.readerLocalGalleryDirectory(gid: gallery.gid, token: "wrong") == nil)
+        #expect(await reopened.readerLocalGalleryDirectory(gid: gallery.gid, token: gallery.token)?.path == dir.path)
+        #expect(await reopened.getTaskState(gid: gallery.gid) == DownloadManager.stateNone)
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_reader_completion", nil, nil, nil) == SQLITE_OK)
+        let identity = await reopened.getAllTasks().first?.recordIdentity
+        #expect(await reopened.readerLocalGalleryDirectory(gid: gallery.gid, token: gallery.token)?.path == dir.path)
+        #expect(await reopened.getAllTasks().first?.recordIdentity == identity)
+        #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateFinish)
+        #expect(try Data(contentsOf: firstURL) == first)
+        #expect(try Data(contentsOf: lastURL) == last)
+
+        #expect(await reopened.deleteDownload(gid: gallery.gid, deleteFiles: false) == .deleted(1))
+        #expect(await reopened.readerLocalGalleryDirectory(gid: gallery.gid, token: gallery.token) == nil)
+        #expect(!(await reopened.saveWhileReading(gallery: gallery, pageIndex: 0, data: Data([66]), extension: ".png")))
+        #expect(try Data(contentsOf: firstURL) == first)
+        #expect(try store.getDownload(gid: gallery.gid) == nil)
+    }
+
     @Test func rejectedDeletionKeepsEverySelectedRecordAndLocalPage() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

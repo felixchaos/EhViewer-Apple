@@ -994,62 +994,74 @@ public actor DownloadManager {
         let dir = galleryDirectory(gid: registered.gid, title: registered.bestTitle)
         // The record may have been deleted while keeping this folder.
         guard !DownloadFolderQuality.containsMarker(in: dir) else { return false }
-        // 已经有这一页就不重复写 (可能是之前下载过的)
-        if SpiderInfoFile.getLocalImageURL(in: dir, pageIndex: pageIndex) != nil { return false }
+        if SpiderInfoFile.getLocalImageURL(in: dir, pageIndex: pageIndex) != nil {
+            if let existingIndex { reconcileReadingSyncProgress(at: existingIndex, directory: dir) }
+            return false
+        }
 
-        // 磁盘空间兜底 —— 与正式下载同一套判断
         guard SpiderDen.hasSufficientDiskSpace(bytes: Int64(data.count) + 10 * 1024 * 1024) else {
             return false
         }
 
+        let index: Int
+        if let existingIndex {
+            index = existingIndex
+        } else {
+            // A directory left by removal or an older write failure is not
+            // permission to silently re-register the gallery.
+            guard !FileManager.default.fileExists(atPath: dir.path) else { return false }
+            let task = DownloadTask(gallery: registered, label: nil, state: Self.stateNone)
+            do {
+                try database.insertDownload(DownloadTaskPersistence.record(for: task))
+            } catch {
+                // The reader's encoded cache is separate and remains intact.
+                return false
+            }
+            index = downloadQueue.count
+            downloadQueue.append(task)
+        }
+
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if SpiderInfoFile.readHeader(from: dir) == nil {
+                try SpiderInfoFile.write(.init(startPage: 0, gid: registered.gid, token: registered.token,
+                                               pages: registered.pages), to: dir)
+            }
             let filename = imageFilename(index: pageIndex, ext: ext)
-            try data.write(to: dir.appendingPathComponent(filename))
+            try data.write(to: dir.appendingPathComponent(filename), options: .atomic)
         } catch {
             print("[DownloadManager] 阅读时同步下载失败 p\(pageIndex): \(error)")
             return false
         }
 
-        // 首次写入时补一份 .ehviewer + 数据库记录，
-        // 这样这本画廊会出现在下载列表里，也能被"扫描下载目录恢复任务"认出来
-        registerReadingSyncTaskIfNeeded(gallery: registered, directory: dir)
-
-        // 刷新进度，让下载列表显示"已存 N 页"
-        if let index = existingIndex ?? downloadQueue.firstIndex(where: { $0.gallery.gid == registered.gid }),
-           registered.pages > 0 {
-            let saved = SpiderInfoFile.getDownloadedPages(in: dir, totalPages: registered.pages).count
-            downloadQueue[index].downloadedPages = saved
-
-            // 整本都看完 = 整本都存下来了 → 标记为已完成
-            // (否则列表会一直显示"已暂停"，但 4/4 页其实都在盘上)
-            if saved >= registered.pages, downloadQueue[index].state != Self.stateFinish {
-                downloadQueue[index].state = Self.stateFinish
-                try? database.updateDownloadState(gid: registered.gid, state: Self.stateFinish)
-            }
-        }
+        reconcileReadingSyncProgress(at: index, directory: dir)
         return true
     }
 
-    /// 同步下载首次落盘时登记任务 (状态设为 stateNone = 已暂停，不会抢占下载队列)
-    private func registerReadingSyncTaskIfNeeded(gallery: GalleryInfo, directory: URL) {
-        guard !downloadQueue.contains(where: { $0.gallery.gid == gallery.gid }) else { return }
-
-        if SpiderInfoFile.read(from: directory) == nil {
-            let info = SpiderInfo(
-                startPage: 0, gid: gallery.gid, token: gallery.token, pages: gallery.pages
-            )
-            try? SpiderInfoFile.write(info, to: directory)
+    /// Reader reopen is a reconciliation point even when the decoded page is
+    /// served entirely from local storage and never enters saveWhileReading.
+    public func readerLocalGalleryDirectory(gid: Int64, token: String) -> URL? {
+        guard let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid && $0.gallery.token == token }),
+              let dir = localGalleryDirectory(gid: gid) else { return nil }
+        let task = downloadQueue[index]
+        if !Task.isCancelled, runner?.attempt.gid != gid, pendingFileDeletion?.gid != gid,
+           task.canResume, task.quality == nil, task.downloadedPages == task.gallery.pages,
+           !DownloadFolderQuality.containsMarker(in: dir) {
+            reconcileReadingSyncProgress(at: index, directory: dir)
         }
+        return dir
+    }
 
-        // ⚠️ stateNone 而不是 stateWait: 这是"顺手存的"，不应该自己启动整本下载
-        var task = DownloadTask(gallery: gallery, label: nil, state: Self.stateNone)
-        task.downloadedPages = SpiderInfoFile.getDownloadedPages(
-            in: directory, totalPages: max(gallery.pages, 1)
-        ).count
-        downloadQueue.append(task)
-
-        try? database.insertDownload(DownloadTaskPersistence.record(for: task))
+    private func reconcileReadingSyncProgress(at index: Int, directory: URL) {
+        let total = downloadQueue[index].gallery.pages
+        let previous = downloadQueue[index].downloadedPages
+        guard total > 0, downloadQueue[index].state != Self.stateFinish else { return }
+        let saved = SpiderInfoFile.getDownloadedPages(in: directory, totalPages: total).count
+        downloadQueue[index].downloadedPages = saved
+        let completed = saved == total && commitQueueStates([index], state: Self.stateFinish)
+        if completed || saved != previous {
+            NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"), object: nil,
+                                            userInfo: ["gid": downloadQueue[index].gallery.gid, "downloading": true])
+        }
     }
 
     /// 获取已下载画廊的目录路径 (由 ReaderViewModel 调用，替代硬编码路径)
