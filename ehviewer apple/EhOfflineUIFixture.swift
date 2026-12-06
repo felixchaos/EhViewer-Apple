@@ -524,6 +524,9 @@ enum EhOfflineUIFixture {
            (0...2).contains(value) {
             AppSettings.shared.thumbSize = value
         }
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] == "1" {
+            AppSettings.shared.recentDownloadLabel = nil
+        }
         if downloadPaginationFixture { seedDownloadPagination() }
         if downloadCoverRouteFixture {
             let regular = GalleryInfo(gid: 900030000051, token: "fixture", title: "Pagination fixture 51", pages: 1)

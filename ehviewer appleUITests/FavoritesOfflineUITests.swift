@@ -2200,6 +2200,43 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(app.alerts["分享失败"].exists)
     }
 
+    @MainActor func testSingleDownloadDeletionKeepsOtherFixtureAndCanCancel() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let target = app.staticTexts["Sort Fixture Zebra"].firstMatch
+        let other = app.staticTexts["Sort Fixture Apple"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(other.exists)
+        let remove = app.buttons["删除"].firstMatch
+
+        func showConfirmation() {
+            target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
+            XCTAssertTrue(remove.waitForExistence(timeout: 5))
+            remove.tap()
+            XCTAssertTrue(app.buttons["仅删除记录"].firstMatch.waitForExistence(timeout: 5))
+        }
+
+        showConfirmation()
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.15)).tap() }
+        XCTAssertTrue(app.buttons["仅删除记录"].firstMatch.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(target.exists)
+        XCTAssertTrue(other.exists)
+
+        showConfirmation()
+        app.buttons["仅删除记录"].firstMatch.tap()
+        XCTAssertTrue(target.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(other.exists)
+    }
+
     // Run only on a dedicated offline simulator with no non-fixture downloads.
     @MainActor func testClearFinishedDownloadsRequiresDestructiveConfirmation() {
         let app = launch(cloud: "empty", localReader: true, clearFinished: true)

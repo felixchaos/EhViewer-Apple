@@ -327,6 +327,50 @@ import EhSpider
         await transfer.allowReturn()
     }
 
+    @Test func rejectedDeletionKeepsEverySelectedRecordAndLocalPage() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("deletion.sqlite")
+        let store = try EhDatabase(storageURL: databaseURL)
+        let a = fixture(55), b = fixture(56)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in
+            preconditionFailure("The offline deletion test must not start a transfer")
+        })
+        let bytes = Data([0x01, 0x02, 0x03])
+        for gallery in [a, b] {
+            try #require(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: bytes, extension: ".png"))
+        }
+        let tasks = await manager.getAllTasks()
+        let targets = Dictionary(uniqueKeysWithValues: tasks.map { ($0.gallery.gid, $0.recordIdentity) })
+        let confirmedRoot = manager.finishedDeletionRoot
+        let pageLocations = [a, b].map { gallery in
+            root.appendingPathComponent(DownloadManager.galleryDirectoryName(gid: gallery.gid, title: gallery.bestTitle))
+                .appendingPathComponent("00000001.png")
+        }
+        for path in pageLocations { try #require(Data(contentsOf: path) == bytes) }
+
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(databaseURL.path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        try #require(sqlite3_exec(connection, """
+            CREATE TRIGGER refuse_second_delete BEFORE DELETE ON download WHEN OLD.gid = \(b.gid)
+            BEGIN SELECT RAISE(ABORT, 'Synthetic deletion failure'); END;
+            """, nil, nil, nil) == SQLITE_OK)
+
+        #expect(await manager.deleteDownload(gid: b.gid, deleteFiles: true) == .failed)
+        #expect(await manager.deleteConfirmedDownloads(matching: targets, in: confirmedRoot, withFiles: false) == .failed)
+        #expect(await manager.deleteFinishedDownloads(matching: targets, in: confirmedRoot) == .failed)
+        #expect(Set(try store.getAllDownloads().map(\.gid)) == [a.gid, b.gid])
+        #expect(Dictionary(uniqueKeysWithValues: await manager.getAllTasks().map { ($0.gallery.gid, $0.recordIdentity) }) == targets)
+        for path in pageLocations { #expect(try Data(contentsOf: path) == bytes) }
+
+        try #require(sqlite3_exec(connection, "DROP TRIGGER refuse_second_delete", nil, nil, nil) == SQLITE_OK)
+        #expect(await manager.deleteFinishedDownloads(matching: targets, in: confirmedRoot) == .deleted(2))
+        #expect(try store.getAllDownloads().isEmpty)
+        #expect(await manager.getAllTasks().isEmpty)
+        for path in pageLocations { #expect(!FileManager.default.fileExists(atPath: path.path)) }
+    }
+
     @Test func resumingFailedTaskKeepsItsGroupAndUsesTheQueue() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
