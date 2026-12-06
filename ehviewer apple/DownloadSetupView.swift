@@ -7,17 +7,16 @@ import EhDownload
 @MainActor
 struct DownloadSetupRequest {
     let galleries: [GalleryInfo]
-    let labels: [String]
+    let choosesLabel: Bool
     let submit: @MainActor (DownloadQuality, String?) -> Void
 
     init(galleries: [GalleryInfo], chooseLabel: Bool = false,
          submit: @escaping @MainActor (DownloadQuality, String?) -> Void) {
         self.galleries = galleries
-        if chooseLabel && GalleryActionService.shared.downloadLabelChoiceNeeded() {
-            labels = ((try? EhDatabase.shared.getAllDownloadLabels()) ?? []).map(\.label)
-        } else {
-            labels = []
-        }
+        let catalog = DownloadLabelCatalog.shared
+        // Refresh before entering from a different feature (including after settings restore).
+        if chooseLabel { catalog.reload() }
+        choosesLabel = chooseLabel && catalog.defaultGroup == .ask && !catalog.records.isEmpty
         self.submit = submit
     }
 }
@@ -46,7 +45,12 @@ struct DownloadSetupView: View {
     let request: DownloadSetupRequest
     let close: () -> Void
     @State private var quality = AppSettings.shared.defaultDownloadQuality
-    @State private var label: String?
+    @State private var labelID: Int64?
+    private var catalog: DownloadLabelCatalog { .shared }
+    private var label: String? {
+        guard let labelID else { return nil }
+        return catalog.records.first(where: { $0.id == labelID })?.label
+    }
     @State private var rememberLabel = false
     @State private var requiresConsent = DownloadNetworkPrompt.requiresConfirmation
     @State private var submitted = false
@@ -86,7 +90,7 @@ struct DownloadSetupView: View {
                         }
                         .disabled(submitted)
                     }
-                    if !request.labels.isEmpty { labelChoices }
+                    if request.choosesLabel { labelChoices }
                     Text("已有下载任务沿用原清晰度。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -185,9 +189,9 @@ struct DownloadSetupView: View {
             Text("下载分类").font(.headline).accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
                 labelRow("未分类", value: nil)
-                ForEach(request.labels, id: \.self) { label in
+                ForEach(catalog.records, id: \.id) { record in
                     Divider().padding(.leading, 14)
-                    labelRow(label, value: label)
+                    labelRow(record.label, value: record.id)
                 }
             }
             .ehCard()
@@ -196,14 +200,15 @@ struct DownloadSetupView: View {
         }
     }
 
-    private func labelRow(_ title: String, value: String?) -> some View {
-        Button {
-            label = value
+    private func labelRow(_ title: String, value: Int64?) -> some View {
+        let selected = (label == nil ? nil : labelID) == value
+        return Button {
+            labelID = value
         } label: {
             HStack {
                 Text(title).foregroundStyle(EhColor.label)
                 Spacer()
-                if label == value {
+                if selected {
                     Image(systemName: "checkmark").foregroundStyle(EhColor.accent)
                 }
             }
@@ -212,7 +217,7 @@ struct DownloadSetupView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(label == value ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func submit() {
@@ -240,9 +245,8 @@ struct DownloadSetupView: View {
                 submitted = false
                 return
             }
-            if !request.labels.isEmpty && rememberLabel {
-                AppSettings.shared.hasDefaultDownloadLabel = true
-                AppSettings.shared.defaultDownloadLabel = label
+            if request.choosesLabel && rememberLabel {
+                catalog.setDefault(label.map(DownloadLabelCatalog.DefaultGroup.named) ?? .ungrouped)
             }
             request.submit(selected, label)
             close()

@@ -103,12 +103,18 @@ struct DownloadsView: View {
     @State private var vm = DownloadsViewModel()
 
     // MARK: - 标签/搜索/过滤
-    @State private var labels: [DownloadLabelRecord] = []
+    private var labelCatalog: DownloadLabelCatalog { .shared }
+    private var labels: [DownloadLabelRecord] { labelCatalog.records }
+    private var inheritedLabel: String? {
+        guard let controls = inheritedControls else { return nil }
+        guard let id = controls.labelID else { return controls.label }
+        return labels.first(where: { $0.id == id })?.label ?? controls.label
+    }
     /// nil = 全部, "" = 默认(无标签), 其他 = 具体标签
     /// 当前标签筛选。nil = 全部，"" = 默认(无标签)。
     /// 初值取自上次退出时的选择（对齐 Android Settings.getRecentDownloadLabel）——
     /// 这个设置此前声明了但从没被读写过，下载页每次打开都回到「全部」。
-    @State private var selectedLabel: String? = AppSettings.shared.recentDownloadLabel
+    @State private var selectedLabel: String? = DownloadLabelCatalog.shared.recentFilter
     @State private var queryEditor = WorkspaceQueryEditor("")
     private var searchText: String { queryEditor.applied }
     @State private var isSearching = false
@@ -523,13 +529,15 @@ struct DownloadsView: View {
         } message: {
             Text(offlineImportError ?? "")
         }
-        .onChange(of: selectedLabel) { _, newValue in
-            if persistsPreferences { AppSettings.shared.recentDownloadLabel = newValue }
+        .onReceive(NotificationCenter.default.publisher(for: DownloadLabelCatalog.assignmentsDidChange)) { note in
+            guard let change = note.object as? DownloadLabelCatalog.Change else { return }
+            if selectedLabel == change.oldName { selectedLabel = change.newName ?? "" }
+            Task { await vm.loadTasks() }
         }
         .task {
             await vm.loadTasks()
             resolveNotification()
-            if loadLabels(), persistsPreferences, notification == nil {
+            if labelCatalog.reload(), persistsPreferences, notification == nil {
                 reconcileRememberedLabels()
             }
             await calculateStorageSizes()
@@ -777,7 +785,7 @@ struct DownloadsView: View {
         guard let target = availableTasks.first(where: { $0.gallery.gid == gid }) else { return }
         let targetLabel = target.label ?? ""
         if selectedLabel != targetLabel {
-            selectedLabel = targetLabel
+            selectLabel(targetLabel)
             notificationPageScope = pageScope
         }
         let group = shownTasks(in: tasksMatchingLabelCategoryAndSearch)
@@ -820,7 +828,10 @@ struct DownloadsView: View {
     private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
         var tasks = listOrder.key == .queue ? tasksInDefaultDisplayOrder : availableTasks
         // 标签过滤
-        if let label = inheritedControls?.label ?? selectedLabel {
+        // An inherited group that was deleted does not broaden into all downloads
+        // or bind to a different group recreated under the same name.
+        if let id = inheritedControls?.labelID, !labels.contains(where: { $0.id == id }) { return [] }
+        if let label = inheritedLabel ?? selectedLabel {
             if label.isEmpty {
                 // "默认" = 无标签
                 tasks = tasks.filter { $0.label == nil || $0.label?.isEmpty == true }
@@ -911,19 +922,19 @@ struct DownloadsView: View {
                         .padding(.horizontal, 2)
                 }
 
-                if let inherited = inheritedControls?.label {
+                if let inherited = inheritedLabel {
                     labelChip(title: inherited.isEmpty ? "默认" : inherited, isSelected: true) {}
                         .disabled(true)
                         .accessibilityIdentifier("downloads-pinned-label")
                 } else {
                     #if os(macOS)
                     labelChip(title: "默认", isSelected: selectedLabel == "") {
-                        selectedLabel = selectedLabel == "" ? nil : ""
+                        selectLabel(selectedLabel == "" ? nil : "")
                         exitSelectMode()
                     }
                     ForEach(labels, id: \.id) { label in
                         labelChip(title: label.label, isSelected: selectedLabel == label.label) {
-                            selectedLabel = selectedLabel == label.label ? nil : label.label
+                            selectLabel(selectedLabel == label.label ? nil : label.label)
                             exitSelectMode()
                         }
                     }
@@ -996,7 +1007,7 @@ struct DownloadsView: View {
         return Button {
             guard canOpenLabelDrawer, !selected else { return }
             // A label changes the candidate list, not the applied search.
-            selectedLabel = label
+            selectLabel(label)
             showsLabelDrawer = false
             Haptics.tap()
         } label: {
@@ -1078,7 +1089,7 @@ struct DownloadsView: View {
                         try await DownloadManager.shared.importImageFolder(folder)
                     }
                     await vm.loadTasks()
-                    selectedLabel = nil
+                    selectLabel(nil)
                     statusFilter = .all
                     if !categoryFilter.includes(gallery.category) { categoryFilter = .all }
                     queryEditor.apply("")
@@ -1249,34 +1260,29 @@ struct DownloadsView: View {
                 // 对齐 Android DownloadsScene 抽屉里的 action_default_download_label。
                 Menu {
                     Button {
-                        AppSettings.shared.hasDefaultDownloadLabel = false
-                        AppSettings.shared.defaultDownloadLabel = nil
+                        labelCatalog.setDefault(.ask)
                         EhToast.info("下载时会重新询问标签")
                     } label: {
                         Label("每次询问", systemImage: "questionmark.circle")
                     }
                     Button {
-                        AppSettings.shared.hasDefaultDownloadLabel = true
-                        AppSettings.shared.defaultDownloadLabel = nil
+                        labelCatalog.setDefault(.ungrouped)
                         EhToast.success("默认下载到「默认分组」")
                     } label: {
                         Label("默认分组", systemImage: "tray")
                     }
                     ForEach(labels, id: \.label) { record in
                         Button {
-                            AppSettings.shared.hasDefaultDownloadLabel = true
-                            AppSettings.shared.defaultDownloadLabel = record.label
+                            labelCatalog.setDefault(.named(record.label))
                             EhToast.success("默认下载到「\(record.label)」")
                         } label: {
                             Label(record.label, systemImage: "tag")
                         }
                     }
                 } label: {
-                    let name = AppSettings.shared.hasDefaultDownloadLabel
-                        ? (AppSettings.shared.defaultDownloadLabel ?? "默认分组")
-                        : "每次询问"
-                    Label("默认下载标签：\(name)", systemImage: "tag")
+                    Label("默认下载标签：\(labelCatalog.defaultGroup.title)", systemImage: "tag")
                 }
+                .accessibilityIdentifier("downloads-default-label-menu")
 
                 Button {
                     showLabelManager = true
@@ -1333,8 +1339,10 @@ struct DownloadsView: View {
         let effectiveStatus = (inheritedStatus == .all || (inheritedStatus == .active && statusFilter != .all))
             ? statusFilter : inheritedStatus
         let inheritedCategory = inheritedControls?.category ?? .all
+        let label = inheritedLabel ?? selectedLabel
         let controls = TagWorkspaceOrigin.DownloadControls(
-            label: inheritedControls?.label ?? selectedLabel,
+            label: label,
+            labelID: inheritedControls?.labelID ?? labels.first(where: { $0.label == label })?.id,
             status: effectiveStatus.rawValue,
             category: inheritedCategory == .all ? categoryFilter : inheritedCategory,
             order: listOrder.key.rawValue, ascending: listOrder.ascending
@@ -1785,8 +1793,8 @@ struct DownloadsView: View {
                     .onMove { source, destination in
                         var reordered = labels
                         reordered.move(fromOffsets: source, toOffset: destination)
-                        try? EhDatabase.shared.reorderDownloadLabels(reordered)
-                        loadLabels()
+                        do { try labelCatalog.reorder(reordered) }
+                        catch { labelManagementError = "无法调整标签顺序" }
                     }
                     .onDelete { offsets in
                         guard offsets.count == 1, let index = offsets.first,
@@ -1864,88 +1872,39 @@ struct DownloadsView: View {
         EhToast.success("已重置 \(gids.count) 本的阅读进度")
     }
 
-    @discardableResult
-    private func loadLabels() -> Bool {
-        guard let loaded = try? EhDatabase.shared.getAllDownloadLabels() else { return false }
-        labels = loaded
-        return true
+    private func selectLabel(_ name: String?) {
+        selectedLabel = name
+        if persistsPreferences { labelCatalog.recentFilter = name }
     }
 
     private func reconcileRememberedLabels() {
         let known = Set(labels.map(\.label))
         if let selection = selectedLabel, !selection.isEmpty, !known.contains(selection),
            !vm.tasks.contains(where: { $0.label == selection }) {
-            selectedLabel = nil
-        }
-        if let remembered = AppSettings.shared.defaultDownloadLabel, !known.contains(remembered) {
-            AppSettings.shared.defaultDownloadLabel = nil
+            selectLabel(nil)
         }
     }
 
     private func createLabel(_ name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != "默认", name != "全部" else {
-            labelManagementError = "标签名称无效"
-            return
-        }
-        do {
-            if try EhDatabase.shared.containsDownloadLabel(name) {
-                labelManagementError = "标签名称已存在"
-                return
-            }
-            try EhDatabase.shared.insertDownloadLabel(name)
-            loadLabels()
-        } catch {
-            labelManagementError = "无法创建标签"
-        }
+        do { try labelCatalog.create(name) }
+        catch DownloadLabelCatalog.MutationError.invalidName { labelManagementError = "标签名称无效" }
+        catch EhDatabase.DownloadLabelMutationError.duplicateName { labelManagementError = "标签名称已存在" }
+        catch { labelManagementError = "无法创建标签" }
     }
 
     private func renameLabel(_ record: DownloadLabelRecord, newName: String) {
-        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let id = record.id, name != record.label else { return }
-        guard !name.isEmpty, name != "默认", name != "全部" else {
-            labelManagementError = "标签名称无效"
-            return
-        }
         Task {
-            do {
-                try await DownloadManager.shared.renameLabel(id: id, from: record.label, to: name)
-                if AppSettings.shared.recentDownloadLabel == record.label {
-                    AppSettings.shared.recentDownloadLabel = name
-                }
-                if AppSettings.shared.defaultDownloadLabel == record.label {
-                    AppSettings.shared.defaultDownloadLabel = name
-                }
-                if selectedLabel == record.label { selectedLabel = name }
-                loadLabels()
-                await vm.loadTasks()
-            } catch EhDatabase.DownloadLabelMutationError.duplicateName {
-                labelManagementError = "标签名称已存在"
-            } catch {
-                labelManagementError = "无法重命名标签"
-                loadLabels()
-            }
+            do { try await labelCatalog.rename(record, to: newName) }
+            catch DownloadLabelCatalog.MutationError.invalidName { labelManagementError = "标签名称无效" }
+            catch EhDatabase.DownloadLabelMutationError.duplicateName { labelManagementError = "标签名称已存在" }
+            catch { labelManagementError = "无法重命名标签" }
         }
     }
 
     private func deleteLabel(_ record: DownloadLabelRecord) {
-        guard let id = record.id else { return }
         Task {
-            do {
-                try await DownloadManager.shared.deleteLabel(id: id, expectedName: record.label)
-                if AppSettings.shared.recentDownloadLabel == record.label {
-                    AppSettings.shared.recentDownloadLabel = ""
-                }
-                if AppSettings.shared.defaultDownloadLabel == record.label {
-                    AppSettings.shared.defaultDownloadLabel = nil
-                }
-                if selectedLabel == record.label { selectedLabel = "" }
-                loadLabels()
-                await vm.loadTasks()
-            } catch {
-                labelManagementError = "无法删除标签"
-                loadLabels()
-            }
+            do { try await labelCatalog.delete(record) }
+            catch { labelManagementError = "无法删除标签" }
         }
     }
 

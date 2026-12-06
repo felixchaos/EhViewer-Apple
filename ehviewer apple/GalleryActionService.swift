@@ -196,20 +196,9 @@ final class GalleryActionService {
 
     // MARK: - 下载
 
-    /// 下载前要不要先问标签。对齐 Android CommonOperations.startDownload：
-    /// 设了默认标签 → 直接下；一个标签都没建过 → 直接下；否则弹选择器。
-    ///
-    /// iOS 端此前完全没有这一步：建了下载标签也没用，所有本子一律进默认组。
-    func downloadLabelChoiceNeeded() -> Bool {
-        if AppSettings.shared.hasDefaultDownloadLabel { return false }
-        let labels = (try? EhDatabase.shared.getAllDownloadLabels()) ?? []
-        return !labels.isEmpty
-    }
-
     /// Show the committed queue result rather than assuming every request enqueued a task.
     func startDownload(gallery: GalleryInfo, label: String? = nil, quality: DownloadQuality? = nil) async {
-        let resolved = label ?? (AppSettings.shared.hasDefaultDownloadLabel
-                                 ? AppSettings.shared.defaultDownloadLabel : nil)
+        let resolved = label ?? DownloadLabelCatalog.shared.defaultGroup.label
         let outcome = await DownloadManager.shared.startDownload(gallery: gallery, label: resolved, quality: quality,
                                                                  requiresExistingLabel: true)
         switch outcome {

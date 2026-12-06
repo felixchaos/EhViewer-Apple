@@ -558,6 +558,7 @@ nonisolated struct TagWorkspaceOrigin: Hashable {
 
     nonisolated struct DownloadControls: Hashable {
         let label: String?
+        var labelID: Int64? = nil
         let status: String
         let category: DownloadListCategory
         let order: String

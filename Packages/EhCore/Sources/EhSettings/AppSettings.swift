@@ -571,16 +571,14 @@ public final class AppSettings: @unchecked Sendable {
         set { _defaults.set(newValue, forKey: "recent_download_label") }
     }
 
-    @ObservationIgnored
     public var hasDefaultDownloadLabel: Bool {
-        get { _defaults.bool(forKey: "has_default_download_label") }
-        set { _defaults.set(newValue, forKey: "has_default_download_label") }
+        get { readPreference(\.hasDefaultDownloadLabel) { _defaults.bool(forKey: "has_default_download_label") } }
+        set { updatePreference(\.hasDefaultDownloadLabel) { _defaults.set(newValue, forKey: "has_default_download_label") } }
     }
 
-    @ObservationIgnored
     public var defaultDownloadLabel: String? {
-        get { _defaults.string(forKey: "default_download_label") }
-        set { _defaults.set(newValue, forKey: "default_download_label") }
+        get { readPreference(\.defaultDownloadLabel) { _defaults.string(forKey: "default_download_label") } }
+        set { updatePreference(\.defaultDownloadLabel) { _defaults.set(newValue, forKey: "default_download_label") } }
     }
 
     /// 是否启用灵动岛 (Live Activity) 显示下载进度 (仅 iOS)

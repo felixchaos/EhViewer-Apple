@@ -349,6 +349,9 @@ public final class EhDatabase: Sendable {
 
     public func insertDownloadLabel(_ label: String) throws {
         try dbQueue.write { db in
+            guard try DownloadLabelRecord.filter(Column("label") == label).fetchCount(db) == 0 else {
+                throw DownloadLabelMutationError.duplicateName
+            }
             var record = DownloadLabelRecord(label: label, date: Date())
             try record.insert(db)
         }
@@ -429,9 +432,9 @@ public final class EhDatabase: Sendable {
         try dbQueue.write { db in
             let base = Date(timeIntervalSince1970: 0)
             for (index, record) in records.enumerated() {
-                var updated = record
-                updated.date = base.addingTimeInterval(TimeInterval(index))
-                try updated.update(db)
+                guard let id = record.id else { continue }
+                try db.execute(sql: "UPDATE downloadLabel SET date = ? WHERE id = ?",
+                               arguments: [base.addingTimeInterval(TimeInterval(index)), id])
             }
         }
     }
