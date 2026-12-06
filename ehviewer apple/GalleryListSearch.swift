@@ -60,6 +60,10 @@ nonisolated enum GallerySearchQuery {
             GallerySearchQuery.tokensAfterSubmitting(tokens, text: text).joined(separator: " ")
         }
 
+        var suggestionQuery: String {
+            (tokens + (text.isEmpty ? [] : [text])).joined(separator: " ")
+        }
+
         static func restoredOnCancel(_ lastApplied: Field?) -> Field {
             lastApplied ?? .init(tokens: [], text: "")
         }
@@ -142,6 +146,54 @@ nonisolated enum GallerySearchQuery {
         let value = String(tag[tag.index(after: colon)...])
         guard !namespace.isEmpty, !value.isEmpty else { return "\"\(tag)$\"" }
         return "\(namespace):\"\(value)$\""
+    }
+}
+
+/// Owned by one mounted gallery workspace. The typed field is not the
+/// request: cancel only restores the editor, and paging reads the commit.
+nonisolated struct GalleryQuerySession {
+    private let knownQualifiers: Set<String>
+    private(set) var query: String
+    private(set) var submittedQuery: String?
+    private(set) var filters: GalleryListRequest.Filters
+    private(set) var draft: GallerySearchQuery.Field
+    private var appliedField: GallerySearchQuery.Field
+    private var seeded: Bool
+
+    init(query: String = "", filters: GalleryListRequest.Filters = .init(),
+         knownQualifiers: Set<String> = []) {
+        self.knownQualifiers = knownQualifiers
+        self.query = query
+        self.filters = filters
+        let field = GallerySearchQuery.restoredField(query, knownQualifiers: knownQualifiers)
+        draft = field
+        appliedField = field
+        seeded = !query.isEmpty
+    }
+
+    mutating func seed(_ query: String) {
+        guard !seeded, submittedQuery == nil, !query.isEmpty else { return }
+        seeded = true
+        apply(query)
+    }
+
+    mutating func commit(_ query: String, filters: GalleryListRequest.Filters) {
+        submittedQuery = query
+        self.filters = filters
+        apply(query)
+    }
+
+    private mutating func apply(_ query: String) {
+        self.query = query
+        appliedField = GallerySearchQuery.restoredField(query, knownQualifiers: knownQualifiers)
+        draft = appliedField
+    }
+
+    mutating func edit(_ field: GallerySearchQuery.Field) { draft = field }
+    mutating func cancelDraft() { draft = appliedField }
+
+    func queryPickingTag(_ tag: String) -> String? {
+        draft.queryPickingTag(tag, lastApplied: appliedField)
     }
 }
 

@@ -375,20 +375,12 @@ struct GalleryListView: View {
             print("[EhView] body .task fired, mode=\(mode), galleries=\(viewModel.galleries.count), isLoading=\(viewModel.isLoading)")
             // 异步执行 ViewModel 初始化 — 避免 .onAppear 同步变更 @Observable 导致 NavigationStack 多次更新
             viewModel.favSearchKeyword = favSearchKeyword
+            viewModel.seedQuery(from: mode)
             viewModel.loadSearchHistory()
             // 已下载标记要有数据才画得出来
             if !GalleryStatusCache.shared.isLoaded {
                 await GalleryStatusCache.shared.reload()
             }
-            if workspaceRoute == nil, case .tag(let keyword) = mode, viewModel.submittedTagRouteQuery == nil, viewModel.searchText.isEmpty {
-                viewModel.searchText = keyword
-            }
-            // 搜索页刚建好时，把查询摆回输入框——否则搜索页的输入框是空的，
-            // 用户看不到自己搜的是什么，也没法在此基础上增删条件
-            if workspaceRoute == nil, case .search(let keyword) = mode, lastAppliedField == nil, !keyword.isEmpty {
-                syncField(from: keyword)
-            }
-
             // 安全兜底: 确保数据加载在任何分支下都能触发
             if viewModel.galleries.isEmpty && !viewModel.isLoading {
                 // effectiveMode：上面几行刚把 favSearchKeyword 写进 searchText，
@@ -1280,26 +1272,6 @@ struct GalleryListView: View {
 
     // MARK: - 搜索栏 (对齐 Android SearchBar，从 toolbar 移到 body header 以获得完整宽度)
 
-    /// 已确定的标签 token。文字与 token 在同一个输入框里混排：
-    /// 点 token 上的叉删掉整个标签，光标在文字里时退格照常改字。
-    @State private var searchTokens: [String] = []
-
-    /// 输入框里**正在打的文字**，只含自由文本。
-    ///
-    /// 不能直接绑 `viewModel.searchText`：那里保存的是提交给服务端的完整查询，
-    /// 提交时会把 token 合并进去；绑在一起就会出现「token 胶囊后面还跟着
-    /// 同一个标签的文字」的重复显示。
-    @State private var searchFieldText = ""
-
-    /// Ignore only the exact chip update written by a refill or explicit action.
-    @State private var programmaticTokens: [String]?
-    @State private var lastAppliedField: GallerySearchQuery.Field?
-
-    private static let searchQualifiers = Set(EhTagDatabase.namespaceToPrefix.keys)
-        .union(EhTagDatabase.prefixToNamespace.keys.compactMap { key in
-            key.hasSuffix(":") ? String(key.dropLast()) : nil
-        })
-
     /// 等待选择收藏夹的画廊（没有设默认收藏夹时）
     @State private var pendingFavorite: GalleryInfo?
     /// 待选下载标签的画廊（对齐 Android 的下载标签对话框）
@@ -1352,8 +1324,18 @@ struct GalleryListView: View {
             }
             #endif
             EhSearchBar(
-                text: $searchFieldText,
-                tokens: $searchTokens,
+                text: Binding(
+                    get: { viewModel.queryDraft.text },
+                    set: { viewModel.editQuery(.init(tokens: viewModel.queryDraft.tokens, text: $0)) }
+                ),
+                tokens: Binding(
+                    get: { viewModel.queryDraft.tokens },
+                    set: { tokens in
+                        guard tokens != viewModel.queryDraft.tokens else { return }
+                        viewModel.editQuery(.init(tokens: tokens, text: viewModel.queryDraft.text))
+                        submitSearch()
+                    }
+                ),
                 placeholder: browseSearchPrompt,
                 showsCancelButton: !usesBrowseRowNavigation,
                 showsClearForEmpty: initialSavedSearch?.query.isEmpty == true && initialSavedSearch?.explicitFilters != nil,
@@ -1400,73 +1382,24 @@ struct GalleryListView: View {
         .onChange(of: isSearchFocused) { _, focused in
             if focused { viewModel.loadSearchHistory() }
         }
-        .onChange(of: searchTokens) { _, tokens in
-            let isProgrammatic = programmaticTokens == tokens
-            programmaticTokens = nil
-            // A user chip deletion still submits; a presentation refill does not.
-            if !isProgrammatic { submitSearch() }
-        }
-        // 外部改了查询就回填到输入框。
-        //
-        // 输入框显示的是 searchTokens + searchFieldText，而不是
-        // viewModel.searchText（两者当初为了修「同一标签既是 token 又是文字」
-        // 的重复显示而解耦）。于是任何只写 viewModel.searchText 的路径
-        // ——快速搜索、收藏夹内搜索、从详情页点标签进来——输入框都是空的。
-        // 与其逐条去补，不如在这里统一回填：新增路径也自动生效。
-        .onChange(of: viewModel.searchText) { _, newValue in
-            guard newValue != fieldQuery else { return }
-            syncField(from: newValue)
-        }
     }
 
-    /// 当前搜索里用到的标签。用于把命中的 chip 排到前面并高亮——
-    /// 搜某个标签时，最想确认的就是「这本是因为哪个标签被搜出来的」，
-    /// 而它常常排在第五个之后，根本看不见。
     private var activeSearchTags: Set<String> {
-        Set(searchTokens + (workspaceRoute?.tags.map(GallerySearchQuery.exactTag) ?? []))
-    }
-
-    /// 输入框当前表达的查询（token + 正在打的字）
-    private var fieldQuery: String {
-        GallerySearchQuery.fieldQuery(tokens: searchTokens, text: searchFieldText)
-    }
-
-    private func setSearchField(_ field: GallerySearchQuery.Field) {
-        if searchTokens != field.tokens {
-            programmaticTokens = field.tokens
-            searchTokens = field.tokens
-        } else if programmaticTokens != field.tokens {
-            programmaticTokens = nil
-        }
-        searchFieldText = field.text
-    }
-
-    /// Refill controls without submitting or altering the ordered wire query.
-    private func syncField(from query: String) {
-        #if os(iOS)
-        let field = GallerySearchQuery.restoredField(query, knownQualifiers: Self.searchQualifiers)
-        #else
-        // The macOS editor is a text field, not a chip field.
-        let field = GallerySearchQuery.restoredField(query)
-        #endif
-        lastAppliedField = field
-        setSearchField(field)
+        Set(viewModel.queryDraft.tokens + (workspaceRoute?.tags.map(GallerySearchQuery.exactTag) ?? []))
     }
 
     private func restoreAppliedSearchField() {
-        setSearchField(.restoredOnCancel(lastAppliedField))
+        viewModel.cancelQueryDraft()
     }
 
     private func clearSearchField() {
         if drawerTag != nil {
             drawerTag = nil
             isSearchFocused = false
-            syncField(from: "")
             viewModel.restoreDrawerOrigin(mode)
             return
         }
-        setSearchField(.init(tokens: [], text: ""))
-        submitSearch()
+        submitSearch("")
     }
 
     /// 这一本收藏过没有。云端收藏夹或本地收藏都算。
@@ -1523,7 +1456,6 @@ struct GalleryListView: View {
         }
         isSearchFocused = false
         if workspaceRoute != nil {
-            syncField(from: preset.query)
             let filters = preset.hasSavedFilters ? preset.initialFilters : viewModel.appliedFilters
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: preset.query, applying: filters))
         } else if let onSearchSubmit {
@@ -1531,7 +1463,6 @@ struct GalleryListView: View {
             (onSearchReplay ?? onSearchSubmit)(preset)
         } else {
             drawerTag = nil
-            syncField(from: preset.query)
             switch replay {
             case .snapshot:
                 standalonePreset = preset
@@ -1603,7 +1534,7 @@ struct GalleryListView: View {
         viewModel.loadSearchHistory()
         #if os(iOS)
         if onSearchSubmit != nil {
-            browseAdvancedQuery = searchField.submittedQuery
+            browseAdvancedQuery = viewModel.queryDraft.submittedQuery
             isSearchFocused = false
             restoreAppliedSearchField()
             showBrowseAdvancedSearch = true
@@ -1626,13 +1557,12 @@ struct GalleryListView: View {
     #endif
 
     @ViewBuilder private var advancedSearchSheet: some View {
-        let query = searchField.submittedQuery
+        let query = viewModel.queryDraft.submittedQuery
         if workspaceRoute != nil {
             GalleryAdvancedSearchSheet(initialState: .init(filters: viewModel.appliedFilters),
                                        validatingQuery: query) { applied, _ in
                 let filters = applied.appliedListFilters
                 isSearchFocused = false
-                syncField(from: query)
                 viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: filters))
             }
         } else if let onSearchSubmit {
@@ -1647,10 +1577,8 @@ struct GalleryListView: View {
         } else {
             GalleryAdvancedSearchSheet(initialState: advancedSearch) { applied, _ in
                 advancedSearch = applied
-                // Standalone lists stage the options until the next search.
-                if standalonePreset == nil {
-                    viewModel.syncAdvancedSettings(applied.appliedListFilters)
-                }
+                // Standalone settings stay draft until a search is submitted.
+                // Paging must continue with the previously applied options.
             }
         }
     }
@@ -1670,25 +1598,20 @@ struct GalleryListView: View {
               savedMinimumRating: initialSavedSearch?.savedMinimumRating == nil ? nil : advancedSearch.minRatingValue)
     }
 
-    private var searchField: GallerySearchQuery.Field {
-        .init(tokens: searchTokens, text: searchFieldText)
-    }
-
     private func pickSearchTag(_ tag: String) {
-        if let query = searchField.queryPickingTag(tag, lastApplied: lastAppliedField) {
+        if let query = viewModel.queryPickingTag(tag) {
             submitSearch(query)
         }
     }
 
     private func submitSearch() {
-        submitSearch(searchField.submittedQuery)
+        submitSearch(viewModel.queryDraft.submittedQuery)
     }
 
     private func submitSearch(_ query: String, fullSite: Bool = false) {
         isSearchFocused = false
         viewModel.addSearchToHistory(query)
         if workspaceRoute != nil {
-            syncField(from: query)
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: viewModel.appliedFilters))
         } else if let onSearchSubmit {
             // The retained source belongs to its prior editing state. The
@@ -1705,7 +1628,6 @@ struct GalleryListView: View {
         } else {
             drawerTag = nil
             standalonePreset = nil
-            syncField(from: query)
             viewModel.performSearch(query: query, filters: advancedSearch.appliedListFilters)
         }
     }
@@ -1728,7 +1650,6 @@ struct GalleryListView: View {
                 standalonePreset = nil
                 advancedSearch = .init()
                 isSearchFocused = false
-                syncField(from: tag)
                 viewModel.applyDrawerTag(tag)
                 showQuickSearch = false
             },
@@ -1800,15 +1721,15 @@ struct GalleryListView: View {
     private var searchSuggestionsOverlay: some View {
         if isSearchFocused {
             SearchFocusPanel(
-                text: searchFieldText,
-                query: searchTokens.isEmpty ? searchFieldText : searchTokens.joined(separator: " ") +
-                    (searchFieldText.isEmpty ? "" : " " + searchFieldText),
+                text: viewModel.queryDraft.text,
+                query: viewModel.queryDraft.suggestionQuery,
                 history: viewModel.searchHistory,
                 onPickSuggestion: {
-                    searchFieldText = GallerySearchQuery.insertingSuggestion($0, into: searchFieldText)
+                    let draft = viewModel.queryDraft
+                    viewModel.editQuery(.init(tokens: draft.tokens, text: GallerySearchQuery.insertingSuggestion($0, into: draft.text)))
                 },
                 onRemoveHistory: { viewModel.removeSearchHistory($0) },
-                onPickHistory: { setSearchField(.init(tokens: [], text: $0)) },
+                onPickHistory: { viewModel.editQuery(.init(tokens: [], text: $0)) },
                 onOpenTagSelector: { showTagSelector = true },
                 onOpenAdvancedSearch: {
                     if workspaceRoute?.origin.cloudSlot != nil {
@@ -1819,8 +1740,8 @@ struct GalleryListView: View {
                 },
                 onOpenQuickSearch: { showQuickSearch = true },
                 isAdvancedActive: advancedSearch.isEnabled,
-                onSearchFullSite: searchesSubscriptions && onSearchSubmit != nil && !searchField.submittedQuery.isEmpty
-                    ? { submitSearch(searchField.submittedQuery, fullSite: true) }
+                onSearchFullSite: searchesSubscriptions && onSearchSubmit != nil && !viewModel.queryDraft.submittedQuery.isEmpty
+                    ? { submitSearch(viewModel.queryDraft.submittedQuery, fullSite: true) }
                     : nil,
                 onOpenLink: { link in
                     isSearchFocused = false
@@ -2049,7 +1970,7 @@ struct GalleryListView: View {
                         } else {
                             standalonePreset = nil
                             advancedSearch = AdvancedSearchState()
-                            viewModel.searchWithAdvanced(advancedSearch.appliedListFilters)
+                            viewModel.performSearch(query: viewModel.searchText, filters: advancedSearch.appliedListFilters)
                         }
                     })
                     : nil
@@ -2386,17 +2307,43 @@ class GalleryListViewModel {
     @ObservationIgnored private var listEpoch: UInt64 = 0
     @ObservationIgnored private let listRequest: ((String) async throws -> GalleryListResult)?
     @ObservationIgnored private let workspaceRoute: TagWorkspaceRoute?
-    var appliedFilters: GalleryListRequest.Filters { currentFilters }
+    private var querySession: GalleryQuerySession
+    private var currentFilters: GalleryListRequest.Filters { querySession.filters }
+    var appliedFilters: GalleryListRequest.Filters { querySession.filters }
+    var searchText: String { querySession.query }
+    var submittedTagRouteQuery: String? { querySession.submittedQuery }
+    var queryDraft: GallerySearchQuery.Field { querySession.draft }
+
+    func seedQuery(from mode: GalleryListRequest.Source) {
+        guard workspaceRoute == nil else { return }
+        switch mode {
+        case .search(let query), .tag(let query):
+            querySession.seed(query)
+        default: break
+        }
+    }
+
+    func editQuery(_ field: GallerySearchQuery.Field) { querySession.edit(field) }
+    func cancelQueryDraft() { querySession.cancelDraft() }
+    func queryPickingTag(_ tag: String) -> String? { querySession.queryPickingTag(tag) }
+
+    private static let searchQualifiers: Set<String> = {
+        #if os(iOS)
+        Set(EhTagDatabase.namespaceToPrefix.keys)
+            .union(EhTagDatabase.prefixToNamespace.keys.compactMap { $0.hasSuffix(":") ? String($0.dropLast()) : nil })
+        #else
+        []
+        #endif
+    }()
 
     init(filterGalleries: (@MainActor (inout [GalleryInfo]) -> Int)? = nil,
          listRequest: ((String) async throws -> GalleryListResult)? = nil,
          initialFilters: GalleryListRequest.Filters = .init(),
          workspaceRoute: TagWorkspaceRoute? = nil, initialSearchText: String = "") {
         self.workspaceRoute = workspaceRoute
-        self.searchText = initialSearchText
+        self.querySession = .init(query: initialSearchText, filters: initialFilters, knownQualifiers: Self.searchQualifiers)
         self.filterGalleries = filterGalleries ?? { GalleryFilterEngine.shared.apply(to: &$0) }
         self.listRequest = listRequest
-        self.currentFilters = initialFilters
     }
 
     private func requestGalleryList(_ url: String) async throws -> GalleryListResult {
@@ -2422,9 +2369,6 @@ class GalleryListViewModel {
     private(set) var filteredOutCount = 0
     var isLoading = false
     var errorMessage: String?
-    var searchText = ""
-    // nil means the destination seed is still in effect; "" is an explicit clear.
-    private(set) var submittedTagRouteQuery: String?
     var hasMore = false
     var totalPages = 0 // 总页数 (对齐 Android mHelper.mPages)
     var showGoToDialog = false // 跳页对话框 (页码模式，仅 TopList 使用)
@@ -2468,8 +2412,6 @@ class GalleryListViewModel {
     private var currentPage = 0
     private var currentCacheKey: String?
     private var currentMode: GalleryListRequest.Source?
-    /// Applied search options, independent of the visual form's draft state.
-    private var currentFilters = GalleryListRequest.Filters()
 
     /// 云收藏夹拉取成功时记下时刻，供收藏页显示「云端同步 · N 分钟前」。
     ///
@@ -2573,107 +2515,11 @@ class GalleryListViewModel {
         await fetchPage(descriptor, page: 0)
     }
 
-    func search() {
-        // 粘贴进来的搜索词常带 \r\n，会把 `artist:foo` 之类的语法拆断
-        // (对齐上游 2026-03-02 / 03-14「搜索时过滤文本中的换行符」)
-        searchText = ListUrlBuilder.sanitizeKeyword(searchText)
-        guard !searchText.isEmpty else { return }
-        addSearchToHistory(searchText)
-        galleries = []
-        isLoading = true
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-        // 清除高级搜索参数
-        currentFilters = .init()
-
-        Task {
-            await fetchPage(listRequestDescriptor(for: .search(keyword: searchText)), page: 0)
-        }
-    }
-
-    /// 带高级搜索参数的搜索 (对齐 Android AdvanceSearchTable → ListUrlBuilder)
-    /// 用给定的查询串搜索。
-    ///
-    /// token 与自由文本在提交时才合并成一串传进来，`searchText` 只保存用户
-    /// 正在打的那部分——这样搜索框里不会出现「token + 同一内容的文字」的重复。
     func performSearch(query: String, filters: GalleryListRequest.Filters) {
-        searchText = query
-        searchWithAdvanced(filters)
-    }
-
-    func searchWithAdvanced(_ filters: GalleryListRequest.Filters) {
-        searchText = ListUrlBuilder.sanitizeKeyword(searchText)
-        submittedTagRouteQuery = searchText
-        if !searchText.isEmpty { addSearchToHistory(searchText) }
-        syncAdvancedSettings(filters)
-
-        // 没有关键字时，按分类过滤首页 (对齐 Android: 无关键字也能按分类搜索)
-        if searchText.isEmpty {
-            galleries = []
-            isLoading = true
-            errorMessage = nil
-            currentPage = 0
-            prevHref = nil
-            nextHref = nil
-            Task {
-                await fetchPage(listRequestDescriptor(for: .home), page: 0)
-            }
-            return
-        }
-
-        galleries = []
-        isLoading = true
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-        Task {
-            await fetchPage(listRequestDescriptor(for: .search(keyword: searchText)), page: 0)
-        }
-    }
-
-    /// 高级搜索面板关闭后自动应用设置 (对齐 Android GalleryListScene.onApplySearch)
-    func applyAdvancedSettings(_ filters: GalleryListRequest.Filters, initialMode: GalleryListRequest.Source) {
-        syncAdvancedSettings(filters)
-
-        // 清除缓存，强制使用新参数重新加载
-        if let key = currentCacheKey {
-            GalleryCache.shared.removeListResult(forKey: key)
-        }
-
-        // 有活跃搜索关键字时，重新执行搜索
-        if !searchText.isEmpty {
-            galleries = []
-            isLoading = true
-            errorMessage = nil
-            currentPage = 0
-            prevHref = nil
-            nextHref = nil
-            Task {
-                await fetchPage(listRequestDescriptor(for: .search(keyword: searchText)), page: 0)
-            }
-            return
-        }
-
-        // 首页模式: 用分类重新加载
-        if case .home = initialMode {
-            galleries = []
-            isLoading = true
-            errorMessage = nil
-            currentPage = 0
-            prevHref = nil
-            nextHref = nil
-            Task {
-                await fetchPage(listRequestDescriptor(for: .home), page: 0)
-            }
-        }
-    }
-
-    /// 静默同步高级搜索参数到 ViewModel (不触发搜索)
-    func syncAdvancedSettings(_ filters: GalleryListRequest.Filters) {
-        currentFilters = filters
+        let query = ListUrlBuilder.sanitizeKeyword(query)
+        if !query.isEmpty { addSearchToHistory(query) }
+        let source: GalleryListRequest.Source = query.isEmpty ? .home : .search(keyword: query)
+        replaceList(source: source, query: query, filters: filters)
     }
 
     @discardableResult
@@ -2701,10 +2547,8 @@ class GalleryListViewModel {
                              filters: GalleryListRequest.Filters) -> Task<Void, Never> {
         listEpoch &+= 1
         let epoch = listEpoch
-        searchText = query
-        submittedTagRouteQuery = query
+        querySession.commit(query, filters: filters)
         currentMode = source
-        currentFilters = filters
         galleries = []
         isLoading = true
         hasMore = false
@@ -2724,9 +2568,7 @@ class GalleryListViewModel {
     ) -> Task<Void, Never> {
         listEpoch &+= 1
         let requestEpoch = listEpoch
-        searchText = preset.query
-        submittedTagRouteQuery = preset.query
-        currentFilters = preset.initialFilters
+        querySession.commit(preset.query, filters: preset.initialFilters)
         galleries = []
         isLoading = true
         errorMessage = nil

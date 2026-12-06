@@ -452,6 +452,50 @@ struct GallerySearchEditingTests {
     }
 }
 
+struct GalleryQuerySessionTests {
+    @Test func draftAndCancelDoNotChangeCommittedWireQueryOrFilters() {
+        let wire = "a:\"artist$\" title  with space"
+        var session = GalleryQuerySession(query: wire, filters: .subscriptionSearch, knownQualifiers: ["a"])
+        #expect(session.draft.tokens == ["a:\"artist$\""])
+        #expect(session.draft.text == "title  with space")
+        session.edit(.init(tokens: [], text: "unsubmitted  "))
+        #expect(session.draft.suggestionQuery == "unsubmitted  ")
+        #expect(session.query == wire)
+        #expect(session.filters.mode == .subscription)
+        session.cancelDraft()
+        #expect(session.draft.text == "title  with space")
+        #expect(session.query == wire)
+    }
+
+    @Test func explicitClearIsNotReplacedByTheOriginalTagAfterRemount() {
+        var session = GalleryQuerySession()
+        session.seed("artist:original")
+        #expect(session.submittedQuery == nil)
+        #expect(session.query == "artist:original")
+        session.commit("", filters: .init())
+        session.seed("artist:original")
+        #expect(session.submittedQuery == "")
+        #expect(session.query == "")
+        #expect(session.draft.text == "")
+    }
+
+    @Test func twoWorkspacesDoNotShareEditorsAndRestoringNeverResubmits() {
+        var origin = GalleryQuerySession(query: "source")
+        origin.edit(.init(tokens: [], text: "abandoned"))
+        var result = GalleryQuerySession()
+        result.commit("applied result", filters: .subscriptionSearch)
+        result.edit(.init(tokens: [], text: "try editing"))
+        result.cancelDraft()
+        #expect(result.submittedQuery == "applied result")
+        #expect(result.draft.text == "applied result")
+        #expect(origin.draft.text == "abandoned")
+        origin.cancelDraft()
+        #expect(origin.draft.text == "source")
+        #expect(origin.submittedQuery == nil)
+    }
+}
+
+
 struct GalleryQuickSearchRatingTests {
     private let query = "language:chinese \"A fixture title\""
 
