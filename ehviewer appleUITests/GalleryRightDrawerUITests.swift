@@ -134,11 +134,75 @@ final class GalleryRightDrawerUITests: XCTestCase {
         #endif
     }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor func testLandscapeClassicDrawerUsesListPaneTrailingEdge() throws {
+        try verifyClassicDrawerPane(legacy: false)
+    }
+
+    @MainActor func testLandscapeLegacyClassicDrawerUsesListPaneTrailingEdge() throws {
+        try verifyClassicDrawerPane(legacy: true)
+    }
+
+    @MainActor private func verifyClassicDrawerPane(legacy: Bool) throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(listMode: 0, legacy: legacy)
+        try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")
+        let toolbar = app.buttons["gallery-right-drawer-open"].firstMatch
+        let drawer = app.buttons["gallery-right-drawer-close"].firstMatch
+        let filler = NSPredicate(format: "label BEGINSWITH %@", "Resume list filler")
+        XCTAssertTrue(app.staticTexts.matching(filler).firstMatch.waitForExistence(timeout: 8))
+        let row = app.collectionViews.cells.allElementsBoundByIndex.first { cell in
+            cell.isHittable && cell.staticTexts.matching(filler).firstMatch.exists
+                && cell.frame.midY > 190 && cell.frame.midY < app.frame.maxY - 32
+        }
+        let tile = try XCTUnwrap(row, app.debugDescription)
+        let paneMaxX = toolbar.frame.maxX + 16
+        let insetX = paneMaxX - 12
+        let outsideX = app.frame.maxX - 14
+        let y = min(tile.frame.midY, app.frame.maxY - 38)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+        }
+        func drag(x: CGFloat, dx: CGFloat, dy: CGFloat = 0) {
+            at(x, y).press(forDuration: 0.05, thenDragTo: at(x + dx, y + dy),
+                           withVelocity: .slow, thenHoldForDuration: 0.08)
+        }
+
+        print("classic pane x \(paneMaxX), home width \(app.frame.width), row \(tile.frame)")
+        drag(x: outsideX, dx: -155)
+        print("literal outside-edge opened: \(drawer.isHittable)")
+        if outsideX > paneMaxX + 10 {
+            XCTAssertFalse(drawer.isHittable, "The area outside the visible pane must not own its drawer.")
+        }
+        drag(x: insetX, dx: -155)
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5),
+                      "Horizontal drag must open from the usable list edge. \(app.debugDescription)")
+        drawer.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        let oldY = tile.frame.midY
+        drag(x: insetX, dx: -4, dy: -86)
+        XCTAssertFalse(drawer.isHittable)
+        XCTAssertTrue(!tile.isHittable || abs(tile.frame.midY - oldY) > 20)
+        let tappable = try XCTUnwrap(app.collectionViews.cells.allElementsBoundByIndex.first {
+            $0.isHittable && !$0.buttons["home-continue-reading"].exists
+                && $0.frame.midY > 155 && $0.frame.midY < app.frame.maxY - 30
+        })
+        at(tappable.frame.minX + 100, tappable.frame.midY).tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5), app.debugDescription)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor private func launch(listMode: Int = 2, legacy: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchArguments += ["-list_mode", "2", "-thumb_size", "1"]
+        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
+        app.launchArguments += ["-list_mode", String(listMode), "-thumb_size", "1", "-detail_card_width", "0"]
         app.launch()
         return app
     }

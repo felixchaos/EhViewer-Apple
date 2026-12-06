@@ -3305,11 +3305,12 @@ private struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
         #if os(iOS)
         if allowsContentOpening {
             content
-        } else if #available(iOS 18, *) {
+        } else if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
             content.gesture(RightDrawerEdgePan(enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag))
         } else {
             content.background {
-                ReaderLegacyEdgePan(leading: false, edgeWidth: 30, enabled: !isOpen && allowsEdgeOpening, onChange: updateDrag)
+                ReaderLegacyEdgePan(leading: false, edgeWidth: 30, enabled: !isOpen && allowsEdgeOpening,
+                                    limitsToWindowSafeArea: true, onChange: updateDrag)
                     .allowsHitTesting(false)
             }
         }
@@ -3488,7 +3489,8 @@ private struct RightDrawerEdgePan: UIGestureRecognizerRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let view = gestureRecognizer.view else { return false }
             let point = touch.location(in: view)
-            return view.bounds.contains(point) && point.x >= view.bounds.maxX - 30
+            let pane = safeInteractionBounds(of: view)
+            return pane.contains(point) && point.x >= pane.maxX - 30
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
