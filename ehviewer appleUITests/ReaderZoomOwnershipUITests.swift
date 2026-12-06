@@ -154,6 +154,70 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
     }
 
+    @MainActor func testLegacyVerticalReadingKeepsZoomedPageThroughRotationAndResume() throws {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openVerticalReader(legacy: true, splitCenter: true)
+        let pages = app.buttons["reader-pages"]
+        let close = app.buttons["reader-close"]
+        let controlsPoint = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60))
+
+        func revealControls() {
+            if !close.isHittable { controlsPoint.tap() }
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            // Back can stay visible after the page controls themselves time out.
+            if !pages.isHittable { controlsPoint.tap() }
+            XCTAssertTrue(pages.isHittable)
+        }
+
+        func assertPageTwo() {
+            revealControls()
+            pages.tap()
+            XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
+            app.buttons["完成"].firstMatch.tap()
+        }
+
+        revealControls()
+        pages.tap()
+        let second = app.buttons["2"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        let unzoomed = try XCTUnwrap(waitForMetrics(app) { $0.y > 1000 && $0.width > 0 })
+        if close.isHittable {
+            controlsPoint.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+        app.pinch(withScale: 1.8, velocity: 0.8)
+        let zoomed = try XCTUnwrap(waitForMetrics(app) { $0.width > unzoomed.width * 5 / 4 })
+        XCTAssertGreaterThan(zoomed.y, unzoomed.y)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let wide = try XCTUnwrap(waitForMetrics(app) { $0.width > zoomed.width * 3 / 2 })
+        assertPageTwo()
+        if close.isHittable {
+            controlsPoint.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        }
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.54, dy: 0.74))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.54, dy: 0.24))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.05)
+        let advanced = try XCTUnwrap(waitForMetrics(app) { $0.y > wide.y + 100 && abs($0.width - wide.width) <= 2 })
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertNotNil(waitForMetrics(app) { $0.y < advanced.y - 100 && abs($0.width - wide.width) <= 2 })
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertNotNil(waitForMetrics(app) { abs($0.width - zoomed.width) <= 2 })
+        assertPageTwo()
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        let resume = app.buttons["继续阅读"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+        resume.tap()
+        assertPageTwo()
+        close.tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 8))
+    }
+
     @MainActor func testTabletHorizontalPinchThenVerticalPanStaysOnSamePage() throws {
         XCUIDevice.shared.orientation = .portrait
         continueAfterFailure = false

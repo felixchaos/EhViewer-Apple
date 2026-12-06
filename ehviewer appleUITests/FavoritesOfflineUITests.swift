@@ -180,7 +180,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launch(cloud: "empty", localReader: true)
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchArguments = ["-gallery_show_progress", "NO"]
+        app.launch()
         openSynthetic(app)
         let read = app.buttons["阅读"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
@@ -209,10 +214,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         let resume = app.buttons["继续阅读"].firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
         resume.tap()
-        if !pages.waitForExistence(timeout: 2) {
-            XCTAssertTrue(app.staticTexts["2 / 3"].firstMatch.waitForExistence(timeout: 5))
-        }
+        // The detail stays mounted under the reader and the progress HUD
+        // is disabled; the page directory confirms a successful resume.
         assertPageTwo()
+        XCTAssertFalse(app.staticTexts["reader-hud-progress"].exists)
         app.buttons["reader-close"].firstMatch.tap()
     }
 
