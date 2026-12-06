@@ -500,6 +500,13 @@ public actor DownloadManager {
         }
     }
 
+    public func deleteLabel(id: Int64, expectedName: String) throws {
+        try database.deleteDownloadLabel(id: id, expectedName: expectedName)
+        for index in downloadQueue.indices where downloadQueue[index].label == expectedName {
+            downloadQueue[index].label = nil
+        }
+    }
+
     /// 更改下载标签 (对齐 Android DownloadManager.changeLabel)
     public func changeLabel(gids: [Int64], label: String?) {
         for gid in gids {

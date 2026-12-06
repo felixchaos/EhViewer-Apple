@@ -183,9 +183,7 @@ struct DownloadsView: View {
         let root: URL
     }
     @State private var showResetProgressConfirm = false
-    /// 标签管理页。重命名和删除的代码一直都在，但从来没有入口——
-    /// showRenameLabelAlert / showDeleteLabelConfirm 在此之前没有任何地方
-    /// 把它们置为 true，标签建出来就只能一直留着。
+    /// 标签管理页：在标签列表中处理重命名和删除确认。
     @State private var showLabelManager = false
     @State private var showMoveLabelSheet = false
 
@@ -217,7 +215,7 @@ struct DownloadsView: View {
     @State private var showRenameLabelAlert = false
     @State private var renamingLabel: DownloadLabelRecord?
     @State private var renameText = ""
-    @State private var labelRenameError: String?
+    @State private var labelManagementError: String?
     @State private var showDeleteLabelConfirm = false
     @State private var deletingLabel: DownloadLabelRecord?
 
@@ -482,14 +480,6 @@ struct DownloadsView: View {
                 Button("创建") {
                     createLabel(newLabelName)
                     newLabelName = ""
-                }
-            }
-            // 删除标签确认
-            .confirmationDialog("确认删除标签「\(deletingLabel?.label ?? "")」？\n该标签下的下载将移至默认分组。", isPresented: $showDeleteLabelConfirm, titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
-                    if let label = deletingLabel {
-                        deleteLabel(label)
-                    }
                 }
             }
         }
@@ -1773,10 +1763,10 @@ struct DownloadsView: View {
     private var labelManagerSheet: some View {
         NavigationStack {
             List {
-                if let labelRenameError {
-                    Text(labelRenameError)
+                if let labelManagementError {
+                    Text(labelManagementError)
                         .foregroundStyle(EhColor.secondaryLabel)
-                        .accessibilityIdentifier("download-label-rename-error")
+                        .accessibilityIdentifier("download-label-management-error")
                 }
                 if labels.isEmpty {
                     Text("无下载标签。可新建标签以分组下载。")
@@ -1785,7 +1775,7 @@ struct DownloadsView: View {
                 } else {
                     ForEach(labels, id: \.id) { record in
                         Button {
-                            labelRenameError = nil
+                            labelManagementError = nil
                             renamingLabel = record
                             renameText = record.label
                             showRenameLabelAlert = true
@@ -1809,12 +1799,11 @@ struct DownloadsView: View {
                         loadLabels()
                     }
                     .onDelete { offsets in
-                        for index in offsets {
-                            if let id = labels[index].id {
-                                try? EhDatabase.shared.deleteDownloadLabel(id: id)
-                            }
-                        }
-                        loadLabels()
+                        guard offsets.count == 1, let index = offsets.first,
+                              labels.indices.contains(index) else { return }
+                        labelManagementError = nil
+                        deletingLabel = labels[index]
+                        showDeleteLabelConfirm = true
                     }
                 }
             }
@@ -1842,7 +1831,16 @@ struct DownloadsView: View {
                 }
             }
         }
-        .onDisappear { labelRenameError = nil }
+        .alert("删除下载标签", isPresented: $showDeleteLabelConfirm, presenting: deletingLabel) { record in
+            Button("取消", role: .cancel) { deletingLabel = nil }
+            Button("删除标签", role: .destructive) {
+                deletingLabel = nil
+                deleteLabel(record)
+            }
+        } message: { record in
+            Text("删除「\(record.label)」后，组内下载将移至默认分组。文件不会删除。")
+        }
+        .onDisappear { labelManagementError = nil }
     }
 
     private func taskCount(for label: String) -> Int {
@@ -1877,7 +1875,7 @@ struct DownloadsView: View {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let id = record.id, name != record.label else { return }
         guard !name.isEmpty, name != "默认", name != "全部" else {
-            labelRenameError = "标签名称无效"
+            labelManagementError = "标签名称无效"
             return
         }
         Task {
@@ -1892,10 +1890,10 @@ struct DownloadsView: View {
                 if selectedLabel == record.label { selectedLabel = name }
                 loadLabels()
                 await vm.loadTasks()
-            } catch EhDatabase.DownloadLabelRenameError.duplicateName {
-                labelRenameError = "标签名称已存在"
+            } catch EhDatabase.DownloadLabelMutationError.duplicateName {
+                labelManagementError = "标签名称已存在"
             } catch {
-                labelRenameError = "无法重命名标签"
+                labelManagementError = "无法重命名标签"
                 loadLabels()
             }
         }
@@ -1903,18 +1901,23 @@ struct DownloadsView: View {
 
     private func deleteLabel(_ record: DownloadLabelRecord) {
         guard let id = record.id else { return }
-        let labelName = record.label
-
-        // 将该标签下的任务移至默认 (无标签)
         Task {
-            let tasksWithLabel = await DownloadManager.shared.getAllTasks().filter { $0.label == labelName }
-            await DownloadManager.shared.changeLabel(gids: tasksWithLabel.map { $0.gallery.gid }, label: nil)
-            await vm.loadTasks()
+            do {
+                try await DownloadManager.shared.deleteLabel(id: id, expectedName: record.label)
+                if AppSettings.shared.recentDownloadLabel == record.label {
+                    AppSettings.shared.recentDownloadLabel = ""
+                }
+                if AppSettings.shared.defaultDownloadLabel == record.label {
+                    AppSettings.shared.defaultDownloadLabel = nil
+                }
+                if selectedLabel == record.label { selectedLabel = "" }
+                loadLabels()
+                await vm.loadTasks()
+            } catch {
+                labelManagementError = "无法删除标签"
+                loadLabels()
+            }
         }
-
-        try? EhDatabase.shared.deleteDownloadLabel(id: id)
-        if selectedLabel == labelName { selectedLabel = nil }
-        loadLabels()
     }
 
     // MARK: - 批量操作

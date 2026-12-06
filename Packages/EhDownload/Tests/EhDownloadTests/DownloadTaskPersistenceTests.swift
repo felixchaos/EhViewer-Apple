@@ -1,5 +1,6 @@
 import CryptoKit
 import EhModels
+import EhSpider
 import Foundation
 import Testing
 @testable import EhDatabase
@@ -28,14 +29,14 @@ import Testing
         }
         let originalQuality = try #require(try db.getDownload(gid: 10)?.quality)
         let manager = DownloadManager(database: db, directory: directory.appendingPathComponent("downloads"))
-        await #expect(throws: EhDatabase.DownloadLabelRenameError.duplicateName) {
+        await #expect(throws: EhDatabase.DownloadLabelMutationError.duplicateName) {
             try await manager.renameLabel(id: id, from: "Alpha", to: "Beta")
         }
         #expect(try db.getDownload(gid: 10)?.label == "Alpha")
         #expect(await manager.getAllTasks().first { $0.gallery.gid == 10 }?.label == "Alpha")
 
         try await manager.renameLabel(id: id, from: "Alpha", to: "New Name")
-        await #expect(throws: EhDatabase.DownloadLabelRenameError.missingOrChanged) {
+        await #expect(throws: EhDatabase.DownloadLabelMutationError.missingOrChanged) {
             try await manager.renameLabel(id: id, from: "Alpha", to: "Stale")
         }
         let reopen = try EhDatabase(storageURL: url)
@@ -49,6 +50,49 @@ import Testing
         #expect(saved.quality == originalQuality)
         #expect(try reopen.getDownload(gid: 20)?.label == "Beta")
         #expect(await manager.getAllTasks().first { $0.gallery.gid == 10 }?.label == "New Name")
+    }
+
+    @Test func deletingLabelMovesOnlyItsDownloadsToDefaultAndKeepsFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("label-delete.sqlite")
+        let db = try EhDatabase(storageURL: url)
+        try db.insertDownloadLabel("Remove")
+        try db.insertDownloadLabel("Keep")
+        let record = try #require(try db.getAllDownloadLabels().first { $0.label == "Remove" })
+        let id = try #require(record.id)
+        let manager = DownloadManager(database: db, directory: directory.appendingPathComponent("downloads"))
+        let gallery = GalleryInfo(gid: 10, token: "fixture", title: "Neutral", pages: 1)
+        let sibling = GalleryInfo(gid: 20, token: "fixture", title: "Sibling", pages: 1)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRmgAAAAASUVORK5CYII="))
+        #expect(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: png, extension: ".png"))
+        #expect(await manager.saveWhileReading(gallery: sibling, pageIndex: 0, data: png, extension: ".png"))
+        await manager.changeLabel(gids: [10], label: "Remove")
+        await manager.changeLabel(gids: [20], label: "Keep")
+        let folder = manager.galleryDirectory(gid: 10, title: gallery.bestTitle)
+        let file = try #require(SpiderInfoFile.getLocalImageURL(in: folder, pageIndex: 0))
+        let original = try #require(try db.getDownload(gid: 10))
+
+        try await manager.renameLabel(id: id, from: "Remove", to: "Renamed")
+        await #expect(throws: EhDatabase.DownloadLabelMutationError.missingOrChanged) {
+            try await manager.deleteLabel(id: id, expectedName: "Remove")
+        }
+        #expect(try db.getDownload(gid: 10)?.label == "Renamed")
+        #expect(await manager.getAllTasks().first { $0.gallery.gid == 10 }?.label == "Renamed")
+
+        try await manager.deleteLabel(id: id, expectedName: "Renamed")
+        let reopened = try EhDatabase(storageURL: url)
+        #expect(try reopened.getAllDownloadLabels().map(\.label) == ["Keep"])
+        let saved = try #require(try reopened.getDownload(gid: 10))
+        #expect(saved.label == nil)
+        #expect(saved.state == original.state)
+        #expect(saved.title == original.title)
+        #expect(saved.date == original.date)
+        #expect(try reopened.getDownload(gid: 20)?.label == "Keep")
+        #expect(await manager.getAllTasks().first { $0.gallery.gid == 10 }?.label == nil)
+        #expect(try Data(contentsOf: file) == png)
+        #expect(await manager.getDownloadedPageCount(gid: 10) == 1)
     }
 
     @Test func storedDownloadAndReadingTaskKeepMetadataOnColdReopen() throws {

@@ -361,7 +361,7 @@ public final class EhDatabase: Sendable {
         }
     }
 
-    public enum DownloadLabelRenameError: Error, Sendable {
+    public enum DownloadLabelMutationError: Error, Sendable {
         case missingOrChanged
         case duplicateName
     }
@@ -370,10 +370,10 @@ public final class EhDatabase: Sendable {
     public func renameDownloadLabel(id: Int64, from oldName: String, to newName: String) throws {
         try dbQueue.write { db in
             guard var record = try DownloadLabelRecord.fetchOne(db, key: id),
-                  record.label == oldName else { throw DownloadLabelRenameError.missingOrChanged }
+                  record.label == oldName else { throw DownloadLabelMutationError.missingOrChanged }
             guard newName != oldName else { return }
             if try DownloadLabelRecord.filter(Column("label") == newName).fetchOne(db) != nil {
-                throw DownloadLabelRenameError.duplicateName
+                throw DownloadLabelMutationError.duplicateName
             }
             record.label = newName
             try record.update(db)
@@ -397,8 +397,12 @@ public final class EhDatabase: Sendable {
         }
     }
 
-    public func deleteDownloadLabel(id: Int64) throws {
+    /// Removing a label only removes the group, never its downloads.
+    public func deleteDownloadLabel(id: Int64, expectedName: String) throws {
         try dbQueue.write { db in
+            guard let record = try DownloadLabelRecord.fetchOne(db, key: id),
+                  record.label == expectedName else { throw DownloadLabelMutationError.missingOrChanged }
+            try db.execute(sql: "UPDATE download SET label = NULL WHERE label = ?", arguments: [expectedName])
             _ = try DownloadLabelRecord.deleteOne(db, key: id)
         }
     }
