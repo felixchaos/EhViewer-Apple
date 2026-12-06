@@ -846,7 +846,8 @@ enum EhOfflineUIFixture {
         }
         if readerPhaseFixture { AppSettings.shared.autoPageInterval = 3 }
         if autoPageFixture {
-            AppSettings.shared.readingDirection = ReadingDirection.rightToLeft.rawValue
+            AppSettings.shared.readingDirection = autoPageScenario == "vertical-wide"
+                ? ReadingDirection.topToBottom.rawValue : ReadingDirection.rightToLeft.rawValue
             AppSettings.shared.autoPageInterval = autoPageScenario == "legacy" ? 45 : 2
         }
         UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
@@ -857,7 +858,7 @@ enum EhOfflineUIFixture {
             UserDefaults.standard.set(2, forKey: progressKey)
         } else if autoPageScenario == "end-single" {
             UserDefaults.standard.set(3, forKey: progressKey)
-        } else if autoPageScenario == "end-spread" {
+        } else if autoPageScenario == "end-spread" || autoPageScenario == "vertical-wide" {
             UserDefaults.standard.set(1, forKey: progressKey)
         } else if tallVolumeFixture {
             UserDefaults.standard.set(2, forKey: progressKey)

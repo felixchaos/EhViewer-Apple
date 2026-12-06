@@ -160,7 +160,7 @@ class ReaderViewModel {
 
     // MARK: - Double Page
 
-    /// 是否启用双页模式 (screenWidth > 600pt)
+    /// Whether the current reading direction and window use two-page spreads.
     var isDoublePageEnabled: Bool = false
     /// 页面展页列表 (单页模式下每个 spread 只有一页)
     var spreads: [PageSpread] = []
@@ -402,23 +402,37 @@ class ReaderViewModel {
 
     // MARK: - Double Page Logic
 
-    /// 用户在阅读器底栏手动切换过双页时记在这里。
-    /// 没有它的话，旋转屏幕触发的 updateLayout 会把手动选择直接覆盖掉。
-    var userDoublePageOverride: Bool?
+    @ObservationIgnored private var userDoublePageOverride: Bool?
+    @ObservationIgnored private var windowDefaultsToSpreads = false
+    @ObservationIgnored private var layoutReadingDirection: ReadingDirection = .leftToRight
 
-    /// 手动切换双页 —— 记录覆盖并立即重算
     func toggleDoublePage() {
-        let next = !isDoublePageEnabled
-        userDoublePageOverride = next
-        applyDoublePageMode(next)
+        guard layoutReadingDirection != .topToBottom else { return }
+        setDoublePagePreference(!isDoublePageEnabled)
     }
 
-    /// 根据屏幕尺寸更新双页模式 — 仅横屏 + 宽度 > 700pt 时启用
-    /// 修复: iPad 竖屏不再触发双页模式
+    func setDoublePagePreference(_ enabled: Bool) {
+        userDoublePageOverride = enabled
+        resolveDoublePageMode()
+    }
+
     func updateLayout(screenWidth: CGFloat, screenHeight: CGFloat) {
-        let shouldDouble = userDoublePageOverride
-            ?? (screenWidth > screenHeight && screenWidth > 700)
-        applyDoublePageMode(shouldDouble)
+        windowDefaultsToSpreads = screenWidth > screenHeight && screenWidth > 700
+        resolveDoublePageMode()
+    }
+
+    func updateReadingDirection(_ direction: ReadingDirection) {
+        guard layoutReadingDirection != direction else { return }
+        layoutReadingDirection = direction
+        if direction == .topToBottom { verticalScrollPage = currentPage }
+        resolveDoublePageMode()
+    }
+
+    private func resolveDoublePageMode() {
+        // Preserve the horizontal preference, but never use its spreads for
+        // vertical page stepping, preload partners, or progress labels.
+        applyDoublePageMode(layoutReadingDirection != .topToBottom &&
+                            (userDoublePageOverride ?? windowDefaultsToSpreads))
     }
 
     private func applyDoublePageMode(_ enabled: Bool) {
@@ -590,11 +604,6 @@ class ReaderViewModel {
         lastSpread = nil
     }
 
-    func discardSpreadOnEnteringVertical(from previous: ReadingDirection, to current: ReadingDirection) {
-        if previous != .topToBottom && current == .topToBottom {
-            discardSpreadComposition()
-        }
-    }
     #endif
 
     /// 将一个 spread 的两页合成为一张图片

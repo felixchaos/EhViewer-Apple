@@ -142,6 +142,26 @@ struct ReaderResizeTests {
         #expect(!vm.isDoublePageEnabled)
         #expect(vm.currentPage == 0)
     }
+    @Test func verticalLayoutDoesNotAutoPairAndKeepsManualSinglePageOnReturn() {
+        let vm = ReaderViewModel()
+        vm.totalPages = 5
+        vm.currentPage = 2
+        vm.updateReadingDirection(.topToBottom)
+        vm.updateLayout(screenWidth: 820, screenHeight: 650)
+        vm.computeSpreads()
+        #expect(!vm.isDoublePageEnabled)
+        #expect(vm.pageTurnTarget(forSpreadID: 3) == 3)
+
+        vm.updateReadingDirection(.leftToRight)
+        #expect(vm.isDoublePageEnabled)
+        vm.toggleDoublePage()
+        vm.updateReadingDirection(.topToBottom)
+        vm.updateLayout(screenWidth: 1024, screenHeight: 680)
+        vm.updateReadingDirection(.rightToLeft)
+        #expect(!vm.isDoublePageEnabled)
+        #expect(vm.currentPage == 2)
+    }
+
 }
 
 @MainActor
@@ -1096,17 +1116,29 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         #expect(model.spreadPresentation(at: 0, direction: .leftToRight) == nil)
     }
 
-    @Test func enteringVerticalReleasesReuseEvenWhenTheWindowStillSupportsSpreads() throws {
+    @Test func enteringVerticalDiscardsSpreadAndKeepsHorizontalPreference() throws {
         let first = page(CGSize(width: 32, height: 32), color: .red)
         let second = page(CGSize(width: 32, height: 32), color: .blue)
-        let model = spread(first, second)
-        model.isDoublePageEnabled = true
-        let original = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).image
-        model.discardSpreadOnEnteringVertical(from: .leftToRight, to: .rightToLeft)
-        #expect(model.spreadPresentation(at: 0, direction: .leftToRight)?.image === original)
-        model.discardSpreadOnEnteringVertical(from: .leftToRight, to: .topToBottom)
+        let model = ReaderViewModel()
+        model.totalPages = 5
+        model.currentPage = 2
+        model.cachedImages[1] = first
+        model.cachedImages[2] = second
+        model.setDoublePagePreference(true)
+        let original = try #require(model.spreadPresentation(at: 1, direction: .leftToRight)).image
+        model.updateReadingDirection(.rightToLeft)
+        #expect(model.spreadPresentation(at: 1, direction: .leftToRight)?.image === original)
+        model.updateReadingDirection(.topToBottom)
+        #expect(!model.isDoublePageEnabled)
+        #expect(model.spreads.map(\.pages) == [[0], [1], [2], [3], [4]])
+        #expect(model.verticalScrollPage == 2)
+        model.updateLayout(screenWidth: 1024, screenHeight: 680)
+        model.toggleDoublePage()
+        #expect(!model.isDoublePageEnabled)
+        model.updateReadingDirection(.leftToRight)
         #expect(model.isDoublePageEnabled)
-        #expect(model.spreadPresentation(at: 0, direction: .leftToRight)?.image !== original)
+        #expect(model.currentPage == 2)
+        #expect(model.spreadPresentation(at: 1, direction: .leftToRight)?.image !== original)
     }
 
     private func rgb(_ image: CGImage, x: Int) throws -> [UInt8] {

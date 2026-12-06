@@ -97,7 +97,8 @@ struct ImageReaderView: View {
 
     private var readerSeekDeadline: UUID? {
         guard usesSplitReaderControls, showOverlay, !readerSeekTimedOut, !isSeeking,
-              !showPageGrid, !showSettings, !showTutorial, isReaderSceneActive else { return nil }
+              !showPageGrid, !showSettings, !showTutorial, !autoPageEnabled,
+              isReaderSceneActive else { return nil }
         return readerSeekCycle
     }
 
@@ -264,6 +265,7 @@ struct ImageReaderView: View {
             }
             .onAppear {
                 // 检测宽屏+横屏 → 双页模式 (iPad 竖屏不触发)
+                vm.updateReadingDirection(readingDirection)
                 vm.updateLayout(screenWidth: geometry.size.width, screenHeight: geometry.size.height)
                 vm.computeSpreads()
             }
@@ -303,9 +305,7 @@ struct ImageReaderView: View {
         .onChange(of: vm.currentPage) { oldPage, newPage in
             let automatic = automaticAdvancePage == newPage
             automaticAdvancePage = nil
-            if readingDirection != .topToBottom && !automatic {
-                enterFullscreenOnAdvance(from: oldPage, to: newPage)
-            }
+            if !automatic { enterFullscreenOnAdvance(from: oldPage, to: newPage) }
             vm.saveReadingProgress(for: gid)
         }
         .onAppear(perform: setupReader)
@@ -457,10 +457,8 @@ struct ImageReaderView: View {
         // 跳页弹窗已随浮动导航一起删除：跳页现在走顶栏的目录网格
         // （ReaderPageGrid）和底栏的滑杆，不再需要手输页码
         // 切换阅读模式时从 NSCache 恢复已加载图片，避免重新下载
-        .onChange(of: readingDirection) { previous, current in
-            #if os(iOS)
-            vm.discardSpreadOnEnteringVertical(from: previous, to: current)
-            #endif
+        .onChange(of: readingDirection) { _, current in
+            vm.updateReadingDirection(current)
             vm.restoreCachedImages(around: vm.currentPage)
         }
         // 键盘 / 外置翻页器
@@ -588,8 +586,8 @@ struct ImageReaderView: View {
         readingDirection = ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.largeReaderPages { readingDirection = .leftToRight }
-        if EhOfflineUIFixture.autoPageScenario == "end-spread", !vm.isDoublePageEnabled {
-            vm.toggleDoublePage()
+        if EhOfflineUIFixture.autoPageScenario == "end-spread" {
+            vm.setDoublePagePreference(true)
         }
         if EhOfflineUIFixture.tallVolumeFixture { readingDirection = .topToBottom }
         if EhOfflineUIFixture.readerGestureFixture {
@@ -598,9 +596,10 @@ struct ImageReaderView: View {
         if let fixture = EhOfflineUIFixture.readerLoadingMode {
             readingDirection = fixture == "vertical" ? .topToBottom
                 : (fixture.hasPrefix("spread-error") ? .rightToLeft : .leftToRight)
-            if fixture.hasPrefix("spread"), !vm.isDoublePageEnabled { vm.toggleDoublePage() }
+            if fixture.hasPrefix("spread") { vm.setDoublePagePreference(true) }
         }
         #endif
+        vm.updateReadingDirection(readingDirection)
         scaleMode = ScaleMode(persistedRawValue: AppSettings.shared.pageScaling)
         startPosition = StartPosition(persistedRawValue: AppSettings.shared.startPosition)
         verticalPageInterval = AppSettings.shared.showPageInterval
@@ -1347,8 +1346,7 @@ struct ImageReaderView: View {
                     }
                 }
             }
-            .onChange(of: vm.verticalScrollPage) { oldPage, newPage in
-                enterFullscreenOnAdvance(from: oldPage, to: newPage)
+            .onChange(of: vm.verticalScrollPage) { _, newPage in
                 // 滚动引起的页码变化 → 同步 currentPage
                 guard let page = newPage, page != vm.currentPage else { return }
                 isUpdatingFromScroll = true
@@ -1921,8 +1919,10 @@ struct ImageReaderView: View {
             // 这四项在阅读中随时可能要改，此前分散在设置面板与顶栏菜单里，
             // 每改一次都要中断阅读。
             HStack(spacing: 6) {
-                modeBlock("双页", isOn: vm.isDoublePageEnabled) {
-                    vm.toggleDoublePage()
+                if readingDirection != .topToBottom {
+                    modeBlock("双页", isOn: vm.isDoublePageEnabled) {
+                        vm.toggleDoublePage()
+                    }
                 }
                 modeBlock(ReaderGestureGuidance(direction: readingDirection).directionTitle,
                           isOn: readingDirection == .rightToLeft) {

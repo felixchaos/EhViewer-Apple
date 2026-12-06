@@ -99,6 +99,34 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertEqual(toggle.label, "开始自动翻页")
     }
 
+    @MainActor func testWideVerticalAutoTurnsOnePageAndReturnsToTheSamePosition() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "vertical", autoPage: "vertical-wide")
+        let second = app.staticTexts["Fixture page 2"]
+        let third = app.staticTexts["Fixture page 3"]
+        let fourth = app.staticTexts["Fixture page 4"]
+        let toggle = app.buttons["reader-auto-page-toggle"]
+        let close = app.buttons["reader-close"]
+        let reveal = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65))
+        XCTAssertGreaterThan(app.frame.width, 700)
+        XCTAssertTrue(second.waitForExistence(timeout: 8), app.debugDescription)
+        if !toggle.exists { reveal.tap() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.buttons["上→下"].exists)
+        XCTAssertFalse(app.buttons["双页"].exists)
+        toggle.tap()
+        XCTAssertTrue(third.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(fourth.exists, "Wide vertical mode must not advance across a whole spread.")
+        toggle.tap()
+        XCTAssertTrue(third.exists)
+        close.tap()
+        let read = app.buttons["gallery-detail-read"]
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        read.tap()
+        XCTAssertTrue(third.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     @MainActor func testAutomaticPageTurnsStopAtFinalSinglePage() throws {
         XCUIDevice.shared.orientation = .portrait
         try checkAutomaticEnd(mode: "end-single", previousPage: 4, endPage: 5)
