@@ -124,10 +124,11 @@ enum EhOfflineUIFixture {
               ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "vertical", "horizontal"].contains(mode) else { return nil }
         return mode
     }()
+    static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
-        token: "fixture", title: "Synthetic Gallery",
+        token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
         pages: autoPageFixture ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
@@ -913,6 +914,11 @@ enum EhOfflineUIFixture {
         } else {
             UserDefaults.standard.removeObject(forKey: progressKey)
         }
+        if downloadProgressReset {
+            AppSettings.shared.recentDownloadLabel = nil
+            try? ReadingHistoryStore.recordRead(.init(gid: synthetic.gid, token: synthetic.token,
+                                                     title: synthetic.title ?? "", pages: synthetic.pages, date: Date()))
+        }
         // A real download record and images enter through the usual persistence API.
         // Open the fixture UI only once all pages are available, so it cannot fall back to the network.
         let manager = DownloadManager.shared
@@ -1046,6 +1052,9 @@ enum EhOfflineUIFixture {
         let fields = "GID INTEGER PRIMARY KEY NOT NULL, TOKEN TEXT, TITLE TEXT, TITLE_JPN TEXT, THUMB TEXT, CATEGORY INTEGER NOT NULL, POSTED TEXT, UPLOADER TEXT, RATING REAL NOT NULL, SIMPLE_LANGUAGE TEXT, TIME INTEGER NOT NULL"
         sqlite3_exec(db, "CREATE TABLE LOCAL_FAVORITES (\(fields)); CREATE TABLE HISTORY (\(fields), MODE INTEGER NOT NULL);", nil, nil, nil)
         sqlite3_exec(db, "INSERT INTO LOCAL_FAVORITES (GID,TOKEN,TITLE,CATEGORY,RATING,TIME) VALUES (900010000099,'sample','Imported favorite fixture',1,0,1700000000000);", nil, nil, nil)
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_REIMPORT_CLEARED_RESUME"] == "1" {
+            sqlite3_exec(db, "INSERT INTO HISTORY (GID,TOKEN,TITLE,CATEGORY,RATING,TIME,MODE) VALUES (\(prior),'fixture','Reimported previous reading',1,0,1700000001000,0);", nil, nil, nil)
+        }
         for index in 0..<55 {
             sqlite3_exec(db, "INSERT INTO HISTORY (GID,TOKEN,TITLE,CATEGORY,RATING,TIME,MODE) VALUES (\(900010000100 + index),'sample','Imported reading \(index)',1,0,\(1_700_000_000_000 + index),0);", nil, nil, nil)
         }

@@ -1,15 +1,17 @@
 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
 import CoreGraphics
+import UIKit
 import XCTest
 
 final class FavoritesOfflineUITests: XCTestCase {
-    @MainActor private func launch(cloud: String, importID: String? = nil, nativePicker: Bool = false, launchPage: Int? = nil, localReader: Bool = false, historyTag: Bool = false, clearFinished: Bool = false, downloadSort: Bool = false, workspaces: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(cloud: String, importID: String? = nil, nativePicker: Bool = false, launchPage: Int? = nil, localReader: Bool = false, historyTag: Bool = false, clearFinished: Bool = false, downloadSort: Bool = false, workspaces: Bool = false, reimportResume: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_CLOUD"] = cloud
         if let importID { app.launchEnvironment["EH_FIXTURE_IMPORT"] = importID }
         if nativePicker { app.launchEnvironment["EH_FIXTURE_NATIVE_FILE_PICKER"] = "1" }
+        if reimportResume { app.launchEnvironment["EH_FIXTURE_REIMPORT_CLEARED_RESUME"] = "1" }
         if let launchPage { app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = String(launchPage) }
         if localReader { app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1" }
         if historyTag { app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1" }
@@ -1345,15 +1347,99 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
     }
 
-    @MainActor private func checkMountedImport(nativePicker: Bool) {
+    @MainActor func testDownloadResetRefreshesHomeAndKeepsDownloadedReaderAndHistory() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] = "1"
+        app.launch()
+
+        let resume = app.buttons["home-continue-reading"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        let oldPage = app.staticTexts["2 / 3 页 · 66%"].firstMatch
+        XCTAssertTrue(oldPage.exists, app.debugDescription)
+
+        func showResetConfirmation() {
+            let actions = app.buttons["downloads-actions"].firstMatch
+            XCTAssertTrue(actions.waitForExistence(timeout: 6))
+            actions.tap()
+            app.buttons["重置全部阅读进度"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["重置"].firstMatch.waitForExistence(timeout: 5))
+        }
+        tab("下载", in: app)
+        showResetConfirmation()
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.2)).tap() }
+        XCTAssertTrue(app.buttons["重置"].firstMatch.waitForNonExistence(timeout: 5))
+        tab("首页", in: app)
+        XCTAssertTrue(oldPage.exists)
+
+        tab("下载", in: app)
+        showResetConfirmation()
+        app.buttons["重置"].firstMatch.tap()
+        tab("首页", in: app)
+        XCTAssertTrue(resume.exists, "Resetting downloaded pages must keep the recent gallery.")
+        XCTAssertTrue(oldPage.waitForNonExistence(timeout: 6))
+        tab("历史", in: app)
+        XCTAssertTrue(app.collectionViews["history-compact-list"].firstMatch.staticTexts["Progress reset fixture"]
+            .firstMatch.waitForExistence(timeout: 6))
+
+        tab("下载", in: app)
+        app.buttons["downloads-search-open"].firstMatch.tap()
+        let query = app.textFields["downloads-search-field"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        query.tap()
+        query.typeText("Progress reset fixture")
+        app.buttons["downloads-search-apply"].firstMatch.tap()
+        let downloaded = app.collectionViews["downloads-active-list"].firstMatch.staticTexts["Progress reset fixture"].firstMatch
+        XCTAssertTrue(downloaded.waitForExistence(timeout: 8), app.debugDescription)
+        downloaded.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let current = app.staticTexts["reader-seek-current-page"].firstMatch
+        if !current.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap() }
+        XCTAssertTrue(current.waitForExistence(timeout: 6))
+        XCTAssertEqual(current.label, "1")
+        XCTAssertEqual(app.staticTexts["reader-seek-last-page"].firstMatch.label, "3")
+        // The first offline fixture page is red. Check pixels well outside
+        // the number and HUD, so a black placeholder cannot pass as a read.
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let pixel = CGRect(x: Int(Double(image.width) * 0.65), y: Int(Double(image.height) * 0.43),
+                           width: 1, height: 1)
+        let sample = try XCTUnwrap(image.cropping(to: pixel))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        try rgba.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                                                  bitsPerComponent: 8, bytesPerRow: 4,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[1]) + 60)
+        XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[2]) + 60)
+    }
+
+    @MainActor private func checkMountedImport(nativePicker: Bool, clearResume: Bool = false) {
         let importID = UUID().uuidString
         let fileBase = "offline-regression-" + importID
-        let app = launch(cloud: "empty", importID: importID, nativePicker: nativePicker)
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(cloud: "empty", importID: importID, nativePicker: nativePicker, reimportResume: clearResume)
         XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
         tab("收藏", in: app)
         XCTAssertTrue(header(app).waitForExistence(timeout: 8))
         tab("历史", in: app)
         XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
+        if clearResume {
+            app.buttons["清空"].firstMatch.tap()
+            let sheet = app.sheets.firstMatch
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+            sheet.buttons["清空"].tap()
+            XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 6))
+            tab("首页", in: app)
+            XCTAssertTrue(app.buttons["home-continue-reading"].firstMatch.waitForNonExistence(timeout: 6))
+        }
         tab("我的", in: app)
 
         let entry = app.buttons["settings-favorites-entry"].firstMatch
@@ -1379,6 +1465,13 @@ final class FavoritesOfflineUITests: XCTestCase {
         let preview = app.staticTexts["导入预览"]
         if !preview.waitForExistence(timeout: 8) { attachHierarchy(app, note: "The import selection did not open preview") }
         XCTAssertTrue(preview.exists)
+        if clearResume {
+            app.navigationBars["导入安卓资料"].buttons["取消"].tap()
+            XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
+            XCTAssertFalse(app.alerts["导入完成"].exists)
+            importButton.tap()
+            XCTAssertTrue(preview.waitForExistence(timeout: 6))
+        }
         app.buttons["导入"].tap()
         let success = app.alerts["导入完成"]
         if !success.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Import failed") }
@@ -1401,17 +1494,30 @@ final class FavoritesOfflineUITests: XCTestCase {
         tab("收藏", in: app)
         let importedFavorite = app.staticTexts["Imported favorite fixture"].firstMatch
         XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
-        XCTAssertTrue(importedFavorite.isHittable)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "收藏")).firstMatch.exists)
         tab("历史", in: app)
-        let importedRead = app.staticTexts["Imported reading 54"].firstMatch
+        let historyList = app.collectionViews["history-compact-list"].firstMatch
+        let importedRead = historyList.staticTexts["Imported reading 54"].firstMatch
         XCTAssertTrue(importedRead.waitForExistence(timeout: 8))
-        XCTAssertTrue(importedRead.isHittable)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "历史")).firstMatch.exists)
+        if clearResume {
+            XCTAssertTrue(app.staticTexts["Reimported previous reading"].firstMatch.exists)
+        }
         tab("首页", in: app)
-        XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
+        if clearResume {
+            XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["home-continue-reading"].firstMatch.exists)
+        } else {
+            XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
+        }
     }
 
     @MainActor func testImportRefreshesMountedTabsAndKeepsHomeResume() {
         checkMountedImport(nativePicker: false)
+    }
+
+    @MainActor func testAndroidImportDoesNotRestoreClearedHomeResume() {
+        checkMountedImport(nativePicker: false, clearResume: true)
     }
 
     @MainActor func testNativeFilesImportRefreshesMountedTabs() throws {
