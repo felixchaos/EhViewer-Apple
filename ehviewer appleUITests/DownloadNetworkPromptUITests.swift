@@ -21,6 +21,58 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertEqual(detailDownload.label, enqueueLabel, "Cancellation must leave the same new-download action.")
     }
 
+    @MainActor func testHistoryAndDetailShareGroupPlacementAndRememberedChoice() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchHistory(metered: false, groupChoice: true)
+        let history = app.staticTexts["Group fixture detail entry"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+        openHistoryDownload(in: app, history: history)
+        let group = app.buttons["Fixture Download Group"].firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 6))
+        group.tap()
+        XCTAssertTrue(group.isSelected)
+        cancelSetup(in: app, metered: false)
+
+        history.tap()
+        let detail = app.buttons["gallery-detail-download"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 6))
+        detail.tap()
+        XCTAssertTrue(group.waitForExistence(timeout: 6))
+        XCTAssertFalse(group.isSelected, "Cancel must not remember the group or enqueue the gallery.")
+        group.tap()
+        let remember = app.switches["记住下载分类"].firstMatch
+        if !remember.isHittable { app.swipeUp() }
+        XCTAssertTrue(remember.isHittable)
+        remember.tap()
+        let submit = app.buttons["download-setup-submit"]
+        submit.tap()
+        XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
+        let back = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 6))
+        back.tap()
+
+        let other = app.staticTexts["Group fixture history entry"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 6))
+        openHistoryDownload(in: app, history: other)
+        XCTAssertTrue(submit.waitForExistence(timeout: 6))
+        XCTAssertFalse(group.exists)
+        submit.tap()
+        XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
+
+        app.buttons["下载"].firstMatch.tap()
+        let actions = app.buttons["downloads-actions"].firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        app.buttons["downloads-label-open"].firstMatch.tap()
+        let groupFilter = app.buttons["downloads-label-custom-Fixture Download Group"].firstMatch
+        XCTAssertTrue(groupFilter.waitForExistence(timeout: 6))
+        XCTAssertTrue(groupFilter.label.hasSuffix("2"), "Both new downloads must be in the same named group.")
+        app.buttons["downloads-label-close"].firstMatch.tap()
+        let list = app.staticTexts["Group fixture detail entry"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 8))
+        XCTAssertTrue(other.waitForExistence(timeout: 8))
+    }
+
     @MainActor func testSettingsDefaultAndOneTimeSelectionAreIndependent() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -136,12 +188,17 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Retained quality fixture"].firstMatch.waitForExistence(timeout: 8))
     }
 
-    @MainActor private func launchHistory(metered: Bool, retainedFiles: Bool = false) -> XCUIApplication {
+    @MainActor private func launchHistory(metered: Bool, retainedFiles: Bool = false, groupChoice: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NETWORK_CONFIRMATION"] = metered ? "1" : "0"
         app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NETWORK_TEST"] = "1"
+        if groupChoice {
+            app.launchEnvironment["EH_FIXTURE_DOWNLOAD_ENTRY_GROUP"] = "1"
+            app.launchEnvironment["EH_FIXTURE_DOWNLOAD_ENTRY_HISTORY"] = "1"
+        }
         if retainedFiles { app.launchEnvironment["EH_FIXTURE_RETAINED_DOWNLOAD"] = "1" }
         app.launch()
         return app

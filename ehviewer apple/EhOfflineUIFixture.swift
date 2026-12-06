@@ -700,6 +700,31 @@ enum EhOfflineUIFixture {
                 try? EhDatabase.shared.deleteHistory(gid: record.gid)
             }
         }
+        let entryGroupFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_ENTRY_GROUP"] == "1"
+        if entryGroupFixture {
+            let catalog = DownloadLabelCatalog.shared
+            catalog.setDefault(.ask)
+            try? catalog.create("Fixture Download Group")
+        }
+        let entryHistoryFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_ENTRY_HISTORY"] == "1"
+        if entryHistoryFixture { AppSettings.shared.defaultDownloadQuality = .auto }
+        // Zero pages deliberately exercises the queue without launching image workers.
+        for (offset, title) in ["Group fixture detail entry", "Group fixture history entry"].enumerated() {
+            let gallery = GalleryInfo(gid: 900010055020 + Int64(offset), token: "fixture", title: title)
+            try? EhDatabase.shared.deleteDownload(gid: gallery.gid)
+            if entryHistoryFixture {
+                try? EhDatabase.shared.insertHistory(.init(gid: gallery.gid, token: gallery.token,
+                    title: title, date: Date().addingTimeInterval(TimeInterval(-offset))))
+                GalleryCache.shared.putDetail(.init(info: gallery))
+            } else {
+                try? EhDatabase.shared.deleteHistory(gid: gallery.gid)
+            }
+        }
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NETWORK_TEST"] == "1" {
+            for gallery in [historyGallery, historyTagResult] {
+                try? EhDatabase.shared.deleteDownload(gid: gallery.gid)
+            }
+        }
         if historyTagFixtureEnabled {
             try? EhDatabase.shared.insertHistory(.init(gid: historyGallery.gid, token: historyGallery.token,
                                                        title: historyGallery.title ?? "", date: Date()))

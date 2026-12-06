@@ -33,6 +33,51 @@ import EhSpider
         await listener.waitUntilFinished(count: 1)
     }
 
+    @Test func explicitPlacementKeepsExistingTasksAndResolvesCurrentGroupIdentity() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try EhDatabase(inMemory: true)
+        try db.insertDownloadLabel("Original")
+        try db.insertDownloadLabel("Selected")
+        let ids = try db.getAllDownloadLabels()
+        let original = try #require(ids.first { $0.label == "Original" }?.id)
+        let selected = try #require(ids.first { $0.label == "Selected" }?.id)
+        let existing = fixture(954), renamed = fixture(955), deleted = fixture(956), ungrouped = fixture(957)
+        try db.insertDownload(DownloadTaskPersistence.record(for: .init(
+            gallery: existing, label: "Original", state: DownloadManager.stateFinish, quality: .original
+        )))
+        let transfer = HeldTransfer(gid: renamed.gid)
+        let factory = TransferSequence([transfer])
+        let owner = DownloadManager(database: db, directory: root, makeTransfer: { _, _, _ in factory.take() })
+        let listener = RecordingListener()
+        await owner.setListener(listener)
+
+        #expect(await !owner.hasNewGallery(in: [existing]))
+        #expect(await owner.hasNewGallery(in: [existing, renamed]))
+        #expect(await owner.startDownload(gallery: existing, placement: .group(selected), quality: .auto) == .alreadyFinished)
+        #expect(await owner.startDownload(gallery: renamed, placement: .existingOnly) == .unavailable)
+        #expect(try db.getDownload(gid: renamed.gid) == nil)
+
+        try await owner.renameLabel(id: selected, from: "Selected", to: "Renamed")
+        #expect(await owner.startDownload(gallery: renamed, placement: .group(selected)) == .enqueued)
+        await transfer.waitUntilStarted()
+        #expect(try db.getDownload(gid: renamed.gid)?.label == "Renamed")
+        try await owner.deleteLabel(id: selected, expectedName: "Renamed")
+        try db.insertDownloadLabel("Renamed")
+        #expect(await owner.startDownload(gallery: deleted, placement: .group(selected)) == .enqueued)
+        #expect(await owner.startDownload(gallery: ungrouped, placement: .ungrouped) == .enqueued)
+        #expect(try db.getDownload(gid: deleted.gid)?.label == nil)
+        #expect(try db.getDownload(gid: ungrouped.gid)?.label == nil)
+        #expect(try db.getDownload(gid: existing.gid)?.label == "Original")
+        #expect(try db.downloadLabelName(id: original) == "Original")
+        #expect(await owner.getAllTasks().first { $0.gallery.gid == existing.gid }?.quality == .original)
+
+        await owner.pauseDownload(gid: deleted.gid)
+        await owner.pauseDownload(gid: ungrouped.gid)
+        await transfer.allowReturn()
+        await listener.waitUntilFinished(count: 1)
+    }
+
     enum BetweenTransfers: CaseIterable, Sendable {
         case pause, remove, continueBatch
     }

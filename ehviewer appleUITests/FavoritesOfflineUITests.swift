@@ -2028,6 +2028,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
         app.launchEnvironment["EH_FIXTURE_FAVORITE_DOWNLOAD_CONFLICT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_ENTRY_GROUP"] = "1"
         app.launch()
         chooseCategory(cloud ? 0 : -2, in: app)
         let retained = app.staticTexts["Retained favorite fixture"].firstMatch
@@ -2051,6 +2052,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         let quality = app.buttons["download-quality-original"].firstMatch
         XCTAssertTrue(quality.waitForExistence(timeout: 8))
         quality.tap()
+        XCTAssertTrue(app.buttons["Fixture Download Group"].firstMatch.waitForExistence(timeout: 6))
         app.buttons["download-setup-submit"].firstMatch.tap()
         let conflict = app.staticTexts["download-setup-conflict-900010000110"].firstMatch
         XCTAssertTrue(conflict.waitForExistence(timeout: 8))
