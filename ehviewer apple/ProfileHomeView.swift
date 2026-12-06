@@ -297,7 +297,7 @@ struct ProfileHomeView: View {
     }
 
     private var siteStatusText: String {
-        AppSettings.shared.gallerySite == .exHentai ? "ExHentai" : "E-Hentai"
+        GallerySiteSession.effectiveSite == .exHentai ? "ExHentai" : "E-Hentai"
     }
 
     private var quotaValueText: String {

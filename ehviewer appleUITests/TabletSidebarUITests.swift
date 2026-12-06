@@ -206,6 +206,48 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testSettingsSiteSelectionUsesCurrentAccount() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchDrawerStackFixture(launch: false)
+        let sitePicker = app.descendants(matching: .any)["settings-default-site"].firstMatch
+
+        func openSiteSettings() throws {
+            try selectDrawerDestination("settings", in: app)
+            app.buttons["drawer-settings-eh"].tap()
+            XCTAssertTrue(sitePicker.waitForExistence(timeout: 6), app.debugDescription)
+        }
+
+        func select(_ site: String) {
+            sitePicker.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label == %@", site))
+                .allElementsBoundByIndex.last(where: \.isHittable)
+            XCTAssertNotNil(option, app.debugDescription)
+            option?.tap()
+        }
+
+        func displays(_ site: String) -> Bool {
+            (sitePicker.value as? String) == site || sitePicker.staticTexts[site].exists
+        }
+
+        app.launch()
+        try openSiteSettings()
+        XCTAssertTrue(displays("E-Hentai"), app.debugDescription)
+        select("ExHentai")
+        XCTAssertTrue(displays("E-Hentai"), "A guest cannot change the running site.")
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = "1"
+        app.launch()
+        try openSiteSettings()
+        select("ExHentai")
+        XCTAssertTrue(displays("ExHentai"), "A signed-in user may make the first request without an access token.")
+        select("E-Hentai")
+        XCTAssertTrue(displays("E-Hentai"))
+        #endif
+    }
+
     @MainActor func testWideStartupSiteChoiceSurvivesRotationAndEntersLogin() throws {
         #if os(iOS)
         continueAfterFailure = false

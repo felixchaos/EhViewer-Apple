@@ -103,7 +103,7 @@ struct BrowseHomeView: View {
         .onChange(of: origin, initial: true) { _, current in
             visitedOrigins.insert(current)
         }
-        .onReceive(NotificationCenter.default.publisher(for: GalleryActionService.siteChangedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: GallerySiteSession.didChange)) { _ in
             // Keeping an old site's rows would misrepresent the selected site.
             // Reopen inactive sources lazily instead of requesting them all now.
             visitedOrigins = [origin]

@@ -216,8 +216,7 @@ struct LoginView: View {
     private func enterGuestMode() {
         guard !isLoading else { return }
         focus = nil
-        AppSettings.shared.gallerySite = .eHentai
-        AppSettings.shared.skipSignIn = true
+        GallerySiteSession.enterGuestMode()
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if !EhOfflineUIFixture.inlineLoginFlow { EhCookieManager.shared.injectNWCookie() }
         #else

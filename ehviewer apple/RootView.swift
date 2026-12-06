@@ -169,15 +169,14 @@ struct RootView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: GalleryActionService.siteChangedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: GallerySiteSession.didChange)) { _ in
             GalleryStatusCache.shared.resetCloudState()
             GalleryCache.shared.clearAccountSnapshots()
         }
         .alert("ExHentai 可用", isPresented: $showExHAlert) {
             Button("切换到 ExHentai") {
                 guard offeredSiteRevision == EhCookieManager.shared.sessionRevision else { return }
-                AppSettings.shared.gallerySite = .exHentai
-                NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
+                GallerySiteSession.selectInApp(.exHentai)
             }
             Button("保持 E-Hentai", role: .cancel) {}
         } message: {
@@ -202,15 +201,13 @@ struct RootView: View {
         .alert("ExHentai 访问失效", isPresented: $showSadPandaAlert) {
             Button("重新登录") {
                 guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
-                AppSettings.shared.gallerySite = .eHentai
-                NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
+                GallerySiteSession.selectInApp(.eHentai)
                 appState.isSignedIn = false
                 flowStep = .login
             }
             Button("切换到 E-Hentai", role: .cancel) {
                 guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
-                AppSettings.shared.gallerySite = .eHentai
-                NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
+                GallerySiteSession.selectInApp(.eHentai)
             }
         } message: {
             Text("已清除失效的 igneous Cookie。重新登录以恢复 ExHentai 访问，或切换至 E-Hentai。")
@@ -478,13 +475,6 @@ final class AppState {
 
     /// 能否进入主界面：登录了，或明确选择了访客
     var canEnterApp: Bool { isSignedIn || AppSettings.shared.skipSignIn }
-    var currentSite: SiteChoice = .eHentai
-
-    enum SiteChoice: Int {
-        case eHentai = 0
-        case exHentai = 1
-    }
-
     func checkLoginStatus(preserveRequestedSite: Bool = false) {
         AccountProfileStore.shared.synchronize()
         let newValue = AccountProfileStore.shared.isSignedIn
@@ -492,26 +482,7 @@ final class AppState {
             isSignedIn = newValue  // ★ 仅在值变化时写入，避免 withMutation 触发无效重渲染
         }
 
-        // Fix F1-3: 未登录时强制降级到 E-Hentai
-        // ⚠️ 已登录用户不再检查 igneous — igneous 仅在首次访问 exhentai.org 后才由服务器种下
-        // 与 Android 行为一致: 已登录即可自由切换到 ExHentai
-        if !isSignedIn && !preserveRequestedSite && AppSettings.shared.gallerySite == .exHentai {
-            AppSettings.shared.gallerySite = .eHentai
-        }
-    }
-
-    func signOut() {
-        // 清除所有 EH 相关 Cookie
-        let domains = ["e-hentai.org", "exhentai.org", "forums.e-hentai.org"]
-        for domain in domains {
-            if let url = URL(string: "https://\(domain)") {
-                let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
-                for cookie in cookies {
-                    HTTPCookieStorage.shared.deleteCookie(cookie)
-                }
-            }
-        }
-        isSignedIn = false
+        GallerySiteSession.reconcileAccount(signedIn: isSignedIn, preservingStartupChoice: preserveRequestedSite)
     }
 }
 

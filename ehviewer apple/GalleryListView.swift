@@ -439,7 +439,7 @@ struct GalleryListView: View {
                 onCancel: { pendingFavorite = nil }
             )
         }
-        .onReceive(NotificationCenter.default.publisher(for: GalleryActionService.siteChangedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: GallerySiteSession.didChange)) { _ in
             guard browseOriginIsCurrent else { return }
             guard workspaceIsActive else { needsSiteRefresh = true; return }
             // 站点切换后清除缓存并重新加载 (对齐 Android: 切换站点 → 刷新列表)
@@ -709,7 +709,7 @@ struct GalleryListView: View {
     private var navigationTitle: String {
         if let detailSearchTitle { return detailSearchTitle }
         switch mode {
-        case .home: return AppSettings.shared.gallerySite == .exHentai ? "ExHentai" : "E-Hentai"
+        case .home: return GallerySiteSession.effectiveSite == .exHentai ? "ExHentai" : "E-Hentai"
         case .subscription: return "订阅"
         case .popular: return "热门"
         case .toplist: return "排行"

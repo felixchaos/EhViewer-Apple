@@ -427,20 +427,21 @@ struct SettingsView: View {
     private var siteSection: some View {
         Section("站点") {
             Picker("默认站点", selection: Binding(
-                get: { vm.gallerySite },
+                get: { GallerySiteSession.requestedSite },
                 set: { selection in
-                    guard selection != vm.gallerySite else { return }
-                    vm.gallerySite = selection
-                    NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
+                    if !GallerySiteSession.selectInApp(selection) {
+                        EhToast.failure("登录后可使用 ExHentai。")
+                    }
                 }
             )) {
-                Text("E-Hentai").tag(0)
-                Text("ExHentai").tag(1)
+                Text("E-Hentai").tag(EhSite.eHentai)
+                Text("ExHentai").tag(EhSite.exHentai)
             }
+            .accessibilityIdentifier("settings-default-site")
 
             // EH 站点设置 (对齐 Android: u_config)
             Button {
-                let site = AppSettings.shared.gallerySite
+                let site = GallerySiteSession.effectiveSite
                 let url = site == .exHentai
                     ? "https://exhentai.org/uconfig.php"
                     : "https://e-hentai.org/uconfig.php"
@@ -1303,6 +1304,7 @@ struct SettingsView: View {
         do {
             let data = try Data(contentsOf: url)
             let previousReadCacheSize = AppSettings.shared.readCacheSize
+            let previousSite = GallerySiteSession.requestedSite
             #if os(iOS)
             let previousLiveActivity = AppSettings.shared.showLiveActivity
             #endif
@@ -1314,6 +1316,7 @@ struct SettingsView: View {
             #endif
             var message: String
             if report.appliedCount > 0 {
+                GallerySiteSession.reconcileRestoredSettings(previousSite: previousSite)
                 vm.reloadSettingsAfterBackupImport()
                 if previousReadCacheSize != AppSettings.shared.readCacheSize {
                     Task { await vm.applyReaderCacheLimit() }
@@ -1873,13 +1876,6 @@ class SettingsViewModel {
     var showLogoutConfirm = false
     var showLogin = false
 
-    var gallerySite: Int = 0 {
-        didSet {
-            let newSite = EhSite(rawValue: gallerySite) ?? .eHentai
-            AppSettings.shared.gallerySite = newSite
-            // The picker posts only for explicit selection, not during model initialization.
-        }
-    }
     var showJpnTitle: Bool = false {
         didSet { AppSettings.shared.showJpnTitle = showJpnTitle }
     }
@@ -2067,7 +2063,6 @@ class SettingsViewModel {
         // 从 AppSettings 加载初始值
         // ⚠️ @Observable 宏会使 didSet 在 init 中也被触发 (属性变为计算属性)
         // 因此 didSet 中不应有副作用操作 (如发通知)，仅写回 AppSettings 是安全的 (幂等)
-        gallerySite = AppSettings.shared.gallerySite.rawValue
         showJpnTitle = AppSettings.shared.showJpnTitle
         showTagTranslations = AppSettings.shared.showTagTranslations
         reloadProxyDraft()
@@ -2407,7 +2402,6 @@ class SettingsViewModel {
 
     func reloadSettingsAfterBackupImport() {
         // 重新加载 ViewModel 的存储属性
-        gallerySite = AppSettings.shared.gallerySite.rawValue
         showJpnTitle = AppSettings.shared.showJpnTitle
         showTagTranslations = AppSettings.shared.showTagTranslations
         reloadProxyDraft()

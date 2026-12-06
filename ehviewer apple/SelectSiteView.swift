@@ -80,8 +80,7 @@ struct SelectSiteView: View {
             showsSelectionError = true
             return
         }
-        AppSettings.shared.gallerySite = selectedSite
-        AppSettings.shared.hasSelectedSite = true
+        GallerySiteSession.confirmStartupSelection(selectedSite)
         onComplete()
     }
 }
