@@ -12,6 +12,23 @@ public final class EhCookieManager: @unchecked Sendable {
     /// 避免 User-initiated 线程阻塞在低优先级 XPC 同步上导致优先级反转 (Hang Risk)
     private let writeQueue = DispatchQueue(label: "com.ehviewer.cookie.write", qos: .default)
 
+    public struct SessionRevision: Equatable, Sendable {
+        fileprivate let value = UUID()
+    }
+
+    private let revisionLock = NSLock()
+    private var revision = SessionRevision()
+    public var sessionRevision: SessionRevision { revisionLock.withLock { revision } }
+
+    /// Called as the last step of a committed credential mutation.
+    @discardableResult
+    private func advanceSession() -> SessionRevision {
+        revisionLock.withLock {
+            revision = SessionRevision()
+            return revision
+        }
+    }
+
     // MARK: - Cookie 名称常量
 
     public static let keyIPBMemberId = "ipb_member_id"
@@ -128,7 +145,10 @@ public final class EhCookieManager: @unchecked Sendable {
     /// 供测试直接触发一次恢复（单例在测试进程里早就建好了，
     /// 光碰 shared 不会再跑一次 init）
     public func restoreCredentialsFromKeychainForTesting() {
-        restoreCredentialsFromKeychain()
+        writeQueue.sync {
+            restoreCredentialsFromKeychain()
+            advanceSession()
+        }
     }
 
     public func ensureCredentialsRestored() {
@@ -213,8 +233,9 @@ public final class EhCookieManager: @unchecked Sendable {
             properties[.expires] = Date.distantFuture
         }
         if let cookie = HTTPCookie(properties: properties) {
-            writeQueue.async { [storage] in
+            writeQueue.async { [self] in
                 storage.setCookie(cookie)
+                if Self.authCookieNames.contains(name) { advanceSession() }
             }
         }
     }
@@ -231,6 +252,7 @@ public final class EhCookieManager: @unchecked Sendable {
                     Self.credentialPersistenceFailed = !EhCredentialStore.save(credentials)
                 }
                 rewriteAuthCookiesAsSession(credentials)
+                advanceSession()
                 continuation.resume()
             }
         }
@@ -263,24 +285,27 @@ public final class EhCookieManager: @unchecked Sendable {
     /// 留在容器的 Cookies.binarycookies 里 —— 那正是改钥匙串要消除的东西。
     @discardableResult
     public func secureAuthCookies() -> Bool {
-        let creds = EhCredentials(memberId: memberId, passHash: passHash, igneous: igneous)
-        guard !creds.isEmpty else { return false }
+        writeQueue.sync {
+            let creds = EhCredentials(memberId: memberId, passHash: passHash, igneous: igneous)
+            guard !creds.isEmpty else { return false }
 
-        // 钥匙串用不上时保持持久 Cookie（否则重启即登出），不要改写
-        guard EhCredentialStore.isAvailable else { return false }
+            // 钥匙串用不上时保持持久 Cookie（否则重启即登出），不要改写
+            guard EhCredentialStore.isAvailable else { return false }
 
-        // 存不进去就绝对不能把 Cookie 换成会话副本——那样重启即登出，
-        // 而且用户完全不知道发生了什么。
-        guard EhCredentialStore.save(creds) else {
-            EhCookieManager.credentialPersistenceFailed = true
-            return false
+            // 存不进去就绝对不能把 Cookie 换成会话副本——那样重启即登出，
+            // 而且用户完全不知道发生了什么。
+            guard EhCredentialStore.save(creds) else {
+                EhCookieManager.credentialPersistenceFailed = true
+                return false
+            }
+
+            // 先把已经落盘的那份删掉，再以会话 Cookie 重写。
+            // 只靠同名覆盖不够保险：不同 domain/path 组合会留下多条记录。
+            removePersistedAuthCookies()
+            rewriteAuthCookiesAsSession(creds)
+            advanceSession()
+            return true
         }
-
-        // 先把已经落盘的那份删掉，再以会话 Cookie 重写。
-        // 只靠同名覆盖不够保险：不同 domain/path 组合会留下多条记录。
-        removePersistedAuthCookies()
-        rewriteAuthCookiesAsSession(creds)
-        return true
     }
 
     /// 钥匙串明明可用却写失败过。登录流程读它，好让用户知道
@@ -343,46 +368,42 @@ public final class EhCookieManager: @unchecked Sendable {
 
     /// 登出: 清除所有 EH/EX Cookie
     public func signOut() {
-        clearCookies(for: Self.domainEhentai)
-        clearCookies(for: Self.domainExhentai)
-        clearCookies(for: Self.domainForums)
-        // 钥匙串里的凭据也要一起清，否则下次启动又被恢复回来
-        EhCredentialStore.clear()
+        writeQueue.sync { removeAccount() }
     }
 
     public func signOutAndWait() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             writeQueue.async { [self] in
-                for domain in [Self.domainEhentai, Self.domainExhentai, Self.domainForums] {
-                    let host = domain.trimmingCharacters(in: .init(charactersIn: "."))
-                    guard let url = URL(string: "https://\(host)") else { continue }
-                    for cookie in storage.cookies(for: url) ?? [] {
-                        storage.deleteCookie(cookie)
-                    }
-                }
-                EhCredentialStore.clear()
+                removeAccount()
                 continuation.resume()
             }
         }
     }
 
-    /// 清除 igneous Cookie — Sad Panda 检测后自动调用 (V-15)
-    /// 清除后 hasExhentaiAccess 将返回 false，提示用户重新登录
-    public func clearIgneous() {
-        guard let url = URL(string: "https://exhentai.org") else { return }
-        let cookies = storage.cookies(for: url) ?? []
-        let igneousCookies = cookies.filter { $0.name == Self.keyIgneous }
-        if !igneousCookies.isEmpty {
-            writeQueue.async { [storage] in
-                for cookie in igneousCookies {
-                    storage.deleteCookie(cookie)
-                }
-            }
+    private func removeAccount() {
+        for domain in [Self.domainEhentai, Self.domainExhentai, Self.domainForums] {
+            let host = domain.trimmingCharacters(in: .init(charactersIn: "."))
+            guard let url = URL(string: "https://\(host)") else { continue }
+            for cookie in storage.cookies(for: url) ?? [] { storage.deleteCookie(cookie) }
         }
-        // 钥匙串里的 igneous 也要失效，否则重启又活过来
-        if var creds = EhCredentialStore.load() {
-            creds.igneous = nil
-            EhCredentialStore.save(creds)
+        EhCredentialStore.clear()
+        advanceSession()
+    }
+
+    /// A delayed rejection can invalidate only the credentials in use when
+    /// that request began. Check and write both storage copies in one turn.
+    public func clearRestrictedAccess(ifCurrent expected: SessionRevision) -> SessionRevision? {
+        writeQueue.sync {
+            guard sessionRevision == expected, isSignedIn,
+                  let url = URL(string: "https://exhentai.org") else { return nil }
+            if var credentials = EhCredentialStore.load() {
+                credentials.igneous = nil
+                guard EhCredentialStore.save(credentials) else { return nil }
+            }
+            for cookie in storage.cookies(for: url) ?? [] where cookie.name == Self.keyIgneous {
+                storage.deleteCookie(cookie)
+            }
+            return advanceSession()
         }
     }
 

@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 import EhSettings
 import EhAPI
 import EhCookie
@@ -36,9 +37,11 @@ struct RootView: View {
 
     /// ExHentai 切换提示
     @State private var showExHAlert = false
+    @State private var offeredSiteRevision: EhCookieManager.SessionRevision?
 
     /// Sad Panda / igneous 失效警告 (V-15)
     @State private var showSadPandaAlert = false
+    @State private var rejectedSiteRevision: EhCookieManager.SessionRevision?
     /// 磁盘空间不足警告
     @State private var showDiskFullAlert = false
     /// 隐私遮罩：App 失活时盖住界面，让 App 切换器拍到的是遮罩而不是内容
@@ -149,6 +152,9 @@ struct RootView: View {
             flowStep = .main
         }
         .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
+            let current = EhCookieManager.shared.sessionRevision
+            if offeredSiteRevision != current { showExHAlert = false }
+            if rejectedSiteRevision != current { showSadPandaAlert = false }
             let awaitingLogin = flowStep == .login || flowStep == .selectSite
             appState.checkLoginStatus(preserveRequestedSite: awaitingLogin && !AppSettings.shared.skipSignIn)
         }
@@ -169,6 +175,7 @@ struct RootView: View {
         }
         .alert("ExHentai 可用", isPresented: $showExHAlert) {
             Button("切换到 ExHentai") {
+                guard offeredSiteRevision == EhCookieManager.shared.sessionRevision else { return }
                 AppSettings.shared.gallerySite = .exHentai
                 NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
             }
@@ -177,7 +184,10 @@ struct RootView: View {
             Text("账号具备 ExHentai 访问权限。是否切换站点？")
         }
         // Sad Panda / igneous 失效警告 (V-15)
-        .onReceive(NotificationCenter.default.publisher(for: .ehSadPandaDetected)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .ehSadPandaDetected).receive(on: DispatchQueue.main)) { note in
+            guard let revision = note.object as? EhCookieManager.SessionRevision,
+                  revision == EhCookieManager.shared.sessionRevision else { return }
+            rejectedSiteRevision = revision
             showSadPandaAlert = true
         }
         // 磁盘空间不足警告
@@ -191,12 +201,14 @@ struct RootView: View {
         }
         .alert("ExHentai 访问失效", isPresented: $showSadPandaAlert) {
             Button("重新登录") {
+                guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
                 AppSettings.shared.gallerySite = .eHentai
                 NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
                 appState.isSignedIn = false
                 flowStep = .login
             }
             Button("切换到 E-Hentai", role: .cancel) {
+                guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
                 AppSettings.shared.gallerySite = .eHentai
                 NotificationCenter.default.post(name: GalleryActionService.siteChangedNotification, object: nil)
             }
@@ -319,9 +331,10 @@ struct RootView: View {
     /// 登录后异步操作：获取用户资料 + ExH 检测
     private func postLoginActions() async {
         let account = AccountProfileStore.shared
-        guard let member = account.memberID else { return }
+        guard account.memberID != nil else { return }
+        let revision = EhCookieManager.shared.sessionRevision
         await account.refreshName()
-        guard account.memberID == member else { return }
+        guard revision == EhCookieManager.shared.sessionRevision else { return }
 
         // ExH 可达性检测
         do {
@@ -336,11 +349,12 @@ struct RootView: View {
             let exSession = URLSession(configuration: config)
             let (data, response) = try await exSession.data(for: request)
 
-            if account.memberID == member,
+            if revision == EhCookieManager.shared.sessionRevision, !Task.isCancelled,
                let httpResponse = response as? HTTPURLResponse,
                httpResponse.statusCode == 200, data.count >= 1000 {
                 // ExHentai 可访问 — 仅当用户尚未选择 ExHentai 时才提示
                 if AppSettings.shared.gallerySite != .exHentai {
+                    offeredSiteRevision = revision
                     showExHAlert = true
                 }
             }

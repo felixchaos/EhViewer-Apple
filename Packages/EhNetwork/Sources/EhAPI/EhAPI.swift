@@ -148,7 +148,15 @@ public actor EhAPI {
     /// 在发送请求前清洁 Cookie，先走系统代理/VPN，失败后回退到域名前置直连
     /// 离线时回退到 URLCache 缓存数据 (避免已浏览内容在断网时不可用)
     /// 对应 Android: OkHttp 默认使用内置 DNS，iOS 需手动实现回退逻辑
-    private func sanitizedData(for request: URLRequest, allowsOfflineFallback: Bool = true) async throws -> (Data, URLResponse) {
+    private func sanitizedData(for request: URLRequest, allowsOfflineFallback: Bool = true) async throws
+        -> (Data, URLResponse, EhCookieManager.SessionRevision?)
+    {
+        let revision = accessRevision(for: request)
+        let (data, response) = try await performSanitizedRequest(for: request, allowsOfflineFallback: allowsOfflineFallback)
+        return (data, response, revision)
+    }
+
+    private func performSanitizedRequest(for request: URLRequest, allowsOfflineFallback: Bool = true) async throws -> (Data, URLResponse) {
         if let url = request.url {
             EhCookieManager.shared.sanitizeCookiesForRequest(url: url)
         }
@@ -181,7 +189,15 @@ public actor EhAPI {
     }
 
     /// 不跟随重定向的请求 (对应 Android OkHttpClient followRedirects=false)
-    private func noRedirectData(for request: URLRequest) async throws -> (Data, URLResponse) {
+    private func noRedirectData(for request: URLRequest) async throws
+        -> (Data, URLResponse, EhCookieManager.SessionRevision?)
+    {
+        let revision = accessRevision(for: request)
+        let (data, response) = try await performNoRedirectRequest(for: request)
+        return (data, response, revision)
+    }
+
+    private func performNoRedirectRequest(for request: URLRequest) async throws -> (Data, URLResponse) {
         if let url = request.url {
             EhCookieManager.shared.sanitizeCookiesForRequest(url: url)
         }
@@ -196,6 +212,11 @@ public actor EhAPI {
         } catch let error where Self.shouldTryDirectFallback(error) {
             return try await attemptDomainFronting(for: request, using: directImageSession, originalError: error)
         }
+    }
+
+    private func accessRevision(for request: URLRequest) -> EhCookieManager.SessionRevision? {
+        guard let url = request.url, url.scheme == "https", url.host == "exhentai.org" else { return nil }
+        return EhCookieManager.shared.sessionRevision
     }
 
     // MARK: - 域名前置回退 (对应 Android OkHttp Dns 接口)
@@ -333,7 +354,7 @@ public actor EhAPI {
             origin: EhURL.signInOrigin
         )
 
-        let (data, response) = try await sanitizedData(for: request)
+        let (data, response, revision) = try await sanitizedData(for: request)
 
         // 检测 Cloudflare 拦截: forums.e-hentai.org 可能会返回 403 + Cloudflare challenge
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 403 {
@@ -344,7 +365,7 @@ public actor EhAPI {
             }
         }
 
-        try checkResponse(response, data: data)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try SignInParser.parse(body)
@@ -354,8 +375,8 @@ public actor EhAPI {
     public func getGalleryList(url: String) async throws -> GalleryListResult {
         let request = try EhRequestBuilder.galleryList(url: url, fallbackSite: AppSettings.shared.gallerySite)
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, requestUrl: url)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision, requestUrl: url)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryListParser.parse(body)
@@ -374,8 +395,8 @@ public actor EhAPI {
             cachePolicy: forceReload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
         )
 
-        let (data, response) = try await sanitizedData(for: request, allowsOfflineFallback: !forceReload)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request, allowsOfflineFallback: !forceReload)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryDetailParser.parse(body)
@@ -409,8 +430,8 @@ public actor EhAPI {
                 origin: EhURL.origin(for: site)
             )
 
-            let (data, response) = try await sanitizedData(for: request)
-            try checkResponse(response, data: data)
+            let (data, response, revision) = try await sanitizedData(for: request)
+            try checkResponse(response, data: data, revision: revision)
 
             try GalleryApiParser.parse(data, galleries: &galleries)
         }
@@ -444,8 +465,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         return try RateGalleryParser.parse(data)
     }
@@ -484,8 +505,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         return try GalleryPageApiParser.parse(data)
     }
@@ -504,8 +525,8 @@ public actor EhAPI {
             referer: EhURL.referer(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         // FavoritesParser 复用 GalleryListParser (对应 Android FavoritesParser.parse)
@@ -542,8 +563,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
     }
 
     /// 批量修改收藏 (对应 Android modifyFavorites)
@@ -575,8 +596,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryListParser.parse(body)
@@ -610,8 +631,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryDetailParser.parseComments(body)
@@ -646,8 +667,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let voteScore = json["comment_score"] as? Int,
@@ -680,8 +701,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tokenList = json["tokenlist"] as? [[String: Any]],
@@ -707,8 +728,8 @@ public actor EhAPI {
             referer: EhURL.referer(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         let previews = try GalleryDetailParser.parsePreviews(body)
@@ -730,8 +751,8 @@ public actor EhAPI {
             referer: EhURL.referer(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryDetailParser.parseComments(body)
@@ -743,8 +764,8 @@ public actor EhAPI {
     public func getTopList(url: String) async throws -> TopListDetail {
         let request = try EhRequestBuilder.topList(url: url)
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryListParser.parseTopList(body)
@@ -782,8 +803,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         return try GetEditCommentParser.parse(data)
     }
@@ -802,8 +823,8 @@ public actor EhAPI {
             referer: detailUrl
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return TorrentParser.parse(body)
@@ -833,8 +854,8 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         // 检查 "You must have a H@H client" (对应 Android PATTERN_NEED_HATH_CLIENT)
@@ -857,8 +878,8 @@ public actor EhAPI {
             referer: EhURL.referer(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try GalleryPageParser.parse(body)
@@ -881,8 +902,8 @@ public actor EhAPI {
             url: requestUrl,
             referer: referer ?? EhURL.referer(for: site)
         )
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, requestUrl: url)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision, requestUrl: url)
         return String(data: data, encoding: .utf8) ?? ""
     }
 
@@ -894,7 +915,7 @@ public actor EhAPI {
         }
         var request = EhRequestBuilder.buildGetRequest(url: requestUrl, referer: referer)
         request.timeoutInterval = timeout
-        let (data, response) = try await noRedirectData(for: request)
+        let (data, response, _) = try await noRedirectData(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
             throw EhError.httpError(http.statusCode, "")
         }
@@ -949,7 +970,7 @@ public actor EhAPI {
             origin: origin
         )
 
-        let (data, response) = try await noRedirectData(for: request)
+        let (data, response, revision) = try await noRedirectData(for: request)
 
         // 处理 302 重定向 (对应 Android followRedirects=false + 手动跟随)
         if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 302 {
@@ -958,8 +979,8 @@ public actor EhAPI {
                 throw EhError.invalidUrl
             }
             let redirectRequest = EhRequestBuilder.buildGetRequest(url: redirectUrl, referer: referer)
-            let (redirectData, redirectResponse) = try await sanitizedData(for: redirectRequest)
-            try checkResponse(redirectResponse, data: redirectData)
+            let (redirectData, redirectResponse, redirectRevision) = try await sanitizedData(for: redirectRequest)
+            try checkResponse(redirectResponse, data: redirectData, revision: redirectRevision)
             let body = String(data: redirectData, encoding: .utf8) ?? ""
             var result = try GalleryListParser.parse(body)
             guard !Task.isCancelled, site == AppSettings.shared.gallerySite else { throw CancellationError() }
@@ -967,7 +988,7 @@ public actor EhAPI {
             return result
         }
 
-        try checkResponse(response, data: data)
+        try checkResponse(response, data: data, revision: revision)
         let body = String(data: data, encoding: .utf8) ?? ""
         var result = try GalleryListParser.parse(body)
         guard !Task.isCancelled, site == AppSettings.shared.gallerySite else { throw CancellationError() }
@@ -987,8 +1008,8 @@ public actor EhAPI {
         let referer = EhURL.galleryDetailUrl(gid: gid, token: token, site: site)
         let request = EhRequestBuilder.buildGetRequest(url: requestUrl, referer: referer)
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try ArchiveParser.parse(body)
@@ -1004,8 +1025,8 @@ public actor EhAPI {
         let referer = EhURL.galleryDetailUrl(gid: gid, token: token, site: site)
         let request = EhRequestBuilder.buildGetRequest(url: requestUrl, referer: referer)
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return ArchiveParser.parseArchiver(body, isExHentai: site == .exHentai)
@@ -1036,7 +1057,7 @@ public actor EhAPI {
             origin: EhURL.origin(for: site)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
+        let (data, response, _) = try await sanitizedData(for: request)
         let body = String(data: data, encoding: .utf8) ?? ""
 
         // 提取重定向 URL: document.location = "..."
@@ -1055,7 +1076,7 @@ public actor EhAPI {
             referer: EhURL.origin(for: site)
         )
 
-        let (continueData, continueResponse) = try await sanitizedData(for: continueRequest)
+        let (continueData, continueResponse, _) = try await sanitizedData(for: continueRequest)
         let continueBody = String(data: continueData, encoding: .utf8) ?? ""
 
         guard let downloadPath = ArchiveParser.parseArchiverDownloadUrl(continueBody) else {
@@ -1079,8 +1100,8 @@ public actor EhAPI {
             throw EhError.invalidUrl
         }
         let forumsRequest = Self.accountProfileRequest(forumsUrl)
-        let (forumsData, forumsResponse) = try await sanitizedData(for: forumsRequest, allowsOfflineFallback: false)
-        try checkResponse(forumsResponse, data: forumsData)
+        let (forumsData, forumsResponse, forumsRevision) = try await sanitizedData(for: forumsRequest, allowsOfflineFallback: false)
+        try checkResponse(forumsResponse, data: forumsData, revision: forumsRevision)
 
         let forumsBody = String(data: forumsData, encoding: .utf8) ?? ""
         let profileUrl = try ForumsParser.parseProfileUrl(forumsBody)
@@ -1089,8 +1110,8 @@ public actor EhAPI {
         let profileRequestUrl = try Self.forumProfileURL(profileUrl, relativeTo: forumsUrl,
                                                          expectedMemberID: expectedMemberID)
         let profileRequest = Self.accountProfileRequest(profileRequestUrl, referer: EhURL.forumsUrl)
-        let (profileData, profileResponse) = try await sanitizedData(for: profileRequest, allowsOfflineFallback: false)
-        try checkResponse(profileResponse, data: profileData)
+        let (profileData, profileResponse, profileRevision) = try await sanitizedData(for: profileRequest, allowsOfflineFallback: false)
+        try checkResponse(profileResponse, data: profileData, revision: profileRevision)
 
         if let expectedMemberID {
             guard let responseURL = profileResponse.url else { throw EhError.invalidUrl }
@@ -1136,8 +1157,8 @@ public actor EhAPI {
             referer: EhURL.referer(for: AppSettings.shared.gallerySite)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         guard let quota = HomeParser.parse(body) else { throw EhError.parseError("无法读取图片配额。") }
@@ -1156,8 +1177,8 @@ public actor EhAPI {
             referer: EhURL.referer(for: AppSettings.shared.gallerySite)
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         // The POST has already run. An unrecognized result must not prompt
@@ -1174,8 +1195,8 @@ public actor EhAPI {
         }
 
         let request = EhRequestBuilder.buildGetRequest(url: requestUrl)
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try MyTagListParser.parse(body)
@@ -1192,8 +1213,8 @@ public actor EhAPI {
             rawBody: tag.addTagParam()
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try MyTagListParser.parse(body)
@@ -1210,8 +1231,8 @@ public actor EhAPI {
             rawBody: tag.deleteParam()
         )
 
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return try MyTagListParser.parse(body)
@@ -1236,8 +1257,8 @@ public actor EhAPI {
         }
 
         let request = EhRequestBuilder.buildGetRequest(url: url)
-        let (data, response) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data)
+        let (data, response, revision) = try await sanitizedData(for: request)
+        try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return EhNewsDetail(rawHtml: body)
@@ -1245,15 +1266,24 @@ public actor EhAPI {
 
     // MARK: - 响应检查 (对应 Android doThrowException)
 
-    private func checkResponse(_ response: URLResponse, data: Data, requestUrl: String? = nil) throws {
+    private func checkResponse(
+        _ response: URLResponse, data: Data, revision: EhCookieManager.SessionRevision?, requestUrl: String? = nil
+    ) throws {
         guard let failure = EhResponsePolicy.failure(for: response, data: data, requestUrl: requestUrl) else {
             return
         }
 
         switch failure {
         case .sadPanda, .igneousWrong:
-            EhCookieManager.shared.clearIgneous()
-            NotificationCenter.default.post(name: .ehSadPandaDetected, object: nil)
+            if let revision {
+                let credentials = EhCookieManager.shared
+                guard credentials.sessionRevision == revision else { throw CancellationError() }
+                if let current = credentials.clearRestrictedAccess(ifCurrent: revision) {
+                    NotificationCenter.default.post(name: .ehSadPandaDetected, object: current)
+                } else if credentials.sessionRevision != revision {
+                    throw CancellationError()
+                }
+            }
         default:
             break
         }

@@ -21,6 +21,33 @@ import EhCookie
 @Suite(.serialized)
 struct CredentialStorageTests {
 
+    @Test func delayedAccessRejectionCannotClearReimportedOrSignedOutSession() async {
+        let manager = EhCookieManager.shared
+        await manager.signOutAndWait()
+        // The same member number must not make two imports the same session.
+        await manager.applyImportedLogin(memberId: "970099", passHash: "fixture-a", igneous: "access-a")
+        let a = manager.sessionRevision
+        await manager.applyImportedLogin(memberId: "970099", passHash: "fixture-b", igneous: "access-b")
+        let b = manager.sessionRevision
+        #expect(a != b)
+        #expect(manager.clearRestrictedAccess(ifCurrent: a) == nil)
+        #expect(manager.passHash == "fixture-b")
+        #expect(manager.igneous == "access-b")
+
+        let invalidated = manager.clearRestrictedAccess(ifCurrent: b)
+        #expect(invalidated == manager.sessionRevision)
+        #expect(invalidated != b)
+        #expect(manager.igneous == nil)
+        #expect(manager.passHash == "fixture-b")
+        #expect(manager.clearRestrictedAccess(ifCurrent: b) == nil)
+
+        let beforeLogout = manager.sessionRevision
+        await manager.signOutAndWait()
+        #expect(manager.sessionRevision != beforeLogout)
+        #expect(manager.clearRestrictedAccess(ifCurrent: beforeLogout) == nil)
+        #expect(!manager.isSignedIn)
+    }
+
     // MARK: - 钥匙串往返
 
     /// `.enabled(if:)` 而不是在函数体里 return：未签名的本地构建
