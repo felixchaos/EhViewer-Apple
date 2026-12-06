@@ -842,15 +842,18 @@ struct GalleryDetailView: View {
         guard [.enqueue, .resume, .retry].contains(vm.downloadAction) else { return }
         if vm.downloadAction == .enqueue {
             let downloadable = vm.detail?.info ?? gallery
-            downloadSetup?(DownloadSetupRequest(galleries: [downloadable]) { quality, _ in
+            downloadSetup?(DownloadSetupRequest(galleries: [downloadable]) {
                 Haptics.impact()
-                Task { await vm.startDownload(gallery: downloadable, quality: quality) }
+                await vm.refreshDownloadState(gid: downloadable.gid)
             })
             return
         }
         DownloadNetworkPrompt.request(in: $downloadNetworkConfirmation) {
             Haptics.impact()
-            Task { await vm.startDownload(gallery: gallery) }
+            Task {
+                await GalleryActionService.shared.download([gallery], placement: .existingOnly)
+                await vm.refreshDownloadState(gid: gallery.gid)
+            }
         }
     }
 
@@ -1538,12 +1541,9 @@ class GalleryDetailViewModel {
         hasReadingProgress = ReaderProgressStore().savedPage(for: gid) != nil
     }
 
-    func startDownload(gallery: GalleryInfo, quality: DownloadQuality? = nil) async {
-        await GalleryActionService.shared.startDownload(gallery: gallery, quality: quality)
-        let state = await DownloadManager.shared.getTaskState(gid: gallery.gid)
-        self.downloadState = state
-        // Fix F3-4: 开始下载后启动轮询
-        startDownloadPollingIfNeeded(gid: gallery.gid)
+    func refreshDownloadState(gid: Int64) async {
+        downloadState = await DownloadManager.shared.getTaskState(gid: gid)
+        startDownloadPollingIfNeeded(gid: gid)
     }
 
     /// Fix F3-4: 当下载状态为进行中/等待时，每 2 秒轮询状态更新

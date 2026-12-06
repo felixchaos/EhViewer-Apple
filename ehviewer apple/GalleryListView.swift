@@ -1529,9 +1529,7 @@ struct GalleryListView: View {
 
     private func requestDownload(_ gallery: GalleryInfo) {
         guard workspaceIsActive else { return }
-        downloadSetup?(DownloadSetupRequest(galleries: [gallery], chooseLabel: true) { quality, label in
-            Task { await GalleryActionService.shared.startDownload(gallery: gallery, label: label, quality: quality) }
-        })
+        downloadSetup?(DownloadSetupRequest(galleries: [gallery]))
     }
 
     private func openAdvancedSearch() {

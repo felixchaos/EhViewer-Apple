@@ -196,15 +196,44 @@ final class GalleryActionService {
 
     // MARK: - 下载
 
+    struct DownloadPlacementPlan {
+        let placement: DownloadManager.StartPlacement
+        let asksForGroup: Bool
+    }
+
+    func planDownloadPlacement(for galleries: [GalleryInfo]) async -> DownloadPlacementPlan {
+        let hasNew = await DownloadManager.shared.hasNewGallery(in: galleries)
+        let catalog = DownloadLabelCatalog.shared
+        catalog.reload()
+        // Use a concrete placement rather than meaning “read the default again later”.
+        guard hasNew else { return .init(placement: .existingOnly, asksForGroup: false) }
+        switch catalog.defaultGroup {
+        case .ask:
+            return .init(placement: .ungrouped, asksForGroup: !catalog.records.isEmpty)
+        case .ungrouped:
+            return .init(placement: .ungrouped, asksForGroup: false)
+        case .named(let name):
+            let id = catalog.records.first { $0.label == name }?.id
+            return .init(placement: id.map(DownloadManager.StartPlacement.group) ?? .ungrouped, asksForGroup: false)
+        }
+    }
+
+    func download(_ galleries: [GalleryInfo], placement: DownloadManager.StartPlacement,
+                  quality: DownloadQuality? = nil) async {
+        var seen = Set<Int64>()
+        for gallery in galleries where seen.insert(gallery.gid).inserted {
+            let outcome = await DownloadManager.shared.startDownload(gallery: gallery, placement: placement,
+                                                                     quality: quality)
+            showDownloadOutcome(outcome, gid: gallery.gid)
+        }
+    }
+
     /// Show the committed queue result rather than assuming every request enqueued a task.
-    func startDownload(gallery: GalleryInfo, label: String? = nil, quality: DownloadQuality? = nil) async {
-        let resolved = label ?? DownloadLabelCatalog.shared.defaultGroup.label
-        let outcome = await DownloadManager.shared.startDownload(gallery: gallery, label: resolved, quality: quality,
-                                                                 requiresExistingLabel: true)
+    private func showDownloadOutcome(_ outcome: DownloadManager.StartOutcome, gid: Int64) {
         switch outcome {
         case .enqueued, .resumed:
             NotificationCenter.default.post(name: .galleryDownloadChanged, object: nil,
-                                            userInfo: ["gid": gallery.gid, "downloading": true])
+                                            userInfo: ["gid": gid, "downloading": true])
             EhToast.success(outcome == .enqueued ? "已加入下载队列" : "已恢复下载任务")
         case .alreadyWaiting:
             EhToast.info("任务已在下载队列中")

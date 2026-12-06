@@ -372,9 +372,7 @@ struct HistoryView: View {
     private func historyActions(_ record: HistoryRecord, gallery: GalleryInfo, local: Bool) -> some View {
         if !local {
             Button {
-                downloadSetup?(DownloadSetupRequest(galleries: [gallery]) { quality, _ in
-                    Task { await GalleryActionService.shared.startDownload(gallery: gallery, quality: quality) }
-                })
+                downloadSetup?(DownloadSetupRequest(galleries: [gallery]))
             } label: {
                 Label("下载", systemImage: "arrow.down.circle")
             }

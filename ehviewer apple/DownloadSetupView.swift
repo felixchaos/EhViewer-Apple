@@ -7,18 +7,8 @@ import EhDownload
 @MainActor
 struct DownloadSetupRequest {
     let galleries: [GalleryInfo]
-    let choosesLabel: Bool
-    let submit: @MainActor (DownloadQuality, String?) -> Void
+    var didSubmit: (@MainActor () async -> Void)? = nil
 
-    init(galleries: [GalleryInfo], chooseLabel: Bool = false,
-         submit: @escaping @MainActor (DownloadQuality, String?) -> Void) {
-        self.galleries = galleries
-        let catalog = DownloadLabelCatalog.shared
-        // Refresh before entering from a different feature (including after settings restore).
-        if chooseLabel { catalog.reload() }
-        choosesLabel = chooseLabel && catalog.defaultGroup == .ask && !catalog.records.isEmpty
-        self.submit = submit
-    }
 }
 
 struct DownloadSetupNavigation: Sendable {
@@ -45,6 +35,7 @@ struct DownloadSetupView: View {
     let request: DownloadSetupRequest
     let close: () -> Void
     @State private var quality = AppSettings.shared.defaultDownloadQuality
+    @State private var plan: GalleryActionService.DownloadPlacementPlan?
     @State private var labelID: Int64?
     private var catalog: DownloadLabelCatalog { .shared }
     private var label: String? {
@@ -90,7 +81,7 @@ struct DownloadSetupView: View {
                         }
                         .disabled(submitted)
                     }
-                    if request.choosesLabel { labelChoices }
+                    if plan?.asksForGroup == true { labelChoices }
                     Text("已有下载任务沿用原清晰度。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -113,7 +104,7 @@ struct DownloadSetupView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(submitted)
+                .disabled(submitted || plan == nil)
                 .accessibilityIdentifier("download-setup-submit")
             }
             .frame(maxWidth: 560)
@@ -124,6 +115,9 @@ struct DownloadSetupView: View {
         .tint(EhColor.accent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(EhColor.groupedBackground.ignoresSafeArea())
+        .task {
+            plan = await GalleryActionService.shared.planDownloadPlacement(for: request.galleries)
+        }
         .onDisappear { submission?.cancel() }
     }
 
@@ -221,7 +215,7 @@ struct DownloadSetupView: View {
     }
 
     private func submit() {
-        guard !submitted else { return }
+        guard let plan, !submitted else { return }
         // A switch to a metered network while this page is open must not
         // silently enqueue on the first tap.
         if !requiresConsent && DownloadNetworkPrompt.requiresConfirmation {
@@ -245,10 +239,20 @@ struct DownloadSetupView: View {
                 submitted = false
                 return
             }
-            if request.choosesLabel && rememberLabel {
+            let placement = plan.asksForGroup
+                ? (labelID.map(DownloadManager.StartPlacement.group) ?? .ungrouped)
+                : plan.placement
+            if plan.asksForGroup && rememberLabel {
+                catalog.reload()
                 catalog.setDefault(label.map(DownloadLabelCatalog.DefaultGroup.named) ?? .ungrouped)
             }
-            request.submit(selected, label)
+            // Ownership passes to the action service once the user confirms.
+            // Dismissing the editor must not cancel a committed batch.
+            let request = request
+            Task { @MainActor in
+                await GalleryActionService.shared.download(request.galleries, placement: placement, quality: selected)
+                await request.didSubmit?()
+            }
             close()
         }
     }

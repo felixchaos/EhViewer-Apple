@@ -341,6 +341,12 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    public func downloadLabelName(id: Int64) throws -> String? {
+        try dbQueue.read { db in
+            try DownloadLabelRecord.fetchOne(db, key: id)?.label
+        }
+    }
+
     public func containsDownloadLabel(_ name: String) throws -> Bool {
         try dbQueue.read { db in
             try DownloadLabelRecord.filter(Column("label") == name).fetchCount(db) != 0

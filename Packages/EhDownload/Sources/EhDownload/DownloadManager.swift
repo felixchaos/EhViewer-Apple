@@ -279,11 +279,44 @@ public actor DownloadManager {
         return try !DownloadFolderQuality.canUse(directory, quality: quality)
     }
 
+    public enum StartPlacement: Equatable, Sendable {
+        case ungrouped
+        case group(Int64)
+        case existingOnly
+    }
+
+    public func hasNewGallery(in galleries: [GalleryInfo]) -> Bool {
+        let existing = Set(downloadQueue.map { $0.gallery.gid })
+        return galleries.contains {
+            !existing.contains($0.gid) && !OfflineGallery.isImported(gid: $0.gid, token: $0.token)
+        }
+    }
+
+    /// Resolve a stable group identity inside the same actor turn as enqueueing.
+    /// A removed group falls back to ungrouped, never to the current default.
+    public func startDownload(gallery: GalleryInfo, placement: StartPlacement,
+                              quality: DownloadQuality? = nil) -> StartOutcome {
+        startDownload(gallery: gallery, quality: quality, allowsNew: placement != .existingOnly) {
+            if case .group(let id) = placement { return try database.downloadLabelName(id: id) }
+            return nil
+        }
+    }
+
     /// Classify and apply the request under one actor turn. An existing
     /// transfer retains its label, progress and files.
     @discardableResult
     public func startDownload(gallery: GalleryInfo, label: String? = nil, quality: DownloadQuality? = nil,
                               requiresExistingLabel: Bool = false) async -> StartOutcome {
+        startDownload(gallery: gallery, quality: quality, allowsNew: true) {
+            if requiresExistingLabel, let label {
+                return try database.containsDownloadLabel(label) ? label : nil
+            }
+            return label
+        }
+    }
+
+    private func startDownload(gallery: GalleryInfo, quality: DownloadQuality?, allowsNew: Bool,
+                               resolveLabel: () throws -> String?) -> StartOutcome {
         guard !OfflineGallery.isImported(gid: gallery.gid, token: gallery.token) else {
             return .offlineImport
         }
@@ -301,18 +334,12 @@ public actor DownloadManager {
             }
         }
 
+        guard allowsNew else { return .unavailable }
         let selected = quality ?? AppSettings.shared.defaultDownloadQuality
         let task: DownloadTask
         do {
             if try retainedDownloadConflicts(with: gallery, quality: selected) { return .retainedFiles }
-            let assignedLabel: String?
-            if requiresExistingLabel, let label {
-                // A remembered or just-deleted group cannot create new orphaned rows.
-                assignedLabel = try database.containsDownloadLabel(label) ? label : nil
-            } else {
-                assignedLabel = label
-            }
-            task = DownloadTask(gallery: gallery, label: assignedLabel, quality: selected)
+            task = DownloadTask(gallery: gallery, label: try resolveLabel(), quality: selected)
             try database.insertDownload(DownloadTaskPersistence.record(for: task))
         } catch {
             return .unavailable

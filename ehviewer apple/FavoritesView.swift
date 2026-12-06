@@ -416,14 +416,9 @@ struct FavoritesView: View {
     /// 批量下载选中的云端收藏
     private func batchDownloadCloud() {
         let selected = cloudGalleries.filter { cloudSelection.contains($0.gid) }
-        downloadSetup?(DownloadSetupRequest(galleries: selected) { quality, _ in
-            Task {
-                for info in selected {
-                    await GalleryActionService.shared.startDownload(gallery: info, quality: quality)
-                }
-                isCloudSelecting = false
-                cloudSelection.removeAll()
-            }
+        downloadSetup?(DownloadSetupRequest(galleries: selected) {
+            isCloudSelecting = false
+            cloudSelection.removeAll()
         })
     }
 
@@ -817,12 +812,7 @@ struct FavoritesView: View {
 
     private func batchDownloadSelected() {
         let selected = localFavorites.filter { selectedGids.contains($0.gid) }.map { $0.toGalleryInfo() }
-        downloadSetup?(DownloadSetupRequest(galleries: selected) { quality, _ in
-            Task {
-                for gallery in selected {
-                    await GalleryActionService.shared.startDownload(gallery: gallery, quality: quality)
-                }
-            }
+        downloadSetup?(DownloadSetupRequest(galleries: selected) {
             isSelectMode = false
             selectedGids.removeAll()
         })
