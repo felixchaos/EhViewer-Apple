@@ -1466,6 +1466,14 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
         XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[1]) + 60)
         XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[2]) + 60)
+
+        // A passive open and close must not recreate the reset resume key.
+        app.buttons["reader-close"].tap()
+        XCTAssertTrue(app.buttons["reader-close"].waitForNonExistence(timeout: 6))
+        tab("首页", in: app)
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertFalse(resume.label.contains("1 / 3 页"))
+        XCTAssertFalse(resume.staticTexts["1 / 3 页 · 33%"].exists)
     }
 
     @MainActor private func checkMountedImport(nativePicker: Bool, clearResume: Bool = false) {

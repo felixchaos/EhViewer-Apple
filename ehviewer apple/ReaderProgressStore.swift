@@ -15,12 +15,14 @@ nonisolated struct ReaderProgressStore {
         defaults.object(forKey: key(for: galleryID)) as? Int
     }
 
+    @MainActor
     func save(_ page: Int, for galleryID: Int64) {
         defaults.set(page, forKey: key(for: galleryID))
     }
 
     /// Clears only the selected saved pages, leaving History and the recent target intact.
     /// Returns true when the Home resume snapshot needs to be refreshed.
+    @MainActor
     @discardableResult
     func resetSavedPages(for galleryIDs: Set<Int64>) -> Bool {
         let refreshResume = recentGalleryID.map { galleryIDs.contains($0) && savedPage(for: $0) != nil } ?? false
@@ -52,14 +54,14 @@ nonisolated struct ReaderProgressStore {
         defaults.removeObject(forKey: Self.recentTimeKey)
     }
 
-    /// Nil means to keep the current page. In particular, an explicit but
-    /// out-of-range request must not silently become a resume.
+    /// Nil means no persisted page or valid request. An out-of-range
+    /// explicit request must not silently become a resume.
     func openingPage(for galleryID: Int64, requested: Int?, pageCount: Int) -> Int? {
         if let requested {
             return (0..<max(0, pageCount)).contains(requested) ? requested : nil
         }
         guard pageCount > 0, let saved = savedPage(for: galleryID) else { return nil }
-        return min(saved, pageCount - 1)
+        return min(max(0, saved), pageCount - 1)
     }
 
     private func key(for galleryID: Int64) -> String { "reading_progress_\(galleryID)" }

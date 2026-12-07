@@ -395,7 +395,7 @@ struct HistoryView: View {
     private func resumeReading(_ record: HistoryRecord) {
         resumeItem = ReaderLaunchItem(
             gid: record.gid, token: record.token, pages: record.pages, previewSet: nil,
-            initialPage: ReaderProgressStore().savedPage(for: record.gid)
+            initialPage: nil
         )
     }
 

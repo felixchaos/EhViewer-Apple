@@ -394,6 +394,64 @@ struct ReaderOpeningTests {
         }
     }
 
+    @Test func twoSessionsKeepIndependentPagesAndOnlyActiveTurnChangesSharedResume() throws {
+        try withStore { progress, _ in
+            let a = ReaderViewModel()
+            let b = ReaderViewModel()
+            for reader in [a, b] {
+                _ = reader.prepareForGallery(targetGid: 42, targetToken: "fixture")
+                reader.totalPages = 9
+                reader.startPageInput()
+            }
+            a.resolveOpeningPage(1, progress: progress)
+            b.resolveOpeningPage(nil, progress: progress)
+            #expect(b.currentPage == 1)
+            #expect(b.navigate(.jump(5), progress: progress)?.page == 5)
+            #expect(a.currentPage == 1)
+
+            a.stopPageInput()
+            a.resolveOpeningPage(1, progress: progress)
+            #expect(progress.savedPage(for: 42) == 5)
+            let resumed = ReaderViewModel()
+            _ = resumed.prepareForGallery(targetGid: 42, targetToken: "fixture")
+            resumed.totalPages = 9
+            resumed.resolveOpeningPage(nil, progress: progress)
+            #expect(resumed.currentPage == 5)
+            #expect(b.currentPage == 5)
+            #expect(a.navigate(.jump(7), progress: progress) == nil)
+            #expect(b.navigate(.step(forward: false, automatic: false), progress: progress)?.page == 4)
+            #expect(progress.savedPage(for: 42) == 4)
+            b.stopPageInput()
+        }
+    }
+
+    @Test func mountedReaderDoesNotRestoreResetUntilNewPageSelection() throws {
+        try withStore { progress, _ in
+            let mounted = ReaderViewModel()
+            _ = mounted.prepareForGallery(targetGid: 42, targetToken: "fixture")
+            mounted.totalPages = 9
+            mounted.startPageInput()
+            mounted.resolveOpeningPage(5, progress: progress)
+            progress.resetSavedPages(for: [42])
+            mounted.resolveOpeningPage(5, progress: progress)
+            #expect(mounted.currentPage == 5)
+            #expect(progress.savedPage(for: 42) == nil)
+
+            mounted.stopPageInput()
+            #expect(progress.savedPage(for: 42) == nil)
+            let reopened = ReaderViewModel()
+            _ = reopened.prepareForGallery(targetGid: 42, targetToken: "fixture")
+            reopened.totalPages = 9
+            reopened.startPageInput()
+            reopened.resolveOpeningPage(nil, progress: progress)
+            #expect(reopened.currentPage == 0)
+            #expect(progress.savedPage(for: 42) == nil)
+            #expect(reopened.navigate(.jump(2), progress: progress)?.page == 2)
+            #expect(progress.savedPage(for: 42) == 2)
+            reopened.stopPageInput()
+        }
+    }
+
     @Test func sameGalleryReentryResynchronizesAllReaderAnchors() throws {
         try withStore { progress, _ in
             let vm = ReaderViewModel()
@@ -420,8 +478,7 @@ struct ReaderOpeningTests {
 
             vm.applyOpeningPage(12, galleryID: 42, progress: progress)
             #expect(vm.currentPage == 3)
-            vm.saveReadingProgress(for: 42, progress: progress)
-            #expect(progress.savedPage(for: 42) == 3)
+            #expect(progress.savedPage(for: 42) == 7)
         }
     }
 }

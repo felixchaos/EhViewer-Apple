@@ -649,14 +649,13 @@ struct ImageReaderView: View {
         vm.discardSpreadComposition()
         #endif
         vm.stopPageInput()
-        if vm.totalPages > 0 {
-            vm.saveReadingProgress(for: gid)
-            #if os(iOS)
-            if ReaderProgressStore().recentGalleryID == gid {
-                NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
-            }
-            #endif
+        #if os(iOS)
+        // The mounted Home list can refresh after dismissal, but a window
+        // closing must never publish its local page as the shared resume.
+        if vm.totalPages > 0, ReaderProgressStore().recentGalleryID == gid {
+            NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
         }
+        #endif
     }
 
     /// Keep known history and local metadata when no detail has been loaded.

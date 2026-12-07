@@ -303,7 +303,7 @@ class ReaderViewModel {
             #endif
             verticalPositionRequest = .init(page: target, waitsForLayout: false)
         }
-        progress.save(target, for: gid)
+        persistPageSelection(in: progress)
         pageTurnTask?.cancel()
         preloadTask?.cancel()
         let selection = pageSelectionGeneration
@@ -1006,6 +1006,11 @@ class ReaderViewModel {
 
     // MARK: - Reader Session
 
+    private struct OpeningRequest: Equatable {
+        let page: Int?
+    }
+    @ObservationIgnored private var appliedOpeningRequest: OpeningRequest?
+
     /// Opens (or re-enters) a gallery independently of the reader's layout.
     /// Check local storage before exposing the page count to the UI: rendering
     /// can start per-page loading as soon as pages become available.
@@ -1035,9 +1040,8 @@ class ReaderViewModel {
 
         // A cached gallery may still open at a different thumbnail or at the
         // saved resume page. Cache identity is not a navigation policy.
-        let previous = currentPage
-        applyOpeningPage(initialPage, galleryID: gid)
-        if currentPage != previous { saveReadingProgress(for: gid) }
+        guard !Task.isCancelled, self.gid == gid, self.token == token else { return }
+        resolveOpeningPage(initialPage)
         if needsLoad {
             await loadCurrentPage()
         } else {
@@ -1045,9 +1049,25 @@ class ReaderViewModel {
         }
     }
 
+    /// Resolves launch intent once per gallery and distinct thumbnail choice.
+    /// Reappearing in the same session must not reapply a launch-time selection.
+    func resolveOpeningPage(_ requested: Int?, progress: ReaderProgressStore = .init()) {
+        let request = OpeningRequest(page: requested)
+        guard totalPages > 0, appliedOpeningRequest != request else { return }
+        appliedOpeningRequest = request
+        applyOpeningPage(requested, galleryID: gid, progress: progress)
+        // Passive resume only reads progress, including if the saved page
+        // must be clamped to this session's available pages.
+        if let requested, (0..<totalPages).contains(requested) {
+            persistPageSelection(in: progress)
+        }
+    }
+
     func applyOpeningPage(_ requested: Int?, galleryID: Int64, progress: ReaderProgressStore = .init()) {
         if let page = progress.openingPage(for: galleryID, requested: requested, pageCount: totalPages) {
             currentPage = page
+        } else if requested == nil, totalPages > 0 {
+            currentPage = 0
         }
         // SwiftUI's onChange does not apply initial scroll values. Keep the
         // presentation anchors coherent even when the logical page stays put.
@@ -1064,8 +1084,8 @@ class ReaderViewModel {
         }
     }
 
-    func saveReadingProgress(for galleryID: Int64, progress: ReaderProgressStore = .init()) {
-        progress.save(currentPage, for: galleryID)
+    private func persistPageSelection(in progress: ReaderProgressStore) {
+        progress.save(currentPage, for: gid)
     }
 
     // MARK: - Context Switch (画廊切换身份守卫)
@@ -1095,6 +1115,7 @@ class ReaderViewModel {
     /// 彻底重置所有状态 — 在加载新画廊前调用
     /// UI 会因 totalPages == 0 立即切入 Loading 状态
     private func resetState() {
+        appliedOpeningRequest = nil
         #if os(iOS)
         discardSpreadComposition()
         #endif
