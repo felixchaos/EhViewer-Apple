@@ -4,7 +4,7 @@ import UIKit
 import XCTest
 
 final class FavoritesOfflineUITests: XCTestCase {
-    @MainActor private func launch(cloud: String, importID: String? = nil, nativePicker: Bool = false, launchPage: Int? = nil, localReader: Bool = false, historyTag: Bool = false, clearFinished: Bool = false, downloadSort: Bool = false, workspaces: Bool = false, reimportResume: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(cloud: String, importID: String? = nil, nativePicker: Bool = false, launchPage: Int? = nil, localReader: Bool = false, historyTag: Bool = false, clearFinished: Bool = false, downloadSort: Bool = false, workspaces: Bool = false, reimportResume: Bool = false, archiveSharing: Bool = false, archiveDelay: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
@@ -18,6 +18,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         if clearFinished { app.launchEnvironment["EH_FIXTURE_CLEAR_FINISHED"] = "1" }
         if downloadSort { app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1" }
         if workspaces { app.launchEnvironment["EH_FIXTURE_WORKSPACES"] = "1" }
+        if archiveSharing { app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SHARE_ID"] = UUID().uuidString }
+        if archiveDelay { app.launchEnvironment["EH_FIXTURE_ARCHIVE_DELAY"] = "1" }
         app.launch()
         return app
     }
@@ -2194,11 +2196,11 @@ final class FavoritesOfflineUITests: XCTestCase {
     }
 
     @MainActor func testCompletedDownloadAirDropOpensSystemShareSheet() {
-        continueAfterFailure = false
-        let app = launch(cloud: "empty", launchPage: 4, localReader: true, downloadSort: true)
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(cloud: "empty", launchPage: 4, localReader: true, downloadSort: true, archiveSharing: true)
         let completed = app.staticTexts["Sort Fixture Zebra"].firstMatch
         let paused = app.staticTexts["Sort Fixture Apple"].firstMatch
-        XCTAssertTrue(completed.waitForExistence(timeout: 8))
+        XCTAssertTrue(completed.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(paused.waitForExistence(timeout: 8))
         let airDrop = app.buttons["download-row-airdrop"].firstMatch
         paused.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
@@ -2217,6 +2219,46 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(archiveName.waitForExistence(timeout: 5))
         XCTAssertTrue(archiveName.label.hasPrefix("Sort Fixture Zebra"))
         XCTAssertTrue(archiveType.label.localizedCaseInsensitiveContains("zip"))
+        activity.buttons["header.closeButton"].tap()
+        XCTAssertTrue(activity.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(completed.isHittable)
+        XCTAssertFalse(app.alerts["分享失败"].exists)
+    }
+
+    @MainActor func testLeavingDownloadsRetiresArchiveAndReopeningLetsItShare() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(cloud: "empty", launchPage: 4, localReader: true, downloadSort: true, archiveSharing: true, archiveDelay: true)
+        let completed = app.staticTexts["Sort Fixture Zebra"].firstMatch
+        let airDrop = app.buttons["download-row-airdrop"].firstMatch
+        let cancel = app.buttons["downloads-cancel-archive"].firstMatch
+        let activity = app.otherElements["ActivityListView"].firstMatch
+        let home = app.buttons["首页"].firstMatch
+        let downloads = app.buttons["下载"].firstMatch
+
+        func begin() {
+            XCTAssertTrue(completed.waitForExistence(timeout: 6), app.debugDescription)
+            completed.press(forDuration: 0.8)
+            XCTAssertTrue(airDrop.waitForExistence(timeout: 5))
+            airDrop.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.5)).tap()
+            XCTAssertTrue(cancel.waitForExistence(timeout: 3))
+        }
+        begin()
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(completed.isHittable)
+
+        begin()
+        XCTAssertTrue(home.isHittable)
+        home.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(activity.waitForExistence(timeout: 6.5))
+        downloads.tap()
+
+        begin()
+        XCTAssertTrue(activity.waitForExistence(timeout: 10), app.debugDescription)
+        let archiveName = activity.descendants(matching: .any)["LP.CaptionBar.TopCaption"].firstMatch
+        XCTAssertTrue(archiveName.waitForExistence(timeout: 6))
+        XCTAssertTrue(archiveName.label.hasPrefix("Sort Fixture Zebra"))
         activity.buttons["header.closeButton"].tap()
         XCTAssertTrue(activity.waitForNonExistence(timeout: 5))
         XCTAssertTrue(completed.isHittable)

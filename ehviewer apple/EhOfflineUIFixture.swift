@@ -469,9 +469,25 @@ enum EhOfflineUIFixture {
     private static let downloadGroupMoveFixture =
         ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_GROUP_MOVE"] == "1"
 
+    private static let downloadShareFixtureBase: Int64? = {
+        let raw = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SHARE_ID"]
+        guard let raw, UUID(uuidString: raw) != nil,
+              let part = Int64(raw.prefix(8), radix: 16) else { return nil }
+        return 910_000_000_000 + part * 2
+    }()
+
+    private static var downloadSortCompletedID: Int64 {
+        downloadShareFixtureBase ?? (downloadGroupMoveFixture ? 900010055030 : 900010000025)
+    }
+
+    private static var downloadSortPausedID: Int64 {
+        if let base = downloadShareFixtureBase { return base + 1 }
+        return downloadGroupMoveFixture ? 900010055031 : 900010000026
+    }
+
     static var downloadSortIDs: Set<Int64>? {
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1" else { return nil }
-        return downloadGroupMoveFixture ? [900010055030, 900010055031] : [900010000025, 900010000026]
+        return [downloadSortCompletedID, downloadSortPausedID]
     }
 
     static var downloadSortArchiveTitle: String? {
@@ -532,7 +548,7 @@ enum EhOfflineUIFixture {
             AppSettings.shared.thumbSize = value
         }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] == "1" ||
-            downloadGroupMoveFixture {
+            downloadGroupMoveFixture || downloadShareFixtureBase != nil {
             AppSettings.shared.recentDownloadLabel = nil
         }
         if downloadGroupMoveFixture {
@@ -974,14 +990,14 @@ enum EhOfflineUIFixture {
         let clearFinished = ProcessInfo.processInfo.environment["EH_FIXTURE_CLEAR_FINISHED"] == "1"
         let sort = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1"
         let completed = sort
-            ? GalleryInfo(gid: downloadGroupMoveFixture ? 900010055030 : 900010000025,
+            ? GalleryInfo(gid: downloadSortCompletedID,
                           token: "fixture", title: downloadGroupMoveFixture ? "Batch move first fixture" : "Sort Fixture Zebra",
                           category: .manga, rating: 2, pages: 3)
             : clearFinished
                 ? GalleryInfo(gid: 900010000010, token: "fixture", title: "Synthetic cleared download", pages: 3)
                 : synthetic
         let paused = sort
-            ? GalleryInfo(gid: downloadGroupMoveFixture ? 900010055031 : 900010000026,
+            ? GalleryInfo(gid: downloadSortPausedID,
                           token: "fixture", title: downloadGroupMoveFixture ? "Batch move second fixture" : "Sort Fixture Apple",
                           category: .misc, rating: 4, pages: 2)
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)

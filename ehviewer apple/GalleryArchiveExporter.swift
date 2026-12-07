@@ -31,7 +31,7 @@ nonisolated enum GalleryArchiveExporter {
     }
 
     /// Retain independent snapshots even when their suggested filenames match.
-    static func exportZip(for gallery: GalleryInfo) async throws -> URL {
+    static func exportZip(for gallery: GalleryInfo) async throws -> ExportedArchive {
         guard let dir = await AppDownloadRuntime.manager.localGalleryDirectory(gid: gallery.gid) else {
             throw ExportError.notDownloaded
         }
@@ -41,7 +41,7 @@ nonisolated enum GalleryArchiveExporter {
     static func exportZip(
         from dir: URL, pageCount: Int, title: String,
         stagingRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent("EhViewerArchiveShare", isDirectory: true)
-    ) async throws -> URL {
+    ) async throws -> ExportedArchive {
         guard pageCount > 0 else { throw ExportError.empty }
         try Task.checkCancellation()
 
@@ -54,17 +54,19 @@ nonisolated enum GalleryArchiveExporter {
             if !keepSnapshot { try? FileManager.default.removeItem(at: folder) }
         }
 
-        // NSFileCoordinator 的打包是同步阻塞的，挪到后台线程
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result {
-                    try createArchive(from: dir, pageCount: pageCount, in: folder, destination: destination)
-                })
-            }
+        // Coordination and file copying can block. Cancel the worker between
+        // pages; a copy or coordination already in progress may still finish.
+        let work = Task.detached(priority: .userInitiated) {
+            try createArchive(from: dir, pageCount: pageCount, in: folder, destination: destination)
+        }
+        try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
         }
         try Task.checkCancellation()
         keepSnapshot = true
-        return destination
+        return ExportedArchive(url: destination, stagingDirectory: folder)
     }
 
     private static func createArchive(from dir: URL, pageCount: Int, in folder: URL, destination: URL) throws {
@@ -76,6 +78,7 @@ nonisolated enum GalleryArchiveExporter {
 
         var hasPages = false
         for index in 0..<pageCount {
+            try Task.checkCancellation()
             guard let source = SpiderDen.findImageFile(in: dir, index: index),
                   try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
             else { continue }
@@ -83,6 +86,7 @@ nonisolated enum GalleryArchiveExporter {
             hasPages = true
         }
         guard hasPages else { throw ExportError.empty }
+        try Task.checkCancellation()
 
         var coordinatorError: NSError?
         var thrown: Error?
@@ -109,8 +113,13 @@ nonisolated enum GalleryArchiveExporter {
     }
 }
 
-/// sheet(item:) 的包装
-struct ExportedArchive: Identifiable {
+/// Owns exactly one staged snapshot; discarding it cannot affect another export.
+nonisolated struct ExportedArchive: Identifiable, Sendable {
     let url: URL
+    fileprivate let stagingDirectory: URL
     var id: String { url.path }
+
+    func discard() {
+        try? FileManager.default.removeItem(at: stagingDirectory)
+    }
 }

@@ -217,9 +217,7 @@ struct DownloadsView: View {
             }
         }
     }
-    @State private var isExporting = false
-    @State private var exportError: String?
-    @State private var exportedZip: ExportedArchive?
+    @State private var archive = DownloadArchiveSession()
 
     // MARK: - 标签管理
     @State private var showNewLabelAlert = false
@@ -355,7 +353,7 @@ struct DownloadsView: View {
                     ScrollViewReader { proxy in
                         downloadContent(visible, scope: all)
                             #if os(iOS)
-                            .ehWorkspaceFastScroll(.downloads, enabled: visible.count > 1 && !isExporting)
+                            .ehWorkspaceFastScroll(.downloads, enabled: visible.count > 1 && !archive.isPreparing)
                             #endif
                             #if os(iOS)
                             .task(id: pendingReflow?.id) {
@@ -523,6 +521,11 @@ struct DownloadsView: View {
         } message: {
             Text(offlineImportError ?? "")
         }
+        .modifier(DownloadArchivePresentation(session: archive))
+        .onChange(of: workspaceIsActive) { _, active in
+            if !active { archive.retire() }
+        }
+        .onDisappear { archive.retire() }
         .onReceive(NotificationCenter.default.publisher(for: DownloadLabelCatalog.assignmentsDidChange)) { note in
             if let change = note.object as? DownloadLabelCatalog.Change, selectedLabel == change.oldName {
                 selectedLabel = change.newName ?? ""
@@ -743,34 +746,16 @@ struct DownloadsView: View {
 
     // MARK: - 过滤后的任务列表
 
-    private enum ArchiveDestination {
-        case share, airDrop
-    }
-
-    private func shareGallery(_ gallery: GalleryInfo, via destination: ArchiveDestination = .share) async {
-        guard !isExporting, exportedZip == nil else { return }
-        isExporting = true
-        defer { isExporting = false }
-        do {
-            let url = try await GalleryArchiveExporter.exportZip(for: gallery)
-            try Task.checkCancellation()
-            #if os(macOS)
-            if destination == .airDrop {
-                guard let service = NSSharingService(named: .sendViaAirDrop),
-                      service.canPerform(withItems: [url]) else {
-                    exportError = String(localized: "隔空投送不可用。可改用 ZIP 分享。")
-                    return
-                }
-                service.perform(withItems: [url])
-                return
+    private func shareGallery(_ gallery: GalleryInfo, via destination: DownloadArchiveSession.Destination = .share) {
+        guard workspaceIsActive else { return }
+        archive.start(destination) {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.enabled,
+               ProcessInfo.processInfo.environment["EH_FIXTURE_ARCHIVE_DELAY"] == "1" {
+                try await Task.sleep(for: .seconds(6))
             }
             #endif
-            // On iOS the system share sheet lets the user choose AirDrop and select a recipient.
-            exportedZip = ExportedArchive(url: url)
-        } catch is CancellationError {
-            return
-        } catch {
-            exportError = error.localizedDescription
+            return try await GalleryArchiveExporter.exportZip(for: gallery)
         }
     }
 
@@ -1619,8 +1604,8 @@ struct DownloadsView: View {
                                                       root: AppDownloadRuntime.manager.finishedDeletionRoot)
                         showSingleDeleteConfirm = true
                     },
-                    share: { Task { await shareGallery(task.gallery) } },
-                    airDrop: { Task { await shareGallery(task.gallery, via: .airDrop) } }
+                    share: { shareGallery(task.gallery) },
+                    airDrop: { shareGallery(task.gallery, via: .airDrop) }
                 )
             )
         }
@@ -1655,35 +1640,6 @@ struct DownloadsView: View {
                         value: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace)))
                 }
             }
-        }
-        .overlay {
-            if isExporting {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在打包…").font(.footnote).foregroundStyle(.secondary)
-                }
-                .padding(20)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            }
-        }
-        .alert("分享失败", isPresented: Binding(
-            get: { exportError != nil },
-            set: { if !$0 { exportError = nil } }
-        )) {
-            Button("好") { exportError = nil }
-        } message: {
-            Text(exportError ?? "")
-        }
-        .sheet(item: $exportedZip) { archive in
-            #if os(iOS)
-            ShareSheet(items: [archive.url])
-            #else
-            // macOS: 直接在 Finder 里定位打包好的 zip
-            Color.clear.onAppear {
-                NSWorkspace.shared.activateFileViewerSelecting([archive.url])
-                exportedZip = nil
-            }
-            #endif
         }
         #if os(iOS)
         .fullScreenCover(item: $readerGallery) { gallery in

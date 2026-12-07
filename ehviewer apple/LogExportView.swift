@@ -126,9 +126,16 @@ struct LogExportView: View {
 #if os(iOS)
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onCompletion: (@MainActor (Bool) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let onCompletion {
+            controller.completionWithItemsHandler = { _, completed, _, _ in
+                Task { @MainActor in onCompletion(completed) }
+            }
+        }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
