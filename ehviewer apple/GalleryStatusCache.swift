@@ -28,7 +28,7 @@ final class GalleryStatusCache {
     private var downloadedGids: Set<Int64> = []
     private var favoritedGids: Set<Int64> = []
     private var changedCloudSlots: [Int64: Int] = [:]
-    @ObservationIgnored private var cloudFavoriteGeneration = UUID()
+    private var cloudFavoriteGeneration = UUID()
     private(set) var isLoaded = false
 
     private init() {

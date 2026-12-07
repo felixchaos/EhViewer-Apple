@@ -280,6 +280,18 @@ enum EhOfflineUIFixture {
         }
     }
 
+    static var detailSessionFixture: Bool { galleryInfoMode == "detail-session" }
+
+    static func rotateDetailSession(gid: Int64, token: String) {
+        guard detailSessionFixture, gid == galleryInfoChild.gid, token == galleryInfoChild.token else { return }
+        AccountProfileStore.shared.broadcastSessionChange()
+        var info = galleryInfoChild
+        info.title = "Atlas in the New Session"
+        GalleryCache.shared.putDetail(.init(info: info, comments: .init(comments: [
+            .init(id: 709, user: "New session fixture", comment: "Current comments only")
+        ])))
+    }
+
     private static let galleryInfoChild = GalleryInfo(
         gid: 900010019001, token: "aabbccddee", title: "Field Atlas [Spring] & Sky+",
         titleJpn: "野外図鑑", thumb: coverSearchFixtureURL?.absoluteString, category: .misc, posted: "2025-05-06 07:08",
@@ -679,6 +691,9 @@ enum EhOfflineUIFixture {
                 archiveUrl: galleryResourceFixture ? "https://fixture.invalid/archiver.php" : nil,
                 parent: parentLink, visible: "Yes", language: "Japanese", size: "12.50 MB",
                 favoriteCount: 6, isFavorited: true, ratingCount: 17,
+                comments: detailSessionFixture ? .init(comments: [
+                    .init(id: 708, user: "Old session fixture", comment: "Old comments only")
+                ]) : .init(),
                 newVersions: seedGalleryVersions()))
             GalleryCache.shared.putDetail(.init(info: galleryInfoParent))
         }

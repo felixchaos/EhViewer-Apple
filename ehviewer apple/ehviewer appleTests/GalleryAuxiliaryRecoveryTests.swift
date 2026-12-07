@@ -276,6 +276,38 @@ struct GalleryAuxiliaryRecoveryTests {
     }
 
     @MainActor
+    @Test func replacedDetailSessionRejectsLateDetailAndCommentUpdates() async {
+        let model = GalleryDetailViewModel()
+        let gid: Int64 = 9700019
+        let token = "fixture"
+        let status = GalleryStatusCache.shared
+        let original = GalleryDetailScope(gid: gid, token: token, session: status.cloudFavoriteContext)
+        let started = Gate(), release = Gate()
+        let old = Task {
+            await model.activate(original) { _ in
+                started.open()
+                await release.wait()
+                return .init(info: .init(gid: gid, token: token, title: "Old"))
+            }
+        }
+        await started.wait()
+        status.resetCloudState()
+        let current = GalleryDetailScope(gid: gid, token: token, session: status.cloudFavoriteContext)
+        await model.activate(current) { _ in
+            .init(info: .init(gid: gid, token: token, title: "Current"))
+        }
+        release.open()
+        await old.value
+        model.updateComments(.init(comments: [.init(id: 100)]), scope: original)
+        #expect(model.detail?.info.title == "Current")
+        #expect(model.comments.isEmpty)
+        #expect(!model.isLoading)
+        model.updateComments(.init(comments: [.init(id: 200)]), scope: current)
+        #expect(model.comments.map(\.id) == [200])
+        #expect(GalleryCache.shared.getDetail(gid: gid)?.comments.comments.map(\.id) == [200])
+        GalleryCache.shared.removeDetail(gid: gid)
+    }
+
     private final class Gate {
         private var opened = false
         private var waiter: CheckedContinuation<Void, Never>?

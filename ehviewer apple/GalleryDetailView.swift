@@ -217,6 +217,11 @@ struct GalleryDetailView: View {
         Binding(get: { navigation.versionPicker }, set: { if $0 == nil { navigation.dismissPicker() } })
     }
 
+    private var detailScope: GalleryDetailScope {
+        GalleryDetailScope(gid: gallery.gid, token: gallery.token,
+                           session: GalleryActionService.shared.cloudFavoriteContext)
+    }
+
     private func openDetailChild(_ destination: GalleryDetailNavigation.Destination) {
         guard workspaceIsActive else { return }
         navigation.push(destination)
@@ -361,12 +366,10 @@ struct GalleryDetailView: View {
             if let readerLaunch { readerLaunch.reader() }
         }
         #endif
-        .task(id: gallery) {
-            // Popping a child route is not a new gallery load. Removing and readding
-            // the detail sections can otherwise reset a scrolled parent on return.
-            guard !vm.hasCurrentDetail(gid: gallery.gid, token: gallery.token) else { return }
-            vm.reset()
-            await vm.loadDetail(gid: gallery.gid, token: gallery.token)
+        .task(id: detailScope) { [scope = detailScope] in
+            // Native Back can remount the surface, but only a new gallery or
+            // committed session should replace a loaded snapshot.
+            await vm.activate(scope)
         }
         .onReceive(NotificationCenter.default.publisher(for: .galleryFavoriteChanged)) { note in
             if note.userInfo?["localBulk"] as? Bool == true {
@@ -377,9 +380,6 @@ struct GalleryDetailView: View {
             guard note.userInfo?["gid"] as? Int64 == gallery.gid else { return }
             vm.favoriteDidChange(local: note.userInfo?["local"] as? Bool,
                                  cloudSlot: note.userInfo?["cloudSlot"] as? Int)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
-            vm.favoriteDidChange(local: nil, cloudSlot: -1)
         }
         // Fix F3-2: 每次详情页出现时重新查询下载状态 (解决导航栈返回时状态不同步)
         .onAppear {
@@ -669,7 +669,10 @@ struct GalleryDetailView: View {
                 gid: gallery.gid, token: gallery.token,
                 apiUid: vm.detail?.apiUid ?? -1, apiKey: vm.detail?.apiKey ?? "",
                 initialComments: vm.comments, hasMore: vm.hasMoreComments,
-                onChanged: { vm.updateComments($0, gid: gallery.gid, token: gallery.token) }
+                onChanged: { list, session in
+                    vm.updateComments(list, scope: GalleryDetailScope(
+                        gid: gallery.gid, token: gallery.token, session: session))
+                }
             )
         }
     }
@@ -1258,11 +1261,18 @@ struct GalleryDetailView: View {
 
 // MARK: - ViewModel
 
+/// Gallery identity and the committed account/site generation travel together.
+struct GalleryDetailScope: Equatable {
+    let gid: Int64
+    let token: String
+    let session: CloudFavoriteContext
+}
+
 @MainActor @Observable
 class GalleryDetailViewModel {
     private(set) var isLoading = false
     private var detailLoadID: UUID?
-    private var loadedDetailContext: CloudFavoriteContext?
+    private var loadedDetailScope: GalleryDetailScope?
     var errorMessage: String?
     var detail: GalleryDetail?
     private var favoriteMutationInFlight = false
@@ -1270,7 +1280,6 @@ class GalleryDetailViewModel {
     var isFavorited: Bool { favoriteState.isFavorited }
     var downloadState: Int = DownloadManager.stateInvalid
     private(set) var ratingPending = false
-    var isLoadingComments = false
     /// Perf P0-5: 一次性读取阅读进度，避免 body 中读 UserDefaults
     var hasReadingProgress = false
     /// Perf P0-4: 预处理后的评论 (HTML 已剥离，避免 body 中执行 regex)
@@ -1332,15 +1341,24 @@ class GalleryDetailViewModel {
         downloadPollingTask?.cancel()
         downloadPollingTask = nil
         detailLoadID = nil
-        loadedDetailContext = nil
+        loadedDetailScope = nil
         isLoading = false
         errorMessage = nil
         detail = nil
         favoriteState = .init(local: false, cloud: false)
         downloadState = DownloadManager.stateInvalid
-        isLoadingComments = false
         hasReadingProgress = false
         processedComments = []
+    }
+
+    func activate(_ scope: GalleryDetailScope, fetchDetail: ((String) async throws -> GalleryDetail)? = nil) async {
+        guard !Task.isCancelled, isCurrentSession(scope), loadedDetailScope != scope else { return }
+        reset()
+        await loadDetail(gid: scope.gid, token: scope.token, fetchDetail: fetchDetail)
+    }
+
+    private func isCurrentSession(_ scope: GalleryDetailScope) -> Bool {
+        scope.session == GalleryActionService.shared.cloudFavoriteContext
     }
 
     func loadDetail(
@@ -1360,10 +1378,10 @@ class GalleryDetailViewModel {
             }
         }
 
-        let context = GalleryActionService.shared.cloudFavoriteContext
+        let scope = GalleryDetailScope(gid: gid, token: token,
+                                       session: GalleryActionService.shared.cloudFavoriteContext)
         func isCurrent() -> Bool {
-            !Task.isCancelled && detailLoadID == requestID
-                && context == GalleryActionService.shared.cloudFavoriteContext
+            !Task.isCancelled && detailLoadID == requestID && isCurrentSession(scope)
         }
 
         do {
@@ -1406,7 +1424,7 @@ class GalleryDetailViewModel {
             self.detail = isCached ? GalleryCache.shared.getDetail(gid: gid).flatMap {
                 $0.info.token == token ? $0 : nil
             } ?? result : result
-            loadedDetailContext = context
+            loadedDetailScope = scope
             applyFavoriteState(gid: gid, cloud: self.detail?.isFavorited ?? result.isFavorited,
                                readLocal: readLocalFavorite)
             downloadState = dlState
@@ -1421,11 +1439,6 @@ class GalleryDetailViewModel {
                 errorMessage = EhError.localizedMessage(for: error)
             }
         }
-    }
-
-    func hasCurrentDetail(gid: Int64, token: String) -> Bool {
-        detail?.info.gid == gid && detail?.info.token == token
-            && loadedDetailContext == GalleryActionService.shared.cloudFavoriteContext
     }
 
     private func applyFavoriteState(gid: Int64, cloud: Bool, readLocal: (() throws -> Bool)?) {
@@ -1484,8 +1497,10 @@ class GalleryDetailViewModel {
         }
     }
 
-    func updateComments(_ list: GalleryCommentList, gid: Int64, token: String) {
-        guard var current = detail, current.info.gid == gid, current.info.token == token else { return }
+    func updateComments(_ list: GalleryCommentList, scope: GalleryDetailScope) {
+        let (gid, token) = (scope.gid, scope.token)
+        guard isCurrentSession(scope), loadedDetailScope == scope,
+              var current = detail, current.info.gid == gid, current.info.token == token else { return }
         current.comments = list
         detail = current
         if var cached = GalleryCache.shared.getDetail(gid: gid), cached.info.token == token {
@@ -1553,15 +1568,13 @@ class GalleryDetailViewModel {
     }
 
     func rateGallery(gid: Int64, token: String, rating: Float) async {
-        guard !ratingPending, let detail, hasGalleryCredentials,
-              detail.info.gid == gid, detail.info.token == token,
+        guard !ratingPending, let scope = loadedDetailScope, isCurrentSession(scope),
+              let detail, hasGalleryCredentials, detail.info.gid == gid, detail.info.token == token,
               rating.isFinite, (0.5...5).contains(rating), (rating * 2).rounded() == rating * 2 else { return }
         ratingPending = true
         defer { ratingPending = false }
-        let context = GalleryActionService.shared.cloudFavoriteContext
         func isCurrent() -> Bool {
-            !Task.isCancelled && context == GalleryActionService.shared.cloudFavoriteContext
-                && self.detail?.info.gid == gid && self.detail?.info.token == token
+            !Task.isCancelled && isCurrentSession(scope) && loadedDetailScope == scope
         }
 
         do {
@@ -1597,33 +1610,6 @@ class GalleryDetailViewModel {
         } catch {
             guard isCurrent() else { return }
             EhToast.failure("评分失败")
-        }
-    }
-
-    /// 加载全部评论 (带 ?hc=1 参数获取所有评论)
-    func loadAllComments(gid: Int64, token: String) async {
-        guard !isLoadingComments else { return }
-
-        isLoadingComments = true
-
-        do {
-            let site = GalleryActionService.siteBaseURL
-            // 添加 hc=1 参数来获取全部评论
-            let urlStr = "\(site)g/\(gid)/\(token)/?hc=1"
-            let result = try await EhAPI.shared.getGalleryDetail(url: urlStr)
-
-            // 更新详情（主要是评论列表）
-            // 保留原有详情，只更新评论部分
-            if var currentDetail = self.detail {
-                currentDetail.comments = result.comments
-                self.detail = currentDetail
-                // 更新缓存
-                GalleryCache.shared.putDetail(currentDetail)
-            }
-            self.isLoadingComments = false
-        } catch {
-            self.isLoadingComments = false
-            debugLog("Load all comments failed: \(error)")
         }
     }
 

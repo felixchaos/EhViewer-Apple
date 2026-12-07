@@ -1,6 +1,36 @@
 import XCTest
 
 final class DetailTagLayoutUITests: XCTestCase {
+    @MainActor func testVisibleCommentsRetireWhenAccountSessionChanges() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("detail-session")
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let comments = app.buttons["gallery-detail-comments"].firstMatch
+        let detailScroll = app.scrollViews.firstMatch
+        for _ in 0..<5 where !comments.isHittable { detailScroll.swipeUp() }
+        XCTAssertTrue(comments.isHittable, app.debugDescription)
+        comments.tap()
+        XCTAssertTrue(app.staticTexts["Old comments only"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["gallery-comments-fixture-switch-session"].firstMatch.tap()
+        let ended = app.staticTexts["gallery-comments-session-ended"]
+        XCTAssertTrue(ended.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Old comments only"].exists)
+        XCTAssertFalse(app.buttons["gallery-comments-compose"].exists)
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+
+        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        waitForLabel(title, fragment: "Atlas in the New Session")
+        for _ in 0..<5 where !comments.isHittable { detailScroll.swipeUp() }
+        XCTAssertTrue(comments.isHittable, app.debugDescription)
+        comments.tap()
+        XCTAssertTrue(app.staticTexts["Current comments only"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(ended.exists)
+        XCTAssertFalse(app.staticTexts["Old comments only"].exists)
+    }
+
     @MainActor func testEmptyCommentsOpenAndInlineComposerReturnsToTheSameDetail() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -334,7 +364,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launchGalleryInformation("rating-retry")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         home.tap()
         let rate = app.buttons["gallery-detail-rate"].firstMatch
@@ -541,7 +571,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launchGalleryInformation("refresh-retry")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         home.tap()
         let title = app.buttons["gallery-detail-copy-title"].firstMatch
@@ -582,7 +612,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchGalleryInformation("refresh-wide")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         home.tap()

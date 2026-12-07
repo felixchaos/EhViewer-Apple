@@ -17,7 +17,8 @@ struct GalleryCommentsView: View {
     let apiUid: Int64
     let apiKey: String
     
-    let onChanged: (GalleryCommentList) -> Void
+    let onChanged: (GalleryCommentList, CloudFavoriteContext) -> Void
+    @State private var openedSession = GalleryActionService.shared.cloudFavoriteContext
 
     @State private var vm: GalleryCommentsViewModel
     @State private var loadRequest: UUID?
@@ -33,7 +34,7 @@ struct GalleryCommentsView: View {
 
     init(gid: Int64, token: String, apiUid: Int64, apiKey: String,
          initialComments: [GalleryComment], hasMore: Bool,
-         onChanged: @escaping (GalleryCommentList) -> Void = { _ in }) {
+         onChanged: @escaping (GalleryCommentList, CloudFavoriteContext) -> Void = { _, _ in }) {
         self.gid = gid
         self.token = token
         self.apiUid = apiUid
@@ -42,8 +43,17 @@ struct GalleryCommentsView: View {
         _vm = State(initialValue: GalleryCommentsViewModel(comments: initialComments, hasMore: hasMore))
     }
 
+    private var sessionIsCurrent: Bool {
+        openedSession == GalleryActionService.shared.cloudFavoriteContext
+    }
+
+    private func requireCurrentSession() throws {
+        guard !Task.isCancelled, sessionIsCurrent else { throw CancellationError() }
+    }
+
     /// 未登录时不显示发表入口 —— 点了也只会拿到服务端的拒绝
     private var canComment: Bool {
+        guard sessionIsCurrent else { return false }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.commentsFixture(gid: gid) { return true }
         #endif
@@ -56,39 +66,46 @@ struct GalleryCommentsView: View {
     
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if vm.comments.isEmpty && !vm.hasMore {
-                    Text("暂无评论")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
-                }
-                ForEach(Array(vm.comments.enumerated()), id: \.offset) { idx, comment in
-                    commentRow(comment)
-                    
-                    if idx < vm.comments.count - 1 {
-                        Divider()
-                            .padding(.leading)
-                    }
-                }
-                
-                if vm.hasMore {
-                    VStack(spacing: 8) {
-                        if vm.isLoading {
-                            ProgressView("正在加载评论")
-                            Button("取消") { cancelLoading() }
-                                .accessibilityIdentifier("gallery-comments-cancel-loading")
-                        } else {
-                            if vm.loadFailed { Text("评论加载失败。") }
-                            Button(vm.loadFailed ? "重试" : "加载全部评论") {
-                                loadRequest = UUID()
-                            }
-                            .disabled(voteRequest != nil)
-                            .accessibilityIdentifier("gallery-comments-load-all")
-                        }
-                    }
+            if !sessionIsCurrent {
+                Text("账号或站点已更改。返回后重新打开评论。")
                     .frame(maxWidth: .infinity)
                     .padding()
+                    .accessibilityIdentifier("gallery-comments-session-ended")
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if vm.comments.isEmpty && !vm.hasMore {
+                        Text("暂无评论")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 40)
+                    }
+                    ForEach(Array(vm.comments.enumerated()), id: \.offset) { idx, comment in
+                        commentRow(comment)
+                    
+                        if idx < vm.comments.count - 1 {
+                            Divider()
+                                .padding(.leading)
+                        }
+                    }
+                
+                    if vm.hasMore {
+                        VStack(spacing: 8) {
+                            if vm.isLoading {
+                                ProgressView("正在加载评论")
+                                Button("取消") { cancelLoading() }
+                                    .accessibilityIdentifier("gallery-comments-cancel-loading")
+                            } else {
+                                if vm.loadFailed { Text("评论加载失败。") }
+                                Button(vm.loadFailed ? "重试" : "加载全部评论") {
+                                    loadRequest = UUID()
+                                }
+                                .disabled(voteRequest != nil)
+                                .accessibilityIdentifier("gallery-comments-load-all")
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                    }
                 }
             }
         }
@@ -99,8 +116,9 @@ struct GalleryCommentsView: View {
         .ehHidesTabBar()
         #endif
         .task(id: loadRequest) {
-            guard loadRequest != nil else { return }
+            guard sessionIsCurrent, loadRequest != nil else { return }
             let updated = await vm.loadAllComments {
+                try requireCurrentSession()
                 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                 if EhOfflineUIFixture.commentsRefreshFixture(gid: gid) {
                     return EhOfflineUIFixture.allFixtureComments
@@ -108,13 +126,14 @@ struct GalleryCommentsView: View {
                 #endif
                 return try await EhAPI.shared.getAllComments(gid: gid, token: token)
             }
-            if let updated { onChanged(updated) }
+            if sessionIsCurrent, let updated { onChanged(updated, openedSession) }
         }
         .task(id: voteRequest) {
-            guard let request = voteRequest else { return }
+            guard sessionIsCurrent, let request = voteRequest else { return }
             defer { if voteRequest == request { voteRequest = nil } }
             do {
                 let updated = try await vm.voteComment(commentId: request.id) {
+                    try requireCurrentSession()
                     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                     if EhOfflineUIFixture.commentsRefreshFixture(gid: gid) {
                         let prior = vm.comments.first(where: { $0.id == request.id })
@@ -127,10 +146,17 @@ struct GalleryCommentsView: View {
                         commentId: request.id, commentVote: request.direction
                     )
                 }
-                if let updated { onChanged(updated) }
+                if sessionIsCurrent, let updated { onChanged(updated, openedSession) }
             } catch {
-                if !Task.isCancelled { EhToast.failure("无法确认投票结果。") }
+                if sessionIsCurrent, !Task.isCancelled { EhToast.failure("无法确认投票结果。") }
             }
+        }
+        .onChange(of: sessionIsCurrent) { _, current in
+            guard !current else { return }
+            cancelLoading()
+            voteRequest = nil
+            composing = nil
+            actionCommentID = nil
         }
         .onDisappear {
             cancelLoading()
@@ -138,6 +164,14 @@ struct GalleryCommentsView: View {
         }
         .navigationBarBackButtonHidden(composing != nil)
         .toolbar {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if sessionIsCurrent && EhOfflineUIFixture.detailSessionFixture {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("切换测试会话") { EhOfflineUIFixture.rotateDetailSession(gid: gid, token: token) }
+                        .accessibilityIdentifier("gallery-comments-fixture-switch-session")
+                }
+            }
+            #endif
             if composing != nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -161,10 +195,11 @@ struct GalleryCommentsView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let target = composing {
+            if sessionIsCurrent, let target = composing {
                 CommentComposerView(
                     isEditing: target.comment != nil,
                     loadOriginal: {
+                        try requireCurrentSession()
                         guard let id = target.comment?.id else { return "" }
                         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                         if EhOfflineUIFixture.commentsFixture(gid: gid) { return "[b]Fixture original[/b]" }
@@ -174,6 +209,7 @@ struct GalleryCommentsView: View {
                         ).comment
                     },
                     post: { text in
+                        try requireCurrentSession()
                         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                         if EhOfflineUIFixture.commentsFixture(gid: gid) {
                             return GalleryCommentList(comments: [
@@ -186,9 +222,10 @@ struct GalleryCommentsView: View {
                         )
                     },
                     onPosted: { list in
+                        guard sessionIsCurrent else { return }
                         cancelLoading()
                         vm.replaceComments(list)
-                        onChanged(list)
+                        onChanged(list, openedSession)
                         composing = nil
                     }
                 )
