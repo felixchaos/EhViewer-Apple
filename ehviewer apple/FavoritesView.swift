@@ -35,6 +35,7 @@ struct FavoritesView: View {
         return (saved >= -2 && saved <= 9) ? saved : -1
     }
     @State private var queryEditor = WorkspaceQueryEditor("")
+    @State private var detailPath = NavigationPath()
     @State private var isEditingQuery = false
     @State private var queryFocus = false
     private var searchText: String { queryEditor.applied }
@@ -116,7 +117,7 @@ struct FavoritesView: View {
             }
             .navigationTitle("收藏")
         } else {
-            NavigationStack {
+            NavigationStack(path: $detailPath) {
                 VStack(spacing: 0) {
                     if isEditingQuery {
                         favoriteQueryBar
@@ -724,21 +725,20 @@ struct FavoritesView: View {
                                 ?? origin.selecting(tag))
             }
         })
+        row.contentShape(Rectangle())
+            .onTapGesture { openLocalFavorite(destination) }
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: Text("打开画廊")) { openLocalFavorite(destination) }
+            .accessibilityIdentifier("local-favorite-gallery-\(record.gid)")
+    }
+
+    private func openLocalFavorite(_ destination: WorkspaceGalleryDestination) {
+        guard workspaceIsActive, !isSelectingFavorites else { return }
         if let externalSelection {
-            row.onTapGesture {
-                selectedOrigin?(destination)
-                externalSelection.wrappedValue = gallery
-            }
-            .accessibilityAction(named: Text("打开画廊")) {
-                selectedOrigin?(destination)
-                externalSelection.wrappedValue = gallery
-            }
-        } else {
-            ZStack {
-                NavigationLink(value: destination) { EmptyView() }
-                    .opacity(0)
-                row
-            }
+            selectedOrigin?(destination)
+            externalSelection.wrappedValue = destination.gallery
+        } else if detailPath.isEmpty {
+            detailPath.append(destination)
         }
     }
 

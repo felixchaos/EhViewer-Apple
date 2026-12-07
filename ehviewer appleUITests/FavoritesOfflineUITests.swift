@@ -1364,8 +1364,15 @@ final class FavoritesOfflineUITests: XCTestCase {
         if cloud == "one" {
             XCTAssertTrue(app.staticTexts["Synthetic Cloud Gallery"].firstMatch.exists)
         }
-        openSynthetic(app)
-        XCTAssertTrue(heart.waitForExistence(timeout: 8))
+        // Home remains mounted with another instance of "Synthetic Gallery".
+        // Tap the local favorite's actual row, not the first title in the app.
+        let localRow = app.descendants(matching: .any)
+            .matching(identifier: "local-favorite-gallery-900010000001").firstMatch
+        let localTitle = localRow.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(localTitle.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(localTitle.isHittable, app.debugDescription)
+        localTitle.tap()
+        XCTAssertTrue(heart.waitForExistence(timeout: 8), app.debugDescription)
         expectSelection(true, heart: heart)
         heart.tap()
         expectSelection(false, heart: heart)
