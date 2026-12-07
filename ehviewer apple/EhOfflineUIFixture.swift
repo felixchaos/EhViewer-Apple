@@ -296,8 +296,19 @@ enum EhOfflineUIFixture {
         switch (galleryInfoMode, count, rating) {
         case ("rating-retry", 2, 2.5): return RateResult(rating: 4.18, ratingCount: 18)
         case ("rating-wide", 1, 1.0): return RateResult(rating: 3.93, ratingCount: 18)
+        case ("rating-session", 1, _): return RateResult(rating: 3.81, ratingCount: 22)
         default: throw GalleryRatingFixtureError.requestFailed
         }
+    }
+
+    static var ratingSessionFixture: Bool { galleryInfoMode == "rating-session" }
+
+    static func rotateRatingSession(gid: Int64, token: String) {
+        guard ratingSessionFixture, gid == galleryInfoChild.gid, token == galleryInfoChild.token else { return }
+        AccountProfileStore.shared.broadcastSessionChange()
+        var updated = galleryInfoChild
+        updated.rating = 3.75
+        GalleryCache.shared.putDetail(.init(info: updated, apiUid: 42, apiKey: "replacement-fixture", ratingCount: 21))
     }
 
     static var detailSessionFixture: Bool { galleryInfoMode == "detail-session" }
@@ -702,7 +713,7 @@ enum EhOfflineUIFixture {
             let parentLink = galleryInfoMode == "unsafe"
                 ? "https://fixture.invalid/g/900010019002/112233aabb/"
                 : "https://e-hentai.org/g/900010019002/112233aabb/"
-            let authorized = ["rating-retry", "rating-wide", "resource-signed"].contains(galleryInfoMode)
+            let authorized = ["rating-retry", "rating-wide", "rating-session", "resource-signed"].contains(galleryInfoMode)
             let noTorrents = galleryInfoMode == "resource-empty"
             GalleryCache.shared.putDetail(.init(info: galleryInfoChild,
                 apiUid: authorized ? 12 : -1, apiKey: authorized ? "fixture" : "",

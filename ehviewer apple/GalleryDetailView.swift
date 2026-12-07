@@ -154,7 +154,7 @@ struct GalleryDetailView: View {
     @State private var readerLaunch: ReaderLaunch?
     @State private var coverPreview: CoverPreview?
     @State private var showAllTags = false
-    @State private var showRatingDialog = false
+    @State private var ratingRoute: GalleryRatingRoute?
     @State private var showFavoritePicker = false
     @State private var resourceRoute: GalleryResourceRoute?
     @State private var downloadNetworkConfirmation: DownloadNetworkPrompt?
@@ -166,7 +166,7 @@ struct GalleryDetailView: View {
 
     private var canUseMacGalleryCommands: Bool {
         guard macDetailVisible, workspaceIsActive, macCommandGate.allows() else { return false }
-        guard readerLaunch == nil, navigation.isIdle, !showRatingDialog, !showFavoritePicker else {
+        guard readerLaunch == nil, navigation.isIdle, ratingRoute == nil, !showFavoritePicker else {
             return false
         }
         return coverPreview == nil && resourceRoute == nil && downloadNetworkConfirmation == nil && removalPrompt == nil
@@ -397,12 +397,15 @@ struct GalleryDetailView: View {
         .onDisappear { macDetailVisible = false }
         #endif
         #if os(iOS)
-        .fullScreenCover(isPresented: $showRatingDialog) {
-            ratingDialog.presentationBackground(.clear)
+        .fullScreenCover(item: $ratingRoute) { route in
+            ratingDialog(route).presentationBackground(.clear)
         }
         #else
-        .sheet(isPresented: $showRatingDialog) { ratingDialog }
+        .sheet(item: $ratingRoute) { route in ratingDialog(route) }
         #endif
+        .onChange(of: detailScope) { _, scope in
+            if ratingRoute?.scope != scope { ratingRoute = nil }
+        }
         .downloadNetworkPrompt($downloadNetworkConfirmation)
         .alert("移除离线文件？", isPresented: Binding(
             get: { removalPrompt != nil },
@@ -572,9 +575,10 @@ struct GalleryDetailView: View {
 
                 // 评分放大成主要信息：这是详情页最常被扫的一个数字
                 Button {
-                    if vm.hasGalleryCredentials {
-                        showRatingDialog = true
-                    } else {
+                    guard vm.hasCurrentDetail(detailScope) else { return }
+                    if let route = vm.makeRatingRoute(for: detailScope) {
+                        ratingRoute = route
+                    } else if !vm.hasGalleryCredentials {
                         EhToast.info("请先登录")
                     }
                 } label: {
@@ -588,7 +592,7 @@ struct GalleryDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(vm.detail == nil || vm.ratingPending || vm.isRefreshing)
+                .disabled(!vm.hasCurrentDetail(detailScope) || vm.ratingPending || vm.isRefreshing)
                 .accessibilityIdentifier("gallery-detail-rate")
 
                 HStack(spacing: EhSpacing.row) {
@@ -711,15 +715,26 @@ struct GalleryDetailView: View {
         .accessibilityIdentifier("gallery-detail-more-information")
     }
 
-    private var ratingDialog: some View {
-        GalleryRatingDialog(average: vm.detail?.info.rating ?? gallery.rating,
-            onCancel: { showRatingDialog = false },
+    private func ratingDialog(_ route: GalleryRatingRoute) -> some View {
+        GalleryRatingDialog(average: route.average,
+            onCancel: { ratingRoute = nil },
             onConfirm: { rating in
-                guard showRatingDialog else { return }
-                showRatingDialog = false
-                Task { await vm.rateGallery(gid: gallery.gid, token: gallery.token, rating: rating) }
+                guard ratingRoute?.id == route.id else { return }
+                ratingRoute = nil
+                Task { await vm.rateGallery(route, rating: rating) }
             }
         )
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        .overlay(alignment: .top) {
+            if EhOfflineUIFixture.ratingSessionFixture {
+                Button("切换测试会话") {
+                    EhOfflineUIFixture.rotateRatingSession(gid: route.scope.gid, token: route.scope.token)
+                }
+                .accessibilityIdentifier("gallery-rating-fixture-switch-session")
+                .padding(.top, 32)
+            }
+        }
+        #endif
     }
 
     private var ratingSuffix: String {
@@ -1271,6 +1286,14 @@ struct GalleryDetailScope: Equatable {
     let session: CloudFavoriteContext
 }
 
+/// A draft is only valid for the exact detail lifetime that opened it.
+struct GalleryRatingRoute: Identifiable {
+    let id = UUID()
+    let scope: GalleryDetailScope
+    fileprivate let lifetime: UUID
+    let average: Float
+}
+
 @MainActor @Observable
 class GalleryDetailViewModel {
     private(set) var isLoading = false
@@ -1281,7 +1304,9 @@ class GalleryDetailViewModel {
     private var favoriteMutationInFlight = false
     private(set) var favoriteState = GalleryActionService.FavoriteState(local: false, cloud: false)
     var isFavorited: Bool { favoriteState.isFavorited }
-    private(set) var ratingPending = false
+    private var detailLifetime = UUID()
+    private var ratingRequestID: UUID?
+    var ratingPending: Bool { ratingRequestID != nil }
     /// Perf P0-5: 一次性读取阅读进度，避免 body 中读 UserDefaults
     var hasReadingProgress = false
     /// Perf P0-4: 预处理后的评论 (HTML 已剥离，避免 body 中执行 regex)
@@ -1335,6 +1360,8 @@ class GalleryDetailViewModel {
     func reset() {
         detailLoadID = nil
         loadedDetailScope = nil
+        detailLifetime = UUID()
+        ratingRequestID = nil
         isLoading = false
         errorMessage = nil
         detail = nil
@@ -1520,29 +1547,52 @@ class GalleryDetailViewModel {
         hasReadingProgress = ReaderProgressStore().savedPage(for: gid) != nil
     }
 
-    func rateGallery(gid: Int64, token: String, rating: Float) async {
-        guard !ratingPending, let scope = loadedDetailScope, isCurrentSession(scope),
-              let detail, hasGalleryCredentials, detail.info.gid == gid, detail.info.token == token,
+    func hasCurrentDetail(_ scope: GalleryDetailScope) -> Bool {
+        loadedDetailScope == scope && isCurrentSession(scope)
+    }
+
+    func makeRatingRoute(for scope: GalleryDetailScope) -> GalleryRatingRoute? {
+        guard hasCurrentDetail(scope), !isLoading, !ratingPending, hasGalleryCredentials,
+              let detail else { return nil }
+        return .init(scope: scope, lifetime: detailLifetime, average: detail.info.rating)
+    }
+
+    func rateGallery(
+        _ route: GalleryRatingRoute, rating: Float, request: (() async throws -> RateResult)? = nil
+    ) async {
+        let scope = route.scope
+        let (gid, token) = (scope.gid, scope.token)
+        guard !Task.isCancelled, !isLoading, !ratingPending, route.lifetime == detailLifetime,
+              hasCurrentDetail(scope), let detail, hasGalleryCredentials,
+              let site = EhSite(rawValue: scope.session.siteID),
               rating.isFinite, (0.5...5).contains(rating), (rating * 2).rounded() == rating * 2 else { return }
-        ratingPending = true
-        defer { ratingPending = false }
+        let requestID = UUID()
+        ratingRequestID = requestID
+        defer {
+            if ratingRequestID == requestID { ratingRequestID = nil }
+        }
         func isCurrent() -> Bool {
-            !Task.isCancelled && isCurrentSession(scope) && loadedDetailScope == scope
+            !Task.isCancelled && ratingRequestID == requestID &&
+                route.lifetime == detailLifetime && hasCurrentDetail(scope)
         }
 
         do {
             let result: RateResult
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if let fixture = try await EhOfflineUIFixture.galleryRatingResponse(gid: gid, rating: rating) {
-                result = fixture
+            if let request {
+                result = try await request()
             } else {
+                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                if let fixture = try await EhOfflineUIFixture.galleryRatingResponse(gid: gid, rating: rating) {
+                    result = fixture
+                } else {
+                    result = try await EhAPI.shared.rateGallery(apiUid: detail.apiUid, apiKey: detail.apiKey,
+                        gid: gid, token: token, rating: rating, site: site)
+                }
+                #else
                 result = try await EhAPI.shared.rateGallery(apiUid: detail.apiUid, apiKey: detail.apiKey,
-                    gid: gid, token: token, rating: rating)
+                    gid: gid, token: token, rating: rating, site: site)
+                #endif
             }
-            #else
-            result = try await EhAPI.shared.rateGallery(apiUid: detail.apiUid, apiKey: detail.apiKey,
-                gid: gid, token: token, rating: rating)
-            #endif
             guard isCurrent(), var current = self.detail else { return }
             guard result.rating.isFinite, (0.5...5).contains(result.rating), result.ratingCount >= 0 else {
                 throw EhError.parseError("Invalid gallery rating result")

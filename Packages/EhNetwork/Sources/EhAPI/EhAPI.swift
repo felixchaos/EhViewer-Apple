@@ -440,9 +440,8 @@ public actor EhAPI {
     /// 评分画廊 (对应 Android rateGallery, JSON API: rategallery)
     public func rateGallery(
         apiUid: Int64, apiKey: String,
-        gid: Int64, token: String, rating: Float
+        gid: Int64, token: String, rating: Float, site: EhSite
     ) async throws -> RateResult {
-        let site = AppSettings.shared.gallerySite
         guard let url = URL(string: EhURL.apiUrl(for: site)) else {
             throw EhError.invalidUrl
         }

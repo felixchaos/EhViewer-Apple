@@ -5,6 +5,7 @@ import Testing
 @testable import ehviewer_apple
 
 @MainActor
+@Suite(.serialized)
 struct GalleryAuxiliaryRecoveryTests {
     @Test(arguments: [
         ("[Group] (Event) Atlas ch. 1-3 [ENG]", "Atlas"),
@@ -394,6 +395,58 @@ struct GalleryAuxiliaryRecoveryTests {
         await first.value
         #expect(status.action(for: 7) == nil)
         #expect(status.action(for: 8) == .retry)
+    }
+
+    @Test func retiredRatingDraftAndResultCannotAffectReplacementDetail() async throws {
+        let model = GalleryDetailViewModel()
+        let gid: Int64 = 9700021
+        let token = "fixture"
+        let scope = GalleryDetailScope(gid: gid, token: token, session: GalleryStatusCache.shared.cloudFavoriteContext)
+        defer { GalleryCache.shared.removeDetail(gid: gid) }
+        await model.activate(scope) { _ in
+            .init(info: .init(gid: gid, token: token, rating: 4), apiUid: 1, apiKey: "fixture", ratingCount: 9)
+        }
+        let oldRoute = try #require(model.makeRatingRoute(for: scope))
+        let started = Gate(), release = Gate()
+        let old = Task {
+            await model.rateGallery(oldRoute, rating: 2) {
+                started.open()
+                await release.wait()
+                return .init(rating: 3.5, ratingCount: 10)
+            }
+        }
+        await started.wait()
+        #expect(model.ratingPending)
+        model.reset()
+        GalleryCache.shared.removeDetail(gid: gid)
+        await model.activate(scope) { _ in
+            .init(info: .init(gid: gid, token: token, rating: 4.25), apiUid: 1, apiKey: "fixture", ratingCount: 11)
+        }
+        #expect(!model.ratingPending)
+        await model.rateGallery(oldRoute, rating: 2) {
+            Issue.record("A draft from the previous detail lifetime must not submit")
+            return .init(rating: 2, ratingCount: 1)
+        }
+        let replacement = try #require(model.makeRatingRoute(for: scope))
+        let newStarted = Gate(), newRelease = Gate()
+        let new = Task {
+            await model.rateGallery(replacement, rating: 4) {
+                newStarted.open()
+                await newRelease.wait()
+                return .init(rating: 4.12, ratingCount: 12)
+            }
+        }
+        await newStarted.wait()
+        release.open()
+        await old.value
+        #expect(model.ratingPending)
+        #expect(model.detail?.info.rating == 4.25)
+        #expect(GalleryCache.shared.getDetail(gid: gid)?.ratingCount == 11)
+        newRelease.open()
+        await new.value
+        #expect(!model.ratingPending)
+        #expect(model.detail?.info.rating == 4.12)
+        #expect(GalleryCache.shared.getDetail(gid: gid)?.ratingCount == 12)
     }
 
     private final class Gate {

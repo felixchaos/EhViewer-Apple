@@ -423,7 +423,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchGalleryInformation("rating-guest")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         home.tap()
@@ -453,6 +453,32 @@ final class DetailTagLayoutUITests: XCTestCase {
         #else
         throw XCTSkip("Requires iOS")
         #endif
+    }
+
+    @MainActor func testRatingDraftClosesOnSessionSwitchAndCanReopen() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("rating-session")
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        home.tap()
+        let rate = app.buttons["gallery-detail-rate"].firstMatch
+        waitForLabel(rate, fragment: "4.25")
+        rate.tap()
+        let draft = app.staticTexts["gallery-rating-draft"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        let stars = app.descendants(matching: .any)["gallery-rating-stars"].firstMatch
+        stars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        XCTAssertEqual(draft.label, "0.5")
+        app.buttons["gallery-rating-fixture-switch-session"].firstMatch.tap()
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 8))
+        waitForLabel(rate, fragment: "3.75")
+        rate.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        XCTAssertEqual(draft.label, "4.0")
+        app.buttons["gallery-rating-confirm"].firstMatch.tap()
+        waitForLabel(rate, fragment: "3.81")
+        XCTAssertTrue(rate.label.contains("22"))
     }
 
     @MainActor private func waitForLabel(_ element: XCUIElement, fragment: String,
