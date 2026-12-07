@@ -44,6 +44,35 @@ struct GalleryAuxiliaryRecoveryTests {
         #expect(GallerySimilarity.resolve(detail) == nil)
     }
 
+    @Test func localTagProjectionKeepsDetailEvidenceOnlyForCurrentRecordAndAccount() {
+        let current = CloudFavoriteContext(generation: UUID(), siteID: 0)
+        let replaced = CloudFavoriteContext(generation: UUID(), siteID: 0)
+        let clicked = GalleryInfo(gid: -788001, token: "local-tag-a", title: "Inside tapped")
+        let matching = GalleryInfo(gid: -788002, token: "local-tag-b", title: "Inside matching",
+                                   simpleTags: ["a:route fixture"])
+        let outside = GalleryInfo(gid: -788003, token: "local-tag-c", title: "Excluded",
+                                  simpleTags: ["a:route fixture"])
+        var replacedToken = clicked
+        replacedToken.token = "replaced"
+        let detailGroups = [GalleryTagGroup(groupName: "artist", tags: ["route fixture", "second tag"])]
+        for scope in [TagWorkspaceOrigin.Scope.history, .localFavorites] {
+            let origin = TagWorkspaceOrigin(scope: scope, query: "Inside", candidates: [clicked, matching])
+            let route = origin.withGallery(clicked, tagGroups: detailGroups, context: current)
+                .selecting("artist:route fixture")
+            let ids: ([GalleryInfo], CloudFavoriteContext) -> [Int64] = { records, context in
+                route.projectLocalLibrary(to: scope, records: records, query: "", context: context).map(\.gid)
+            }
+            #expect(ids([clicked, matching, outside], current) == [clicked.gid, matching.gid])
+            #expect(ids([matching, outside], current) == [matching.gid])
+            #expect(ids([replacedToken, matching, outside], current) == [matching.gid])
+            #expect(ids([clicked, matching, outside], replaced) == [matching.gid])
+
+            let nested = route.descending(into: "artist:second tag", extra: "", filters: .init())
+            #expect(nested.projectLocalLibrary(to: scope, records: [clicked, matching, outside],
+                                              query: "", context: current).map(\.gid) == [clicked.gid])
+        }
+    }
+
     private enum Failure: Error { case offline }
 
     private func previews(_ positions: [Int]) -> PreviewSet {

@@ -529,6 +529,30 @@ nonisolated struct DownloadLocalSearch {
     }
 }
 
+/// Route-local knowledge from the detail that supplied the clicked tag.
+nonisolated struct WorkspaceDetailTags: Hashable {
+    let context: CloudFavoriteContext
+    private(set) var entries: [Int64: Entry] = [:]
+
+    nonisolated struct Entry: Hashable {
+        let token: String
+        let tags: [String]
+    }
+
+    mutating func record(_ gallery: GalleryInfo, tags: [String]) {
+        entries[gallery.gid] = .init(token: gallery.token, tags: tags)
+    }
+
+    func tags(for gallery: GalleryInfo) -> [String]? {
+        guard let entry = entries[gallery.gid], entry.token == gallery.token else { return nil }
+        return entry.tags
+    }
+
+    static func qualified(_ groups: [GalleryTagGroup]) -> [String] {
+        groups.flatMap { group in group.tags.map { "\(group.groupName):\($0)" } }
+    }
+}
+
 nonisolated struct TagWorkspaceOrigin: Hashable {
     nonisolated enum Scope: Hashable {
         case browse
@@ -572,16 +596,24 @@ nonisolated struct TagWorkspaceOrigin: Hashable {
     var downloadControls: DownloadControls? = nil
     var downloadQueries: [String] = []
     var toplistPeriod: Int? = nil
+    var detailTags: WorkspaceDetailTags? = nil
 
     static let browse = Self(scope: .browse)
 
-    func withGallery(_ gallery: GalleryInfo, tagGroups: [GalleryTagGroup]) -> Self {
-        guard !tagGroups.isEmpty, let index = candidates.firstIndex(where: { $0.gid == gallery.gid })
+    func withGallery(_ gallery: GalleryInfo, tagGroups: [GalleryTagGroup],
+                     context: CloudFavoriteContext) -> Self {
+        let qualified = WorkspaceDetailTags.qualified(tagGroups)
+        guard !qualified.isEmpty,
+              let index = candidates.firstIndex(where: { $0.gid == gallery.gid && $0.token == gallery.token })
         else { return self }
         var updated = self
-        updated.candidates[index].simpleTags = tagGroups.flatMap { group in
-            group.tags.map { "\(group.groupName):\($0)" }
+        if scope == .history || scope == .localFavorites || scope == .allFavorites {
+            var snapshot = detailTags.flatMap { $0.context == context ? $0 : nil }
+                ?? WorkspaceDetailTags(context: context)
+            snapshot.record(gallery, tags: qualified)
+            updated.detailTags = snapshot
         }
+        updated.candidates[index].simpleTags = qualified
         return updated
     }
 
@@ -637,7 +669,8 @@ nonisolated struct TagWorkspaceRoute: Hashable {
 
     func retargeted(to scope: TagWorkspaceOrigin.Scope, candidates: [GalleryInfo] = []) -> Self {
         .init(origin: .init(scope: scope, query: origin.query, filters: origin.filters, candidates: candidates,
-                            downloadControls: origin.downloadControls, downloadQueries: origin.downloadQueries, toplistPeriod: origin.toplistPeriod),
+                            downloadControls: origin.downloadControls, downloadQueries: origin.downloadQueries,
+                            toplistPeriod: origin.toplistPeriod, detailTags: origin.detailTags),
               tags: tags)
     }
 
@@ -682,6 +715,27 @@ nonisolated struct TagWorkspaceRoute: Hashable {
         if !items.isEmpty { target.queryItems = items }
         target.percentEncodedQuery = target.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return target.url?.absoluteString ?? pinned
+    }
+
+    /// Resolve a fresh committed library snapshot without rebuilding the
+    /// tapped detail from an evictable cache. Only the records actually in the
+    /// library are candidates, and lookup never adds or revives a record.
+    @MainActor func projectLocalLibrary(to scope: TagWorkspaceOrigin.Scope, records: [GalleryInfo],
+                                       query: String, context: CloudFavoriteContext) -> [GalleryInfo] {
+        let evidence = origin.detailTags.flatMap { $0.context == context ? $0 : nil }
+        let candidates = records.map { gallery in
+            var resolved = gallery
+            if let trusted = evidence?.tags(for: gallery) {
+                resolved.simpleTags = trusted
+            } else if let cached = GalleryCache.shared.getDetail(gid: gallery.gid),
+                      cached.info.token == gallery.token {
+                let tags = WorkspaceDetailTags.qualified(cached.tags)
+                if !tags.isEmpty { resolved.simpleTags = tags }
+            }
+            return resolved
+        }
+        return retargeted(to: scope, candidates: candidates)
+            .localList(extra: query, filters: origin.filters).galleries
     }
 
     func localList(extra: String, filters: GalleryListRequest.Filters) -> GalleryListResult {

@@ -820,6 +820,14 @@ enum EhOfflineUIFixture {
                                          title: historyTagResult.bestTitle, date: Date().addingTimeInterval(-60))
             matching.simpleTags = ["a:\(historyTag)"]
             try? EhDatabase.shared.insertHistory(matching)
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_EVICT_TAG_DETAIL"] == "1" {
+                var outside = HistoryRecord(gid: 990001417, token: "fixture-only", title: "Outside scope fixture",
+                                            date: Date().addingTimeInterval(-120))
+                outside.simpleTags = ["a:\(historyTag)"]
+                try? EhDatabase.shared.insertHistory(outside)
+            } else {
+                try? EhDatabase.shared.deleteHistory(gid: 990001417)
+            }
             GalleryCache.shared.putDetail(.init(info: historyTagResult))
         } else {
             try? EhDatabase.shared.deleteHistory(gid: historyTagResult.gid)

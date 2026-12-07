@@ -1748,6 +1748,57 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(historyItem.waitForExistence(timeout: 8))
     }
 
+    @MainActor func testHistoryTagKeepsTheTappedGalleryAfterDetailCacheEviction() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1"
+        app.launchEnvironment["EH_FIXTURE_EVICT_TAG_DETAIL"] = "1"
+        app.launch()
+
+        let history = app.collectionViews["history-compact-list"].firstMatch
+        let item = history.staticTexts["Synthetic tag history item"].firstMatch
+        let outside = history.staticTexts["Outside scope fixture"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        XCTAssertTrue(outside.exists)
+        app.buttons["history-search-toggle"].firstMatch.tap()
+        let search = app.textFields["history-search-field"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Synthetic")
+        XCTAssertTrue(outside.waitForNonExistence(timeout: 5))
+        item.tap()
+        let detailTag = app.buttons["route fixture"].firstMatch
+        XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
+        detailTag.tap()
+
+        let back = app.buttons["workspace-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        let matches = app.collectionViews.matching(identifier: "history-compact-list").allElementsBoundByIndex
+        guard let scope = matches.last else { return XCTFail("Missing filtered history list") }
+        let other = scope.staticTexts["Synthetic history tag result"].firstMatch
+        let tapped = scope.staticTexts["Synthetic tag history item"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 8))
+        XCTAssertTrue(tapped.waitForExistence(timeout: 5))
+        XCTAssertFalse(scope.staticTexts["Outside scope fixture"].firstMatch.exists)
+
+        // A committed write re-emits the live list while detail is still evicted.
+        other.press(forDuration: 0.8)
+        let remove = app.buttons["删除"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(other.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(tapped.exists)
+        back.tap()
+        XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
+        self.back(app)
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        XCTAssertFalse(outside.exists)
+    }
+
     @MainActor private func chooseCategory(_ slot: Int, in app: XCUIApplication) {
         let button = app.buttons["favorites-category-open"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 8))

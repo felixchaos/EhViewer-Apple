@@ -1017,12 +1017,19 @@ struct GalleryDetailView: View {
         Group {
             if let workspaceNavigation {
                 Button {
-                    var source = tagOrigin.withGallery(gallery, tagGroups: vm.tags)
-                    if var route = tagRoute {
-                        source = route.origin.withGallery(gallery, tagGroups: vm.tags)
-                        route = TagWorkspaceRoute(origin: source, tags: route.tags)
-                        workspaceNavigation.open(route.descending(into: fullTag, extra: tagExtra, filters: tagFilters))
+                    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                    if ProcessInfo.processInfo.environment["EH_FIXTURE_EVICT_TAG_DETAIL"] == "1" {
+                        GalleryCache.shared.removeDetail(gid: gallery.gid)
+                    }
+                    #endif
+                    let scope = detailScope
+                    guard workspaceIsActive, vm.hasCurrentDetail(scope) else { return }
+                    if let route = tagRoute {
+                        let source = route.origin.withGallery(gallery, tagGroups: vm.tags, context: scope.session)
+                        let resolved = TagWorkspaceRoute(origin: source, tags: route.tags)
+                        workspaceNavigation.open(resolved.descending(into: fullTag, extra: tagExtra, filters: tagFilters))
                     } else {
+                        let source = tagOrigin.withGallery(gallery, tagGroups: vm.tags, context: scope.session)
                         workspaceNavigation.open(source.selecting(fullTag))
                     }
                 } label: {

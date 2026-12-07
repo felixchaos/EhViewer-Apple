@@ -12,7 +12,7 @@ public final class EhCookieManager: @unchecked Sendable {
     /// 避免 User-initiated 线程阻塞在低优先级 XPC 同步上导致优先级反转 (Hang Risk)
     private let writeQueue = DispatchQueue(label: "com.ehviewer.cookie.write", qos: .default)
 
-    public struct SessionRevision: Equatable, Sendable {
+    public struct SessionRevision: Hashable, Sendable {
         fileprivate let value = UUID()
     }
 

@@ -525,17 +525,10 @@ class HistoryViewModel {
 
     func visibleRecords(in workspaceRoute: TagWorkspaceRoute?) -> [HistoryRecord] {
         if let workspaceRoute {
-            let candidates = records.map { record -> GalleryInfo in
-                var gallery = record.toGalleryInfo()
-                if let detail = GalleryCache.shared.getDetail(gid: gallery.gid), !detail.tags.isEmpty {
-                    gallery.simpleTags = detail.tags.flatMap { group in
-                        group.tags.map { "\(group.groupName):\($0)" }
-                    }
-                }
-                return gallery
-            }
-            let route = workspaceRoute.retargeted(to: .history, candidates: candidates)
-            let gids = Set(route.localList(extra: searchText, filters: route.origin.filters).galleries.map(\.gid))
+            let projected = workspaceRoute.projectLocalLibrary(to: .history,
+                records: records.map { $0.toGalleryInfo() }, query: searchText,
+                context: GalleryActionService.shared.cloudFavoriteContext)
+            let gids = Set(projected.map(\.gid))
             return records.filter { gids.contains($0.gid) }
         }
         if searchText.isEmpty {

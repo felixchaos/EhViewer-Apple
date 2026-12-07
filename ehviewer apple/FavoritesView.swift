@@ -102,14 +102,20 @@ struct FavoritesView: View {
                 selectedGids.removeAll()
             }
             .task(id: localFavoritesObservation) {
-                guard let query = localFavoritesObservation else { return }
-                await observeLocalFavorites(query: query)
+                guard let observation = localFavoritesObservation else { return }
+                await observeLocalFavorites(observation)
             }
     }
 
-    private var localFavoritesObservation: String? {
+    private struct LocalObservation: Equatable {
+        let query: String
+        let detailContext: CloudFavoriteContext?
+    }
+
+    private var localFavoritesObservation: LocalObservation? {
         guard workspaceIsActive, scenePhase == .active, selectedSlot == -2 || selectedSlot == -1 else { return nil }
-        return searchText
+        return .init(query: searchText, detailContext: workspaceRoute == nil
+                     ? nil : GalleryActionService.shared.cloudFavoriteContext)
     }
 
     @ViewBuilder private var favoritesContent: some View {
@@ -775,24 +781,17 @@ struct FavoritesView: View {
         EhGalleryRow(gallery: record.toGalleryInfo())
     }
 
-    private func observeLocalFavorites(query: String) async {
+    private func observeLocalFavorites(_ observation: LocalObservation) async {
         isLoadingLocal = true
-        let currentRoute = workspaceRoute
         do {
-            for try await snapshot in EhDatabase.shared.observeLocalFavorites(query: currentRoute == nil ? query : "") {
-                guard !Task.isCancelled, localFavoritesObservation == query else { return }
-                if let currentRoute {
-                    let items = snapshot.map { record -> GalleryInfo in
-                        var item = record.toGalleryInfo()
-                        if let cached = GalleryCache.shared.getDetail(gid: item.gid), !cached.tags.isEmpty {
-                            item.simpleTags = cached.tags.flatMap { group in
-                                group.tags.map { "\(group.groupName):\($0)" }
-                            }
-                        }
-                        return item
-                    }
-                    let filter = currentRoute.retargeted(to: .localFavorites, candidates: items)
-                    let ids = Set(filter.localList(extra: query, filters: filter.origin.filters).galleries.map(\.gid))
+            for try await snapshot in EhDatabase.shared.observeLocalFavorites(
+                query: workspaceRoute == nil ? observation.query : ""
+            ) {
+                guard !Task.isCancelled, localFavoritesObservation == observation else { return }
+                if let workspaceRoute, let context = observation.detailContext {
+                    let projected = workspaceRoute.projectLocalLibrary(to: .localFavorites,
+                        records: snapshot.map { $0.toGalleryInfo() }, query: observation.query, context: context)
+                    let ids = Set(projected.map(\.gid))
                     localFavorites = snapshot.filter { ids.contains($0.gid) }
                 } else {
                     localFavorites = snapshot
@@ -800,7 +799,7 @@ struct FavoritesView: View {
                 isLoadingLocal = false
             }
         } catch {
-            guard !Task.isCancelled, localFavoritesObservation == query else { return }
+            guard !Task.isCancelled, localFavoritesObservation == observation else { return }
             isLoadingLocal = false
             debugLog("[Favorites] Local observation failed: \(error)")
         }

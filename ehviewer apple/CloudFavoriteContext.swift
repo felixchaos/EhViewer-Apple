@@ -3,7 +3,7 @@ import EhCookie
 
 /// Bind cloud effects to the committed credentials and the site generation.
 /// Site cycles and same-member reimports retire the old context independently.
-struct CloudFavoriteContext: Equatable {
+nonisolated struct CloudFavoriteContext: Hashable {
     let generation: UUID
     let siteID: Int
     let accountRevision: EhCookieManager.SessionRevision?
@@ -16,7 +16,7 @@ struct CloudFavoriteContext: Equatable {
 
     enum Superseded: Error { case contextChanged }
 
-    func perform(
+    @MainActor func perform(
         current: () -> Self,
         request: () async throws -> Void,
         commit: () throws -> Void
