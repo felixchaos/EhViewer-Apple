@@ -345,8 +345,18 @@ struct GalleryListView: View {
 
     #if os(iOS)
     @State private var continueReading: ContinueReadingSnapshot?
+    @State private var homeReaderLaunch: ReaderLaunch?
     @State private var continueReadingRevision = 0
     @State private var isRefreshingContinueReading = false
+    #endif
+
+    #if os(iOS)
+    private func openHomeResume(_ record: HistoryRecord) {
+        guard workspaceIsActive, homeReaderLaunch == nil, !isRefreshingContinueReading,
+              continueReading?.record.gid == record.gid,
+              continueReading?.record.token == record.token else { return }
+        homeReaderLaunch = ReaderLaunch(gid: record.gid, token: record.token, pages: record.pages)
+    }
     #endif
 
     var body: some View {
@@ -416,6 +426,7 @@ struct GalleryListView: View {
             }
         }
         #if os(iOS)
+        .ehReaderModal($homeReaderLaunch)
         .task(id: continueReadingRevision) {
             guard case .home = mode else { return }
             let snapshot = await ContinueReadingSnapshot.load()
@@ -868,7 +879,7 @@ struct GalleryListView: View {
                         .id(EhCompactHomeScrollOnReselect.topAnchor)
                 }
                 if case .home = mode, let continueReading {
-                    ContinueReadingCard(snapshot: continueReading).disabled(isRefreshingContinueReading)
+                    ContinueReadingCard(snapshot: continueReading, onRead: openHomeResume).disabled(isRefreshingContinueReading)
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                          count: metrics.columns), alignment: .leading, spacing: metrics.spacing) {
@@ -931,7 +942,7 @@ struct GalleryListView: View {
             }
             // Fix F2-1: \u9996\u9875\u9876\u90e8\u663e\u793a\u201c\u7ee7\u7eed\u9605\u8bfb\u201d\u5361\u7247
             if case .home = mode, let continueReading {
-                ContinueReadingCard(snapshot: continueReading)
+                ContinueReadingCard(snapshot: continueReading, onRead: openHomeResume)
                     .disabled(isRefreshingContinueReading)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
@@ -1083,7 +1094,7 @@ struct GalleryListView: View {
                         .id(EhCompactHomeScrollOnReselect.topAnchor)
                 }
                 if case .home = mode, let continueReading {
-                    ContinueReadingCard(snapshot: continueReading).disabled(isRefreshingContinueReading)
+                    ContinueReadingCard(snapshot: continueReading, onRead: openHomeResume).disabled(isRefreshingContinueReading)
                 }
                 if viewModel.isLoading && viewModel.galleries.isEmpty {
                     VStack(spacing: 8) {

@@ -230,7 +230,7 @@ struct DownloadsView: View {
     @State private var deletingLabel: DownloadLabelRecord?
 
     // MARK: - 阅读器 (fullScreenCover 呈现，隐藏导航栏)
-    @State private var readerGallery: GalleryInfo?
+    @State private var readerLaunch: ReaderLaunch?
     @State private var coverDetail: WorkspaceGalleryDestination?
     @State private var localCoverInfo: GalleryInfo?
 
@@ -1566,7 +1566,10 @@ struct DownloadsView: View {
             }
             .buttonStyle(.plain)
         } else {
-            let open: () -> Void = { readerGallery = task.gallery }
+            let open: () -> Void = {
+                guard readerLaunch == nil else { return }
+                readerLaunch = ReaderLaunch(gallery: task.gallery)
+            }
             let tagTap: ((String) -> Void)? = task.gallery.simpleTags?.isEmpty == false
                 ? workspaceNavigation.map { navigation in
                     { tag in navigation.open(downloadTagRoute(tag, visible: scope)) }
@@ -1641,19 +1644,7 @@ struct DownloadsView: View {
                 }
             }
         }
-        #if os(iOS)
-        .fullScreenCover(item: $readerGallery) { gallery in
-            ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages, galleryHint: gallery)
-                .id(gallery.gid)
-                .presentationBackground(.clear)
-        }
-        #else
-        .sheet(item: $readerGallery) { gallery in
-            ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages, galleryHint: gallery)
-                .id(gallery.gid)
-                .frame(minWidth: 800, minHeight: 600)
-        }
-        #endif
+        .ehReaderModal($readerLaunch)
     }
 
     // MARK: - 批量移动标签 Sheet

@@ -38,7 +38,7 @@ struct GalleryPreviewsView: View {
             }
         }
     }
-    @State private var readerTarget: ReaderTarget? = nil
+    @State private var readerLaunch: ReaderLaunch?
     /// Keep exact image-number jumps distinct from Android's preview-batch picker.
     @State private var showJumpSheet = false
     @State private var jumpText = ""
@@ -188,31 +188,7 @@ struct GalleryPreviewsView: View {
             .disabled(validJumpPage == nil)
             Button("取消", role: .cancel) {}
         }
-        #if os(iOS)
-        .fullScreenCover(item: $readerTarget) { target in
-            ImageReaderView(
-                gid: gid,
-                token: token,
-                pages: galleryPages,
-                previewSet: initialPreviewSet,
-                initialPage: target.page
-            )
-            .id(gid)
-                .presentationBackground(.clear)
-        }
-        #else
-        .sheet(item: $readerTarget) { target in
-            ImageReaderView(
-                gid: gid,
-                token: token,
-                pages: galleryPages,
-                previewSet: initialPreviewSet,
-                initialPage: target.page
-            )
-            .id(gid)
-            .frame(minWidth: 800, minHeight: 600)
-        }
-        #endif
+        .ehReaderModal($readerLaunch)
     }
     
     @ViewBuilder
@@ -308,7 +284,9 @@ struct GalleryPreviewsView: View {
     private func previewItem(preview: PreviewItem) -> some View {
         Button {
             // 对齐 Android: 预览点击直接进入阅读器并定位页面
-            readerTarget = ReaderTarget(page: preview.position)
+            guard readerLaunch == nil else { return }
+            readerLaunch = ReaderLaunch(gid: gid, token: token, pages: galleryPages,
+                                        previewSet: initialPreviewSet, position: .page(preview.position))
         } label: {
             VStack(spacing: 6) {
                 GalleryPreviewArtwork(type: preview.type)
@@ -341,10 +319,6 @@ struct GalleryPreviewsView: View {
     }
 }
 
-    private struct ReaderTarget: Identifiable {
-        let id = UUID()
-        let page: Int
-    }
 
 // MARK: - 统一预览项模型
 

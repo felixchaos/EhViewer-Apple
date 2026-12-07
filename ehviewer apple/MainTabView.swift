@@ -61,7 +61,7 @@ struct MainTabView: View {
     @State private var notificationWindow = WorkspaceNativeWindowSource()
     @State private var downloadSetup: DownloadSetupRequest?
     #if os(iOS)
-    @State private var directReaderGallery: GalleryInfo?
+    @State private var directReader: ReaderLaunch?
     @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
     @State private var drawerBackEdge: CGFloat?
     @State private var isDrawerSettingsPresented = false
@@ -73,7 +73,7 @@ struct MainTabView: View {
     #endif
     private var isDirectReaderPresented: Bool {
         #if os(iOS)
-        directReaderGallery != nil
+        directReader != nil
         #else
         false
         #endif
@@ -208,10 +208,8 @@ struct MainTabView: View {
             // The reader covers the workspace and its chrome without changing
             // their safe-area layout or the last scroll-driven chrome state.
             .overlay {
-                if let gallery = directReaderGallery {
-                    ImageReaderView(gid: gallery.gid, token: gallery.token, pages: gallery.pages,
-                                    galleryHint: gallery, onRequestClose: { directReaderGallery = nil })
-                        .id(gallery.gid)
+                if let directReader {
+                    directReader.reader(onRequestClose: { self.directReader = nil })
                 }
             }
             #endif
@@ -259,8 +257,8 @@ struct MainTabView: View {
                                          canDeliverClipboard: { canDeliverClipboard(to: workspace) },
                                          openDrawer: openDrawer) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
-                                  directReaderGallery == nil else { return }
-                            directReaderGallery = gallery
+                                  directReader == nil else { return }
+                            directReader = ReaderLaunch(gallery: gallery)
                         }
                         #else
                         MainTabWorkspace(workspace: workspace,

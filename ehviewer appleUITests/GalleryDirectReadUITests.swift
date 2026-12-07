@@ -56,12 +56,13 @@ final class GalleryDirectReadUITests: XCTestCase {
         let close = app.buttons["reader-close"]
         XCTAssertFalse(close.exists, "Long press alone must not open the reader.")
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        // Resuming an already-saved page can enter immersive mode. Verify the
-        // page HUD first, then show the controls with the normal reader gesture.
-        XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 8))
+        // The HUD may be hidden independently of the selected page.
+        // Reopen the actual page directory to verify the committed position.
+        if !close.waitForExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["我的"].firstMatch.isHittable)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
 
         let pages = app.buttons["reader-pages"]
         XCTAssertTrue(pages.waitForExistence(timeout: 8))
@@ -157,6 +158,32 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(resume.waitForNonExistence(timeout: 5),
                       "A retained Home list must not offer a resume target deleted from History.")
+    }
+
+    @MainActor func testHistoryResumeReturnsToTheSameHistoryRow() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
+        app.launch()
+        let history = app.buttons["历史"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+        history.tap()
+        let entry = app.buttons["history-resume-900010000031"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
+        let anchor = entry.frame.minY
+        entry.tap()
+        let pages = app.buttons["reader-pages"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 8))
+        pages.tap()
+        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        showReaderControls(app)
+        app.buttons["reader-close"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        XCTAssertTrue(entry.isHittable)
+        XCTAssertEqual(entry.frame.minY, anchor, accuracy: 3)
     }
 
     @MainActor func testHomeResumeReopensLatestProgressWithoutRelaunch() {

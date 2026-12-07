@@ -31,7 +31,7 @@ struct HistoryView: View {
     @State private var isSearching = false
     @State private var searchFocus = false
     /// 点续读钮时直接开阅读器，不经详情页
-    @State private var resumeItem: ReaderLaunchItem?
+    @State private var resumeItem: ReaderLaunch?
     /// 待选收藏夹的画廊（没设默认收藏夹时）
     @State private var pendingFavorite: GalleryInfo?
 
@@ -260,21 +260,7 @@ struct HistoryView: View {
                 onCancel: { pendingFavorite = nil }
             )
         }
-        #if os(iOS)
-        .fullScreenCover(item: $resumeItem) { item in
-            ImageReaderView(
-                gid: item.gid, token: item.token,
-                pages: item.pages, initialPage: item.initialPage
-            )
-            .presentationBackground(.clear)
-        }
-        #else
-        .sheet(item: $resumeItem) { item in
-            ImageReaderView(gid: item.gid, token: item.token,
-                            pages: item.pages, initialPage: item.initialPage)
-                .frame(minWidth: 800, minHeight: 600)
-        }
-        #endif
+        .ehReaderModal($resumeItem)
     }
 
     private func compactList(_ records: [HistoryRecord], origin: TagWorkspaceOrigin,
@@ -393,10 +379,8 @@ struct HistoryView: View {
     }
 
     private func resumeReading(_ record: HistoryRecord) {
-        resumeItem = ReaderLaunchItem(
-            gid: record.gid, token: record.token, pages: record.pages, previewSet: nil,
-            initialPage: nil
-        )
+        guard resumeItem == nil else { return }
+        resumeItem = ReaderLaunch(gid: record.gid, token: record.token, pages: record.pages)
     }
 
     /// 0...1 的阅读进度；没读过或页数未知则不显示

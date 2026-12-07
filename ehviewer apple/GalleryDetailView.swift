@@ -145,6 +145,7 @@ struct GalleryDetailView: View {
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     @State private var vm = GalleryDetailViewModel()
     @State private var navigation = GalleryDetailNavigation()
+    @State private var readerLaunch: ReaderLaunch?
     @State private var coverPreview: CoverPreview?
     @State private var showAllTags = false
     @State private var showRatingDialog = false
@@ -159,7 +160,7 @@ struct GalleryDetailView: View {
 
     private var canUseMacGalleryCommands: Bool {
         guard macDetailVisible, workspaceIsActive, macCommandGate.allows() else { return false }
-        guard vm.readerLaunchItem == nil, navigation.isIdle, !showRatingDialog, !showFavoritePicker else {
+        guard readerLaunch == nil, navigation.isIdle, !showRatingDialog, !showFavoritePicker else {
             return false
         }
         return coverPreview == nil && resourceRoute == nil && downloadNetworkConfirmation == nil && removalPrompt == nil
@@ -349,41 +350,15 @@ struct GalleryDetailView: View {
         }
         #endif
         #if os(iOS)
-        .fullScreenCover(item: $vm.readerLaunchItem, onDismiss: {
+        .ehReaderModal($readerLaunch) {
             vm.checkReadingProgress(gid: gallery.gid)
-        }) { item in
-            // 全屏呈现阅读器，完全隐藏导航栏
-            // item: 绑定保证每次打开都创建全新 ImageReaderView + ReaderViewModel
-            ImageReaderView(
-                gid: item.gid,
-                token: item.token,
-                pages: item.pages,
-                previewSet: item.previewSet,
-                initialPage: item.initialPage
-            )
-            .presentationBackground(.clear)
         }
         #else
         .navigationDestination(isPresented: Binding(
-            get: { vm.readerLaunchItem != nil },
-            set: {
-                if !$0 {
-                    vm.readerLaunchItem = nil
-                    vm.checkReadingProgress(gid: gallery.gid)
-                }
-            }
+            get: { readerLaunch != nil },
+            set: { if !$0 { readerLaunch = nil; vm.checkReadingProgress(gid: gallery.gid) } }
         )) {
-            // macOS: 在导航栈中推入阅读器，支持窗口自由调整大小
-            if let item = vm.readerLaunchItem {
-                ImageReaderView(
-                    gid: item.gid,
-                    token: item.token,
-                    pages: item.pages,
-                    previewSet: item.previewSet,
-                    initialPage: item.initialPage
-                )
-                .id(item.id) // 保证每次 launch 创建新视图
-            }
+            if let readerLaunch { readerLaunch.reader() }
         }
         #endif
         .task(id: gallery) {
@@ -809,18 +784,19 @@ struct GalleryDetailView: View {
         vm.hasReadingProgress ? "继续阅读" : "阅读"
     }
 
+    private func openReader(at position: ReaderLaunch.Position = .resume) {
+        guard workspaceIsActive, navigation.isIdle, readerLaunch == nil else { return }
+        readerLaunch = ReaderLaunch(gid: gallery.gid, token: gallery.token,
+                                    pages: vm.detail?.info.pages ?? gallery.pages,
+                                    previewSet: vm.detail?.previewSet, position: position)
+    }
+
     private var actionBar: some View {
         HStack(spacing: 10) {
             Button {
                 Haptics.tap()
                 // 对齐 Android: 阅读按钮不传 KEY_PAGE，让阅读器自行恢复进度
-                vm.readerLaunchItem = ReaderLaunchItem(
-                    gid: gallery.gid,
-                    token: gallery.token,
-                    pages: vm.detail?.info.pages ?? gallery.pages,
-                    previewSet: vm.detail?.previewSet,
-                    initialPage: nil
-                )
+                openReader()
             } label: {
                 Label(readButtonTitle, systemImage: "book")
                     .labelStyle(.titleAndIcon)
@@ -906,11 +882,7 @@ struct GalleryDetailView: View {
             Menu {
                 Button {
                     Haptics.tap()
-                    vm.readerLaunchItem = ReaderLaunchItem(
-                        gid: gallery.gid, token: gallery.token,
-                        pages: vm.detail?.info.pages ?? gallery.pages,
-                        previewSet: vm.detail?.previewSet, initialPage: nil
-                    )
+                    openReader()
                 } label: { Label("离线阅读", systemImage: "book") }
                 Button(role: .destructive) {
                     Task { await prepareDownloadedFileRemoval() }
@@ -1169,11 +1141,7 @@ struct GalleryDetailView: View {
             GalleryPreviewTileGrid(surface: .detail) {
                 ForEach(previews.sorted { $0.position < $1.position }) { preview in
                     Button {
-                        vm.readerLaunchItem = ReaderLaunchItem(
-                            gid: gallery.gid, token: gallery.token,
-                            pages: vm.detail?.info.pages ?? gallery.pages,
-                            previewSet: vm.detail?.previewSet, initialPage: preview.position
-                        )
+                        openReader(at: .page(preview.position))
                     } label: {
                         VStack(spacing: 4) {
                             GalleryPreviewArtwork(type: preview.type)
@@ -1290,17 +1258,6 @@ struct GalleryDetailView: View {
 
 // MARK: - ViewModel
 
-@MainActor
-/// 阅读器启动参数 — 使用 item: 绑定确保每次打开阅读器都创建全新视图
-struct ReaderLaunchItem: Identifiable {
-    let id = UUID()  // 每次启动生成新 ID，保证 SwiftUI 创建新视图
-    let gid: Int64
-    let token: String
-    let pages: Int
-    let previewSet: PreviewSet?
-    let initialPage: Int?
-}
-
 @MainActor @Observable
 class GalleryDetailViewModel {
     private(set) var isLoading = false
@@ -1312,8 +1269,6 @@ class GalleryDetailViewModel {
     private(set) var favoriteState = GalleryActionService.FavoriteState(local: false, cloud: false)
     var isFavorited: Bool { favoriteState.isFavorited }
     var downloadState: Int = DownloadManager.stateInvalid
-    /// 阅读器启动项 — 非 nil 时弹出阅读器 (item: 绑定确保视图完全重建)
-    var readerLaunchItem: ReaderLaunchItem? = nil
     private(set) var ratingPending = false
     var isLoadingComments = false
     /// Perf P0-5: 一次性读取阅读进度，避免 body 中读 UserDefaults
@@ -1383,7 +1338,6 @@ class GalleryDetailViewModel {
         detail = nil
         favoriteState = .init(local: false, cloud: false)
         downloadState = DownloadManager.stateInvalid
-        readerLaunchItem = nil
         isLoadingComments = false
         hasReadingProgress = false
         processedComments = []

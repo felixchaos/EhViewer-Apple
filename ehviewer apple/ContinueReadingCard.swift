@@ -30,33 +30,12 @@ struct ContinueReadingSnapshot: Sendable {
 /// 继续阅读卡片 — 显示最近阅读的画廊，一键跳转阅读器
 struct ContinueReadingCard: View {
     let snapshot: ContinueReadingSnapshot
-    @State private var readerLaunchItem: ReaderLaunchItem?
+    let onRead: (HistoryRecord) -> Void
 
     var body: some View {
-        cardContent(record: snapshot.record)
-        #if os(iOS)
-        .fullScreenCover(item: $readerLaunchItem) { item in
-            ImageReaderView(
-                gid: item.gid,
-                token: item.token,
-                pages: item.pages,
-                initialPage: item.initialPage
-            )
-            .presentationBackground(.clear)
-        }
-        #endif
-    }
-
-    @ViewBuilder
-    private func cardContent(record: HistoryRecord) -> some View {
+        let record = snapshot.record
         Button {
-            readerLaunchItem = ReaderLaunchItem(
-                gid: record.gid,
-                token: record.token,
-                pages: record.pages,
-                previewSet: nil,
-                initialPage: nil
-            )
+            onRead(record)
         } label: {
             HStack(spacing: EhSpacing.row) {
                 EhCoverThumbnail(
@@ -113,5 +92,5 @@ struct ContinueReadingCard: View {
     ContinueReadingCard(snapshot: .init(
         record: .init(gid: 1, token: "preview", title: "Preview gallery", pages: 3, date: Date()),
         progress: 1
-    ))
+    ), onRead: { _ in })
 }
