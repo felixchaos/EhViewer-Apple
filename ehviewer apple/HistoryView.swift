@@ -14,6 +14,7 @@ import EhSettings
 struct HistoryView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     #if os(iOS)
     @Environment(\.displayScale) private var displayScale
@@ -26,7 +27,12 @@ struct HistoryView: View {
     @State private var wideDestination: WorkspaceGalleryDestination?
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
+    @AppStorage("history_info_size") private var historySize = 100
     @State private var vm = HistoryViewModel()
+
+    private var observationLimit: Int? {
+        workspaceIsActive && scenePhase == .active ? max(100, historySize) : nil
+    }
     private var searchText: String { vm.searchText }
     @State private var isSearching = false
     @State private var searchFocus = false
@@ -59,18 +65,12 @@ struct HistoryView: View {
                 }
             }
         }
-        .task {
-            vm.loadHistory()
+        .task(id: observationLimit) {
+            guard let limit = observationLimit else { return }
+            await vm.observeHistory(limit: limit)
         }
         .onChange(of: workspaceIsActive) { _, active in
             if !active { searchFocus = false }
-        }
-        // 阅读器/详情页写入历史后要跟着变——此前切回历史页还是旧的
-        .onReceive(NotificationCenter.default.publisher(for: .galleryHistoryChanged)) { _ in
-            vm.loadHistory()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .galleryFavoriteChanged)) { _ in
-            vm.loadHistory()
         }
     }
 
@@ -549,11 +549,15 @@ class HistoryViewModel {
         }
     }
 
-    func loadHistory() {
+    func observeHistory(limit: Int) async {
         do {
-            records = try EhDatabase.shared.getAllHistory(limit: AppSettings.shared.historyInfoSize)
+            for try await snapshot in EhDatabase.shared.observeHistory(limit: limit) {
+                guard !Task.isCancelled else { return }
+                records = snapshot
+            }
         } catch {
-            debugLog("Failed to load history: \(error)")
+            guard !Task.isCancelled else { return }
+            debugLog("Failed to observe history: \(error)")
         }
     }
 
@@ -562,7 +566,6 @@ class HistoryViewModel {
     func delete(gids: Set<Int64>) {
         do {
             try ReadingHistoryStore.remove(gids)
-            records.removeAll { gids.contains($0.gid) }
         } catch {
             debugLog("Failed to delete history: \(error)")
         }
@@ -571,7 +574,6 @@ class HistoryViewModel {
     func clearAll() {
         do {
             try ReadingHistoryStore.clear()
-            records.removeAll()
         } catch {
             debugLog("Failed to clear history: \(error)")
         }

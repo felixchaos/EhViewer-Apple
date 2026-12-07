@@ -5,6 +5,22 @@ import EhModels
 // MARK: - 数据库管理器 (对应 Android EhDB.java + GreenDAO)
 // 使用 GRDB.swift 替代 Android GreenDAO
 
+public struct LibraryObservation<Rows: Sendable>: AsyncSequence, Sendable {
+    fileprivate let source: AsyncValueObservation<Rows>
+
+    public struct AsyncIterator: AsyncIteratorProtocol {
+        fileprivate var source: AsyncValueObservation<Rows>.Iterator
+
+        public mutating func next() async throws -> Rows? {
+            try await source.next()
+        }
+    }
+
+    public func makeAsyncIterator() -> AsyncIterator {
+        AsyncIterator(source: source.makeAsyncIterator())
+    }
+}
+
 public final class EhDatabase: Sendable {
     public static let shared: EhDatabase = {
         do {
@@ -241,10 +257,22 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    private static func historyRequest(limit: Int) -> QueryInterfaceRequest<HistoryRecord> {
+        HistoryRecord.order(Column("date").desc).limit(limit)
+    }
+
     public func getAllHistory(limit: Int = 100) throws -> [HistoryRecord] {
         try dbQueue.read { db in
-            try HistoryRecord.order(Column("date").desc).limit(limit).fetchAll(db)
+            try Self.historyRequest(limit: limit).fetchAll(db)
         }
+    }
+
+    /// Emits complete committed snapshots, including the initial value. Views
+    /// can cancel when covered and resume without replaying intermediate writes.
+    public func observeHistory(limit: Int) -> LibraryObservation<[HistoryRecord]> {
+        LibraryObservation(source: ValueObservation.tracking { db in
+            try Self.historyRequest(limit: limit).fetchAll(db)
+        }.values(in: dbQueue, bufferingPolicy: .bufferingNewest(1)))
     }
 
     /// 按 gid 取单条历史。续读同一本时用它保住原有的标题/封面/评分——
@@ -296,10 +324,20 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    private static func localFavoritesRequest(query: String) -> QueryInterfaceRequest<LocalFavoriteRecord> {
+        let records = LocalFavoriteRecord.order(Column("date").desc)
+        guard !query.isEmpty else { return records }
+        return records.filter(Column("title").like("%\(query)%") || Column("titleJpn").like("%\(query)%"))
+    }
+
     public func getAllLocalFavorites() throws -> [LocalFavoriteRecord] {
-        try dbQueue.read { db in
-            try LocalFavoriteRecord.order(Column("date").desc).fetchAll(db)
-        }
+        try dbQueue.read { try Self.localFavoritesRequest(query: "").fetchAll($0) }
+    }
+
+    public func observeLocalFavorites(query: String = "") -> LibraryObservation<[LocalFavoriteRecord]> {
+        LibraryObservation(source: ValueObservation.tracking { db in
+            try Self.localFavoritesRequest(query: query).fetchAll(db)
+        }.values(in: dbQueue, bufferingPolicy: .bufferingNewest(1)))
     }
 
     public func deleteLocalFavorite(gid: Int64) throws {
@@ -552,12 +590,7 @@ public final class EhDatabase: Sendable {
     }
 
     public func searchLocalFavorites(query: String) throws -> [LocalFavoriteRecord] {
-        try dbQueue.read { db in
-            try LocalFavoriteRecord
-                .filter(Column("title").like("%\(query)%") || Column("titleJpn").like("%\(query)%"))
-                .order(Column("date").desc)
-                .fetchAll(db)
-        }
+        try dbQueue.read { try Self.localFavoritesRequest(query: query).fetchAll($0) }
     }
 
     public func getLocalFavorite(gid: Int64) throws -> LocalFavoriteRecord? {

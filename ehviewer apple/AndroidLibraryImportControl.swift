@@ -127,9 +127,6 @@ struct AndroidLibraryImportControl: View {
                 if summary.favorites.new > 0 {
                     GalleryActionService.shared.localFavoritesDidImport()
                 }
-                if summary.history.new > 0 {
-                    NotificationCenter.default.post(name: .galleryHistoryChanged, object: nil)
-                }
                 outcomeTitle = summary.importableCount > 0 ? "导入完成" : "无新增记录"
                 outcomeBody = "本地收藏：\(Self.describe(summary.favorites))\n阅读历史：\(Self.describe(summary.history))"
                 if summary.history.overHistoryLimit > 0 {

@@ -14,6 +14,7 @@ import EhDownload
 struct FavoritesView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.galleryViewportSize) private var viewport
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
@@ -96,9 +97,19 @@ struct FavoritesView: View {
             .onChange(of: workspaceIsActive) { _, active in
                 if !active { queryFocus = false }
             }
-            .onChange(of: searchText) { _, _ in
-                if selectedSlot == -2 || selectedSlot == -1 { loadLocalFavorites() }
+            .onChange(of: selectedSlot) { _, _ in
+                isSelectMode = false
+                selectedGids.removeAll()
             }
+            .task(id: localFavoritesObservation) {
+                guard let query = localFavoritesObservation else { return }
+                await observeLocalFavorites(query: query)
+            }
+    }
+
+    private var localFavoritesObservation: String? {
+        guard workspaceIsActive, scenePhase == .active, selectedSlot == -2 || selectedSlot == -1 else { return nil }
+        return searchText
     }
 
     @ViewBuilder private var favoritesContent: some View {
@@ -584,15 +595,6 @@ struct FavoritesView: View {
                 #endif
             }
         }
-        .onAppear { loadLocalFavorites() }
-        .onReceive(NotificationCenter.default.publisher(for: .galleryFavoriteChanged)) { _ in
-            loadLocalFavorites()
-        }
-        .onChange(of: selectedSlot) { _, newSlot in
-            if newSlot == -2 || newSlot == -1 { loadLocalFavorites() }
-            isSelectMode = false
-            selectedGids.removeAll()
-        }
         .overlay {
             if isBatchProcessing {
                 Color.black.opacity(0.3)
@@ -666,12 +668,6 @@ struct FavoritesView: View {
             // 已经有本地收藏时不让它再画一次空状态：没登录的用户会在
             // 自己的收藏列表下面永远看到一句「这个收藏夹是空的」。
             cloudFavoritesList(slot: -1)
-        }
-        .onAppear { loadLocalFavorites() }
-        // 在别处加/取消收藏后要跟着变——此前只有 onAppear 会重新读库，
-        // 从详情页收藏完返回收藏页，列表还是老样子
-        .onReceive(NotificationCenter.default.publisher(for: .galleryFavoriteChanged)) { _ in
-            loadLocalFavorites()
         }
     }
 
@@ -779,14 +775,14 @@ struct FavoritesView: View {
         EhGalleryRow(gallery: record.toGalleryInfo())
     }
 
-    private func loadLocalFavorites() {
+    private func observeLocalFavorites(query: String) async {
         isLoadingLocal = true
-        Task {
-            do {
-                let records: [LocalFavoriteRecord]
-                if let workspaceRoute {
-                    let all = try EhDatabase.shared.getAllLocalFavorites()
-                    let items = all.map { record -> GalleryInfo in
+        let currentRoute = workspaceRoute
+        do {
+            for try await snapshot in EhDatabase.shared.observeLocalFavorites(query: currentRoute == nil ? query : "") {
+                guard !Task.isCancelled, localFavoritesObservation == query else { return }
+                if let currentRoute {
+                    let items = snapshot.map { record -> GalleryInfo in
                         var item = record.toGalleryInfo()
                         if let cached = GalleryCache.shared.getDetail(gid: item.gid), !cached.tags.isEmpty {
                             item.simpleTags = cached.tags.flatMap { group in
@@ -795,23 +791,18 @@ struct FavoritesView: View {
                         }
                         return item
                     }
-                    let filter = workspaceRoute.retargeted(to: .localFavorites, candidates: items)
-                    let ids = Set(filter.localList(extra: searchText, filters: filter.origin.filters).galleries.map(\.gid))
-                    records = all.filter { ids.contains($0.gid) }
-                } else if searchText.isEmpty {
-                    records = try EhDatabase.shared.getAllLocalFavorites()
+                    let filter = currentRoute.retargeted(to: .localFavorites, candidates: items)
+                    let ids = Set(filter.localList(extra: query, filters: filter.origin.filters).galleries.map(\.gid))
+                    localFavorites = snapshot.filter { ids.contains($0.gid) }
                 } else {
-                    records = try EhDatabase.shared.searchLocalFavorites(query: searchText)
+                    localFavorites = snapshot
                 }
-                await MainActor.run {
-                    self.localFavorites = records
-                    self.isLoadingLocal = false
-                }
-            } catch {
-                await MainActor.run {
-                    self.isLoadingLocal = false
-                }
+                isLoadingLocal = false
             }
+        } catch {
+            guard !Task.isCancelled, localFavoritesObservation == query else { return }
+            isLoadingLocal = false
+            debugLog("[Favorites] Local observation failed: \(error)")
         }
     }
 
@@ -837,7 +828,6 @@ struct FavoritesView: View {
                     isSelectMode = false
                     selectedGids.removeAll()
                 }
-                loadLocalFavorites()
             }
             for record in selected {
                 do {
@@ -870,7 +860,6 @@ struct FavoritesView: View {
                 EhToast.failure("移出本地收藏失败")
             }
         }
-        loadLocalFavorites()
     }
 
     // MARK: - Slot Picker
