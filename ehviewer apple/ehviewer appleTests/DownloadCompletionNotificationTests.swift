@@ -1,3 +1,5 @@
+@testable import EhDatabase
+@testable import EhDownload
 import Foundation
 import Testing
 import UserNotifications
@@ -5,6 +7,39 @@ import UserNotifications
 
 @MainActor
 struct DownloadCompletionNotificationTests {
+    @Test func stopFromNotificationPausesPersistedRunningAndWaitingWithoutAView() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try EhDatabase(inMemory: true)
+        let entries = [(Int64(71), DownloadManager.stateDownload), (72, DownloadManager.stateWait),
+                       (73, DownloadManager.stateFinish)]
+        for (gid, state) in entries {
+            try database.insertDownload(.init(gid: gid, token: "fixture", title: "Fixture \(gid)", state: state))
+        }
+        let queue = DownloadManager(database: database, directory: directory)
+        var removed = [String]()
+        let service = DownloadNotificationService(send: { _ in }, remove: { removed.append($0) },
+                                                  pauseQueue: { await queue.pauseAllDownloads() })
+
+        await service.handleAction("STOP_ALL", category: "DOWNLOADED", userInfo: [:])
+        #expect(try database.getDownload(gid: 72)?.state == DownloadManager.stateWait)
+        #expect(removed.isEmpty)
+
+        await service.handleAction("STOP_ALL", category: "DOWNLOADING", userInfo: [:])
+        #expect(try database.getDownload(gid: 71)?.state == DownloadManager.stateNone)
+        #expect(try database.getDownload(gid: 72)?.state == DownloadManager.stateNone)
+        #expect(try database.getDownload(gid: 73)?.state == DownloadManager.stateFinish)
+        #expect(removed == ["ehviewer.downloading"])
+    }
+
+    @Test func failedNotificationPauseDoesNotDismissProgress() async {
+        var removed = [String]()
+        let service = DownloadNotificationService(send: { _ in }, remove: { removed.append($0) },
+                                                  pauseQueue: { .failed })
+        await service.handleAction("STOP_ALL", category: "DOWNLOADING", userInfo: [:])
+        #expect(removed.isEmpty)
+    }
+
     @Test func newBatchDoesNotCountEarlierCompletedItemsOrDismissTheirNotification() {
         var sent = [UNNotificationRequest]()
         var removed = [String]()

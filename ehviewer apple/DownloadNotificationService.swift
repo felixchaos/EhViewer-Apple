@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import EhDownload
 import Observation
 import UserNotifications
 #if os(iOS)
@@ -73,26 +74,31 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
 
     /// 当前正在下载的任务信息
     private var currentDownloadInfo: DownloadingInfo?
+    private var progressGeneration = 0
 
     /// 通知节流（对应 Android DELAY = 1s）
     private var lastNotificationTime: Date = .distantPast
     private let notificationDelay: TimeInterval = 1.0
     private let sendOverride: ((UNNotificationRequest) -> Void)?
     private let removeOverride: ((String) -> Void)?
+    private let pauseQueue: () async -> DownloadManager.QueueCommandOutcome
 
     // MARK: - 初始化
 
     private override init() {
         sendOverride = nil
         removeOverride = nil
+        pauseQueue = { await AppDownloadRuntime.manager.pauseAllDownloads() }
         super.init()
         setupNotificationCategories()
     }
 
     /// Internal notification sink for offline verification without a device notification center.
-    init(send: @escaping (UNNotificationRequest) -> Void, remove: @escaping (String) -> Void) {
+    init(send: @escaping (UNNotificationRequest) -> Void, remove: @escaping (String) -> Void,
+         pauseQueue: @escaping () async -> DownloadManager.QueueCommandOutcome = { .unchanged }) {
         sendOverride = send
         removeOverride = remove
+        self.pauseQueue = pauseQueue
         super.init()
     }
 
@@ -158,6 +164,7 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
     // MARK: - 下载开始通知（对应 Android onStart）
 
     func onDownloadStart(gid: Int64, title: String) {
+        progressGeneration &+= 1
         currentDownloadInfo = DownloadingInfo(
             gid: gid,
             title: title,
@@ -375,33 +382,35 @@ extension DownloadNotificationService: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let userInfo = response.notification.request.content.userInfo
+        let content = response.notification.request.content
+        await handleAction(response.actionIdentifier, category: content.categoryIdentifier, userInfo: content.userInfo)
+    }
 
-        switch response.actionIdentifier {
+    /// A system action may run without a mounted window. Await the same
+    /// durable queue operation used by the in-app Pause All control.
+    func handleAction(_ identifier: String, category: String, userInfo: [AnyHashable: Any]) async {
+        switch identifier {
         case "STOP_ALL":
-            // 停止所有下载
-            NotificationCenter.default.post(name: .stopAllDownloads, object: nil)
+            guard category == "DOWNLOADING" else { return }
+            let generation = progressGeneration
+            switch await pauseQueue() {
+            case .failed:
+                debugLog("[Downloads] Unable to persist notification pause.")
+            case .applied, .unchanged:
+                // A newer start could have arrived while awaiting the actor.
+                if progressGeneration == generation { onDownloadCancel() }
+            }
 
         case "CLEAR":
-            // 清除完成记录
             clearCompletedItems()
 
         case UNNotificationDefaultActionIdentifier:
-            DownloadNotificationInbox.shared.receive(
-                category: response.notification.request.content.categoryIdentifier,
-                userInfo: userInfo
-            )
+            DownloadNotificationInbox.shared.receive(category: category, userInfo: userInfo)
 
         default:
             break
         }
     }
-}
-
-// MARK: - 通知名称
-
-extension Notification.Name {
-    static let stopAllDownloads = Notification.Name("stopAllDownloads")
 }
 
 // MARK: - 下载中信息
