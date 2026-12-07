@@ -144,16 +144,10 @@ struct GalleryDetailView: View {
 
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     @State private var vm = GalleryDetailViewModel()
-    @State private var relatedList: RelatedList?
+    @State private var navigation = GalleryDetailNavigation()
     @State private var coverPreview: CoverPreview?
-    @State private var coverSearch: GalleryCoverSearchRoute?
-    @State private var showGalleryInfo = false
-    @State private var showVersions = false
-    @State private var pendingVersion: WorkspaceGalleryDestination?
-    @State private var openVersion: WorkspaceGalleryDestination?
     @State private var showAllTags = false
     @State private var showRatingDialog = false
-    @State private var showAllPreviews = false
     @State private var showFavoritePicker = false
     @State private var resourceRoute: GalleryResourceRoute?
     @State private var downloadNetworkConfirmation: DownloadNetworkPrompt?
@@ -165,10 +159,9 @@ struct GalleryDetailView: View {
 
     private var canUseMacGalleryCommands: Bool {
         guard macDetailVisible, workspaceIsActive, macCommandGate.allows() else { return false }
-        guard vm.readerLaunchItem == nil, openVersion == nil, relatedList == nil, coverSearch == nil else {
+        guard vm.readerLaunchItem == nil, navigation.isIdle, !showRatingDialog, !showFavoritePicker else {
             return false
         }
-        guard !showGalleryInfo, !showVersions, !showRatingDialog, !showFavoritePicker else { return false }
         return coverPreview == nil && resourceRoute == nil && downloadNetworkConfirmation == nil && removalPrompt == nil
     }
 
@@ -215,9 +208,17 @@ struct GalleryDetailView: View {
         var id: URL { url }
     }
 
-    private struct RelatedList: Hashable {
-        let search: GalleryBrowseSearch
-        let title: String
+    private var childDestination: Binding<GalleryDetailNavigation.Destination?> {
+        Binding(get: { navigation.child }, set: { if $0 == nil { navigation.childPopped() } })
+    }
+
+    private var versionPresentation: Binding<GalleryDetailNavigation.VersionPicker?> {
+        Binding(get: { navigation.versionPicker }, set: { if $0 == nil { navigation.dismissPicker() } })
+    }
+
+    private func openDetailChild(_ destination: GalleryDetailNavigation.Destination) {
+        guard workspaceIsActive else { return }
+        navigation.push(destination)
     }
 
     var body: some View {
@@ -228,7 +229,7 @@ struct GalleryDetailView: View {
                     .padding(.top, backButtonClearance)
                 if let versions = vm.detail?.newVersions, !versions.isEmpty {
                     Button {
-                        showVersions = true
+                        if workspaceIsActive { navigation.showVersions(versions) }
                     } label: {
                         Label("新版本", systemImage: "doc.on.doc")
                             .font(EhFont.body)
@@ -252,8 +253,8 @@ struct GalleryDetailView: View {
                         similarityAction(GallerySimilarity.resolve(detail))
                         if detail.info.gid > 0, let url = detailCoverURL {
                             Button {
-                                coverSearch = .init(url: url, site: AppSettings.shared.gallerySite,
-                                                    fixCoverLink: AppSettings.shared.fixThumbUrl)
+                                openDetailChild(.coverSearch(.init(url: url, site: AppSettings.shared.gallerySite,
+                                                                 fixCoverLink: AppSettings.shared.fixThumbUrl)))
                             } label: {
                                 Label("封面搜索", systemImage: "photo.badge.magnifyingglass")
                                     .font(EhFont.body)
@@ -304,38 +305,16 @@ struct GalleryDetailView: View {
         }
         #endif
         #if os(iOS)
-        .fullScreenCover(isPresented: $showVersions, onDismiss: openSelectedVersion) {
-            versionPicker.presentationBackground(.clear)
+        .fullScreenCover(item: versionPresentation, onDismiss: finishVersionPresentation) { picker in
+            versionPicker(picker).presentationBackground(.clear)
         }
         #else
-        .sheet(isPresented: $showVersions, onDismiss: openSelectedVersion) { versionPicker }
+        .sheet(item: versionPresentation, onDismiss: finishVersionPresentation) { picker in
+            versionPicker(picker)
+        }
         #endif
-        .navigationDestination(item: $openVersion) { AnyView($0.view()) }
-        .navigationDestination(isPresented: $showGalleryInfo) {
-            if let detail = vm.detail {
-                GalleryMetadataView(
-                    metadata: GalleryMetadata(detail,
-                        link: detail.info.gid > 0 && !detail.info.token.isEmpty
-                            ? GalleryActionService.shared.galleryURL(gid: detail.info.gid, token: detail.info.token)
-                            : nil),
-                    parentDestination: { parent in
-                        WorkspaceGalleryDestination(gallery: parent, origin: tagOrigin,
-                                                    route: tagRoute, extra: tagExtra, filters: tagFilters)
-                    }
-                )
-            }
-        }
-        .navigationDestination(item: $coverSearch) { route in
-            GalleryCoverSearchPage(route: route) { result in
-                WorkspaceGalleryDestination(gallery: result, origin: tagOrigin,
-                                            route: tagRoute, extra: tagExtra, filters: tagFilters)
-            }
-        }
-        .navigationDestination(item: $relatedList) { route in
-            GalleryListView(detailSearch: route.search, title: route.title)
-                #if os(iOS)
-                .toolbar(.visible, for: .navigationBar)
-                #endif
+        .navigationDestination(item: childDestination) { destination in
+            detailChild(destination)
         }
         #if os(iOS)
         // 详情是沉浸式页面：底部浮条会盖住预览网格，且这一屏没有平级切换的需要
@@ -587,11 +566,11 @@ struct GalleryDetailView: View {
                    !ListUrlBuilder.sanitizeKeyword(uploader).isEmpty {
                     HStack(spacing: 4) {
                         Button {
-                            relatedList = RelatedList(
-                                search: .init(query: uploader,
-                                              applying: .init(mode: .uploader, cacheMode: SearchMode.uploader.rawValue)),
+                            openDetailChild(.related(
+                                .init(query: uploader,
+                                      applying: .init(mode: .uploader, cacheMode: SearchMode.uploader.rawValue)),
                                 title: uploader
-                            )
+                            ))
                         } label: {
                             Text(uploader)
                                 .foregroundStyle(EhColor.accent)
@@ -639,10 +618,10 @@ struct GalleryDetailView: View {
                     if category.rawValue > 0, category.rawValue.nonzeroBitCount == 1,
                        EhCategory.all.contains(category) {
                         Button {
-                            relatedList = RelatedList(
-                                search: .init(query: "", applying: .init(category: category.rawValue)),
+                            openDetailChild(.related(
+                                .init(query: "", applying: .init(category: category.rawValue)),
                                 title: category.displayName
-                            )
+                            ))
                         } label: {
                             Text(category.displayName)
                                 .foregroundStyle(category.labelColor)
@@ -661,29 +640,68 @@ struct GalleryDetailView: View {
         .padding(EhSpacing.page)
     }
 
-    private var versionPicker: some View {
-        GalleryVersionPicker(versions: vm.detail?.newVersions ?? [], onSelect: { version in
-            guard showVersions else { return }
-            pendingVersion = WorkspaceGalleryDestination(
-                gallery: GalleryInfo(gid: version.gid, token: version.token, title: version.name,
-                                     posted: version.posted.isEmpty ? nil : version.posted),
-                origin: tagOrigin, route: tagRoute, extra: tagExtra, filters: tagFilters
-            )
-            showVersions = false
+    private func versionPicker(_ picker: GalleryDetailNavigation.VersionPicker) -> some View {
+        GalleryVersionPicker(versions: picker.versions, onSelect: { version in
+            navigation.chooseVersion(id: picker.id, destination: galleryDestination(
+                GalleryInfo(gid: version.gid, token: version.token, title: version.name,
+                            posted: version.posted.isEmpty ? nil : version.posted)
+            ))
         }, onCancel: {
-            pendingVersion = nil
-            showVersions = false
+            navigation.dismissPicker(id: picker.id)
         })
     }
 
-    private func openSelectedVersion() {
-        openVersion = pendingVersion
-        pendingVersion = nil
+    private func finishVersionPresentation() {
+        navigation.pickerDidDismiss(workspaceIsActive: workspaceIsActive)
+    }
+
+    private func galleryDestination(_ target: GalleryInfo) -> WorkspaceGalleryDestination {
+        WorkspaceGalleryDestination(gallery: target, origin: tagOrigin,
+                                    route: tagRoute, extra: tagExtra, filters: tagFilters)
+    }
+
+    @ViewBuilder
+    private func detailChild(_ destination: GalleryDetailNavigation.Destination) -> some View {
+        switch destination {
+        case .metadata:
+            if let detail = vm.detail {
+                GalleryMetadataView(
+                    metadata: GalleryMetadata(detail,
+                        link: detail.info.gid > 0 && !detail.info.token.isEmpty
+                            ? GalleryActionService.shared.galleryURL(gid: detail.info.gid, token: detail.info.token)
+                            : nil),
+                    parentDestination: { galleryDestination($0) }
+                )
+            }
+        case .coverSearch(let route):
+            GalleryCoverSearchPage(route: route) { galleryDestination($0) }
+        case .related(let search, let title):
+            GalleryListView(detailSearch: search, title: title)
+                #if os(iOS)
+                .toolbar(.visible, for: .navigationBar)
+                #endif
+        case .version(let target):
+            AnyView(target.view())
+        case .previews:
+            if let previewSet = vm.previewSet {
+                GalleryPreviewsView(gid: gallery.gid, token: gallery.token,
+                                    totalPages: vm.previewPages,
+                                    galleryPages: vm.detail?.info.pages ?? gallery.pages,
+                                    initialPreviewSet: previewSet)
+            }
+        case .comments:
+            GalleryCommentsView(
+                gid: gallery.gid, token: gallery.token,
+                apiUid: vm.detail?.apiUid ?? -1, apiKey: vm.detail?.apiKey ?? "",
+                initialComments: vm.comments, hasMore: vm.hasMoreComments,
+                onChanged: { vm.updateComments($0, gid: gallery.gid, token: gallery.token) }
+            )
+        }
     }
 
     private func detailMetadataSummary(_ detail: GalleryDetail) -> some View {
         Button {
-            showGalleryInfo = true
+            openDetailChild(.metadata)
         } label: {
             VStack(spacing: 8) {
                 HStack {
@@ -940,7 +958,7 @@ struct GalleryDetailView: View {
             case .uploader(let uploader):
                 .init(query: uploader, applying: .init(mode: .uploader, cacheMode: SearchMode.uploader.rawValue))
             }
-            relatedList = RelatedList(search: search, title: "相似画廊")
+            openDetailChild(.related(search, title: "相似画廊"))
         } label: {
             Label("相似画廊", systemImage: "square.on.square")
                 .font(EhFont.body)
@@ -1136,14 +1154,8 @@ struct GalleryDetailView: View {
                 Spacer()
                 // 查看全部预览按钮
                 if vm.previewPages > 1 {
-                    NavigationLink {
-                        GalleryPreviewsView(
-                            gid: gallery.gid,
-                            token: gallery.token,
-                            totalPages: vm.previewPages,
-                            galleryPages: vm.detail?.info.pages ?? gallery.pages,
-                            initialPreviewSet: previewSet
-                        )
+                    Button {
+                        openDetailChild(.previews)
                     } label: {
                         Text("查看全部 (\(vm.detail?.info.pages ?? gallery.pages)张)")
                             .font(.subheadline)
@@ -1179,14 +1191,8 @@ struct GalleryDetailView: View {
 
             // ★ 底部额外的「查看全部」按钮 — 方便用户滚动到底部后直接点击
             if vm.previewPages > 1 {
-                NavigationLink {
-                    GalleryPreviewsView(
-                        gid: gallery.gid,
-                        token: gallery.token,
-                        totalPages: vm.previewPages,
-                        galleryPages: vm.detail?.info.pages ?? gallery.pages,
-                        initialPreviewSet: previewSet
-                    )
+                Button {
+                    openDetailChild(.previews)
                 } label: {
                     Text("查看全部预览 (\(vm.detail?.info.pages ?? gallery.pages)张)")
                         .font(.subheadline)
@@ -1208,16 +1214,8 @@ struct GalleryDetailView: View {
         let displayComments = Array(vm.processedComments.prefix(maxShowCount))
         return VStack(alignment: .leading, spacing: 8) {
             Divider()
-            NavigationLink {
-                GalleryCommentsView(
-                    gid: gallery.gid,
-                    token: gallery.token,
-                    apiUid: vm.detail?.apiUid ?? -1,
-                    apiKey: vm.detail?.apiKey ?? "",
-                    initialComments: vm.comments,
-                    hasMore: vm.hasMoreComments,
-                    onChanged: { vm.updateComments($0, gid: gallery.gid, token: gallery.token) }
-                )
+            Button {
+                openDetailChild(.comments)
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

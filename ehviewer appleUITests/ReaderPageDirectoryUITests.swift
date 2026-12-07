@@ -99,6 +99,7 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         let all = app.buttons["gallery-detail-all-previews"].firstMatch
         for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(all.isHittable, app.debugDescription)
+        let detailAnchor = all.frame.minY
         all.tap()
         let first = app.buttons["gallery-preview-image-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 7))
@@ -138,6 +139,14 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(page33.waitForExistence(timeout: 5))
         XCTAssertTrue(page33.isHittable)
+        let previewBar = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH %@", "预览")).firstMatch
+        XCTAssertTrue(previewBar.waitForExistence(timeout: 5))
+        previewBar.buttons.firstMatch.tap()
+        XCTAssertTrue(all.isHittable, app.debugDescription)
+        XCTAssertEqual(all.frame.minY, detailAnchor, accuracy: 3)
+        all.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isHittable)
     }
 
     @MainActor func testDirectoryUsesLocalThumbnailsAndJumpsInsideTheSameReader() throws {

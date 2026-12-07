@@ -241,7 +241,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launchGalleryInformation("parent")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
         let homeAnchor = home.frame
         home.tap()
@@ -299,7 +299,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchGalleryInformation("unsafe")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         home.tap()
@@ -680,7 +680,7 @@ final class DetailTagLayoutUITests: XCTestCase {
     }
 
     @MainActor private func openCoverSearchDetail(_ app: XCUIApplication) throws -> XCUIElement {
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         home.tap()
         let entry = app.buttons["gallery-detail-cover-search"].firstMatch
@@ -757,7 +757,7 @@ final class DetailTagLayoutUITests: XCTestCase {
     }
 
     @MainActor private func openGalleryVersionDetail(_ app: XCUIApplication) -> XCUIElement {
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         home.tap()
         let entry = app.buttons["gallery-detail-new-versions"].firstMatch
