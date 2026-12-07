@@ -39,27 +39,17 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         press(0.35)
         XCTAssertTrue(file.waitForExistence(timeout: 5))
         file.tap()
-        let filename = app.descendants(matching: .any).matching(NSPredicate(
-            format: "value CONTAINS %@ OR label CONTAINS %@", "900010000041-3", "900010000041-3"
-        )).firstMatch
-        XCTAssertTrue(filename.waitForExistence(timeout: 8), app.debugDescription)
-        let filesCancel = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
-        if filesCancel.exists {
-            let frame = filesCancel.frame
-            app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
-                .tap()
-        } else if app.descendants(matching: .any)["PopoverDismissRegion"].firstMatch.exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.44)).tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.08)).press(
-                forDuration: 0.05,
-                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.66)),
-                withVelocity: .fast, thenHoldForDuration: 0
-            )
-        }
-        XCTAssertTrue(filename.waitForNonExistence(timeout: 6), app.debugDescription)
+        let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+        let filename = picker.textFields["DOCPicker.filenameTextField"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(filename.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(filename.value as? String, "900010000041-3")
+        XCTAssertFalse(app.buttons["reader-close"].firstMatch.isHittable, "Files must be the active surface.")
+        ReaderNativeFilePickerRegression.cancel(in: app, picker: picker)
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(filename.waitForNonExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["Fixture Files cancellations: 1"].waitForExistence(timeout: 5),
+                      "Picker dismissal must deliver its cancellation callback.")
         XCTAssertTrue(spread.waitForExistence(timeout: 5))
         XCTAssertTrue(currentPage.exists)
         let close = app.buttons["reader-close"].firstMatch
@@ -849,6 +839,9 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         if batteryFixture { app.launchEnvironment["EH_FIXTURE_READER_BATTERY"] = "1" }
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         if fit { app.launchArguments += ["-page_scaling", "3"] }
+        if autoPage == "end-spread" {
+            app.launchEnvironment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] = "1"
+        }
         app.launch()
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))

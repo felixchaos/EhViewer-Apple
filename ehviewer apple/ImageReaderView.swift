@@ -80,11 +80,8 @@ struct ImageReaderView: View {
     /// 页面网格（对齐 Android 阅读器的「目录」）——
     /// 此前跳页只有底部那条 slider，200 页的本子要靠手感拖
     @State private var showPageGrid = false
-    @State private var pageExport: ReaderPageExport?
-    @State private var isExportingPageFile = false
-    @State private var pageExportTask: Task<Void, Never>?
+    @State private var pageExports = ReaderPageExportSession()
     #if os(iOS)
-    @State private var pageShare: ReaderPageExport?
     @State private var pressedSpreadPage: Int?
     #endif
     @State private var isZoomed = false
@@ -129,6 +126,7 @@ struct ImageReaderView: View {
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
     @State private var fixtureScrollMetrics = FixtureScrollMetrics()
     @State private var fixtureExportDigest = ""
+    @State private var fixtureNativeExportCancellations = 0
     @State private var fixturePinchTrace = ""
     @State private var fixturePinchBegins = 0
     @State private var fixtureReaderInactive = false
@@ -329,7 +327,14 @@ struct ImageReaderView: View {
         }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         .overlay(alignment: .trailing) {
-            if EhOfflineUIFixture.autoPageFixture {
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] == "1" {
+                VStack(alignment: .trailing) {
+                    if EhOfflineUIFixture.autoPageFixture { Text("Fixture page \(vm.currentPage + 1)") }
+                    Text("Fixture Files cancellations: \(fixtureNativeExportCancellations)").font(.caption2)
+                }
+                .padding(4).background(.black).foregroundStyle(.white)
+                .allowsHitTesting(false)
+            } else if EhOfflineUIFixture.autoPageFixture {
                 Text("Fixture page \(vm.currentPage + 1)")
                     .padding(6).background(.black).foregroundStyle(.white)
                     .allowsHitTesting(false)
@@ -407,15 +412,11 @@ struct ImageReaderView: View {
                 startPosition: $startPosition
             )
         }
-        .fileExporter(isPresented: $isExportingPageFile,
-                      document: pageExport.map(ReaderPageExportDocument.init),
-                      contentTypes: [pageExport?.type ?? .image],
-                      defaultFilename: pageExport?.basename) { result in
-            pageExport = nil
-            if case .failure = result { EhToast.failure("无法存储图片") }
-        } onCancellation: {
-            pageExport = nil
-        }
+        .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            fixtureNativeExportCancellations += 1
+            #endif
+        }))
         #if os(iOS)
         .confirmationDialog(
             pressedSpreadPage.map { "第 \($0 + 1) 页" } ?? "",
@@ -424,9 +425,6 @@ struct ImageReaderView: View {
         ) { page in
             pageMenu(index: page)
             Button("取消", role: .cancel) {}
-        }
-        .sheet(item: $pageShare) { export in
-            ReaderPageShareSheet(export: export)
         }
         #endif
         .sheet(isPresented: $showPageGrid) {
@@ -640,8 +638,7 @@ struct ImageReaderView: View {
     #endif
 
     private func cleanupReader() {
-        pageExportTask?.cancel()
-        pageExportTask = nil
+        pageExports.retire()
         #if os(iOS)
         isReaderVisible = false
         ReaderSystemFlagOwnership.idleTimer.remove(readerInstanceID)
@@ -1356,14 +1353,7 @@ struct ImageReaderView: View {
 
     // MARK: - Single Page Image (翻页模式单页)
 
-    /// 单页菜单。四项与 Android GalleryActivity.showPageDialog 一一对应：
-    private enum PageExportDestination {
-        case file
-        #if os(iOS)
-        case share, photos
-        #endif
-    }
-
+    /// 单页菜单。四项与 Android GalleryActivity.showPageDialog 一一对应。
     @ViewBuilder
     private func pageMenu(index: Int) -> some View {
         Button {
@@ -1391,28 +1381,12 @@ struct ImageReaderView: View {
         }
     }
 
-    private func exportPage(_ index: Int, to destination: PageExportDestination) {
-        guard pageExportTask == nil, !isExportingPageFile else { return }
-        pageExportTask = Task {
-            defer { if !Task.isCancelled { pageExportTask = nil } }
-            let source = await vm.pageExport(index)
-            guard !Task.isCancelled else { return }
-            guard let source else {
-                EhToast.failure("未找到原图。刷新本页后重试。")
-                return
-            }
-            switch destination {
-            case .file:
-                pageExport = source
-                isExportingPageFile = true
-            #if os(iOS)
-            case .share:
-                pageShare = source
-            case .photos:
-                await ReaderPagePhotos.save(source)
-            #endif
-            }
-        }
+    private func exportPage(_ index: Int, to destination: ReaderPageExportSession.Destination) {
+        pageExports.begin(page: index, destination: destination, load: { [vm] page in
+            await vm.pageExport(page)
+        }, unavailable: {
+            EhToast.failure("未找到原图。刷新本页后重试。")
+        })
     }
 
     private func pageImage(index: Int) -> some View {

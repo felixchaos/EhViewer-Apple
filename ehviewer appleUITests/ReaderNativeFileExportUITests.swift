@@ -5,14 +5,17 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
                           "Run native Files export explicitly with synthetic offline data.")
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         let id = try XCTUnwrap(ProcessInfo.processInfo.environment["EH_FIXTURE_EXPORT_DESTINATION"])
         XCTAssertNotNil(UUID(uuidString: id))
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_ENCODED_EXPORT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] = "1"
         app.launchEnvironment["EH_FIXTURE_EXPORT_DESTINATION"] = id
         app.launch()
+        XCTAssertLessThan(app.frame.width, app.frame.height)
         let row = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()
@@ -36,10 +39,9 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         showPicker()
         let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.08))
-        let down = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60))
-        top.press(forDuration: 0.05, thenDragTo: down, withVelocity: .fast, thenHoldForDuration: 0)
+        ReaderNativeFilePickerRegression.cancel(in: app, picker: picker)
         XCTAssertTrue(picker.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Fixture Files cancellations: 1"].waitForExistence(timeout: 5))
         XCTAssertTrue(close.isHittable)
         showPicker()
 
@@ -86,5 +88,37 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         close.tap()
         XCTAssertTrue(read.waitForExistence(timeout: 5))
+    }
+}
+
+@MainActor enum ReaderNativeFilePickerRegression {
+    static func cancel(in app: XCUIApplication, picker: XCUIElement) {
+        // Files remembers its last directory. In landscape the root Cancel
+        // element can remain in the hierarchy, behind the folder navigation.
+        let cancellation = NSPredicate(format: "label IN %@", ["取消", "Cancel"])
+        let browseCancel = picker.navigationBars.buttons.matching(cancellation).firstMatch
+        let shellCancel = app.buttons.matching(cancellation).firstMatch
+        let back = picker.buttons["BackButton"].firstMatch
+        let accessibleControl = NSPredicate { _, _ in
+            (browseCancel.exists && browseCancel.isEnabled)
+                || (shellCancel.isHittable && shellCancel.isEnabled)
+                || (back.isHittable && back.isEnabled)
+        }
+        for _ in 0..<4 {
+            // Folder transitions may expose the next Back button in the tree
+            // before it has a usable target; wait for the native UI to settle.
+            let ready = XCTNSPredicateExpectation(predicate: accessibleControl, object: nil)
+            guard XCTWaiter.wait(for: [ready], timeout: 4) == .completed else { break }
+            if browseCancel.exists, browseCancel.isEnabled {
+                browseCancel.tap()
+                return
+            }
+            if shellCancel.isHittable, shellCancel.isEnabled {
+                shellCancel.tap()
+                return
+            }
+            back.tap()
+        }
+        XCTFail("No native Files Cancel action: \(app.debugDescription)")
     }
 }

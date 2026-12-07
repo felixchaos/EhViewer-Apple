@@ -1009,9 +1009,16 @@ enum EhOfflineUIFixture {
             let isEncodedExportPage = encodedExportFixture && page == 0
             let sample = isEncodedExportPage ? image.jpegData(compressionQuality: 0.71) : image.pngData()
             guard let bytes = sample else { return false }
+            await manager.saveWhileReading(gallery: completed, pageIndex: page, data: bytes,
+                                           extension: isEncodedExportPage ? ".jpg" : ".png")
             if isEncodedExportPage,
                let id = ProcessInfo.processInfo.environment["EH_FIXTURE_EXPORT_DESTINATION"],
                UUID(uuidString: id) != nil {
+                // saveWhileReading keeps any previously downloaded original.
+                // Compare Files output with that retained file, not this launch's render.
+                guard let directory = await manager.localGalleryDirectory(gid: completed.gid),
+                      let original = SpiderInfoFile.getLocalImageURL(in: directory, pageIndex: page)
+                else { return false }
                 do {
                     let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
                                                                 appropriateFor: nil, create: true)
@@ -1019,12 +1026,11 @@ enum EhOfflineUIFixture {
                         at: documents.appendingPathComponent("export-fixture-" + id, isDirectory: true),
                         withIntermediateDirectories: false
                     )
-                    try bytes.write(to: FileManager.default.temporaryDirectory
-                        .appendingPathComponent("export-reference-" + id + ".jpg"), options: .atomic)
+                    let reference = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("export-reference-" + id + ".jpg")
+                    try FileManager.default.copyItem(at: original, to: reference)
                 } catch { return false }
             }
-            await manager.saveWhileReading(gallery: completed, pageIndex: page, data: bytes,
-                                           extension: isEncodedExportPage ? ".jpg" : ".png")
             if (clearFinished || sort), page == 0 {
                 await manager.saveWhileReading(gallery: paused, pageIndex: 0, data: bytes, extension: ".png")
             }
