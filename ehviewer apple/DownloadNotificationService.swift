@@ -16,41 +16,6 @@ import UIKit
 import AppKit
 #endif
 
-enum DownloadNotificationDestination: Equatable {
-    case list
-    case task(Int64)
-
-    init?(category: String, userInfo: [AnyHashable: Any]) {
-        switch category {
-        case "DOWNLOADING":
-            guard let gid = userInfo["gid"] as? Int64, gid > 0 else { return nil }
-            self = .task(gid)
-        case "DOWNLOADED":
-            guard userInfo["action"] as? String == "open_downloads" else { return nil }
-            self = .list
-        default:
-            return nil
-        }
-    }
-}
-
-// A cold notification response can precede creation of the first workspace.
-@MainActor @Observable
-final class DownloadNotificationInbox {
-    static let shared = DownloadNotificationInbox()
-    private(set) var pending: DownloadNotificationDestination?
-
-    func receive(category: String, userInfo: [AnyHashable: Any]) {
-        guard let destination = DownloadNotificationDestination(category: category, userInfo: userInfo) else { return }
-        pending = destination
-    }
-
-    func take() -> DownloadNotificationDestination? {
-        defer { pending = nil }
-        return pending
-    }
-}
-
 /// 下载通知服务
 /// 管理下载过程中的所有通知（进度、完成、509错误等）
 @MainActor
@@ -383,12 +348,19 @@ extension DownloadNotificationService: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse
     ) async {
         let content = response.notification.request.content
-        await handleAction(response.actionIdentifier, category: content.categoryIdentifier, userInfo: content.userInfo)
+        #if os(iOS)
+        let targetSceneID = response.targetScene?.session.persistentIdentifier
+        #else
+        let targetSceneID: String? = nil
+        #endif
+        await handleAction(response.actionIdentifier, category: content.categoryIdentifier, userInfo: content.userInfo,
+                           targetSceneID: targetSceneID)
     }
 
     /// A system action may run without a mounted window. Await the same
     /// durable queue operation used by the in-app Pause All control.
-    func handleAction(_ identifier: String, category: String, userInfo: [AnyHashable: Any]) async {
+    func handleAction(_ identifier: String, category: String, userInfo: [AnyHashable: Any],
+                      targetSceneID: String? = nil) async {
         switch identifier {
         case "STOP_ALL":
             guard category == "DOWNLOADING" else { return }
@@ -405,7 +377,7 @@ extension DownloadNotificationService: UNUserNotificationCenterDelegate {
             clearCompletedItems()
 
         case UNNotificationDefaultActionIdentifier:
-            DownloadNotificationInbox.shared.receive(category: category, userInfo: userInfo)
+            DownloadNotificationInbox.shared.receive(category: category, userInfo: userInfo, targetSceneID: targetSceneID)
 
         default:
             break

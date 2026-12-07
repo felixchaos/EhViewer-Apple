@@ -54,7 +54,15 @@ final class FavoritesOfflineUITests: XCTestCase {
     }
 
     @MainActor func testWarmDownloadNotificationKeepsPreviousPageOnBack() {
-        let app = launchDownloadNotificationFixture("warm")
+        checkWarmDownloadNotification("warm")
+    }
+
+    @MainActor func testTargetedDownloadNotificationKeepsPreviousPageOnBack() {
+        checkWarmDownloadNotification("targeted-warm")
+    }
+
+    @MainActor private func checkWarmDownloadNotification(_ scenario: String) {
+        let app = launchDownloadNotificationFixture(scenario)
         let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
         XCTAssertTrue(indicator.waitForExistence(timeout: 16))
         app.buttons["downloads-page-number-2"].firstMatch.tap()

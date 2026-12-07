@@ -7,6 +7,48 @@ import UserNotifications
 
 @MainActor
 struct DownloadCompletionNotificationTests {
+    @Test func targetWaitsForItsOwnActiveWindowAndReadyWorkspace() {
+        let inbox = DownloadNotificationInbox()
+        let a = DownloadNotificationWindowContext(sceneID: "A", isActive: true, acceptsUntargeted: true)
+        let b = DownloadNotificationWindowContext(sceneID: "B", isActive: true, acceptsUntargeted: false)
+        let backgroundB = DownloadNotificationWindowContext(sceneID: "B", isActive: false, acceptsUntargeted: false)
+        inbox.receive(category: "DOWNLOADING", userInfo: ["gid": Int64(71)], targetSceneID: "B")
+        #expect(inbox.take(for: a, isReady: true) == nil)
+        #expect(inbox.take(for: backgroundB, isReady: true) == nil)
+        #expect(inbox.take(for: b, isReady: false) == nil)
+        #expect(inbox.pending.count == 1)
+        #expect(inbox.take(for: b, isReady: true) == .task(71))
+        #expect(inbox.take(for: b, isReady: true) == nil)
+    }
+
+    @Test func coldFallbackDoesNotStealOtherScenesRequestsAndOnlyDeliversOnce() {
+        let inbox = DownloadNotificationInbox()
+        let ambiguous = DownloadNotificationWindowContext(sceneID: "A", isActive: true, acceptsUntargeted: false)
+        let foreground = DownloadNotificationWindowContext(sceneID: "A", isActive: true, acceptsUntargeted: true)
+        let macBackground = DownloadNotificationWindowContext(sceneID: nil, isActive: false, acceptsUntargeted: true)
+        inbox.receive(category: "DOWNLOADED", userInfo: ["action": "open_downloads"])
+        inbox.receive(category: "DOWNLOADING", userInfo: ["gid": Int64(72)], targetSceneID: "B")
+        inbox.receive(category: "DOWNLOADING", userInfo: ["gid": Int64(73)], targetSceneID: "C")
+        #expect(inbox.take(for: ambiguous, isReady: true) == nil)
+        #expect(inbox.take(for: macBackground, isReady: true) == nil)
+        #expect(inbox.take(for: foreground, isReady: true) == .list)
+        #expect(inbox.take(for: foreground, isReady: true) == nil)
+        inbox.discard(sceneIDs: ["B"])
+        #expect(inbox.pending.map(\.destination) == [.task(73)])
+    }
+
+    @Test func newestEligibleResponseWinsWithoutErasingUnrelatedWindow() {
+        let inbox = DownloadNotificationInbox()
+        let a = DownloadNotificationWindowContext(sceneID: "A", isActive: true, acceptsUntargeted: true)
+        inbox.receive(category: "DOWNLOADING", userInfo: ["gid": Int64(74)], targetSceneID: "B")
+        inbox.receive(category: "DOWNLOADED", userInfo: ["action": "open_downloads"])
+        inbox.receive(category: "DOWNLOADING", userInfo: ["gid": Int64(75)], targetSceneID: "A")
+        inbox.receive(category: "DOWNLOADING", userInfo: ["gid": Int64(76)], targetSceneID: "A")
+        #expect(inbox.take(for: a, isReady: true) == .task(76))
+        #expect(inbox.take(for: a, isReady: true) == nil)
+        #expect(inbox.pending.map(\.destination) == [.task(74)])
+    }
+
     @Test func stopFromNotificationPausesPersistedRunningAndWaitingWithoutAView() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

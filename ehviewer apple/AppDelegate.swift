@@ -34,6 +34,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    func application(_ application: UIApplication, didDiscardSceneSessions sceneSessions: Set<UISceneSession>) {
+        DownloadNotificationInbox.shared.discard(sceneIDs: Set(sceneSessions.map(\.persistentIdentifier)))
+    }
+
     func applicationDidEnterBackground(_ application: UIApplication) {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled { return }

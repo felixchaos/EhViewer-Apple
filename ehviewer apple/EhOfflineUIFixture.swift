@@ -434,11 +434,11 @@ enum EhOfflineUIFixture {
     }()
 
     static var downloadNotificationGID: Int64 {
-        ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] == "warm"
+        ["warm", "targeted-warm"].contains(ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] ?? "")
             ? 900030000294 : 900030000255
     }
     static var downloadNotificationTrigger: Bool {
-        downloadPaginationFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] == "warm"
+        downloadPaginationFixture && ["warm", "targeted-warm"].contains(ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"] ?? "")
     }
 
     private static func seedDownloadPagination() {

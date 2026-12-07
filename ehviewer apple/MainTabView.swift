@@ -58,6 +58,7 @@ struct MainTabView: View {
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.colorScheme) private var visibleScheme
     private let notificationInbox = DownloadNotificationInbox.shared
+    @State private var notificationWindow = DownloadNotificationWindowSource()
     @State private var downloadSetup: DownloadSetupRequest?
     #if os(iOS)
     @State private var directReaderGallery: GalleryInfo?
@@ -83,7 +84,7 @@ struct MainTabView: View {
 
     private var canOpenDownloadNotification: Bool {
         #if os(iOS)
-        !isDirectReaderPresented && !isDrawerSettingsPresented && downloadSetup == nil
+        !isDirectReaderPresented && !isDrawerSettingsPresented && drawerAccountSheet == nil && downloadSetup == nil
         #else
         downloadSetup == nil
         #endif
@@ -92,14 +93,16 @@ struct MainTabView: View {
     private func canDeliverClipboard(to workspace: WorkspaceLayer) -> Bool {
         guard active.id == workspace.id, canOpenDownloadNotification else { return false }
         #if os(iOS)
-        return !navigation.isDrawerPresented && drawerAccountSheet == nil
+        return !navigation.isDrawerPresented
         #else
         return true
         #endif
     }
 
     private func openDownloadNotification() {
-        guard canOpenDownloadNotification, let destination = notificationInbox.take() else { return }
+        guard let window = notificationWindow.context,
+              let destination = notificationInbox.take(for: window, isReady: canOpenDownloadNotification)
+        else { return }
         navigation.openDownloadNotification(destination)
         #if os(iOS)
         setDrawerPresented(false)
@@ -108,13 +111,31 @@ struct MainTabView: View {
 
     var body: some View {
         workspaceSurface
+            .background {
+                DownloadNotificationWindowProbe { window in
+                    notificationWindow.window = window
+                    openDownloadNotification()
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .onReceive(DownloadNotificationWindowSource.updates) { _ in openDownloadNotification() }
             .onChange(of: notificationInbox.pending, initial: true) { openDownloadNotification() }
             .onChange(of: canOpenDownloadNotification) { openDownloadNotification() }
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             .overlay(alignment: .topTrailing) {
                 if EhOfflineUIFixture.downloadNotificationTrigger {
                     Button("测试通知") {
-                        notificationInbox.receive(category: "DOWNLOADING", userInfo: ["gid": EhOfflineUIFixture.downloadNotificationGID])
+                        let scenario = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NOTIFICATION"]
+                        if scenario == "targeted-warm" {
+                            guard let sceneID = notificationWindow.context?.sceneID else { return }
+                            notificationInbox.receive(category: "DOWNLOADING",
+                                userInfo: ["gid": EhOfflineUIFixture.downloadNotificationGID], targetSceneID: sceneID)
+                        } else {
+                            notificationInbox.receive(category: "DOWNLOADING",
+                                userInfo: ["gid": EhOfflineUIFixture.downloadNotificationGID])
+                        }
                     }
                     .accessibilityIdentifier("offline-download-notification-trigger")
                 }
