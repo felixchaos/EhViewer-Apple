@@ -121,6 +121,45 @@ import os
         #expect(await cache.getDataAsync(forKey: "page") == Data([3]))
     }
 
+    @MainActor @Test func queuedUsageMeasuresOnlyManagedFilesAfterEarlierWrite() async throws {
+        let directory = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let queue = DispatchQueue(label: "ehviewer.test.reader-cache-usage")
+        let cache = SimpleDiskCache(directory: directory, maxSize: 100, queue: queue)
+        let nested = directory.appendingPathComponent("untracked", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        let external = nested.appendingPathComponent("not-cached")
+        try Data(repeating: 7, count: 25).write(to: external)
+        try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent("shortcut"),
+                                                  withDestinationURL: external)
+        #expect(cache.set(Data([1]), forKey: "initial"))
+        let written = directory.appendingPathComponent("queued-cache-file")
+        let gate = DispatchSemaphore(value: 0)
+        let result = AsyncStream<Bool>.makeStream()
+        queue.async {
+            let ready = gate.wait(timeout: .now() + 5) == .success
+            if ready { try? Data([2, 3]).write(to: written) }
+            result.continuation.yield(ready)
+            result.continuation.finish()
+        }
+
+        let started = AsyncStream<Void>.makeStream()
+        let measurement = Task { @MainActor in
+            started.continuation.yield(())
+            started.continuation.finish()
+            return await cache.measureUsage()
+        }
+        var readiness = started.stream.makeAsyncIterator()
+        _ = await readiness.next()
+        gate.signal()
+        var it = result.stream.makeAsyncIterator()
+        #expect(await it.next() == true)
+        #expect(await measurement.value == 3)
+        #expect(await cache.trimForCurrentCapacity() == 3)
+        try await cache.removeAll()
+        #expect(await cache.measureUsage() == 0)
+    }
+
     @Test func reducingTheLiveLimitTrimsOnlyOldCacheFilesAndReturnsMeasuredUsage() async throws {
         let directory = try makeCacheDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -266,7 +305,9 @@ import os
         let redirected = root.appendingPathComponent("redirected")
         try FileManager.default.createSymbolicLink(at: redirected, withDestinationURL: downloads)
         for directory in [blocked, redirected] {
-            let cache = SimpleDiskCache(directory: directory, maxSize: 100)
+            let cache = SimpleDiskCache(directory: directory, maxSize: 1)
+            #expect(await cache.measureUsage() == nil)
+            #expect(await cache.trimForCurrentCapacity() == nil)
             await #expect(throws: ReaderDiskCacheError.self) {
                 try await cache.removeAll()
             }
@@ -280,6 +321,7 @@ import os
         let root = try makeCacheDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = SimpleDiskCache(directory: root.appendingPathComponent("purged"), maxSize: 100)
+        #expect(await cache.measureUsage() == 0)
         try await cache.removeAll()
         #expect(await cache.setAsync(Data([1]), forKey: "new"))
         #expect(await cache.getDataAsync(forKey: "new") == Data([1]))

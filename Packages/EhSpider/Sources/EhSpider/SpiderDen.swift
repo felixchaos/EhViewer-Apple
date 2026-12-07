@@ -104,17 +104,9 @@ public actor SpiderDen {
         return await cache.setAsync(data, forKey: "image_\(gid)_\(page)")
     }
 
-    /// 阅读缓存当前占用的字节数
-    public static func readCacheUsage() -> Int64 {
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("spider_image")
-        guard let e = FileManager.default.enumerator(
-            at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
-        var total: Int64 = 0
-        for case let url as URL in e {
-            total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        }
-        return total
+    /// Measure the same files used for eviction, in order with reader IO.
+    public static func readCacheUsage() async -> Int64? {
+        await readCache?.measureUsage()
     }
 
     /// Apply the current preference on the cache queue; callers can refresh
@@ -671,6 +663,42 @@ final class SimpleDiskCache: @unchecked Sendable {
         }
     }
 
+    func measureUsage() async -> Int64? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: try? self.cacheFiles().reduce(Int64(0)) { $0 + Int64($1.size) })
+            }
+        }
+    }
+
+    private struct CacheFile {
+        let url: URL
+        let size: Int
+        let date: Date
+    }
+
+    /// Shared file definition for both display and eviction. A symlinked root
+    /// is not a cache directory, and entries outside it are never counted.
+    private func cacheFiles() throws -> [CacheFile] {
+        let fm = FileManager.default
+        let attributes: [FileAttributeKey: Any]
+        do {
+            attributes = try fm.attributesOfItem(atPath: directory.path)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return []
+        }
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+            throw ReaderDiskCacheError.invalidDirectory
+        }
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        return try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)).compactMap { file in
+            guard let attrs = try? file.resourceValues(forKeys: keys),
+                  attrs.isRegularFile == true, attrs.isSymbolicLink != true else { return nil }
+            return CacheFile(url: file, size: attrs.fileSize ?? 0, date: attrs.contentModificationDate ?? .distantPast)
+        }
+    }
+
     /// 清理缓存至目标大小
     @discardableResult
     private func trimToSize() -> Int64? {
@@ -678,21 +706,8 @@ final class SimpleDiskCache: @unchecked Sendable {
             // The preference is read on the queue, not captured by a Settings
             // task, so delayed work cannot restore an obsolete limit.
             let maxSize = max(0, capacity())
-            let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
-            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
-
-            // 计算总大小
-            var totalSize = 0
-            var fileInfos: [(url: URL, size: Int, date: Date)] = []
-
-            for file in files {
-                guard let attributes = try? file.resourceValues(forKeys: keys),
-                      attributes.isRegularFile == true, attributes.isSymbolicLink != true else { continue }
-                let size = attributes.fileSize ?? 0
-                let date = attributes.contentModificationDate ?? .distantPast
-                totalSize += size
-                fileInfos.append((file, size, date))
-            }
+            var fileInfos = try cacheFiles()
+            var totalSize = fileInfos.reduce(0) { $0 + $1.size }
 
             // 如果超过最大大小，删除最旧的文件
             if totalSize > maxSize {

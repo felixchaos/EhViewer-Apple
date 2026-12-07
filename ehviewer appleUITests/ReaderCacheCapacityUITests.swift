@@ -6,6 +6,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.buttons["清空阅读缓存"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["无法清空阅读缓存。"].firstMatch.waitForExistence(timeout: 5),
                       "A cache-path failure must not report success.")
+        XCTAssertEqual(app.staticTexts["settings-reader-cache-usage"].firstMatch.label, "无法读取")
     }
 
     @MainActor func testClearReadingCacheRemovesSeededBytesWithoutRestart() {
@@ -16,6 +17,15 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.buttons["清空阅读缓存"].firstMatch.tap()
         let empty = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"), object: usage)
         XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed)
+
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        let downloads = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !downloads.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(downloads.isHittable)
+        downloads.tap()
+        for _ in 0..<7 where !usage.isHittable { app.swipeUp(velocity: .slow) }
+        let reopened = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"), object: usage)
+        XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 5), .completed)
     }
 
     @MainActor private func openCacheSettings(failure: Bool) -> XCUIApplication {

@@ -1171,6 +1171,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("settings-reader-cache-usage")
             }
+            .task { await vm.refreshCacheUsage() }
 
             Button("清空阅读缓存") {
                 Task { await vm.clearReaderCache() }
@@ -1931,56 +1932,71 @@ class SettingsViewModel {
     var diagnosisResult = ""
     var diagnosisSuccess = false
 
-    var diskCacheSize: String = "计算中..."
-    /// 阅读缓存（Caches/spider_image）已用空间。
-    /// 此前设置里只显示 URLCache 的占用，而阅读器的图根本不在那儿，
-    /// 所以「缓存大小」这一项和用户实际感受到的占用对不上。
-    var readCacheUsage: String = "计算中..."
+    private(set) var diskCacheSize = "计算中…"
+    private(set) var readCacheUsage = "计算中…"
     private(set) var isClearingReaderCache = false
     private(set) var readerCacheClearFailed = false
-    @ObservationIgnored private var readerCacheClearRevision = UUID()
+    @ObservationIgnored private var cacheOperation = UUID()
+    @ObservationIgnored private var cacheMeasurement = UUID()
+    @ObservationIgnored private var isTrimmingReaderCache = false
 
-    func calculateCacheSize() {
-        let byteFormatter = ByteCountFormatter()
-        byteFormatter.allowedUnits = [.useMB, .useGB]
-        byteFormatter.countStyle = .file
-        diskCacheSize = byteFormatter.string(fromByteCount: Int64(URLCache.shared.currentDiskUsage))
-        readCacheUsage = byteFormatter.string(fromByteCount: SpiderDen.readCacheUsage())
+    private func formattedCacheSize(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    func refreshCacheUsage() async {
+        refreshURLCacheUsage()
+        guard !isClearingReaderCache, !isTrimmingReaderCache else { return }
+        let operation = cacheOperation
+        let measurement = UUID()
+        cacheMeasurement = measurement
+        let bytes = await SpiderDen.readCacheUsage()
+        guard !Task.isCancelled, operation == cacheOperation, measurement == cacheMeasurement else { return }
+        readCacheUsage = bytes.map(formattedCacheSize) ?? "无法读取"
+    }
+
+    private func refreshURLCacheUsage() {
+        diskCacheSize = formattedCacheSize(Int64(URLCache.shared.currentDiskUsage))
     }
 
     func applyReaderCacheLimit() async {
-        let requestedSize = AppSettings.shared.readCacheSize
-        let revision = readerCacheClearRevision
-        guard let bytes = await SpiderDen.applyReadCacheLimit(),
-              revision == readerCacheClearRevision, !isClearingReaderCache,
-              requestedSize == AppSettings.shared.readCacheSize else { return }
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useMB]
-        formatter.countStyle = .file
-        readCacheUsage = formatter.string(fromByteCount: bytes)
+        let operation = UUID()
+        if !isClearingReaderCache {
+            isTrimmingReaderCache = true
+            cacheOperation = operation
+        }
+        let bytes = await SpiderDen.applyReadCacheLimit()
+        guard operation == cacheOperation else { return }
+        isTrimmingReaderCache = false
+        readCacheUsage = bytes.map(formattedCacheSize) ?? "无法读取"
     }
 
     func clearReaderCache() async {
         guard !isClearingReaderCache else { return }
         isClearingReaderCache = true
+        isTrimmingReaderCache = false
         readerCacheClearFailed = false
-        readerCacheClearRevision = UUID()
+        cacheOperation = UUID()
         defer { isClearingReaderCache = false }
         do {
             try await SpiderDen.clearReadCache()
-            calculateCacheSize()
+            readCacheUsage = formattedCacheSize(0)
             EhToast.success("已清空阅读缓存")
         } catch {
+            let bytes = await SpiderDen.readCacheUsage()
+            readCacheUsage = bytes.map(formattedCacheSize) ?? "无法读取"
             readerCacheClearFailed = true
         }
     }
 
     func clearCache() {
-        // 清除内存缓存
+        // URL and reader caches are independent.
         GalleryCache.shared.clearAll()
-        // 清除 URL 磁盘缓存
         URLCache.shared.removeAllCachedResponses()
-        calculateCacheSize()
+        refreshURLCacheUsage()
     }
 
     #if os(macOS)
@@ -2008,7 +2024,6 @@ class SettingsViewModel {
     init() {
         reloadProxyDraft()
         checkLoginState()
-        calculateCacheSize()
     }
 
     func checkLoginState() {
