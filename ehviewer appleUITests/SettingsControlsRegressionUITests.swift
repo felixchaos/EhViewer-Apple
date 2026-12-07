@@ -1,6 +1,38 @@
 import XCTest
 
 final class SettingsControlsRegressionUITests: XCTestCase {
+    @MainActor func testRestoreAndSettingsPickerUpdateTheSameWindowGeometry() throws {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(rotationFixture: true)
+        func waitForLandscape(_ landscape: Bool) {
+            let geometry = NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == landscape
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: geometry, object: nil)],
+                                         timeout: 8), .completed, app.debugDescription)
+        }
+        waitForLandscape(false)
+        let restore = app.buttons["fixture-restore-rotation"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        restore.tap()
+        waitForLandscape(true)
+
+        open("阅读", in: app)
+        let rotation = picker("screen-rotation", in: app)
+        for _ in 0..<6 where !rotation.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(rotation.isHittable, app.debugDescription)
+        XCTAssertTrue(reads(rotation, as: "横屏锁定"))
+        rotation.tap()
+        choose("竖屏锁定", in: app)
+        waitForLandscape(false)
+        XCTAssertTrue(reads(rotation, as: "竖屏锁定"))
+        rotation.tap()
+        choose("跟随系统", in: app)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForLandscape(true)
+    }
+
     @MainActor func testAppearancePickerChangesAndPersistsAfterReopening() {
         let app = launch()
         open("外观", in: app)
@@ -369,10 +401,11 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["跟随系统"].firstMatch.isSelected)
     }
 
-    @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false, rotationFixture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        if rotationFixture { app.launchEnvironment["EH_FIXTURE_SCREEN_ROTATION"] = "1" }
         if lowMemoryPreload { app.launchEnvironment["EH_FIXTURE_LOW_MEMORY_PRELOAD"] = "1" }
         if localReader { app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1" }
         if layoutFixture { app.launchEnvironment["EH_FIXTURE_LIST_PRESENTATION"] = "1" }

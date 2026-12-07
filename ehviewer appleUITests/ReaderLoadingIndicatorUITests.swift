@@ -176,6 +176,40 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(previous.exists)
     }
 
+    @MainActor func testReaderScreenLockUpdatesWindowWithoutLosingCurrentPage() throws {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "horizontal", autoPage: "end-spread", rotationFixture: true)
+        let page = app.staticTexts["Fixture page 2"]
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        let gear = app.buttons["reader-settings"].firstMatch
+        if !gear.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.66)).tap()
+        }
+        XCTAssertTrue(gear.isHittable, app.debugDescription)
+        gear.tap()
+        let lock = app.buttons["锁定横屏"].firstMatch
+        for _ in 0..<7 where !lock.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(lock.isHittable, app.debugDescription)
+        lock.tap()
+        func waitForLandscape(_ landscape: Bool) {
+            let geometry = NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == landscape
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: geometry, object: nil)],
+                                         timeout: 8), .completed, app.debugDescription)
+        }
+        waitForLandscape(true)
+        let done = app.buttons["reader-settings-done"].firstMatch
+        if done.waitForExistence(timeout: 2) { done.tap() }
+        XCTAssertTrue(page.waitForExistence(timeout: 5), app.debugDescription)
+        let close = app.buttons["reader-close"].firstMatch
+        if !close.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap() }
+        XCTAssertTrue(close.isHittable, app.debugDescription)
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testReaderIntervalPreservesAndExplicitlyReplacesLegacyValue() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openReader(mode: "horizontal", autoPage: "legacy")
@@ -793,7 +827,8 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
 
     @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false,
                                            autoPage: String? = nil, compactTapFixture: Bool = false,
-                                           fit: Bool = false, batteryFixture: Bool = false) throws -> XCUIApplication {
+                                           fit: Bool = false, batteryFixture: Bool = false,
+                                           rotationFixture: Bool = false) throws -> XCUIApplication {
         if !splitCenter && autoPage == nil && !compactTapFixture {
             try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
         }
@@ -810,6 +845,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
             app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
             app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
         }
+        if rotationFixture { app.launchEnvironment["EH_FIXTURE_SCREEN_ROTATION"] = "1" }
         if batteryFixture { app.launchEnvironment["EH_FIXTURE_READER_BATTERY"] = "1" }
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         if fit { app.launchArguments += ["-page_scaling", "3"] }

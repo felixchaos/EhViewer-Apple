@@ -53,15 +53,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        switch AppSettings.shared.screenRotation {
-        case 1:
-            return .portrait
-        case 2:
-            return .landscape
-        default:
-            // 跟随系统: 允许全部方向 (iPhone 不含倒置竖屏)
-            return .allButUpsideDown
-        }
+        ScreenRotationPolicy.mask(for: AppSettings.shared.screenRotation,
+                                  on: window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom)
     }
 }
 #endif

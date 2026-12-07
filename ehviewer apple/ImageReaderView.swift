@@ -2027,16 +2027,14 @@ struct ReaderSettingsSheet: View {
                 Section("屏幕方向") {
                     Picker("方向", selection: Binding(
                         get: { AppSettings.shared.screenRotation },
-                        set: {
-                            AppSettings.shared.screenRotation = $0
-                            applyScreenRotation($0)
-                        }
+                        set: { AppSettings.shared.screenRotation = $0 }
                     )) {
                         Text("跟随系统").tag(0)
                         Text("锁定竖屏").tag(1)
                         Text("锁定横屏").tag(2)
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("reader-settings-screen-rotation")
                 }
 
                 Section("护眼滤镜") {

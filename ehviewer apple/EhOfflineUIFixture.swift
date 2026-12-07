@@ -511,6 +511,9 @@ enum EhOfflineUIFixture {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
 
     static func seed() {
+        // Every synthetic session starts unlocked so a failed rotation UI
+        // assertion cannot leave the next test stuck in the previous lock.
+        UserDefaults.standard.set(0, forKey: "screen_rotation")
         seedStartupSite()
         seedDrawerBackdropSample()
         if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] != "1" {

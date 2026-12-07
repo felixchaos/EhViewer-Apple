@@ -881,18 +881,13 @@ struct SettingsView: View {
             // 屏幕旋转 (对齐 Android Settings.KEY_SCREEN_ROTATION)
             Picker("屏幕旋转", selection: Binding(
                 get: { AppSettings.shared.screenRotation },
-                set: { newValue in
-                    AppSettings.shared.screenRotation = newValue
-                    // 立即应用旋转设置
-                    #if os(iOS)
-                    applyScreenRotation(newValue)
-                    #endif
-                }
+                set: { AppSettings.shared.screenRotation = $0 }
             )) {
                 Text("跟随系统").tag(0)
                 Text("竖屏锁定").tag(1)
                 Text("横屏锁定").tag(2)
             }
+            .accessibilityIdentifier("settings-picker-screen-rotation")
 
             Toggle("保持屏幕常亮", isOn: $vm.keepScreenOn)
 
@@ -1663,31 +1658,6 @@ SOFTWARE.
             ),
         ]
     }
-
-    // MARK: - Screen Rotation Helper
-
-    #if os(iOS)
-    /// 立即应用屏幕旋转设置 (对齐 Android setRequestedOrientation)
-    private func applyScreenRotation(_ mode: Int) {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene }).first else { return }
-
-        let orientations: UIInterfaceOrientationMask
-        switch mode {
-        case 1:
-            orientations = .portrait
-        case 2:
-            orientations = .landscape
-        default:
-            orientations = .allButUpsideDown
-        }
-
-        let geometryPreferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: orientations)
-        windowScene.requestGeometryUpdate(geometryPreferences) { error in
-            debugLog("[SettingsView] 旋转更新错误: \(error.localizedDescription)")
-        }
-    }
-    #endif
 
     // MARK: - Identity Cookies View (对齐 Android: IdentityCookiePreference)
 

@@ -382,3 +382,39 @@ struct SettingsBackupTests {
         try body(defaults)
     }
 }
+
+#if os(iOS)
+import UIKit
+
+@MainActor
+struct ScreenRotationSceneTests {
+    @Test func masksMatchPhoneAndTabletAndValidateRestoredModes() {
+        #expect(ScreenRotationPolicy.mask(for: 0, on: .phone) == .allButUpsideDown)
+        #expect(ScreenRotationPolicy.mask(for: 0, on: .pad) == .all)
+        #expect(ScreenRotationPolicy.mask(for: 1, on: .pad) == .portrait)
+        #expect(ScreenRotationPolicy.mask(for: 2, on: .phone) == .landscape)
+        #expect(ScreenRotationPolicy.mask(for: -131, on: .pad) == .all)
+    }
+
+    @Test func activeScenesApplyTheirOwnChangeAndStaleFailureDoesNotClearLatestTicket() throws {
+        var phone = ScreenRotationRequestGate()
+        var tablet = ScreenRotationRequestGate()
+        #expect(tablet.claim(sceneID: "tablet", active: false, mask: .portrait) == nil)
+        let firstRequest = phone.claim(sceneID: "phone", active: true, mask: .portrait)
+        let old = try #require(firstRequest)
+        #expect(phone.claim(sceneID: "phone", active: true, mask: .portrait) == nil)
+        let landscapeRequest = phone.claim(sceneID: "phone", active: true, mask: .landscape)
+        #expect(landscapeRequest != nil)
+        let restoredRequest = phone.claim(sceneID: "phone", active: true, mask: .portrait)
+        let latest = try #require(restoredRequest)
+        phone.reject(old)
+        #expect(phone.last == latest)
+        let tabletRequest = tablet.claim(sceneID: "tablet", active: true, mask: .landscape)
+        let pending = try #require(tabletRequest)
+        #expect(pending.sceneID == "tablet")
+        tablet.reject(pending)
+        #expect(tablet.claim(sceneID: "tablet", active: true, mask: .landscape) != nil)
+        #expect(phone.last == latest)
+    }
+}
+#endif

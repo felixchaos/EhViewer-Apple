@@ -120,33 +120,38 @@ struct EhViewerApp: App {
     var body: some Scene {
         let _ = NSLog("[RENDER] EhViewerApp body — 如果此行反复出现，说明 App 级重渲染")
         WindowGroup {
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if EhOfflineUIFixture.enabled {
-                Group {
-                    if EhOfflineUIFixture.inlineStartupLogin || EhOfflineUIFixture.startupSiteFlow {
-                        RootView()
-                    } else if EhOfflineUIFixture.readerEnabled {
-                        EhOfflineReaderFixtureHost()
-                    } else {
-                        let paneWidth = ProcessInfo.processInfo.environment["EH_FIXTURE_PANE_WIDTH"]
-                            .flatMap(Int.init)
-                            .flatMap { (320...1200).contains($0) ? CGFloat($0) : nil }
-                        let workspace = MainTabView().environment(AppState()).ehToastHost()
-                        if let paneWidth {
-                            // Exercise the production width breakpoints on a
-                            // native tablet without changing the system window.
-                            workspace.frame(width: paneWidth).clipped()
+            Group {
+                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                if EhOfflineUIFixture.enabled {
+                    Group {
+                        if EhOfflineUIFixture.inlineStartupLogin || EhOfflineUIFixture.startupSiteFlow {
+                            RootView()
+                        } else if EhOfflineUIFixture.readerEnabled {
+                            EhOfflineReaderFixtureHost()
                         } else {
-                            workspace
+                            let paneWidth = ProcessInfo.processInfo.environment["EH_FIXTURE_PANE_WIDTH"]
+                                .flatMap(Int.init)
+                                .flatMap { (320...1200).contains($0) ? CGFloat($0) : nil }
+                            let workspace = MainTabView().environment(AppState()).ehToastHost()
+                            if let paneWidth {
+                                // Exercise the production width breakpoints on a
+                                // native tablet without changing the system window.
+                                workspace.frame(width: paneWidth).clipped()
+                            } else {
+                                workspace
+                            }
                         }
                     }
+                    .ehAppAppearance()
+                } else {
+                    defaultRoot
                 }
-                .ehAppAppearance()
-            } else {
+                #else
                 defaultRoot
+                #endif
             }
-            #else
-            defaultRoot
+            #if os(iOS)
+            .modifier(ScreenRotationSceneBridge())
             #endif
         }
         #if os(macOS)
