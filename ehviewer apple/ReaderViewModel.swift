@@ -389,9 +389,38 @@ class ReaderViewModel {
     @ObservationIgnored private var openingGalleryHint: GalleryInfo?
     @ObservationIgnored private var readerImageSession: UInt64 = 0
 
-    /// NSCache composite key: "gid:pageIndex" — 防止切换画廊时命中旧画廊的图片缓存
-    private func cacheKey(for page: Int) -> NSString {
-        "\(gid):\(page)" as NSString
+    @ObservationIgnored private var localPageRevisions: [Int: String] = [:]
+
+    private enum DecodedPageSource {
+        case local(URL)
+        case web
+    }
+
+    /// Shared memory has one budget, but only readers of the same rendition
+    /// can reuse a decoded page. Resolve the local-file preference before
+    /// looking in the web cache for a partially downloaded gallery.
+    private func decodedCacheKey(for page: Int) -> NSString? {
+        if let source = imageURLs[page].flatMap(URL.init(string:)), source.isFileURL {
+            return decodedCacheKey(for: page, source: .local(source))
+        }
+        guard imageURLs[page] != nil ||
+                (downloadDir == nil && !OfflineGallery.isImported(gid: gid, token: token)) else { return nil }
+        return decodedCacheKey(for: page, source: .web)
+    }
+
+    private func decodedCacheKey(for page: Int, source: DecodedPageSource) -> NSString {
+        let identity = "\(gid):\(page):\(token.utf8.count):\(token)"
+        switch source {
+        case let .local(url):
+            let revision = localPageRevisions[page, default: ""]
+            return "file:\(identity):\(revision):\(url.standardizedFileURL.path)" as NSString
+        case .web: return "web:\(identity)" as NSString
+        }
+    }
+
+    private func sharedDecodedPage(at index: Int) -> PlatformImage? {
+        guard let key = decodedCacheKey(for: index) else { return nil }
+        return Self.imageCache.object(forKey: key)
     }
 
     /// 最大解码像素尺寸 (屏幕长边 × 3 倍，限制超大图解码内存)
@@ -981,7 +1010,7 @@ class ReaderViewModel {
     /// 下载在跑。NSCache 查一次是常数时间，直接在 body 里问它就行。
     func image(at index: Int) -> PlatformImage? {
         if let img = cachedImages[index] { return img }
-        return Self.imageCache.object(forKey: cacheKey(for: index))
+        return sharedDecodedPage(at: index)
     }
 
     func restoreCachedImages(around page: Int) {
@@ -991,8 +1020,7 @@ class ReaderViewModel {
         var restored = false
         for p in lo...hi {
             if cachedImages[p] == nil {
-                let key = cacheKey(for: p)
-                if let img = Self.imageCache.object(forKey: key) {
+                if let img = sharedDecodedPage(at: p) {
                     publishDecodedPage(img, at: p)
                     restored = true
                 }
@@ -1138,17 +1166,13 @@ class ReaderViewModel {
 
         // 图片数据
         imageURLs.removeAll()
+        localPageRevisions.removeAll()
         cachedImages.removeAll()
         errorPages.removeAll()
         errorMessages.removeAll()
         retryingPages.removeAll()
         downloadProgress.removeAll()
         retryGeneration.removeAll()
-
-        // ⚠️ 关键: 清空 NSCache 防止旧画廊图片被复用
-        Self.imageCache.removeAllObjects()
-
-
 
         // 私有状态
         pTokens.removeAll()
@@ -1401,18 +1425,18 @@ class ReaderViewModel {
         let usesOldCacheLookup = false
         #endif
         if !usesOldCacheLookup && cachedImages[index] != nil { return }
-        // 已缓存 → 直接提升到 Observable 层 (使用 gid:page 复合 key)
-        let key = cacheKey(for: index)
-        if let cached = Self.imageCache.object(forKey: key) {
+        if let cached = sharedDecodedPage(at: index) {
             if cachedImages[index] == nil { publishDecodedPage(cached, at: index) }
             return
         }
-        // 内存里没有 → 先看磁盘缓存。
-        //
-        // 此前只有内存 NSCache：退出阅读器、或者图被内存压力挤掉之后，
-        // 同一页要重新从网络下一遍。这是「同一本看两遍付两份流量」的来源，
-        // 也是设置里那个「阅读缓存大小」一直没有真正生效的原因——
-        // 阅读器根本没往那块缓存里写过东西。
+
+        // An available download is authoritative, including its selected
+        // quality. Neither an online bitmap nor encoded cache may replace it.
+        if let source = imageURLs[index], let url = URL(string: source), url.isFileURL {
+            await loadDownloadedPage(index, from: url, source: source)
+            return
+        }
+
         #if DEBUG
         let diskLookup = directResponseFixture == nil ? cacheLookup : { @Sendable _, _ in nil }
         #else
@@ -1420,18 +1444,8 @@ class ReaderViewModel {
         #endif
         guard await readPageFromDiskCache(index, lookup: diskLookup) == .missing,
               ownsDownload(index, owner) else { return }
-
-        guard let urlString = imageURLs[index], let initialURL = URL(string: urlString) else { return }
-
-        // 已下载的画廊读的是 file:// —— 直接读盘解码就行。
-        //
-        // 此前本地文件也被塞进下面那整套网络流程：进度追踪、4 次重试、
-        // 换 H@H 节点……对一个本地文件这些全无意义，却实实在在拖慢了显示，
-        // 表现就是「明明已经下载了，翻页还在转圈」。
-        if initialURL.isFileURL {
-            await loadDownloadedPage(index, from: initialURL, source: urlString)
-            return
-        }
+        guard let urlString = imageURLs[index], let initialURL = URL(string: urlString),
+              !initialURL.isFileURL else { return }
 
         guard !downloadingImages.contains(index) else { return }
         // 可变: 换 H@H 节点后 URL 会变 (对齐 Android SpiderQueen 的 nl= 重试)
@@ -1634,7 +1648,7 @@ class ReaderViewModel {
         }
         guard ownsDownload(index, owner) else { return }
 
-        Self.imageCache.setObject(image, forKey: cacheKey(for: index), cost: Self.decodedCost(of: image))
+        Self.imageCache.setObject(image, forKey: decodedCacheKey(for: index, source: .web), cost: Self.decodedCost(of: image))
         publishDecodedPage(image, at: index)
         errorPages.remove(index)
         downloadProgress.removeValue(forKey: index)
@@ -1654,7 +1668,7 @@ class ReaderViewModel {
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
-        let key = cacheKey(for: index)
+        let key = decodedCacheKey(for: index, source: .web)
 
         let bytes: Data?
         if let lookup {
@@ -1693,26 +1707,23 @@ class ReaderViewModel {
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
-        let localDirectory = downloadDir
-
+        if let localDirectory = downloadDir,
+           let file = localPageURL(at: index) {
+            let bytes = await ReaderPageExport.readLocalPage(in: localDirectory) { _ in file }
+            guard ownsImageRead(index, gallery: gallery, session: session, retry: retry),
+                  let bytes else { return nil }
+            return ReaderPageExport(bytes: bytes, gid: gallery, page: index)
+        }
+        guard !OfflineGallery.isImported(gid: gallery, token: token) else { return nil }
         let cached: Data?
         if let cacheLookup {
             cached = await cacheLookup(gallery, index)
         } else {
             cached = await SpiderDen.cachedReaderImageData(gid: gallery, page: index)
         }
-        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return nil }
-        // The reader tries the encoded disk cache before the local file.
-        if let cached, let export = ReaderPageExport(bytes: cached, gid: gallery, page: index) {
-            return export
-        }
-        guard let localDirectory else { return nil }
-        let localBytes = await ReaderPageExport.readLocalPage(in: localDirectory) { directory in
-            SpiderInfoFile.getLocalImageURL(in: directory, pageIndex: index)
-        }
         guard ownsImageRead(index, gallery: gallery, session: session, retry: retry),
-              let data = localBytes else { return nil }
-        return ReaderPageExport(bytes: data, gid: gallery, page: index)
+              let cached else { return nil }
+        return ReaderPageExport(bytes: cached, gid: gallery, page: index)
     }
 
     private func ownsImageRead(_ index: Int, gallery: Int64, session: UInt64, retry: Int) -> Bool {
@@ -1753,7 +1764,7 @@ class ReaderViewModel {
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
-        let key = cacheKey(for: index)
+        let key = decodedCacheKey(for: index, source: .local(url))
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if let mode = EhOfflineUIFixture.readerLoadingMode, mode != "spread-wide-page",
@@ -1958,14 +1969,25 @@ class ReaderViewModel {
         errorMessages[index] = "加载超时，请点击重试"
     }
 
+    private func localPageURL(at index: Int) -> URL? {
+        downloadDir.flatMap { SpiderInfoFile.getLocalImageURL(in: $0, pageIndex: index) }
+    }
+
     func loadPage(_ index: Int, resolver: PageResolver? = nil) async {
         guard !Task.isCancelled, index >= 0, index < totalPages else { return }
         guard imageURLs[index] == nil, loadingPages[index] == nil else { return }
 
         let context = resolutionContext(index)
         // 优先本地 (Fix D-1: 通过 DownloadManager 统一路径，本地找不到时回退网络)
-        if let dir = downloadDir,
-           let localURL = SpiderInfoFile.getLocalImageURL(in: dir, pageIndex: index) {
+        if let localURL = localPageURL(at: index) {
+            // Capture file metadata once on resolution, never from a view body.
+            let attributes = try? localURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            if let modified = attributes?.contentModificationDate, let size = attributes?.fileSize {
+                localPageRevisions[index] = "\(modified.timeIntervalSinceReferenceDate):\(size)"
+            } else {
+                // If the file cannot be versioned, don't share it across readers.
+                localPageRevisions[index] = UUID().uuidString
+            }
             imageURLs[index] = localURL.absoluteString
             errorPages.remove(index)
             return
@@ -2048,7 +2070,9 @@ class ReaderViewModel {
 
     func retryLoadPage(_ index: Int) async {
         cancelDownload(index)
+        if let key = decodedCacheKey(for: index) { Self.imageCache.removeObject(forKey: key) }
         imageURLs[index] = nil
+        localPageRevisions.removeValue(forKey: index)
         cachedImages.removeValue(forKey: index)
         errorPages.remove(index)
         errorMessages.removeValue(forKey: index)
@@ -2056,7 +2080,6 @@ class ReaderViewModel {
         pageRetryOwners[index] = nil
         downloadProgress.removeValue(forKey: index)
         retryGeneration[index, default: 0] += 1
-        Self.imageCache.removeObject(forKey: cacheKey(for: index))
         pTokens.removeValue(forKey: index)
         usedSkipHathKeys.removeValue(forKey: index)
         GalleryCache.shared.removeImageURL(gid: gid, page: index)
@@ -2153,7 +2176,7 @@ class ReaderViewModel {
     /// 预加载的取舍全看它——问「URL 有没有」是问错了问题。
     func isImageReady(_ index: Int) -> Bool {
         if cachedImages[index] != nil { return true }
-        return Self.imageCache.object(forKey: cacheKey(for: index)) != nil
+        return sharedDecodedPage(at: index) != nil
     }
 
     /// 预加载 —— 方向感知 + 由近及远

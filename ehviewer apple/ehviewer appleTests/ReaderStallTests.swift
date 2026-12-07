@@ -317,6 +317,7 @@ struct ReaderWidePageTests {
         await owner.loadDownloadedPage(4, from: url, source: url.absoluteString)
         #expect(owner.spreads[owner.spreadIndex(for: 4)].pages == [4])
         #expect(viewer.cachedImages.isEmpty)
+        viewer.imageURLs[4] = url.absoluteString
         viewer.learnCachedSpreadShapes(for: [3, 4])
         #expect(viewer.spreads[viewer.spreadIndex(for: 4)].pages == [4])
         #expect(viewer.cachedImages.isEmpty)
@@ -1617,6 +1618,56 @@ struct ReaderSharedMemorySpreadTests {
     private let second = Data(base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"
     )!
+
+    @Test(.enabled(if: EhUnitTestHost.isOffline))
+    func localPixelsAndExportIgnoreOnlineCacheAndSurviveAnotherReaderSwitch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try first.write(to: folder.appendingPathComponent("page.png"))
+        let manager = AppDownloadRuntime.manager
+        let gallery = try await manager.importImageFolder(folder)
+        func reader() -> ReaderViewModel {
+            let model = ReaderViewModel()
+            _ = model.prepareForGallery(targetGid: gallery.gid, targetToken: gallery.token)
+            model.totalPages = 1
+            return model
+        }
+
+        let web = reader()
+        let otherBytes = second
+        #expect(await web.readPageFromDiskCache(0, lookup: { _, _ in otherBytes }) == .loaded)
+        let webImage = try #require(web.cachedImages[0])
+        let local = reader()
+        await local.setupLocalGallery()
+        #expect(local.image(at: 0) == nil, "An unresolved page in a download must not display the web rendition.")
+        await local.loadPage(0)
+        await local.downloadImageData(0, cacheLookup: { _, _ in otherBytes })
+        let localImage = try #require(local.image(at: 0))
+        #expect(localImage !== webImage)
+        #expect(await local.pageExport(0, cacheLookup: { _, _ in otherBytes })?.bytes == first)
+
+        local.cachedImages.removeAll()
+        _ = web.prepareForGallery(targetGid: 60001, targetToken: "unrelated-fixture")
+        #expect(local.image(at: 0) === localImage, "Switching a different reader must not empty this reader’s cache.")
+        let reopened = reader()
+        await reopened.setupLocalGallery()
+        await reopened.loadPage(0)
+        #expect(reopened.image(at: 0) === localImage)
+        // Replacing a same-name file must not reuse the pre-replacement decode.
+        let localPath = try #require(reopened.imageURLs[0].flatMap(URL.init(string:)))
+        try second.write(to: localPath, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(20)],
+                                              ofItemAtPath: localPath.path)
+        let replaced = reader()
+        await replaced.setupLocalGallery()
+        await replaced.loadPage(0)
+        #expect(replaced.image(at: 0) == nil)
+        await replaced.downloadImageData(0)
+        #expect(replaced.image(at: 0) != nil)
+        #expect(await replaced.pageExport(0)?.bytes == second)
+        _ = await manager.deleteDownload(gid: gallery.gid, deleteFiles: true)
+    }
 
     @Test func drawsWarmSharedPagesBeforeObservableRestoration() async throws {
         let vm = ReaderViewModel()
