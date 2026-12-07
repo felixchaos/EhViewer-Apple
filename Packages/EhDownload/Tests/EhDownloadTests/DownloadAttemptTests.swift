@@ -990,6 +990,34 @@ import EhSpider
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func registeredMembershipChangesOnlyOnCommittedAddsAndRemovals() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(116)
+        let held = HeldTransfer(gid: gallery.gid)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in held })
+        var changes = await manager.observeRegisteredDownloads().makeAsyncIterator()
+        #expect(await changes.next() == 0)
+        #expect(await manager.registeredDownloadIDs().isEmpty)
+
+        try #require(await manager.startDownload(gallery: gallery, quality: .original) == .enqueued)
+        await held.waitUntilStarted()
+        #expect(await changes.next() == 1)
+        #expect(await manager.registeredDownloadIDs() == [gallery.gid])
+
+        // Pausing changes the queue presentation, not its registered membership.
+        await manager.pauseAllDownloads()
+        #expect(await manager.registeredDownloadIDs() == [gallery.gid])
+        await manager.deleteDownload(gid: gallery.gid, deleteFiles: false)
+        #expect(await changes.next() == 2)
+        await held.allowReturn()
+        #expect(await manager.registeredDownloadIDs().isEmpty)
+        var reopened = await manager.observeRegisteredDownloads().makeAsyncIterator()
+        #expect(await reopened.next() == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func offlineStorageChangeFollowsRetiredRunnerDiskCleanup() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

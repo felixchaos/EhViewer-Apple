@@ -55,6 +55,41 @@ public actor DownloadManager {
         queueObservers[id] = nil
     }
 
+    // Membership is separate from queue progress and disk occupancy. A paused
+    // or failed record still belongs to Downloads; kept files alone do not.
+    private var registrationRevision: UInt64 = 0
+    private var registrationObservers: [UUID: AsyncStream<UInt64>.Continuation] = [:]
+
+    public func observeRegisteredDownloads() -> AsyncStream<UInt64> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<UInt64>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeRegistrationObserver(id) }
+        }
+        registrationObservers[id] = continuation
+        continuation.yield(registrationRevision)
+        return stream
+    }
+
+    public func registeredDownloadIDs() -> Set<Int64> {
+        Set(downloadQueue.map { $0.gallery.gid })
+    }
+
+    private func removeRegistrationObserver(_ id: UUID) {
+        registrationObservers[id] = nil
+    }
+
+    private func registeredDownloadsDidChange() {
+        registrationRevision &+= 1
+        for observer in registrationObservers.values { observer.yield(registrationRevision) }
+    }
+
+    private func insertRegisteredTask(_ task: DownloadTask, atFront: Bool = false) {
+        if atFront { downloadQueue.insert(task, at: 0) }
+        else { downloadQueue.append(task) }
+        registeredDownloadsDidChange()
+    }
+
     // Storage invalidation is deliberately separate from queue progress.
     // A retained workspace can resume with an initial sample without being
     // subscribed while offscreen. Slow scans only need the latest revision.
@@ -259,7 +294,7 @@ public actor DownloadManager {
             try? fm.removeItem(at: target)
             throw error
         }
-        downloadQueue.insert(task, at: 0)
+        insertRegisteredTask(task, atFront: true)
         invalidateStorageSnapshot()
         return gallery
     }
@@ -279,7 +314,7 @@ public actor DownloadManager {
         var task = DownloadTask(gallery: gallery, label: nil, state: Self.stateFinish)
         task.downloadedPages = info.pages
         try database.insertDownload(DownloadTaskPersistence.record(for: task))
-        downloadQueue.insert(task, at: 0)
+        insertRegisteredTask(task, atFront: true)
         invalidateStorageSnapshot()
         return true
     }
@@ -304,7 +339,7 @@ public actor DownloadManager {
                                 quality: DownloadFolderQuality.recorded(in: directory))
         task.downloadedPages = pages
         try database.insertDownload(DownloadTaskPersistence.record(for: task))
-        downloadQueue.insert(task, at: 0)
+        insertRegisteredTask(task, atFront: true)
         invalidateStorageSnapshot()
         return true
     }
@@ -403,7 +438,7 @@ public actor DownloadManager {
         } catch {
             return .unavailable
         }
-        downloadQueue.append(task)
+        insertRegisteredTask(task)
         suspendedAfterDiskFull = false
         processQueue()
         return .enqueued
@@ -561,6 +596,7 @@ public actor DownloadManager {
         batchWaitingOrder.removeAll { identities.contains($0) }
         if let activeAttempt, removed.contains(activeAttempt.gid) { retireActiveAttempt() }
         downloadQueue.removeAll { removed.contains($0.gallery.gid) }
+        registeredDownloadsDidChange()
 
         var removedFilesImmediately = false
         for task in targets {
@@ -577,8 +613,6 @@ public actor DownloadManager {
                     removedFilesImmediately = true
                 }
             }
-            NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"),
-                                            object: nil, userInfo: ["gid": gid, "downloading": false])
         }
         if removedFilesImmediately { invalidateStorageSnapshot() }
         _ = closeNotificationBatchIfIdle()
@@ -1083,7 +1117,7 @@ public actor DownloadManager {
                 return false
             }
             index = downloadQueue.count
-            downloadQueue.append(task)
+            insertRegisteredTask(task)
         }
 
         do {
@@ -1118,16 +1152,11 @@ public actor DownloadManager {
 
     private func reconcileReadingSyncProgress(at index: Int, directory: URL) {
         let total = downloadQueue[index].gallery.pages
-        let previous = downloadQueue[index].downloadedPages
         guard total > 0, downloadQueue[index].state != Self.stateFinish else { return }
         let saved = SpiderInfoFile.getDownloadedPages(in: directory, totalPages: total).count
         downloadQueue[index].downloadedPages = saved
         let completed = saved == total && commitQueueStates([index], state: Self.stateFinish)
         if completed { invalidateStorageSnapshot() }
-        if completed || saved != previous {
-            NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"), object: nil,
-                                            userInfo: ["gid": downloadQueue[index].gallery.gid, "downloading": true])
-        }
     }
 
     /// 获取已下载画廊的目录路径 (由 ReaderViewModel 调用，替代硬编码路径)

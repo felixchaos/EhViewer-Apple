@@ -238,16 +238,14 @@ final class GalleryActionService {
         for gallery in galleries where seen.insert(gallery.gid).inserted {
             let outcome = await AppDownloadRuntime.manager.startDownload(gallery: gallery, placement: placement,
                                                                      quality: quality)
-            showDownloadOutcome(outcome, gid: gallery.gid)
+            showDownloadOutcome(outcome)
         }
     }
 
     /// Show the committed queue result rather than assuming every request enqueued a task.
-    private func showDownloadOutcome(_ outcome: DownloadManager.StartOutcome, gid: Int64) {
+    private func showDownloadOutcome(_ outcome: DownloadManager.StartOutcome) {
         switch outcome {
         case .enqueued, .resumed:
-            NotificationCenter.default.post(name: .galleryDownloadChanged, object: nil,
-                                            userInfo: ["gid": gid, "downloading": true])
             EhToast.success(outcome == .enqueued ? "已加入下载队列" : "已恢复下载任务")
         case .alreadyWaiting:
             EhToast.info("任务已在下载队列中")
@@ -324,7 +322,6 @@ extension Notification.Name {
     ///
     /// 此前只有收藏有通知，下载没有：点了下载之后下载页、列表行全都不动，
     /// 得杀进程重进才看得到。
-    static let galleryDownloadChanged = Notification.Name("galleryDownloadChanged")
     /// 浏览/阅读历史变化 (userInfo: gid)
     static let continueReadingChanged = Notification.Name("continueReadingChanged")
 }

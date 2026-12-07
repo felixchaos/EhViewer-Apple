@@ -1,18 +1,3 @@
-//
-//  GalleryStatusCache.swift
-//  ehviewer apple
-//
-//  「这一本下过没有 / 收藏没有」的快查表
-//
-//  列表行要显示已下载、已收藏两个标记（对齐 Android item_gallery_list.xml 的
-//  downloaded / favourited 两个 ImageView）。权威数据一个在 DownloadManager
-//  这个 actor 里、一个在数据库里，而行的 body 每次求值都要问一次——
-//  在 body 里 await 不可能，每行查一次库也太贵。
-//
-//  这里存两份 gid 集合。它自己订阅收藏/下载变化的通知，所以任何页面加了收藏
-//  或发起下载，所有正在显示的列表行都会跟着变——不需要各页面自己去刷新。
-//
-
 import Foundation
 import EhDownload
 import EhDatabase
@@ -20,6 +5,8 @@ import EhModels
 import EhSettings
 import EhCookie
 
+/// Read-only row badges. Download membership comes from the registered queue;
+/// cloud favorite changes are kept separately for the current account.
 @Observable
 @MainActor
 final class GalleryStatusCache {
@@ -29,7 +16,7 @@ final class GalleryStatusCache {
     private var favoritedGids: Set<Int64> = []
     private var changedCloudSlots: [Int64: Int] = [:]
     private var cloudFavoriteGeneration = UUID()
-    private(set) var isLoaded = false
+    @ObservationIgnored private var downloadMembershipTask: Task<Void, Never>?
 
     private init() {
         NotificationCenter.default.addObserver(
@@ -45,17 +32,6 @@ final class GalleryStatusCache {
                     else { self.favoritedGids.remove(gid) }
                 }
                 if let cloudSlot { self.changedCloudSlots[gid] = cloudSlot }
-            }
-        }
-        NotificationCenter.default.addObserver(
-            forName: .galleryDownloadChanged, object: nil, queue: .main
-        ) { [weak self] note in
-            guard let gid = note.userInfo?["gid"] as? Int64 else { return }
-            let downloading = note.userInfo?["downloading"] as? Bool ?? true
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if downloading { self.downloadedGids.insert(gid) }
-                else { self.downloadedGids.remove(gid) }
             }
         }
     }
@@ -91,13 +67,17 @@ final class GalleryStatusCache {
         }
     }
 
-    /// App 启动时灌一次。
-    func reload() async {
-        let tasks = await AppDownloadRuntime.manager.getAllTasks()
-        // 只要建过任务就算「下载过」——半途暂停的也在本地留了页，
-        // 列表里标出来比假装没有更有用
-        downloadedGids = Set(tasks.map { $0.gallery.gid })
+    /// One process-wide observer, even when multiple windows are mounted.
+    func activate() {
+        guard downloadMembershipTask == nil else { return }
         reloadLocalFavorites()
-        isLoaded = true
+        downloadMembershipTask = Task { [weak self] in
+            let manager = AppDownloadRuntime.manager
+            for await _ in await manager.observeRegisteredDownloads() {
+                let ids = await manager.registeredDownloadIDs()
+                guard !Task.isCancelled, let self else { return }
+                if self.downloadedGids != ids { self.downloadedGids = ids }
+            }
+        }
     }
 }

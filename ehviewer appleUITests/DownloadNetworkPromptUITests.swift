@@ -152,6 +152,13 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         let app = launchHistory(metered: false, retainedFiles: true)
         let history = app.staticTexts["Retained quality fixture"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 8))
+        app.buttons["history-search-toggle"].firstMatch.tap()
+        let search = app.textFields["history-search-field"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("Retained quality fixture")
+        search.typeText("\n")
+        let badge = app.collectionViews["history-compact-list"].images["gallery-row-download-registration"].firstMatch
+        XCTAssertFalse(badge.exists, "Retained files alone are not a registered download.")
         openHistoryDownload(in: app, history: history)
         let choice = app.buttons["download-quality-original"]
         XCTAssertTrue(choice.waitForExistence(timeout: 6))
@@ -186,6 +193,12 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         }
         tab.tap()
         XCTAssertTrue(app.staticTexts["Retained quality fixture"].firstMatch.waitForExistence(timeout: 8))
+        let historyTab = app.buttons["历史"].firstMatch
+        XCTAssertTrue(historyTab.isHittable)
+        historyTab.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+        XCTAssertTrue(badge.waitForExistence(timeout: 5),
+                      "Restoring registration must update the already mounted History row.")
     }
 
     @MainActor private func launchHistory(metered: Bool, retainedFiles: Bool = false, groupChoice: Bool = false) -> XCUIApplication {

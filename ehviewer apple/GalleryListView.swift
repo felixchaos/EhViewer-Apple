@@ -414,10 +414,6 @@ struct GalleryListView: View {
             viewModel.favSearchKeyword = favSearchKeyword
             viewModel.seedQuery(from: mode)
             viewModel.loadSearchHistory()
-            // 已下载标记要有数据才画得出来
-            if !GalleryStatusCache.shared.isLoaded {
-                await GalleryStatusCache.shared.reload()
-            }
             // 安全兜底: 确保数据加载在任何分支下都能触发
             if viewModel.galleries.isEmpty && !viewModel.isLoading {
                 // effectiveMode：上面几行刚把 favSearchKeyword 写进 searchText，

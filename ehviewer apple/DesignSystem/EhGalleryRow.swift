@@ -240,6 +240,8 @@ struct EhGalleryRow: View {
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(EhColor.success)
+                        .accessibilityLabel("有下载记录")
+                        .accessibilityIdentifier("gallery-row-download-registration")
                 }
                 if isFavorited {
                     Image(systemName: "heart.fill")

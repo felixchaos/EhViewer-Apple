@@ -85,8 +85,6 @@ final class DownloadNotificationBridge: DownloadListener, @unchecked Sendable {
             // 完成通知仍使用传统通知 (在通知中心保留记录)
             DownloadNotificationService.shared.onDownloadFinish(
                 gid: gid, title: title, success: success, batchID: batchID, isBatchFinished: isBatchFinished)
-            NotificationCenter.default.post(name: .galleryDownloadChanged, object: nil,
-                                            userInfo: ["gid": gid, "downloading": true])
         }
     }
 

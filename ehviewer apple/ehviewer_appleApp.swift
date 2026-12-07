@@ -150,6 +150,10 @@ struct EhViewerApp: App {
                 defaultRoot
                 #endif
             }
+            .task {
+                guard !EhUnitTestHost.isOffline else { return }
+                GalleryStatusCache.shared.activate()
+            }
             #if os(iOS)
             .modifier(ScreenRotationSceneBridge())
             #endif
