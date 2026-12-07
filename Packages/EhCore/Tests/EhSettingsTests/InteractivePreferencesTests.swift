@@ -57,5 +57,16 @@ struct InteractivePreferencesTests {
         verify(\.showLiveActivity, false)
         verify(\.builtExHosts, true)
         verify(\.saveParseErrorBody, true)
+        verify(\.showJpnTitle, true)
+        verify(\.showTagTranslations, false)
+        verify(\.domainFronting, true)
+        verify(\.dnsOverHttps, true)
+        verify(\.builtInHosts, true)
+        verify(\.keepScreenOn, true)
+        verify(\.multiThreadDownload, 4)
+        verify(\.preloadImage, 3)
+        verify(\.downloadDelay, 200)
+        verify(\.downloadTimeout, 30)
+        verify(\.historyInfoSize, 300)
     }
 }

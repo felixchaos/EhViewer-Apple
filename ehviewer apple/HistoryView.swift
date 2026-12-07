@@ -27,11 +27,10 @@ struct HistoryView: View {
     @State private var wideDestination: WorkspaceGalleryDestination?
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
-    @AppStorage("history_info_size") private var historySize = 100
     @State private var vm = HistoryViewModel()
 
     private var observationLimit: Int? {
-        workspaceIsActive && scenePhase == .active ? max(100, historySize) : nil
+        workspaceIsActive && scenePhase == .active ? AppSettings.shared.historyInfoSize : nil
     }
     private var searchText: String { vm.searchText }
     @State private var isSearching = false

@@ -9,7 +9,7 @@ import Foundation
 // 修复策略:
 // - 需要实时 UI 联动的属性 (listMode, showJpnTitle, isLogin 等) 改为支持 observation
 //   使用 access/withMutation 包裹 UserDefaults 读写，让 @Observable 正常追踪
-// - 不影响 UI 的纯后台配置 (downloadTimeout, downloadDelay 等) 保持 @ObservationIgnored
+// - 不影响 UI 的纯后台配置保持 @ObservationIgnored
 //   避免不必要的 View 重绘
 
 @Observable
@@ -69,35 +69,30 @@ public final class AppSettings: @unchecked Sendable {
     // (URL 域名替换为 IP 会破坏 TLS SNI，导致 Cloudflare 返回错误证书)
     // Android OkHttp 的 Dns 接口在 socket 层替换 IP 不影响 TLS，但 URLSession 无此机制
     // 因此该选项默认关闭，依赖系统 DNS / 代理 / VPN 解析域名
-    @ObservationIgnored
     public var domainFronting: Bool {
-        get { _defaults.object(forKey: "domain_fronting") as? Bool ?? false }
-        set { _defaults.set(newValue, forKey: "domain_fronting") }
+        get { readPreference(\.domainFronting) { _defaults.object(forKey: "domain_fronting") as? Bool ?? false } }
+        set { updatePreference(\.domainFronting) { _defaults.set(newValue, forKey: "domain_fronting") } }
     }
 
-    @ObservationIgnored
     public var dnsOverHttps: Bool {
-        get { _defaults.bool(forKey: "dns_over_https") }
-        set { _defaults.set(newValue, forKey: "dns_over_https") }
+        get { readPreference(\.dnsOverHttps) { _defaults.bool(forKey: "dns_over_https") } }
+        set { updatePreference(\.dnsOverHttps) { _defaults.set(newValue, forKey: "dns_over_https") } }
     }
 
-    @ObservationIgnored
     public var builtInHosts: Bool {
-        get { _defaults.object(forKey: "built_in_hosts") as? Bool ?? false }
-        set { _defaults.set(newValue, forKey: "built_in_hosts") }
+        get { readPreference(\.builtInHosts) { _defaults.object(forKey: "built_in_hosts") as? Bool ?? false } }
+        set { updatePreference(\.builtInHosts) { _defaults.set(newValue, forKey: "built_in_hosts") } }
     }
 
     // MARK: - 下载
-    @ObservationIgnored
     public var multiThreadDownload: Int {
-        get { max(1, min(10, _defaults.integer(forKey: "multi_thread_download"))) }
-        set { _defaults.set(max(1, min(10, newValue)), forKey: "multi_thread_download") }
+        get { readPreference(\.multiThreadDownload) { max(1, min(10, _defaults.integer(forKey: "multi_thread_download"))) } }
+        set { updatePreference(\.multiThreadDownload) { _defaults.set(max(1, min(10, newValue)), forKey: "multi_thread_download") } }
     }
 
-    @ObservationIgnored
     public var preloadImage: Int {
-        get { _defaults.object(forKey: "preload_image") as? Int ?? 5 }
-        set { _defaults.set(newValue, forKey: "preload_image") }
+        get { readPreference(\.preloadImage) { _defaults.object(forKey: "preload_image") as? Int ?? 5 } }
+        set { updatePreference(\.preloadImage) { _defaults.set(newValue, forKey: "preload_image") } }
     }
 
     public var downloadListPagination: Bool {
@@ -125,10 +120,9 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.downloadOrderAscending) { _defaults.set(newValue, forKey: "download_order_asc") } }
     }
 
-    @ObservationIgnored
     public var downloadDelay: Int {
-        get { _defaults.integer(forKey: "download_delay") }
-        set { _defaults.set(newValue, forKey: "download_delay") }
+        get { readPreference(\.downloadDelay) { _defaults.integer(forKey: "download_delay") } }
+        set { updatePreference(\.downloadDelay) { _defaults.set(newValue, forKey: "download_delay") } }
     }
 
     /// 阅读时同步下载 — 浏览未下载的画廊时，把看过的图片顺手存进下载目录
@@ -144,10 +138,9 @@ public final class AppSettings: @unchecked Sendable {
         Array(Set([0, 10, 30, 50, 60, 100, 200, 300, current])).sorted()
     }
 
-    @ObservationIgnored
     public var downloadTimeout: Int {
-        get { min(300, max(0, _defaults.object(forKey: "download_timeout") as? Int ?? 60)) }
-        set { _defaults.set(min(300, max(0, newValue)), forKey: "download_timeout") }
+        get { readPreference(\.downloadTimeout) { min(300, max(0, _defaults.object(forKey: "download_timeout") as? Int ?? 60)) } }
+        set { updatePreference(\.downloadTimeout) { _defaults.set(min(300, max(0, newValue)), forKey: "download_timeout") } }
     }
 
     @ObservationIgnored
@@ -672,10 +665,9 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.saveParseErrorBody) { _defaults.set(newValue, forKey: "save_parse_error_body") } }
     }
 
-    @ObservationIgnored
     public var historyInfoSize: Int {
-        get { max(100, _defaults.object(forKey: "history_info_size") as? Int ?? 100) }
-        set { _defaults.set(max(100, newValue), forKey: "history_info_size") }
+        get { readPreference(\.historyInfoSize) { max(100, _defaults.object(forKey: "history_info_size") as? Int ?? 100) } }
+        set { updatePreference(\.historyInfoSize) { _defaults.set(max(100, newValue), forKey: "history_info_size") } }
     }
 
     // MARK: - Android 对齐: 附加设置

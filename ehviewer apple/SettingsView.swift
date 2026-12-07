@@ -133,6 +133,7 @@ private struct SettingsBackupShareRow: UIViewControllerRepresentable {
 
 struct SettingsView: View {
     @State private var vm = SettingsViewModel()
+    @Bindable private var settings = AppSettings.shared
     @Environment(\.ehAppearance) private var appearance
     @State private var showSettingsBackupImportPicker = false
     @State private var settingsBackupImportMessage: String?
@@ -213,6 +214,18 @@ struct SettingsView: View {
         }
         .onAppear { vm.reloadProxyDraft() }
         .onDisappear { vm.reloadProxyDraft() }
+        #if EH_OFFLINE_UI_FIXTURE && os(iOS) && targetEnvironment(simulator)
+        .overlay(alignment: .topTrailing) {
+            if scope == .downloads, EhOfflineUIFixture.enabled,
+               ProcessInfo.processInfo.environment["EH_FIXTURE_RESTORE_DOWNLOAD_SETTINGS"] == "1" {
+                Button("恢复测试下载设置") {
+                    _ = try? SettingsBackup.restoreAppJSON(Data(#"{"download_timeout":30,"preload_image":3}"#.utf8))
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("fixture-restore-download-settings")
+            }
+        }
+        #endif
     }
 
     private var settingsInnerContent: some View {
@@ -485,12 +498,12 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings-picker-detail-card-width")
             #endif
 
-            Toggle("显示日文标题", isOn: $vm.showJpnTitle)
+            Toggle("显示日文标题", isOn: $settings.showJpnTitle)
 
             // 标签翻译设置
-            Toggle("显示标签翻译", isOn: $vm.showTagTranslations)
+            Toggle("显示标签翻译", isOn: $settings.showTagTranslations)
             
-            if vm.showTagTranslations {
+            if settings.showTagTranslations {
                 HStack {
                     Text("标签数据库")
                     Spacer()
@@ -625,11 +638,11 @@ struct SettingsView: View {
             }
             .disabled(vm.isApplyingProxy)
 
-            Toggle("域名前置", isOn: $vm.domainFronting)
+            Toggle("域名前置", isOn: $settings.domainFronting)
 
-            Toggle("DNS over HTTPS", isOn: $vm.dnsOverHttps)
+            Toggle("DNS over HTTPS", isOn: $settings.dnsOverHttps)
 
-            Toggle("内置 Hosts", isOn: $vm.builtInHosts)
+            Toggle("内置 Hosts", isOn: $settings.builtInHosts)
 
             Toggle("内置 ExH Hosts", isOn: Binding(
                 get: { AppSettings.shared.builtExHosts },
@@ -889,7 +902,7 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settings-picker-screen-rotation")
 
-            Toggle("保持屏幕常亮", isOn: $vm.keepScreenOn)
+            Toggle("保持屏幕常亮", isOn: $settings.keepScreenOn)
 
             Toggle("全屏阅读", isOn: Binding(
                 get: { AppSettings.shared.readingFullscreen },
@@ -993,13 +1006,13 @@ struct SettingsView: View {
             }
             #endif
 
-            Stepper("并发线程: \(vm.multiThread)", value: $vm.multiThread, in: 1...5)
+            Stepper("并发线程: \(settings.multiThreadDownload)", value: $settings.multiThreadDownload, in: 1...5)
 
             let preloadLimit = ReaderViewModel.platformPreloadBudget
-            let preloadEffective = ReaderPreloadPolicy.effectiveCount(requested: vm.preloadImage,
+            let preloadEffective = ReaderPreloadPolicy.effectiveCount(requested: settings.preloadImage,
                                                                        deviceLimit: preloadLimit)
-            Picker("预加载页数", selection: $vm.preloadImage) {
-                ForEach(ReaderPreloadPolicy.choices(requested: vm.preloadImage, deviceLimit: preloadLimit), id: \.self) { pages in
+            Picker("预加载页数", selection: $settings.preloadImage) {
+                ForEach(ReaderPreloadPolicy.choices(requested: settings.preloadImage, deviceLimit: preloadLimit), id: \.self) { pages in
                     Text("\(pages) 页").tag(pages)
                 }
             }
@@ -1010,8 +1023,8 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("settings-preload-effective")
 
-            Picker("单张下载时限", selection: $vm.downloadTimeout) {
-                ForEach(AppSettings.downloadTimeoutChoices(current: vm.downloadTimeout), id: \.self) { seconds in
+            Picker("单张下载时限", selection: $settings.downloadTimeout) {
+                ForEach(AppSettings.downloadTimeoutChoices(current: settings.downloadTimeout), id: \.self) { seconds in
                     Text(seconds == 0 ? "不设时限" : "\(seconds) 秒").tag(seconds)
                 }
             }
@@ -1036,7 +1049,7 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
 
             // 下载延迟 (对齐 Android Settings.KEY_DOWNLOAD_DELAY)
-            Stepper("下载延迟: \(vm.downloadDelay) ms", value: $vm.downloadDelay, in: 0...2000, step: 100)
+            Stepper("下载延迟: \(settings.downloadDelay) ms", value: $settings.downloadDelay, in: 0...2000, step: 100)
 
             NavigationLink {
                 DefaultDownloadQualityView()
@@ -1226,7 +1239,7 @@ struct SettingsView: View {
     private var advancedSection: some View {
         Section("高级") {
             // 历史记录容量 (对齐 Android Settings.KEY_HISTORY_INFO_SIZE)
-            Stepper("历史记录上限: \(vm.historyInfoSize)", value: $vm.historyInfoSize, in: 100...2000, step: 100)
+            Stepper("历史记录上限: \(settings.historyInfoSize)", value: $settings.historyInfoSize, in: 100...2000, step: 100)
 
             // 解析失败时把原始 HTML 存进日志目录，方便反馈问题
             Toggle("保存解析错误现场", isOn: Binding(
@@ -1313,7 +1326,6 @@ struct SettingsView: View {
             var message: String
             if report.appliedCount > 0 {
                 GallerySiteSession.reconcileRestoredSettings(previousSite: previousSite)
-                vm.reloadSettingsAfterBackupImport()
                 if previousReadCacheSize != AppSettings.shared.readCacheSize {
                     Task { await vm.applyReaderCacheLimit() }
                 }
@@ -1847,13 +1859,6 @@ class SettingsViewModel {
     var showLogoutConfirm = false
     var showLogin = false
 
-    var showJpnTitle: Bool = false {
-        didSet { AppSettings.shared.showJpnTitle = showJpnTitle }
-    }
-    var showTagTranslations: Bool = true {
-        didSet { AppSettings.shared.showTagTranslations = showTagTranslations }
-    }
-    
     // 标签数据库状态
     var isUpdatingTagDb = false
     var tagDbUpdateSuccess = false
@@ -1886,9 +1891,7 @@ class SettingsViewModel {
         }
     }
     
-    /// 代理三项走 ViewModel 而不是直接读 AppSettings：
-    /// AppSettings 的这些属性是 @ObservationIgnored 的，直接在 body 里读，
-    /// 改了不会触发重绘——切到「手动 HTTP」之后地址/端口输入框不会出现。
+    /// 代理先在当前页面编辑，显式应用后才修改网络设置。
     var proxyMode: Int = 0
     var proxyHost: String = ""
     var proxyPortText: String = ""
@@ -1917,34 +1920,6 @@ class SettingsViewModel {
         defer { isApplyingProxy = false }
         try await EhAPI.shared.applyProxySettings(proxyDraft)
         reloadProxyDraft()
-    }
-
-    var domainFronting: Bool = false {
-        didSet { AppSettings.shared.domainFronting = domainFronting }
-    }
-    var dnsOverHttps: Bool = false {
-        didSet { AppSettings.shared.dnsOverHttps = dnsOverHttps }
-    }
-    var builtInHosts: Bool = false {
-        didSet { AppSettings.shared.builtInHosts = builtInHosts }
-    }
-    var preloadImage: Int = 5 {
-        didSet { AppSettings.shared.preloadImage = preloadImage }
-    }
-    var keepScreenOn: Bool = false {
-        didSet { AppSettings.shared.keepScreenOn = keepScreenOn }
-    }
-    var multiThread: Int = 3 {
-        didSet { AppSettings.shared.multiThreadDownload = multiThread }
-    }
-    var downloadTimeout: Int = 60 {
-        didSet { AppSettings.shared.downloadTimeout = downloadTimeout }
-    }
-    var downloadDelay: Int = 0 {
-        didSet { AppSettings.shared.downloadDelay = downloadDelay }
-    }
-    var historyInfoSize: Int = 100 {
-        didSet { AppSettings.shared.historyInfoSize = historyInfoSize }
     }
 
     // 日志导出 (连点 5 次版本号触发)
@@ -2031,22 +2006,7 @@ class SettingsViewModel {
     #endif
 
     init() {
-        // 从 AppSettings 加载初始值
-        // ⚠️ @Observable 宏会使 didSet 在 init 中也被触发 (属性变为计算属性)
-        // 因此 didSet 中不应有副作用操作 (如发通知)，仅写回 AppSettings 是安全的 (幂等)
-        showJpnTitle = AppSettings.shared.showJpnTitle
-        showTagTranslations = AppSettings.shared.showTagTranslations
         reloadProxyDraft()
-        domainFronting = AppSettings.shared.domainFronting
-        dnsOverHttps = AppSettings.shared.dnsOverHttps
-        builtInHosts = AppSettings.shared.builtInHosts
-        preloadImage = AppSettings.shared.preloadImage
-        keepScreenOn = AppSettings.shared.keepScreenOn
-        multiThread = AppSettings.shared.multiThreadDownload
-        downloadTimeout = AppSettings.shared.downloadTimeout
-        downloadDelay = AppSettings.shared.downloadDelay
-        historyInfoSize = AppSettings.shared.historyInfoSize
-        
         checkLoginState()
         calculateCacheSize()
     }
@@ -2369,21 +2329,6 @@ class SettingsViewModel {
         GalleryCache.shared.clearAll()
     }
 
-    func reloadSettingsAfterBackupImport() {
-        // 重新加载 ViewModel 的存储属性
-        showJpnTitle = AppSettings.shared.showJpnTitle
-        showTagTranslations = AppSettings.shared.showTagTranslations
-        reloadProxyDraft()
-        domainFronting = AppSettings.shared.domainFronting
-        dnsOverHttps = AppSettings.shared.dnsOverHttps
-        builtInHosts = AppSettings.shared.builtInHosts
-        preloadImage = AppSettings.shared.preloadImage
-        keepScreenOn = AppSettings.shared.keepScreenOn
-        multiThread = AppSettings.shared.multiThreadDownload
-        downloadTimeout = AppSettings.shared.downloadTimeout
-        downloadDelay = AppSettings.shared.downloadDelay
-        historyInfoSize = AppSettings.shared.historyInfoSize
-    }
 }
 
 #Preview {

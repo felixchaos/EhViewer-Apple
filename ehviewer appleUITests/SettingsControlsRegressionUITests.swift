@@ -107,6 +107,41 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(reads(timeout, as: "不设时限"))
     }
 
+    @MainActor func testMountedDownloadSettingsReflectValidatedRestoreAndRemainEditable() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(lowMemoryPreload: true, downloadRestoreFixture: true)
+        let entry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+
+        let pages = picker("preload-pages", in: app)
+        let timeout = picker("download-timeout", in: app)
+        for _ in 0..<4 where !timeout.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(timeout.isHittable)
+        timeout.tap()
+        choose("200 秒", in: app)
+        XCTAssertTrue(reads(timeout, as: "200 秒"))
+
+        let restore = app.buttons["fixture-restore-download-settings"].firstMatch
+        XCTAssertTrue(restore.isHittable)
+        restore.tap()
+        let restored = NSPredicate { _, _ in self.reads(timeout, as: "30 秒") }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)],
+                                     timeout: 5), .completed, "The mounted timeout must change without reopening")
+        XCTAssertTrue(reads(pages, as: "3 页"))
+        XCTAssertEqual(app.staticTexts["settings-preload-effective"].firstMatch.label,
+                       "沿阅读方向预加载 3 页，设备上限 4 页。")
+
+        timeout.tap()
+        choose("100 秒", in: app)
+        XCTAssertTrue(reads(timeout, as: "100 秒"))
+        back(in: app)
+        entry.tap()
+        XCTAssertTrue(reads(picker("download-timeout", in: app), as: "100 秒"))
+        XCTAssertTrue(reads(picker("preload-pages", in: app), as: "3 页"))
+    }
+
     @MainActor func testDownloadsPaginationSettingPersistsAfterReopening() {
         let app = launch()
         let entry = app.buttons["settings-downloads-entry"].firstMatch
@@ -401,11 +436,12 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["跟随系统"].firstMatch.isSelected)
     }
 
-    @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false, rotationFixture: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false, rotationFixture: Bool = false, downloadRestoreFixture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         if rotationFixture { app.launchEnvironment["EH_FIXTURE_SCREEN_ROTATION"] = "1" }
+        if downloadRestoreFixture { app.launchEnvironment["EH_FIXTURE_RESTORE_DOWNLOAD_SETTINGS"] = "1" }
         if lowMemoryPreload { app.launchEnvironment["EH_FIXTURE_LOW_MEMORY_PRELOAD"] = "1" }
         if localReader { app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1" }
         if layoutFixture { app.launchEnvironment["EH_FIXTURE_LIST_PRESENTATION"] = "1" }
