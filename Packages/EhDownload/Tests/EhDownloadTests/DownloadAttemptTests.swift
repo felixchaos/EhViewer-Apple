@@ -954,6 +954,42 @@ import EhSpider
         await new.allowReturn()
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func offlineStorageChangeFollowsRetiredRunnerDiskCleanup() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(107)
+        let dir = root.appendingPathComponent(DownloadManager.galleryDirectoryName(
+            gid: gallery.gid, title: gallery.bestTitle
+        ))
+        let old = HeldTransfer(gid: gallery.gid, lateWriteDirectory: dir)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in old })
+        var observer = await manager.observeStorageChanges().makeAsyncIterator()
+        let initial = await observer.next()
+        try #require(await manager.startDownload(gallery: gallery, quality: .original) == .enqueued)
+        await old.waitUntilStarted()
+        let page = dir.appendingPathComponent("00000001.jpg")
+        let bytes = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        try bytes.write(to: page)
+        let downloads = await manager.getAllTasks()
+        let task = try #require(downloads.first)
+        let removed = await manager.deleteConfirmedDownloads(matching: [gallery.gid: task.recordIdentity],
+                                                               in: root, withFiles: true)
+        #expect(removed == .deleted(1))
+        #expect(await manager.getAllTasks().isEmpty)
+        #expect(try Data(contentsOf: page).count == bytes.count)
+        var interim = await manager.observeStorageChanges().makeAsyncIterator()
+        #expect(await interim.next() == initial)
+
+        await old.allowReturn()
+        let afterCleanup = await observer.next()
+        #expect(afterCleanup != nil && afterCleanup != initial)
+        #expect(await interim.next() == afterCleanup)
+        #expect(await old.didWriteLateFile)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
     @Test func qualityIsSubmittedToTransferAndRetainedForExistingTasks() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

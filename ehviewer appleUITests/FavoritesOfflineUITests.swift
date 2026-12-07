@@ -2325,13 +2325,18 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SHARE_ID"] = UUID().uuidString
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_STORAGE_BYTES"] = "1"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
         app.launch()
         let target = app.staticTexts["Sort Fixture Zebra"].firstMatch
         let other = app.staticTexts["Sort Fixture Apple"].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(other.exists)
+        let total = app.staticTexts["downloads-storage-total"].firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 8), app.debugDescription)
+        let originalBytes = storageBytesLabel(total)
         let remove = app.buttons["删除"].firstMatch
 
         func showConfirmation() {
@@ -2353,6 +2358,46 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["仅删除记录"].firstMatch.tap()
         XCTAssertTrue(target.waitForNonExistence(timeout: 8))
         XCTAssertTrue(other.exists)
+        XCTAssertTrue(total.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(storageBytesLabel(total), originalBytes, "Removing only the record must keep disk usage.")
+    }
+
+    @MainActor func testMountedDownloadTotalRefreshesAfterDeletingFiles() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SHARE_ID"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_STORAGE_BYTES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let target = app.staticTexts["Sort Fixture Zebra"].firstMatch
+        let other = app.staticTexts["Sort Fixture Apple"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(other.exists)
+        let total = app.staticTexts["downloads-storage-total"].firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 8), app.debugDescription)
+        let originalBytes = storageBytesLabel(total)
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
+        let remove = app.buttons["删除"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        let deleteFiles = app.buttons["删除记录和文件"].firstMatch
+        XCTAssertTrue(deleteFiles.waitForExistence(timeout: 5))
+        deleteFiles.tap()
+        XCTAssertTrue(target.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(other.exists)
+        let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            total.exists && total.label.components(separatedBy: " · ").last != originalBytes
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 8), .completed,
+                       "The mounted screen must show changed disk usage without a manual refresh.")
+    }
+
+    @MainActor private func storageBytesLabel(_ element: XCUIElement) -> String {
+        element.label.components(separatedBy: " · ").last ?? ""
     }
 
     // Run only on a dedicated offline simulator with no non-fixture downloads.

@@ -1103,6 +1103,17 @@ enum EhOfflineUIFixture {
         }
         let saved = await manager.getDownloadedPageCount(gid: completed.gid)
         let directory = await manager.localGalleryDirectory(gid: completed.gid)
+        if sort, downloadShareFixtureBase != nil,
+           ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_STORAGE_BYTES"] == "1",
+           let directory {
+            // This scenario asserts the idle summary, not the active queue
+            // banner. Earlier offline workflows may leave synthetic tasks queued.
+            await manager.pauseAllDownloads()
+            // Enough bytes to change the rounded label on a reused simulator.
+            let measurement = directory.appendingPathComponent("storage-fixture.bin")
+            do { try Data(repeating: 37, count: 512 * 1024).write(to: measurement) }
+            catch { return false }
+        }
         return saved == completed.pages && directory != nil
     }
 

@@ -236,6 +236,7 @@ struct DownloadsView: View {
 
     // MARK: - 存储信息
     @State private var storage = DownloadStorageSnapshot()
+    @State private var storageReload = UUID()
 
     init(workspaceRoute: TagWorkspaceRoute? = nil, persistsPreferences: Bool = true,
          notification: DownloadNotificationDestination? = nil) {
@@ -507,7 +508,7 @@ struct DownloadsView: View {
         }
         .onChange(of: listOrder.key) { _, key in
             if key == .fileSize, storage.sizes.isEmpty {
-                Task { await calculateStorageSizes() }
+                storageReload = UUID()
             }
         }
         .fileImporter(isPresented: $showOfflineImportPicker, allowedContentTypes: offlineImportMode.types) { result in
@@ -538,16 +539,20 @@ struct DownloadsView: View {
             if labelCatalog.reload(), persistsPreferences, notification == nil {
                 reconcileRememberedLabels()
             }
-            await calculateStorageSizes()
+        }
+        .task(id: workspaceIsActive ? storageReload : nil) {
+            guard workspaceIsActive else { return }
+            let changes = await AppDownloadRuntime.manager.observeStorageChanges()
+            for await _ in changes {
+                guard !Task.isCancelled else { return }
+                await calculateStorageSizes()
+            }
         }
         // 在别处点了下载要立刻出现在这一页。
         // 此前只有 .task 会拉一次列表，从首页下载完切过来什么都没有，
         // 得杀掉进程重进才看得到。
         .onReceive(NotificationCenter.default.publisher(for: .galleryDownloadChanged).receive(on: DispatchQueue.main)) { _ in
-            Task {
-                await vm.loadTasks()
-                await calculateStorageSizes()
-            }
+            Task { await vm.loadTasks() }
         }
     }
 
@@ -581,6 +586,7 @@ struct DownloadsView: View {
                     ProgressView().controlSize(.mini)
                 } else {
                     Text("共 \(vm.tasks.count) 本 · \(Self.formatFileSize(storage.total))")
+                        .accessibilityIdentifier("downloads-storage-total")
                         .font(EhFont.mono(11))
                         .foregroundStyle(EhColor.secondaryLabel)
                 }
@@ -615,7 +621,7 @@ struct DownloadsView: View {
                 .buttonStyle(.plain)
             } else {
                 Button {
-                    Task { await calculateStorageSizes() }
+                    storageReload = UUID()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12))
@@ -708,9 +714,13 @@ struct DownloadsView: View {
 
     private func calculateStorageSizes() async {
         let request = storage.begin()
-        let tasks = vm.tasks
         let manager = AppDownloadRuntime.manager
         let root = manager.finishedDeletionRoot
+        let tasks = await manager.getAllTasks()
+        guard !Task.isCancelled else {
+            storage.cancel(request)
+            return
+        }
         let scan = Task.detached(priority: .utility) {
             var sizes: [Int64: Int64] = [:]
             for task in tasks {
@@ -1075,7 +1085,6 @@ struct DownloadsView: View {
                     queryEditor.apply("")
                     isSearching = false
                     EhToast.success("已导入 \(gallery.pages) 页图片")
-                    await calculateStorageSizes()
                 } catch is CancellationError {
                     return
                 } catch {
@@ -1926,7 +1935,6 @@ struct DownloadsView: View {
             switch outcome {
             case .deleted:
                 if exitsSelection { exitSelectMode() }
-                await calculateStorageSizes()
             case .stale, .failed:
                 outcome.reportFailure()
             }

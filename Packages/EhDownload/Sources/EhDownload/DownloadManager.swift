@@ -31,6 +31,32 @@ public actor DownloadManager {
         database: database, downloadDirectory: downloadDirectory
     )
 
+    // Storage invalidation is deliberately separate from queue progress.
+    // A retained workspace can resume with an initial sample without being
+    // subscribed while offscreen. Slow scans only need the latest revision.
+    private var storageRevision: UInt64 = 0
+    private var storageObservers: [UUID: AsyncStream<UInt64>.Continuation] = [:]
+
+    public func observeStorageChanges() -> AsyncStream<UInt64> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<UInt64>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeStorageObserver(id) }
+        }
+        storageObservers[id] = continuation
+        continuation.yield(storageRevision)
+        return stream
+    }
+
+    private func removeStorageObserver(_ id: UUID) {
+        storageObservers[id] = nil
+    }
+
+    private func invalidateStorageSnapshot() {
+        storageRevision &+= 1
+        for observer in storageObservers.values { observer.yield(storageRevision) }
+    }
+
     fileprivate struct Attempt: Equatable, Sendable {
         let gid: Int64
         let batchID: UUID
@@ -210,6 +236,7 @@ public actor DownloadManager {
             throw error
         }
         downloadQueue.insert(task, at: 0)
+        invalidateStorageSnapshot()
         return gallery
     }
 
@@ -229,6 +256,7 @@ public actor DownloadManager {
         task.downloadedPages = info.pages
         try database.insertDownload(DownloadTaskPersistence.record(for: task))
         downloadQueue.insert(task, at: 0)
+        invalidateStorageSnapshot()
         return true
     }
 
@@ -253,6 +281,7 @@ public actor DownloadManager {
         task.downloadedPages = pages
         try database.insertDownload(DownloadTaskPersistence.record(for: task))
         downloadQueue.insert(task, at: 0)
+        invalidateStorageSnapshot()
         return true
     }
 
@@ -509,6 +538,7 @@ public actor DownloadManager {
         if let activeAttempt, removed.contains(activeAttempt.gid) { retireActiveAttempt() }
         downloadQueue.removeAll { removed.contains($0.gallery.gid) }
 
+        var removedFilesImmediately = false
         for task in targets {
             let gid = task.gallery.gid
             if withFiles {
@@ -520,11 +550,13 @@ public actor DownloadManager {
                     if pendingFileDeletion == nil { pendingFileDeletion = deletion }
                 } else {
                     removeFiles(deletion)
+                    removedFilesImmediately = true
                 }
             }
             NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"),
                                             object: nil, userInfo: ["gid": gid, "downloading": false])
         }
+        if removedFilesImmediately { invalidateStorageSnapshot() }
         _ = closeNotificationBatchIfIdle()
         processQueue()
         return .deleted(gids.count)
@@ -769,6 +801,9 @@ public actor DownloadManager {
             pendingFileDeletion = nil
             removeFiles(deletion)
         }
+        // This is also the last possible write from a completed or paused
+        // transfer. Do not trigger recursive scans on each loaded page.
+        invalidateStorageSnapshot()
         if shouldContinue { processQueue() }
         else if shouldRecoverForeground { await recoverForegroundQueue() }
     }
@@ -1064,6 +1099,7 @@ public actor DownloadManager {
         let saved = SpiderInfoFile.getDownloadedPages(in: directory, totalPages: total).count
         downloadQueue[index].downloadedPages = saved
         let completed = saved == total && commitQueueStates([index], state: Self.stateFinish)
+        if completed { invalidateStorageSnapshot() }
         if completed || saved != previous {
             NotificationCenter.default.post(name: Notification.Name("galleryDownloadChanged"), object: nil,
                                             userInfo: ["gid": downloadQueue[index].gallery.gid, "downloading": true])
