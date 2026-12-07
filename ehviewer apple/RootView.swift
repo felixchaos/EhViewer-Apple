@@ -8,6 +8,7 @@
 import SwiftUI
 import Combine
 import EhSettings
+import EhModels
 import EhAPI
 import EhCookie
 #if os(iOS)
@@ -31,7 +32,8 @@ struct RootView: View {
     @State private var backgroundTime: Date?
     
     /// 剪贴板画廊检测 (对齐 Android MainActivity.onResume 检测 EH 链接)
-    @State private var clipboardGallery: (gid: Int64, token: String)?
+    @State private var clipboardGallery: GalleryInfo?
+    @State private var clipboardInbox = WindowClipboardInbox()
     @State private var showClipboardAlert = false
     @State private var lastClipboardContent: String?
 
@@ -92,7 +94,7 @@ struct RootView: View {
         let _ = NSLog("[RENDER] RootView body, flowStep=%@", String(describing: flowStep))
         Group {
             if flowStep == .main {
-                MainTabView()
+                MainTabView(clipboardInbox: clipboardInbox)
                     .environment(appState)
             } else {
                 onboardingOverlay
@@ -242,13 +244,10 @@ struct RootView: View {
         #endif
         .alert("检测到画廊链接", isPresented: $showClipboardAlert) {
             Button("打开") {
-                if let gallery = clipboardGallery {
-                    NotificationCenter.default.post(
-                        name: .openGalleryFromClipboard,
-                        object: nil,
-                        userInfo: ["gid": gallery.gid, "token": gallery.token]
-                    )
+                if flowStep == .main, let gallery = clipboardGallery {
+                    clipboardInbox.submit(gallery)
                 }
+                clipboardGallery = nil
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -380,6 +379,7 @@ struct RootView: View {
             if elapsed > Double(delaySeconds) {
                 startupGate.requireAuthentication()
                 clipboardGallery = nil
+                clipboardInbox.clear()
                 showClipboardAlert = false
                 flowStep = .security
             }
@@ -430,17 +430,8 @@ struct RootView: View {
         guard content != lastClipboardContent else { return }
         lastClipboardContent = content
 
-        // 匹配 EH 画廊 URL: https://e-hentai.org/g/GID/TOKEN/
-        let pattern = #"https?://(e-hentai|exhentai)\.org/g/(\d+)/([0-9a-f]{10})"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: content, range: NSRange(content.startIndex..., in: content)),
-              match.numberOfRanges >= 4,
-              let gidRange = Range(match.range(at: 2), in: content),
-              let tokenRange = Range(match.range(at: 3), in: content),
-              let gid = Int64(content[gidRange]) else { return }
-
-        let token = String(content[tokenRange])
-        clipboardGallery = (gid: gid, token: token)
+        guard let gallery = ClipboardGalleryLink.parse(in: content) else { return }
+        clipboardGallery = gallery
         showClipboardAlert = true
     }
 }

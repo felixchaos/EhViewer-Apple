@@ -53,6 +53,7 @@ extension View {
 /// same identity so it can restore its exact tab, scroll and detail state.
 struct MainTabView: View {
     typealias Tab = MainTab
+    var clipboardInbox: WindowClipboardInbox? = nil
     @State private var navigation = WorkspaceNavigationSession(launchPage: { AppSettings.shared.launchPage })
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.colorScheme) private var visibleScheme
@@ -85,6 +86,15 @@ struct MainTabView: View {
         !isDirectReaderPresented && !isDrawerSettingsPresented && downloadSetup == nil
         #else
         downloadSetup == nil
+        #endif
+    }
+
+    private func canDeliverClipboard(to workspace: WorkspaceLayer) -> Bool {
+        guard active.id == workspace.id, canOpenDownloadNotification else { return false }
+        #if os(iOS)
+        return !navigation.isDrawerPresented && drawerAccountSheet == nil
+        #else
+        return true
         #endif
     }
 
@@ -223,13 +233,18 @@ struct MainTabView: View {
                                 .accessibilityHidden(!current)
                         }
                         #if os(iOS)
-                        MainTabWorkspace(workspace: workspace, openDrawer: openDrawer) { gallery in
+                        MainTabWorkspace(workspace: workspace,
+                                         clipboardInbox: clipboardInbox,
+                                         canDeliverClipboard: { canDeliverClipboard(to: workspace) },
+                                         openDrawer: openDrawer) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
                                   directReaderGallery == nil else { return }
                             directReaderGallery = gallery
                         }
                         #else
-                        MainTabWorkspace(workspace: workspace)
+                        MainTabWorkspace(workspace: workspace,
+                                         clipboardInbox: clipboardInbox,
+                                         canDeliverClipboard: { canDeliverClipboard(to: workspace) })
                         #endif
                     }
                     .background(appearance.windowBackground)
@@ -623,6 +638,8 @@ struct MainTabView: View {
 private struct MainTabWorkspace: View {
     @Environment(\.ehAppearance) private var appearance
     @Bindable var workspace: WorkspaceLayer
+    let clipboardInbox: WindowClipboardInbox?
+    let canDeliverClipboard: () -> Bool
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @State private var isBatchSelecting = false
     /// 剪贴板打开画廊 (iOS sheet 展示)
@@ -648,6 +665,21 @@ private struct MainTabWorkspace: View {
     @State private var mountedTabs: Set<Tab> = []
     @State private var nestedNavigation = false
     #endif
+
+    private var acceptedClipboard: WindowClipboardInbox.Request? {
+        guard workspaceIsActive, canDeliverClipboard(), !isBatchSelecting, clipboardGallery == nil else { return nil }
+        return clipboardInbox?.pending
+    }
+
+    private func openAcceptedClipboard() {
+        guard let request = acceptedClipboard, let gallery = clipboardInbox?.take(request.id) else { return }
+        #if os(macOS)
+        selectedGalleryOrigins[selectedTab] = nil
+        selectedGalleries[selectedTab] = gallery
+        #else
+        clipboardGallery = gallery
+        #endif
+    }
 
     var body: some View {
         let _ = NSLog("[RENDER] MainTabView body")
@@ -701,11 +733,7 @@ private struct MainTabWorkspace: View {
         // 全局强调色：链接、开关、选中态一次性统一到琥珀，
         // 不必逐个视图替换散落的 .blue / .accentColor
         .tint(EhColor.accent)
-        .onReceive(NotificationCenter.default.publisher(for: .openGalleryFromClipboard)) { notification in
-            guard workspaceIsActive, !isBatchSelecting, let gallery = MainTabNavigation.clipboardGallery(from: notification) else { return }
-            selectedGalleryOrigins[selectedTab] = nil
-            selectedGalleries[selectedTab] = gallery
-        }
+        .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
         #else
         GeometryReader { geometry in
             VStack(spacing: 0) {
@@ -752,11 +780,7 @@ private struct MainTabWorkspace: View {
         .onPreferenceChange(EhHidesTabBarKey.self) { nestedNavigation = $0 }
         .onChange(of: !nestedNavigation && !isBatchSelecting && clipboardGallery == nil,
                   initial: true) { _, canGoBack in workspace.canGoBack = canGoBack }
-        .onReceive(NotificationCenter.default.publisher(for: .openGalleryFromClipboard)) { notification in
-            guard workspaceIsActive, !isBatchSelecting,
-                  let gallery = MainTabNavigation.clipboardGallery(from: notification) else { return }
-            clipboardGallery = gallery
-        }
+        .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
         #endif
     }
 

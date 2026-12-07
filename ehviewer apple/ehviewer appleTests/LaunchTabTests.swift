@@ -185,19 +185,28 @@ struct LaunchTabTests {
         #expect(routing.selection == .toplist)
     }
 
-    @Test func clipboardNavigationRejectsIncompletePayloadWithoutPresentingGallery() {
-        let name = Notification.Name("offline-clipboard-route")
-        let missingID = Notification(name: name, userInfo: ["token": "fixture-token"])
-        let missingToken = Notification(name: name, userInfo: ["gid": Int64(42)])
-        let wrongType = Notification(name: name, userInfo: ["gid": "42", "token": "fixture-token"])
-        #expect(MainTabNavigation.clipboardGallery(from: missingID) == nil)
-        #expect(MainTabNavigation.clipboardGallery(from: missingToken) == nil)
-        #expect(MainTabNavigation.clipboardGallery(from: wrongType) == nil)
+    @Test func clipboardRoutingRequiresAValidGalleryAndAnAcceptedWindow() {
+        #expect(ClipboardGalleryLink.parse(in: "https://e-hentai.org/g/42/") == nil)
+        #expect(ClipboardGalleryLink.parse(in: "https://e-hentai.org.example/g/42/1234567890/") == nil)
+        #expect(ClipboardGalleryLink.parse(in: "https://e-hentai.org/g/42/1234567890a/") == nil)
+        #expect(ClipboardGalleryLink.parse(in: "https://e-hentai.org/g/0/1234567890/") == nil)
 
-        let valid = Notification(name: name, userInfo: ["gid": Int64(42), "token": "fixture-token"])
-        let gallery = MainTabNavigation.clipboardGallery(from: valid)
-        #expect(gallery?.gid == 42)
-        #expect(gallery?.token == "fixture-token")
+        let submitted = ClipboardGalleryLink.parse(in: "Gallery: https://exhentai.org/g/42/1234567890/")
+        #expect(submitted?.gid == 42)
+        #expect(submitted?.token == "1234567890")
+        let a = WindowClipboardInbox()
+        let b = WindowClipboardInbox()
+        guard let submitted else { return }
+        b.submit(submitted)
+        guard let request = b.pending else { return }
+        #expect(a.take(request.id) == nil)
+        #expect(b.take(UUID()) == nil)
+        #expect(b.pending == request)
+        #expect(b.take(request.id) == submitted)
+        #expect(b.take(request.id) == nil)
+        b.submit(submitted)
+        b.clear()
+        #expect(b.pending == nil)
     }
 
     @Test func quickSearchDrawerFitsNarrowWindows() {

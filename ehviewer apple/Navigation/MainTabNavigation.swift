@@ -126,10 +126,4 @@ struct MainTabNavigation {
         selection = tab
         if !MainTab.bottomTabs.contains(tab) { visitedExtras.insert(tab) }
     }
-
-    static func clipboardGallery(from notification: Notification) -> GalleryInfo? {
-        guard let gid = notification.userInfo?["gid"] as? Int64,
-              let token = notification.userInfo?["token"] as? String else { return nil }
-        return GalleryInfo(gid: gid, token: token)
-    }
 }
