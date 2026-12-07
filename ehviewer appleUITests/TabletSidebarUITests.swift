@@ -47,12 +47,10 @@ final class TabletSidebarUITests: XCTestCase {
         sample.tap()
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
         app.buttons["drawer-background-file"].firstMatch.tap()
-        let files = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.")).firstMatch
-        XCTAssertTrue(files.waitForExistence(timeout: 8))
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
-        XCTAssertTrue(cancel.isHittable)
-        cancel.tap()
+        let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+        NativeFilesPickerRegression.cancel(in: app, picker: picker)
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
         close.tap()
         XCTAssertEqual(background.value as? String, "本地背景")
@@ -559,12 +557,10 @@ final class TabletSidebarUITests: XCTestCase {
         let fromFile = app.buttons["account-avatar-file"].firstMatch
         XCTAssertTrue(fromFile.exists)
         fromFile.tap()
-        let files = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.")).firstMatch
-        XCTAssertTrue(files.waitForExistence(timeout: 8))
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
-        XCTAssertTrue(cancel.isHittable)
-        cancel.tap()
+        let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+        NativeFilesPickerRegression.cancel(in: app, picker: picker)
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(edit.waitForExistence(timeout: 6))
         close.tap()
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5))

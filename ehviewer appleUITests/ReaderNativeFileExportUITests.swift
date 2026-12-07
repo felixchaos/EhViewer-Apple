@@ -39,7 +39,7 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         showPicker()
         let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        ReaderNativeFilePickerRegression.cancel(in: app, picker: picker)
+        NativeFilesPickerRegression.cancel(in: app, picker: picker)
         XCTAssertTrue(picker.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["Fixture Files cancellations: 1"].waitForExistence(timeout: 5))
         XCTAssertTrue(close.isHittable)
@@ -91,20 +91,23 @@ final class ReaderNativeFileExportUITests: XCTestCase {
     }
 }
 
-@MainActor enum ReaderNativeFilePickerRegression {
+@MainActor enum NativeFilesPickerRegression {
     static func cancel(in app: XCUIApplication, picker: XCUIElement) {
-        // Files remembers its last directory. In landscape the root Cancel
-        // element can remain in the hierarchy, behind the folder navigation.
+        // Files remembers its last directory. The exposed Cancel proxy may
+        // be behind folder navigation, so prefer the native Browse button.
         let cancellation = NSPredicate(format: "label IN %@", ["取消", "Cancel"])
         let browseCancel = picker.navigationBars.buttons.matching(cancellation).firstMatch
         let shellCancel = app.buttons.matching(cancellation).firstMatch
         let back = picker.buttons["BackButton"].firstMatch
+        let historyBack = picker.buttons["DOC.navBarButton.backInHistory"].firstMatch
+        func usable(_ button: XCUIElement) -> Bool {
+            button.exists && button.isEnabled && button.isHittable
+        }
         let accessibleControl = NSPredicate { _, _ in
             (browseCancel.exists && browseCancel.isEnabled)
-                || (shellCancel.isHittable && shellCancel.isEnabled)
-                || (back.isHittable && back.isEnabled)
+                || [shellCancel, back, historyBack].contains(where: usable)
         }
-        for _ in 0..<4 {
+        for _ in 0..<6 {
             // Folder transitions may expose the next Back button in the tree
             // before it has a usable target; wait for the native UI to settle.
             let ready = XCTNSPredicateExpectation(predicate: accessibleControl, object: nil)
@@ -113,11 +116,12 @@ final class ReaderNativeFileExportUITests: XCTestCase {
                 browseCancel.tap()
                 return
             }
-            if shellCancel.isHittable, shellCancel.isEnabled {
+            if usable(shellCancel) {
                 shellCancel.tap()
                 return
             }
-            back.tap()
+            guard let previous = [back, historyBack].first(where: usable) else { break }
+            previous.tap()
         }
         XCTFail("No native Files Cancel action: \(app.debugDescription)")
     }

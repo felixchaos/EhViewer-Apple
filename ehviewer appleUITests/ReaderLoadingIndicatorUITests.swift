@@ -45,7 +45,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(filename.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(filename.value as? String, "900010000041-3")
         XCTAssertFalse(app.buttons["reader-close"].firstMatch.isHittable, "Files must be the active surface.")
-        ReaderNativeFilePickerRegression.cancel(in: app, picker: picker)
+        NativeFilesPickerRegression.cancel(in: app, picker: picker)
         XCTAssertTrue(picker.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(filename.waitForNonExistence(timeout: 2))
         XCTAssertTrue(app.staticTexts["Fixture Files cancellations: 1"].waitForExistence(timeout: 5),

@@ -14,7 +14,7 @@ nonisolated struct AccountAvatarFiles: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .tooLarge: "头像文件不能超过 20 MB。"
+            case .tooLarge: "图片文件不能超过 20 MB。"
             case .invalidImage: "无法读取此图片。"
             }
         }
@@ -132,6 +132,10 @@ final class AccountProfileStore {
                 let cookies = EhCookieManager.shared.getCookies(for: EhCookieManager.domainEhentai)
                 return memberID(in: cookies)
             },
+            captureSessionCheck: {
+                let revision = EhCookieManager.shared.sessionRevision
+                return { EhCookieManager.shared.sessionRevision == revision }
+            },
             fetchName: { id in try await EhAPI.shared.getProfile(expectedMemberID: id).displayName }
         )
     }
@@ -143,15 +147,19 @@ final class AccountProfileStore {
     @ObservationIgnored private let files: AccountAvatarFiles
     @ObservationIgnored private let currentMemberID: @MainActor () -> String?
     @ObservationIgnored private let fetchName: @MainActor (String) async throws -> String?
+    @ObservationIgnored private let captureSessionCheck: @MainActor () -> @MainActor () -> Bool
+    @ObservationIgnored private var latestAvatarWrite = UUID()
     @ObservationIgnored private var identityEpoch = UUID()
     @ObservationIgnored private var refreshingFor: UUID?
 
     init(defaults: UserDefaults, files: AccountAvatarFiles,
          currentMemberID: @escaping @MainActor () -> String?,
+         captureSessionCheck: @escaping @MainActor () -> @MainActor () -> Bool = { { true } },
          fetchName: @escaping @MainActor (String) async throws -> String?) {
         self.defaults = defaults
         self.files = files
         self.currentMemberID = currentMemberID
+        self.captureSessionCheck = captureSessionCheck
         self.fetchName = fetchName
         synchronize()
     }
@@ -238,16 +246,35 @@ final class AccountProfileStore {
         }
     }
 
-    func setAvatar(_ png: Data, for id: String) throws {
+    func beginAvatarImport(for id: String) -> LocalAppearanceImageWrite? {
         synchronize()
-        guard memberID == id else { return }
-        try files.save(png, for: id)
-        avatar = png
+        guard memberID == id else { return nil }
+        let epoch = identityEpoch
+        let sameSession = captureSessionCheck()
+        let request = UUID()
+        latestAvatarWrite = request
+        let isCurrent = { [weak self] in
+            guard let self else { return false }
+            synchronize()
+            return memberID == id && identityEpoch == epoch && sameSession()
+                && latestAvatarWrite == request
+        }
+        return LocalAppearanceImageWrite(isCurrent: isCurrent, commit: { [weak self] png in
+            guard let self, isCurrent() else { return }
+            try files.save(png, for: id)
+            avatar = png
+            latestAvatarWrite = UUID()
+        })
+    }
+
+    func setAvatar(_ png: Data, for id: String) throws {
+        try beginAvatarImport(for: id)?.commit(png)
     }
 
     func resetAvatar(for id: String) throws {
         synchronize()
         guard memberID == id else { return }
+        latestAvatarWrite = UUID()
         try files.reset(for: id)
         avatar = nil
     }

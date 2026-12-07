@@ -1,7 +1,4 @@
 import SwiftUI
-import CoreTransferable
-import PhotosUI
-import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #else
@@ -38,23 +35,10 @@ struct LocalAccountAvatar: View {
     }
 }
 
-nonisolated struct PickedLocalAppearanceImage: Transferable {
-    let png: Data
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentType: .image) { received in
-            Self(png: try AccountAvatarFiles.importImage(from: received.file))
-        }
-    }
-}
-
 struct LocalAccountAvatarEditor: View {
     let memberID: String
-    @State private var photo: PhotosPickerItem?
     @State private var showOptions: Bool
-    @State private var showPhotos = false
-    @State private var showFiles = false
-    @State private var error: String?
+    @State private var imageImport = LocalAppearanceImageImport()
 
     init(memberID: String, startsExpanded: Bool = false) {
         self.memberID = memberID
@@ -82,34 +66,30 @@ struct LocalAccountAvatarEditor: View {
             .accessibilityIdentifier("account-avatar-edit")
 
             if showOptions {
-                choice("从照片选取", id: "account-avatar-photo") { showPhotos = true }
-                choice("从文件选取", id: "account-avatar-file") { showFiles = true }
+                choice("从照片选取", id: "account-avatar-photo") {
+                    imageImport.pick(.photos, write: profile.beginAvatarImport(for: memberID))
+                }
+                choice("从文件选取", id: "account-avatar-file") {
+                    imageImport.pick(.files, write: profile.beginAvatarImport(for: memberID))
+                }
                 if profile.avatar != nil {
                     choice("移除头像", id: "account-avatar-remove", role: .destructive) {
+                        imageImport.retire()
                         do { try profile.resetAvatar(for: memberID) }
-                        catch { self.error = "无法移除头像。" }
+                        catch { imageImport.failure = "无法移除头像。" }
                     }
                 }
             }
         }
         .buttonStyle(.borderless)
-        .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image]) { result in
-            switch result {
-            case .success(let url):
-                Task { await importFile(url) }
-            case .failure:
-                error = "无法读取此文件。"
-            }
-        }
-        .onChange(of: photo) { _, selection in
-            guard let selection else { return }
-            Task { await importPhoto(selection) }
-        }
-        .alert("头像", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("确定") { error = nil }
+        .modifier(LocalAppearanceImagePickers(editor: imageImport))
+        .onChange(of: memberID) { imageImport.retire() }
+        .alert("头像", isPresented: Binding(get: { imageImport.failure != nil }, set: {
+            if !$0 { imageImport.failure = nil }
+        })) {
+            Button("确定") { imageImport.failure = nil }
         } message: {
-            Text(error ?? "")
+            Text(imageImport.failure ?? "")
         }
     }
 
@@ -121,37 +101,5 @@ struct LocalAccountAvatarEditor: View {
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier(id)
-    }
-
-    private func importFile(_ url: URL) async {
-        do {
-            let png = try await Task.detached(priority: .userInitiated) {
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                return try AccountAvatarFiles.importImage(from: url)
-            }.value
-            try AccountProfileStore.shared.setAvatar(png, for: memberID)
-        } catch let error as AccountAvatarFiles.ImportError {
-            self.error = error.errorDescription
-        } catch {
-            self.error = "无法设置头像。"
-        }
-    }
-
-    private func importPhoto(_ selection: PhotosPickerItem) async {
-        do {
-            let picked = try await selection.loadTransferable(type: PickedLocalAppearanceImage.self)
-            guard photo == selection else { return }
-            photo = nil
-            guard let picked else {
-                error = "无法读取此图片。"
-                return
-            }
-            try AccountProfileStore.shared.setAvatar(picked.png, for: memberID)
-        } catch {
-            guard photo == selection else { return }
-            photo = nil
-            self.error = (error as? AccountAvatarFiles.ImportError)?.errorDescription ?? "无法设置头像。"
-        }
     }
 }

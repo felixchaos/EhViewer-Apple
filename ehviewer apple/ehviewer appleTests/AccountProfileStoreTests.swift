@@ -10,6 +10,7 @@ struct AccountProfileStoreTests {
         var member: String?
         var response: String?
         var failure = false
+        var revision = 0
     }
 
     @Test func requiresBothNonemptyAuthenticationCookies() {
@@ -104,6 +105,95 @@ struct AccountProfileStoreTests {
         #expect(local.displayTitle == "用户名不可用")
     }
 
+    private final class DelayedImage {
+        let entered = AsyncStream<Void>.makeStream()
+        private var pending: CheckedContinuation<Data, Error>?
+
+        func decode() async throws -> Data {
+            try await withCheckedThrowingContinuation {
+                pending = $0
+                entered.continuation.yield(())
+            }
+        }
+
+        func waitForDecode() async {
+            var values = entered.stream.makeAsyncIterator()
+            _ = await values.next()
+        }
+
+        func finish(_ outcome: Result<Data, Error>) {
+            pending?.resume(with: outcome)
+            pending = nil
+        }
+    }
+
+    @Test func avatarOrderSurvivesRemoveAccountRoundTripAndCredentialRevision() async throws {
+        let suite = "AvatarOrderTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = URL.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let session = Session()
+        session.member = "52"
+        let files = AccountAvatarFiles(directory: directory)
+        let store = AccountProfileStore(defaults: defaults, files: files, currentMemberID: { session.member },
+                                       captureSessionCheck: {
+            let captured = session.revision
+            return { session.revision == captured }
+        }, fetchName: { _ in nil })
+        let png = try AccountAvatarFiles.normalize(Self.samplePNG)
+        try store.setAvatar(png, for: "52")
+
+        let pendingWrite = try #require(store.beginAvatarImport(for: "52"))
+        let priorEditor = LocalAppearanceImageImport()
+        let slow = DelayedImage()
+        let pending = priorEditor.load(pendingWrite, decode: slow.decode)
+        await slow.waitForDecode()
+        // A different editor removes the avatar while the decoder is suspended.
+        try store.resetAvatar(for: "52")
+        slow.finish(.success(png))
+        await pending.value
+        #expect(store.avatar == nil && files.load(for: "52") == nil)
+        #expect(priorEditor.failure == nil)
+        try pendingWrite.commit(png) // The store independently rejects stale writers.
+        #expect(files.load(for: "52") == nil)
+
+        let beforeRelogin = try #require(store.beginAvatarImport(for: "52"))
+        session.revision += 1
+        try beforeRelogin.commit(png)
+        #expect(!beforeRelogin.isCurrent())
+        #expect(store.avatar == nil)
+
+        let beforeSwitch = try #require(store.beginAvatarImport(for: "52"))
+        session.member = "53"
+        store.synchronize()
+        session.member = "52"
+        store.synchronize()
+        try beforeSwitch.commit(png)
+        #expect(store.avatar == nil)
+
+        let outdated = try #require(store.beginAvatarImport(for: "52"))
+        let failing = DelayedImage()
+        let oldFailure = priorEditor.load(outdated, decode: failing.decode)
+        await failing.waitForDecode()
+        let newer = try #require(store.beginAvatarImport(for: "52"))
+        let nextEditor = LocalAppearanceImageImport()
+        await nextEditor.load(newer) { png }.value
+        failing.finish(.failure(AccountAvatarFiles.ImportError.invalidImage))
+        await oldFailure.value
+        #expect(priorEditor.failure == nil)
+        #expect(store.avatar == png && files.load(for: "52") == png)
+
+        let canceledEditor = LocalAppearanceImageImport()
+        canceledEditor.pick(.files, write: store.beginAvatarImport(for: "52"))
+        canceledEditor.cancelFiles()
+        canceledEditor.acceptFiles(.failure(CocoaError(.userCancelled)))
+        #expect(canceledEditor.failure == nil)
+        #expect(store.avatar == png)
+    }
+
     @Test func convertsValidImageAndRejectsInvalidOrOversizedInput() throws {
         let png = try AccountAvatarFiles.normalize(Self.samplePNG)
         let image = try #require(CGImageSourceCreateWithData(png as CFData, nil))
@@ -117,6 +207,37 @@ struct AccountProfileStoreTests {
     }
 
     #if os(iOS)
+    @Test func deviceBackdropRestoreWinsOverAnotherEditorsDelayedImport() async throws {
+        let directory = URL.temporaryDirectory.appendingPathComponent("BackdropOrder.\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = DrawerBackdrop(directory: directory)
+        let png = try AccountAvatarFiles.normalize(Self.samplePNG)
+        try store.replace(with: png)
+        let write = store.beginImport()
+        let editor = LocalAppearanceImageImport()
+        let slow = DelayedImage()
+        let pending = editor.load(write, decode: slow.decode)
+        await slow.waitForDecode()
+        try store.restoreDefault()
+        slow.finish(.success(png))
+        await pending.value
+        try write.commit(png)
+        #expect(store.image == nil && DrawerBackdrop(directory: directory).image == nil)
+        #expect(editor.failure == nil)
+
+        let valid = editor.load(store.beginImport()) { png }
+        await valid.value
+        #expect(store.image != nil && DrawerBackdrop(directory: directory).image != nil)
+
+        let exiting = DelayedImage()
+        let closing = editor.load(store.beginImport(), decode: exiting.decode)
+        await exiting.waitForDecode()
+        editor.retire()
+        exiting.finish(.failure(AccountAvatarFiles.ImportError.invalidImage))
+        await closing.value
+        #expect(editor.failure == nil && store.image != nil)
+    }
+
     @Test func drawerBackdropPersistsSeparatelyAndRejectsBrokenReplacement() throws {
         let root = URL.temporaryDirectory.appendingPathComponent("DrawerBackdropTests.\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

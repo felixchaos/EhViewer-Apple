@@ -29,12 +29,10 @@ final class AccountProfileUITests: XCTestCase {
         XCTAssertTrue(fromPhoto.isHittable)
 
         fromFile.tap()
-        let files = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "DOC.")).firstMatch
-        XCTAssertTrue(files.waitForExistence(timeout: 8), "The native Files picker must open.")
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
-        XCTAssertTrue(cancel.isHittable, "The document picker must expose Cancel.")
-        cancel.tap()
+        let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+        NativeFilesPickerRegression.cancel(in: app, picker: picker)
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(fromPhoto.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["UID 970001"].isHittable)
     }

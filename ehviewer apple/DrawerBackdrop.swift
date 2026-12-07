@@ -1,5 +1,4 @@
 #if os(iOS)
-import PhotosUI
 import SwiftUI
 
 /// A device-wide appearance preference, separate from every account avatar.
@@ -18,6 +17,7 @@ final class DrawerBackdrop {
 
     private static let storageID = "background"
     @ObservationIgnored private let files: AccountAvatarFiles
+    @ObservationIgnored private var latestWrite = UUID()
     private(set) var image: UIImage?
 
     init(directory: URL) {
@@ -25,8 +25,23 @@ final class DrawerBackdrop {
         image = files.load(for: Self.storageID).flatMap(UIImage.init(data:))
     }
 
-    /// Call with a normalized, bounded static image, never with original personal metadata.
+    func beginImport() -> LocalAppearanceImageWrite {
+        let id = UUID()
+        latestWrite = id
+        return LocalAppearanceImageWrite(isCurrent: { [weak self] in self?.latestWrite == id },
+                                         commit: { [weak self] png in
+            guard let self, latestWrite == id else { return }
+            try persist(png)
+            latestWrite = UUID()
+        })
+    }
+
     func replace(with png: Data) throws {
+        try beginImport().commit(png)
+    }
+
+    /// Call with a normalized, bounded static image, never with original personal metadata.
+    private func persist(_ png: Data) throws {
         guard let image = UIImage(data: png), image.size.width > 0, image.size.height > 0 else {
             throw AccountAvatarFiles.ImportError.invalidImage
         }
@@ -35,6 +50,7 @@ final class DrawerBackdrop {
     }
 
     func restoreDefault() throws {
+        latestWrite = UUID()
         try files.reset(for: Self.storageID)
         image = nil
     }
@@ -43,34 +59,30 @@ final class DrawerBackdrop {
 struct DrawerBackdropEditor: View {
     let backdrop: DrawerBackdrop
     let onClose: () -> Void
-    @State private var showPhotos = false
-    @State private var showFiles = false
-    @State private var photo: PhotosPickerItem?
-    @State private var importTask: Task<Void, Never>?
-    @State private var failure: String?
+    @State private var imageImport = LocalAppearanceImageImport()
 
     var body: some View {
         NavigationStack {
             List {
-                Button("从照片选取") { showPhotos = true }
+                Button("从照片选取") { imageImport.pick(.photos, write: backdrop.beginImport()) }
                     .accessibilityIdentifier("drawer-background-photo")
-                Button("从文件选取") { showFiles = true }
+                Button("从文件选取") { imageImport.pick(.files, write: backdrop.beginImport()) }
                     .accessibilityIdentifier("drawer-background-file")
                 if backdrop.image != nil {
                     Button("恢复默认", role: .destructive) {
+                        imageImport.retire()
                         do { try backdrop.restoreDefault() }
-                        catch { failure = "无法恢复默认背景。" }
+                        catch { imageImport.failure = "无法恢复默认背景。" }
                     }
                     .accessibilityIdentifier("drawer-background-reset")
                 }
                 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                 if let sample = EhOfflineUIFixture.drawerBackdropSample {
-                    Button("导入测试背景") { importFile(sample) }
+                    Button("导入测试背景") { imageImport.importFile(sample, write: backdrop.beginImport()) }
                         .accessibilityIdentifier("drawer-background-sample")
                 }
                 #endif
             }
-            .disabled(importTask != nil)
             .navigationTitle("侧栏背景")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -80,57 +92,13 @@ struct DrawerBackdropEditor: View {
                 }
             }
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image]) { result in
-            if case .success(let url) = result { importFile(url) }
-            else { failure = "无法读取背景图片。" }
-        }
-        .onChange(of: photo) { _, selection in
-            guard let selection else { return }
-            load {
-                guard let image = try await selection.loadTransferable(type: PickedLocalAppearanceImage.self) else {
-                    throw AccountAvatarFiles.ImportError.invalidImage
-                }
-                return image.png
-            }
-        }
-        .onDisappear {
-            importTask?.cancel()
-            importTask = nil
-        }
-        .alert("侧栏背景", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("确定") { failure = nil }
+        .modifier(LocalAppearanceImagePickers(editor: imageImport))
+        .alert("侧栏背景", isPresented: Binding(get: { imageImport.failure != nil }, set: {
+            if !$0 { imageImport.failure = nil }
+        })) {
+            Button("确定") { imageImport.failure = nil }
         } message: {
-            Text(failure ?? "")
-        }
-    }
-
-    private func importFile(_ url: URL) {
-        load {
-            try await Task.detached(priority: .userInitiated) {
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                return try AccountAvatarFiles.importImage(from: url)
-            }.value
-        }
-    }
-
-    private func load(_ decode: @escaping @MainActor () async throws -> Data) {
-        guard importTask == nil else { return }
-        importTask = Task {
-            defer {
-                if !Task.isCancelled {
-                    photo = nil
-                    importTask = nil
-                }
-            }
-            do {
-                let normalized = try await decode()
-                try Task.checkCancellation()
-                try backdrop.replace(with: normalized)
-            } catch {
-                if !Task.isCancelled { failure = "无法设置侧栏背景。" }
-            }
+            Text(imageImport.failure ?? "")
         }
     }
 }
