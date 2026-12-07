@@ -69,6 +69,8 @@ struct DownloadsView: View {
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.scenePhase) private var scenePhase
+    private var observesQueue: Bool { workspaceIsActive && scenePhase == .active }
     #if os(iOS)
     @Environment(\.galleryViewportSize) private var viewport
     @Environment(\.displayScale) private var displayScale
@@ -531,28 +533,23 @@ struct DownloadsView: View {
             if let change = note.object as? DownloadLabelCatalog.Change, selectedLabel == change.oldName {
                 selectedLabel = change.newName ?? ""
             }
-            Task { await vm.loadTasks() }
         }
-        .task {
-            await vm.loadTasks()
-            resolveNotification()
-            if labelCatalog.reload(), persistsPreferences, notification == nil {
-                reconcileRememberedLabels()
+        .task(id: observesQueue) {
+            guard observesQueue else { return }
+            await vm.observeQueue {
+                resolveNotification()
+                if labelCatalog.reload(), persistsPreferences, notification == nil {
+                    reconcileRememberedLabels()
+                }
             }
         }
-        .task(id: workspaceIsActive ? storageReload : nil) {
-            guard workspaceIsActive else { return }
+        .task(id: observesQueue ? storageReload : nil) {
+            guard observesQueue else { return }
             let changes = await AppDownloadRuntime.manager.observeStorageChanges()
             for await _ in changes {
                 guard !Task.isCancelled else { return }
                 await calculateStorageSizes()
             }
-        }
-        // 在别处点了下载要立刻出现在这一页。
-        // 此前只有 .task 会拉一次列表，从首页下载完切过来什么都没有，
-        // 得杀掉进程重进才看得到。
-        .onReceive(NotificationCenter.default.publisher(for: .galleryDownloadChanged).receive(on: DispatchQueue.main)) { _ in
-            Task { await vm.loadTasks() }
         }
     }
 
@@ -1078,7 +1075,6 @@ struct DownloadsView: View {
                     } else {
                         try await AppDownloadRuntime.manager.importImageFolder(folder)
                     }
-                    await vm.loadTasks()
                     selectLabel(nil)
                     statusFilter = .all
                     if !categoryFilter.includes(gallery.category) { categoryFilter = .all }
@@ -1883,7 +1879,6 @@ struct DownloadsView: View {
         guard !targets.isEmpty else { return }
         Task {
             let outcome = await AppDownloadRuntime.manager.pauseBatch(gids: targets)
-            await vm.loadTasks()
             if vm.reportQueueCommandFailure(outcome, message: "无法暂停下载。") { return }
             exitSelectMode()
         }
@@ -1895,7 +1890,6 @@ struct DownloadsView: View {
         let ordered = selectedInDisplayOrder.filter { targets.contains($0) }
         Task {
             let outcome = await AppDownloadRuntime.manager.resumeBatch(gids: ordered, ascending: AppSettings.shared.downloadOrderAscending)
-            await vm.loadTasks()
             if vm.reportQueueCommandFailure(outcome, message: "无法恢复下载。") { return }
             exitSelectMode()
         }
@@ -1931,7 +1925,6 @@ struct DownloadsView: View {
                 await AppDownloadRuntime.manager.deleteConfirmedDownloads(matching: request.targets, in: request.root,
                                                                       withFiles: withFiles)
             }
-            await vm.loadTasks()
             switch outcome {
             case .deleted:
                 if exitsSelection { exitSelectMode() }
@@ -1954,7 +1947,6 @@ struct DownloadsView: View {
         groupMoveRequest = nil
         Task {
             let result = await labelCatalog.move(request.selection, toGroupID: id)
-            await vm.loadTasks()
             switch result {
             case .moved: exitSelectMode()
             case .staleSelection: EhToast.failure("所选下载已更改，请重新选择。")
@@ -2217,48 +2209,32 @@ struct DownloadTaskRow: View {
 
 // MARK: - ViewModel
 
-@Observable
+@MainActor @Observable
 class DownloadsViewModel {
-    var tasks: [DownloadTask] = []
-    /// 进度刷新定时器 (有活跃下载时每秒刷新)
-    private var refreshTimer: Timer?
+    private(set) var tasks: [DownloadTask] = []
 
-    func loadTasks() async {
-        tasks = await AppDownloadRuntime.manager.getAllTasks()
-        updateRefreshTimer()
-    }
-
-    /// 检查是否有活跃下载，有则启动定时刷新
-    private func updateRefreshTimer() {
-        let hasActive = tasks.contains(where: {
-            $0.state == DownloadManager.stateDownload || $0.state == DownloadManager.stateWait
-        })
-
-        if hasActive && refreshTimer == nil {
-            refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-                guard let self else { return }
-                Task { @MainActor in
-                    self.tasks = await AppDownloadRuntime.manager.getAllTasks()
-                    // 如果没有活跃下载了，停止定时器
-                    let stillActive = self.tasks.contains(where: {
-                        $0.state == DownloadManager.stateDownload || $0.state == DownloadManager.stateWait
-                    })
-                    if !stillActive {
-                        self.refreshTimer?.invalidate()
-                        self.refreshTimer = nil
-                    }
-                }
+    func observeQueue(initial: () -> Void) async {
+        let manager = AppDownloadRuntime.manager
+        let changes = await manager.observeQueueChanges()
+        var isInitial = true
+        for await _ in changes {
+            guard !Task.isCancelled else { return }
+            let snapshot = await manager.getAllTasks()
+            guard !Task.isCancelled else { return }
+            tasks = snapshot
+            if isInitial {
+                isInitial = false
+                initial()
             }
-        } else if !hasActive {
-            refreshTimer?.invalidate()
-            refreshTimer = nil
+            // Allow fast progress bursts to coalesce without a repeating timer.
+            // The initial read and the leading update are immediate.
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
         }
     }
 
     func pauseTask(gid: Int64) {
         Task {
             let outcome = await AppDownloadRuntime.manager.pauseDownload(gid: gid)
-            await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法暂停下载。")
         }
     }
@@ -2266,7 +2242,6 @@ class DownloadsViewModel {
     func resumeTask(gid: Int64) {
         Task {
             let outcome = await AppDownloadRuntime.manager.resumeDownload(gid: gid)
-            await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法恢复下载。")
         }
     }
@@ -2274,7 +2249,6 @@ class DownloadsViewModel {
     func pauseAll() {
         Task {
             let outcome = await AppDownloadRuntime.manager.pauseAllDownloads()
-            await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法暂停下载。")
         }
     }
@@ -2282,7 +2256,6 @@ class DownloadsViewModel {
     func resumeAll() {
         Task {
             let outcome = await AppDownloadRuntime.manager.resumeBatch(ascending: AppSettings.shared.downloadOrderAscending)
-            await loadTasks()
             reportQueueCommandFailure(outcome, message: "无法恢复下载。")
         }
     }

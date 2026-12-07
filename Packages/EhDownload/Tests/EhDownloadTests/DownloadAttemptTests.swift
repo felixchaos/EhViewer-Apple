@@ -955,6 +955,41 @@ import EhSpider
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func queueObservationsCoalesceToLatestStateAndDoNotDependOnRoute() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(108)
+        let other = fixture(109)
+        let held = HeldTransfer(gid: gallery.gid)
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in held })
+        var list = await manager.observeQueueChanges().makeAsyncIterator()
+        var detail = await manager.observeQueueChanges().makeAsyncIterator()
+        _ = await list.next()
+        _ = await detail.next()
+        #expect(await manager.getAllTasks().isEmpty)
+
+        try #require(await manager.startDownload(gallery: gallery, quality: .original) == .enqueued)
+        await held.waitUntilStarted()
+        try #require(await manager.startDownload(gallery: other, quality: .original) == .enqueued)
+        await manager.pauseAllDownloads()
+        #expect(await list.next() != nil)
+        #expect(await detail.next() != nil)
+        let paused = await manager.getAllTasks()
+        #expect(Set(paused.map { $0.gallery.gid }) == [gallery.gid, other.gid])
+        #expect(paused.allSatisfy { $0.state == DownloadManager.stateNone })
+
+        await manager.deleteDownload(gid: gallery.gid, deleteFiles: false)
+        #expect(await list.next() != nil)
+        #expect(await detail.next() != nil)
+        #expect(await manager.getTaskState(gid: gallery.gid) == DownloadManager.stateInvalid)
+        var reopened = await manager.observeQueueChanges().makeAsyncIterator()
+        #expect(await reopened.next() != nil)
+        #expect(await manager.getAllTasks().map { $0.gallery.gid } == [other.gid])
+        await held.allowReturn()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func offlineStorageChangeFollowsRetiredRunnerDiskCleanup() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

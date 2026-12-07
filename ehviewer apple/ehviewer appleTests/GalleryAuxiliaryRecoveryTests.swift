@@ -336,41 +336,43 @@ struct GalleryAuxiliaryRecoveryTests {
         #expect(new.galleries.map(\.gid) == [3])
     }
 
-    @Test func detailDownloadObservationStopsWhenQueueCompletes() async {
-        let status = GalleryDetailDownloadStatus()
-        let key = status.observationKey(for: 7, active: true)
-        var samples = [DownloadManager.stateWait, DownloadManager.stateDownload, DownloadManager.stateFinish]
-        var waiting: [GalleryDetailDownloadAction?] = []
-        #expect(status.action(for: 7) == nil)
-        await status.observe(key, read: { gid in
-            #expect(gid == 7)
-            return samples.removeFirst()
-        }, wait: { waiting.append(status.action(for: 7)) })
-        #expect(samples.isEmpty)
-        #expect(waiting == [.queued, .downloading])
-        #expect(status.action(for: 7) == .openReader)
-        #expect(status.action(for: 8) == nil)
-        await status.observe(status.observationKey(for: 7, active: false), read: { _ in
-            Issue.record("An inactive detail must not read the download queue")
-            return DownloadManager.stateInvalid
-        })
+    private func queueTick() -> AsyncStream<Void> {
+        AsyncStream { signal in
+            signal.yield(())
+            signal.finish()
+        }
     }
 
-    @Test func detailDownloadObservationDiscardsAQueueReadStartedBeforeRemoval() async {
+    @Test func detailDownloadObservationCanUpdateFromIdleAndResampleAfterReentry() async {
+        let status = GalleryDetailDownloadStatus()
+        let key = GalleryDetailDownloadStatus.ObservationKey(gid: 7, active: true)
+        #expect(status.action(for: 7) == nil)
+        await status.observe(key, changes: { queueTick() }, read: { _ in DownloadManager.stateInvalid })
+        #expect(status.action(for: 7) == .enqueue)
+        await status.observe(key, changes: { queueTick() }, read: { _ in DownloadManager.stateWait })
+        #expect(status.action(for: 7) == .queued)
+        await status.observe(.init(gid: 7, active: false), changes: {
+            Issue.record("An inactive detail must not subscribe")
+            return queueTick()
+        })
+        await status.observe(key, changes: { queueTick() }, read: { _ in DownloadManager.stateFinish })
+        #expect(status.action(for: 7) == .openReader)
+        #expect(status.action(for: 8) == nil)
+    }
+
+    @Test func replacementDetailDownloadObservationDiscardsPreviousRead() async {
         let status = GalleryDetailDownloadStatus()
         let started = Gate(), release = Gate()
-        let key = status.observationKey(for: 7, active: true)
+        let key = GalleryDetailDownloadStatus.ObservationKey(gid: 7, active: true)
         let old = Task {
-            await status.observe(key, read: { _ in
+            await status.observe(key, changes: { queueTick() }, read: { _ in
                 started.open()
                 await release.wait()
                 return DownloadManager.stateFinish
             })
         }
         await started.wait()
-        status.invalidate()
-        await status.observe(status.observationKey(for: 7, active: true),
-                             read: { _ in DownloadManager.stateInvalid })
+        await status.observe(key, changes: { queueTick() }, read: { _ in DownloadManager.stateInvalid })
         release.open()
         await old.value
         #expect(status.action(for: 7) == .enqueue)
@@ -379,9 +381,8 @@ struct GalleryAuxiliaryRecoveryTests {
     @Test func cancelledDetailDownloadObservationDiscardsInFlightRead() async {
         let status = GalleryDetailDownloadStatus()
         let started = Gate(), release = Gate()
-        let key = status.observationKey(for: 7, active: true)
         let first = Task {
-            await status.observe(key, read: { _ in
+            await status.observe(.init(gid: 7, active: true), changes: { queueTick() }, read: { _ in
                 started.open()
                 await release.wait()
                 return DownloadManager.stateFinish
@@ -389,7 +390,7 @@ struct GalleryAuxiliaryRecoveryTests {
         }
         await started.wait()
         first.cancel()
-        await status.observe(status.observationKey(for: 8, active: true),
+        await status.observe(.init(gid: 8, active: true), changes: { queueTick() },
                              read: { _ in DownloadManager.stateFailed })
         release.open()
         await first.value

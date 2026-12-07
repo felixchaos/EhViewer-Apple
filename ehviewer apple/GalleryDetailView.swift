@@ -141,6 +141,7 @@ struct GalleryDetailView: View {
 
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     @State private var vm = GalleryDetailViewModel()
@@ -148,7 +149,7 @@ struct GalleryDetailView: View {
 
     private var downloadAction: GalleryDetailDownloadAction? { downloadStatus.action(for: gallery.gid) }
     private var downloadObservation: GalleryDetailDownloadStatus.ObservationKey {
-        downloadStatus.observationKey(for: gallery.gid, active: workspaceIsActive)
+        .init(gid: gallery.gid, active: workspaceIsActive && scenePhase == .active)
     }
     @State private var navigation = GalleryDetailNavigation()
     @State private var readerLaunch: ReaderLaunch?
@@ -418,7 +419,6 @@ struct GalleryDetailView: View {
                         matching: [prompt.gid: prompt.identity], in: prompt.root
                     )
                     outcome.reportFailure()
-                    downloadStatus.invalidate()
                 }
             }
         } message: { _ in
@@ -883,7 +883,6 @@ struct GalleryDetailView: View {
             let downloadable = vm.detail?.info ?? gallery
             downloadSetup?(DownloadSetupRequest(galleries: [downloadable]) {
                 Haptics.impact()
-                downloadStatus.invalidate()
             })
             return
         }
@@ -891,7 +890,6 @@ struct GalleryDetailView: View {
             Haptics.impact()
             Task {
                 await GalleryActionService.shared.download([gallery], placement: .existingOnly)
-                downloadStatus.invalidate()
             }
         }
     }

@@ -29,7 +29,31 @@ public actor DownloadManager {
     ///   于是被判定为"未下载"、整本走网络 (issue #8 问题二)
     private lazy var downloadQueue = Self.tasksFromDatabase(
         database: database, downloadDirectory: downloadDirectory
-    )
+    ) {
+        didSet {
+            for observer in queueObservers.values { observer.yield(()) }
+        }
+    }
+
+    private var queueObservers: [UUID: AsyncStream<Void>.Continuation] = [:]
+
+    /// A wake-up means to read the complete current queue (or one gallery's
+    /// current state), never to apply a per-row delta. Collapsing progress
+    /// bursts cannot lose adds, removals or changes to another row.
+    public func observeQueueChanges() -> AsyncStream<Void> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeQueueObserver(id) }
+        }
+        queueObservers[id] = continuation
+        continuation.yield(())
+        return stream
+    }
+
+    private func removeQueueObserver(_ id: UUID) {
+        queueObservers[id] = nil
+    }
 
     // Storage invalidation is deliberately separate from queue progress.
     // A retained workspace can resume with an initial sample without being
