@@ -71,10 +71,39 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 5))
     }
 
-    @MainActor private func makeReader(legacyGestures: Bool = false) throws -> (XCUIApplication, XCUIElement) {
+    @MainActor func testLargePairUsesTwoFullResolutionSourcesThroughZoomAndToggle() throws {
+        let (app, read) = try makeReader(pair: true)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        read.tap()
+        let next = app.buttons["Fixture Reader Next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        next.tap()
+        let spread = app.descendants(matching: .any)["reader-fixture-active-spread"].firstMatch
+        func waitForSpread(_ suffix: String) {
+            let expected = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", "4000x6000|4000x6000|\(suffix)"), object: spread
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed, app.debugDescription)
+        }
+        waitForSpread("fit")
+        app.pinch(withScale: 2.1, velocity: 0.8)
+        waitForSpread("zoomed")
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        center.doubleTap()
+        waitForSpread("fit")
+        let toggle = app.buttons["双页"].firstMatch
+        if !toggle.isHittable { center.tap() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(spread.waitForNonExistence(timeout: 5))
+        let pixels = app.staticTexts["fixture-reader-budget"]
+        XCTAssertEqual(pixels.value as? String, "2|4000|6000")
+    }
+
+    @MainActor private func makeReader(legacyGestures: Bool = false, pair: Bool = false) throws -> (XCUIApplication, XCUIElement) {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_DECODE_BUDGET"] == "1")
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = pair ? .landscapeLeft : .portrait
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
@@ -84,6 +113,10 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
         )
         if let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_CACHE_VARIANT"] {
             app.launchEnvironment["EH_FIXTURE_READER_CACHE_VARIANT"] = mode
+        }
+        if pair {
+            app.launchEnvironment["EH_FIXTURE_LARGE_READER_PAIR"] = "1"
+            app.launchArguments = ["-page_scaling", "3"]
         }
         if legacyGestures {
             app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1"

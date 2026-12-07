@@ -2,6 +2,14 @@ import XCTest
 
 final class ReaderLoadingIndicatorUITests: XCTestCase {
     @MainActor func testSpreadLongPressTargetsTheTouchedPage() throws {
+        try checkSpreadLongPress(includeNativeExportCancellation: true)
+    }
+
+    @MainActor func testSpreadLongPressSelectsSourcePageWithoutTurning() throws {
+        try checkSpreadLongPress(includeNativeExportCancellation: false)
+    }
+
+    @MainActor private func checkSpreadLongPress(includeNativeExportCancellation: Bool) throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = try openReader(mode: "horizontal", autoPage: "end-spread", fit: true)
@@ -27,6 +35,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
             XCTAssertTrue(refresh.waitForNonExistence(timeout: 5))
             XCTAssertTrue(currentPage.exists)
         }
+        guard includeNativeExportCancellation else { return }
         press(0.35)
         XCTAssertTrue(file.waitForExistence(timeout: 5))
         file.tap()
@@ -584,8 +593,14 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
         XCTAssertTrue(spread.waitForExistence(timeout: 24))
         let close = app.buttons["reader-close"]
-        XCTAssertTrue(close.waitForNonExistence(timeout: 3), "The saved second page starts with chrome hidden.")
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.46))
+        // Resume itself does not hide chrome. A timed-out seek panel first
+        // reappears; wait between taps so they are not recognized as a double tap.
+        for _ in 0..<3 where close.exists {
+            center.tap()
+            if close.waitForNonExistence(timeout: 1) { break }
+        }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3), app.debugDescription)
         center.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 3), "Fitted spread artwork must reveal Back on a center tap.")
         XCTAssertTrue(close.isHittable)

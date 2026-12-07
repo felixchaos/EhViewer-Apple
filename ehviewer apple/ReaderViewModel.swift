@@ -12,7 +12,6 @@ import EhSpider
 import EhSettings
 import EhDownload
 import EhAPI
-import CoreImage
 
 #if canImport(UIKit)
 import UIKit
@@ -335,26 +334,7 @@ class ReaderViewModel {
 
     var imageURLs: [Int: String] = [:]
     /// 已解码的图片 (Observable 层，触发 SwiftUI 刷新)
-    var cachedImages: [Int: PlatformImage] = [:] {
-        didSet {
-            #if os(iOS)
-            if let lastSpread, let secondary = lastSpread.pages.secondaryPage {
-                let primary = lastSpread.pages.primaryPage
-                // An explicit eviction/replacement of either observed input
-                // releases the raster. Unrelated prefetch insertions must not
-                // flush a pair that was already sourced from shared memory.
-                let observedSourceChanged = [primary, secondary].contains { page in
-                    guard let previous = oldValue[page] else { return false }
-                    return cachedImages[page] !== previous
-                }
-                if observedSourceChanged ||
-                    !lastSpread.hasSources(primary: image(at: primary), secondary: image(at: secondary)) {
-                    self.lastSpread = nil
-                }
-            }
-            #endif
-        }
-    }
+    var cachedImages: [Int: PlatformImage] = [:]
     var errorPages: Set<Int> = []
     var errorMessages: [Int: String] = [:]
     var retryingPages: [Int: Int] = [:]
@@ -646,9 +626,6 @@ class ReaderViewModel {
         guard enabled != isDoublePageEnabled else { return }
         isDoublePageEnabled = enabled
         invalidateHorizontalPaging()
-        #if os(iOS)
-        if !enabled { discardSpreadComposition() }
-        #endif
         computeSpreads()
         // Both scroll views can be rebuilt at a new size. Re-anchor them to the
         // logical page (including the secondary page of a spread), not a stale ID.
@@ -697,9 +674,6 @@ class ReaderViewModel {
 
     private func reflowSpreads() {
         guard isDoublePageEnabled else { return }
-        #if os(iOS)
-        discardSpreadComposition()
-        #endif
         computeSpreads()
         syncSpreadIndex()
     }
@@ -750,65 +724,18 @@ class ReaderViewModel {
         spreads.firstIndex(where: { $0.pages.contains(page) }) ?? 0
     }
 
-    // MARK: - Composite Image (双页合成)
+    // MARK: - Spread canvas
 
     struct SpreadPresentation {
-        let image: PlatformImage
-        var displayedPage: Int? = nil // nil means a two-page composite
-        /// The original iOS coordinate space, independently of the bounded raster.
-        let logicalSize: CGSize?
-        var hitRegions: [PageHitRegion] = []
-
-        struct PageHitRegion {
-            let page: Int
-            let unitRect: CGRect
-        }
+        let canvas: ReaderImageCanvas
+        var displayedPage: Int? = nil
 
         func page(at unitPoint: CGPoint) -> Int? {
-            guard CGRect(x: 0, y: 0, width: 1, height: 1).contains(unitPoint) else { return nil }
-            return displayedPage ?? hitRegions.first { $0.unitRect.contains(unitPoint) }?.page
+            guard let layer = canvas.layers.first(where: { $0.unitRect.contains(unitPoint) }) else { return nil }
+            return displayedPage ?? layer.page
         }
     }
 
-    #if os(iOS)
-    /// One bounded bitmap for the most recently rendered pair. Inputs are
-    /// weak: retaining the composite must not defeat page image eviction.
-    private final class SpreadReuse {
-        let pages: PageSpread
-        let direction: ReadingDirection
-        weak var primary: UIImage?
-        weak var secondary: UIImage?
-        let primarySize: CGSize
-        let secondarySize: CGSize
-        let presentation: SpreadPresentation
-
-        init(pages: PageSpread, direction: ReadingDirection, primary: UIImage, secondary: UIImage,
-             presentation: SpreadPresentation) {
-            self.pages = pages
-            self.direction = direction
-            self.primary = primary
-            self.secondary = secondary
-            primarySize = primary.size
-            secondarySize = secondary.size
-            self.presentation = presentation
-        }
-
-        func hasSources(primary: UIImage?, secondary: UIImage?) -> Bool {
-            guard let primary, let secondary else { return false }
-            return self.primary === primary && self.secondary === secondary &&
-                primarySize == primary.size && secondarySize == secondary.size
-        }
-    }
-
-    @ObservationIgnored private var lastSpread: SpreadReuse?
-
-    func discardSpreadComposition() {
-        lastSpread = nil
-    }
-
-    #endif
-
-    /// 将一个 spread 的两页合成为一张图片
     func spreadPresentation(at index: Int, direction: ReadingDirection) -> SpreadPresentation? {
         guard index >= 0 && index < spreads.count else { return nil }
         let spread = spreads[index]
@@ -819,10 +746,10 @@ class ReaderViewModel {
         let secondary = spread.secondaryPage.flatMap { errorPages.contains($0) ? nil : image(at: $0) }
         guard let primary, let secondary, let secondaryPage = spread.secondaryPage else {
             if let primary {
-                return SpreadPresentation(image: primary, displayedPage: spread.primaryPage, logicalSize: nil)
+                return SpreadPresentation(canvas: .single(primary), displayedPage: spread.primaryPage)
             }
             if let secondary, let page = spread.secondaryPage {
-                return SpreadPresentation(image: secondary, displayedPage: page, logicalSize: nil)
+                return SpreadPresentation(canvas: .single(secondary), displayedPage: page)
             }
             return nil
         }
@@ -831,97 +758,15 @@ class ReaderViewModel {
         // registers the dimensions. Never build a transient wrong composite.
         if Self.isLandscapePageImage(primary) || Self.isLandscapePageImage(secondary) {
             if currentPage == spread.secondaryPage, let page = spread.secondaryPage {
-                return SpreadPresentation(image: secondary, displayedPage: page, logicalSize: nil)
+                return SpreadPresentation(canvas: .single(secondary), displayedPage: page)
             }
-            return SpreadPresentation(image: primary, displayedPage: spread.primaryPage, logicalSize: nil)
+            return SpreadPresentation(canvas: .single(primary), displayedPage: spread.primaryPage)
         }
 
-        #if os(iOS)
-        if let lastSpread, lastSpread.pages == spread, lastSpread.direction == direction,
-           lastSpread.hasSources(primary: primary, secondary: secondary) {
-            return lastSpread.presentation
-        }
-        // Drop the previous large bitmap before allocating its replacement.
-        discardSpreadComposition()
-        #endif
-
-        // RTL: 高页码在左 (漫画翻书序)
-        let (left, right): (PlatformImage, PlatformImage)
-        if direction == .rightToLeft {
-            left = secondary
-            right = primary
-        } else {
-            left = primary
-            right = secondary
-        }
-        let leftIndex = direction == .rightToLeft ? secondaryPage : spread.primaryPage
-        let rightIndex = direction == .rightToLeft ? spread.primaryPage : secondaryPage
-        let presentation = compositeImages(left: left, right: right, leftIndex: leftIndex, rightIndex: rightIndex)
-        #if os(iOS)
-        lastSpread = SpreadReuse(pages: spread, direction: direction, primary: primary, secondary: secondary,
-                                presentation: presentation)
-        #endif
-        return presentation
-    }
-
-    /// 拼合保持原始布局比例，iOS 按实际输出像素而非设备点数限制位图。
-    private func compositeImages(left: PlatformImage, right: PlatformImage,
-                                 leftIndex: Int, rightIndex: Int) -> SpreadPresentation {
-        let inputH = max(left.size.height, right.size.height)
-        let inputW = left.size.width + right.size.width
-        let maxDimension = max(inputW, inputH)
-        let dimensionScale = min(1, Self.maxDecodePixelSize / maxDimension)
-
-        #if os(iOS)
-        // Decoded UIImage sizes already represent source pixels here. A
-        // default @2x/@3x renderer would multiply that buffer without detail.
-        let pixelBudget: CGFloat = 16 * 1024 * 1024  // ≤64 MiB of standard RGBA pixels
-        let areaScale = sqrt(pixelBudget / (inputW * inputH))
-        let scale = min(dimensionScale, areaScale)
-        let totalW = max(1, floor(inputW * scale))
-        let maxH = max(1, floor(inputH * scale))
-        let layoutScale = min(totalW / inputW, maxH / inputH)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.preferredRange = .standard
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: totalW, height: maxH), format: format)
-        let lw = left.size.width * layoutScale
-        let lh = left.size.height * layoutScale
-        let rw = right.size.width * layoutScale
-        let rh = right.size.height * layoutScale
-        let leftX = (totalW - lw - rw) / 2
-        let leftRect = CGRect(x: leftX, y: (maxH - lh) / 2, width: lw, height: lh)
-        let rightRect = CGRect(x: leftX + lw, y: (maxH - rh) / 2, width: rw, height: rh)
-        let image = renderer.image { _ in
-            left.draw(in: leftRect)
-            right.draw(in: rightRect)
-        }
-        let toUnit = CGAffineTransform(scaleX: 1 / totalW, y: 1 / maxH)
-        return SpreadPresentation(image: image, logicalSize: CGSize(width: inputW * dimensionScale,
-                                                                    height: inputH * dimensionScale),
-                                  hitRegions: [
-                                    .init(page: leftIndex, unitRect: leftRect.applying(toUnit)),
-                                    .init(page: rightIndex, unitRect: rightRect.applying(toUnit)),
-                                  ])
-        #else
-        let scale = dimensionScale
-        let totalW = inputW * scale
-        let maxH = inputH * scale
-        let composited = NSImage(size: NSSize(width: totalW, height: maxH))
-        composited.lockFocus()
-        let lw = left.size.width * scale
-        let lh = left.size.height * scale
-        let rw = right.size.width * scale
-        let rh = right.size.height * scale
-        let leftY = (maxH - lh) / 2
-        left.draw(in: NSRect(x: 0, y: leftY, width: lw, height: lh),
-                  from: .zero, operation: .copy, fraction: 1.0)
-        let rightY = (maxH - rh) / 2
-        right.draw(in: NSRect(x: lw, y: rightY, width: rw, height: rh),
-                   from: .zero, operation: .copy, fraction: 1.0)
-        composited.unlockFocus()
-        return SpreadPresentation(image: composited, logicalSize: nil)
-        #endif
+        let rtl = direction == .rightToLeft
+        let left = rtl ? (secondary, secondaryPage) : (primary, spread.primaryPage)
+        let right = rtl ? (primary, spread.primaryPage) : (secondary, secondaryPage)
+        return SpreadPresentation(canvas: .pair(left: left, right: right))
     }
 
     // MARK: - Dominant Color (已移除)
@@ -1144,9 +989,6 @@ class ReaderViewModel {
     /// UI 会因 totalPages == 0 立即切入 Loading 状态
     private func resetState() {
         appliedOpeningRequest = nil
-        #if os(iOS)
-        discardSpreadComposition()
-        #endif
         readerImageSession &+= 1
         horizontalPaging = ReaderPagingCommit()
         pageTurnTask?.cancel()

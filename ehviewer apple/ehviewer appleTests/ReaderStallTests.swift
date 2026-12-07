@@ -256,7 +256,7 @@ struct ReaderWidePageTests {
         #expect(vm.currentSpreadIndex == 4)
         #expect(vm.currentPage == 4)
         #expect(vm.pageTurnTarget(forSpreadID: vm.currentSpreadIndex) == nil)
-        #expect(vm.spreadPresentation(at: 2, direction: .rightToLeft)?.image === wide)
+        #expect(vm.spreadPresentation(at: 2, direction: .rightToLeft)?.canvas.layers.first?.image === wide)
         #expect(vm.spreadPresentation(at: 3, direction: .leftToRight)?.displayedPage == 3)
     }
 
@@ -1203,89 +1203,71 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         return model
     }
 
-    @Test func preservesPrimaryUntilPartnerArrivesAndDoesNotMagnifySourcePixels() throws {
+    @Test func keepsPrimaryAndAddsPartnerWithoutAllocatingAComposite() throws {
         let first = page(CGSize(width: 1600, height: 2400), color: .red)
         let second = page(CGSize(width: 1600, height: 2400), color: .blue)
         let model = spread(first, nil)
-        #expect(model.spreadPresentation(at: 0, direction: .leftToRight)?.image === first)
+        let solo = try #require(model.spreadPresentation(at: 0, direction: .leftToRight))
+        #expect(solo.canvas.layers.count == 1)
+        #expect(solo.canvas.layers[0].image === first)
         model.cachedImages[1] = second
-        let image = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).image
-        let cg = try #require(image.cgImage)
-        #expect(image.scale == 1)
-        #expect(cg.width == 3200)
-        #expect(cg.height == 2400)
+        let canvas = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        #expect(canvas.size == CGSize(width: 3200, height: 2400))
+        #expect(canvas.layers.count == 2)
+        #expect(canvas.layers[0].image === first)
+        #expect(canvas.layers[1].image === second)
     }
 
-    @Test func largePairRespectsHardPixelBudgetAndProportions() throws {
+    @Test func nativeZoomHostPreservesBothSourceImagesAndUsesOneCanvas() throws {
         let first = page(CGSize(width: 2600, height: 3600), color: .red)
-        let model = spread(first, first)
-        let presentation = try #require(model.spreadPresentation(at: 0, direction: .leftToRight))
-        let cg = try #require(presentation.image.cgImage)
-        #expect(presentation.logicalSize == CGSize(width: 5200, height: 3600))
-        #expect(cg.width * cg.height <= 16 * 1024 * 1024)
-        #expect(abs(Double(cg.width) / Double(cg.height) - 5200.0 / 3600) < 0.002)
+        let second = page(CGSize(width: 2500, height: 3500), color: .blue)
+        let canvas = try #require(spread(first, second).spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        let scroll = ZoomableScrollView(frame: CGRect(x: 0, y: 0, width: 900, height: 450))
+        let view = ReaderZoomArtworkView(artwork: canvas)
+        view.tag = 1001
+        scroll.addSubview(view)
+        let coordinator = ZoomableImageView.Coordinator(onSingleTap: nil, onZoomChanged: nil)
+        coordinator.imageView = view
+        coordinator.scrollView = scroll
+        scroll.delegate = coordinator
+        scroll.maximumZoomScale = 5
+        scroll.scaleMode = .fit
+        scroll.layoutSubviews()
+        view.layoutIfNeeded()
+        #expect(canvas.size == CGSize(width: 5100, height: 3600))
+        #expect(coordinator.viewForZooming(in: scroll) === view)
+        let left = try #require(view.subviews.first as? UIImageView)
+        let right = try #require(view.subviews.last as? UIImageView)
+        #expect(view.subviews.count == 2)
+        #expect(left.image === first)
+        #expect(right.image === second)
+        #expect(abs(left.frame.maxX - right.frame.minX) < 0.01)
+        #expect(right.frame.minY > 0)
+        scroll.setZoomScale(3, animated: false)
+        #expect(scroll.zoomScale == 3)
+        #expect((view.subviews.first as? UIImageView)?.image === first)
+        #expect((view.subviews.last as? UIImageView)?.image === second)
     }
 
-    @Test func boundedRasterKeepsOriginalFixedAndFitScrollGeometry() {
-        let raster = page(CGSize(width: 48, height: 36), color: .blue)
-        let logical = CGSize(width: 6000, height: 4500)
-        func layout(_ mode: ScaleMode, logicalSize: CGSize?) -> CGSize {
+    @Test func allScaleModesUseTheSameArtworkCoordinates() {
+        let image = page(CGSize(width: 300, height: 450), color: .blue)
+        let canvas = ReaderImageCanvas.pair(left: (image, 0), right: (image, 1))
+        func layout(_ mode: ScaleMode) -> CGSize {
             let scroll = ZoomableScrollView(frame: CGRect(x: 0, y: 0, width: 900, height: 450))
             scroll.scaleMode = mode
-            scroll.logicalImageSize = logicalSize
-            let imageView = UIImageView(image: raster)
-            imageView.tag = 1001
-            scroll.addSubview(imageView)
+            let view = ReaderZoomArtworkView(artwork: canvas)
+            view.tag = 1001
+            scroll.addSubview(view)
             scroll.layoutSubviews()
             return scroll.contentSize
         }
-        #expect(layout(.origin, logicalSize: logical) == logical)
-        #expect(layout(.fixed, logicalSize: logical) == logical)
-        #expect(layout(.fit, logicalSize: logical) == CGSize(width: 600, height: 450))
-        #expect(layout(.fitWidth, logicalSize: logical) == CGSize(width: 900, height: 675))
-        #expect(layout(.origin, logicalSize: nil) == raster.size)
+        #expect(layout(.origin) == CGSize(width: 600, height: 450))
+        #expect(layout(.fixed) == CGSize(width: 600, height: 450))
+        #expect(layout(.fit) == CGSize(width: 600, height: 450))
+        #expect(layout(.fitWidth) == CGSize(width: 900, height: 675))
     }
 
-    @Test func repeatsReuseOneBitmapButDirectionAndReplacementDoNot() throws {
-        let first = page(CGSize(width: 32, height: 32), color: .red)
-        let second = page(CGSize(width: 32, height: 32), color: .blue)
-        let model = spread(first, second)
-        let original = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).image
-        #expect(model.spreadPresentation(at: 0, direction: .leftToRight)?.image === original)
-
-        let reversed = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft)).image
-        #expect(reversed !== original)
-        #expect(model.spreadPresentation(at: 0, direction: .rightToLeft)?.image === reversed)
-
-        model.cachedImages[1] = nil
-        #expect(model.spreadPresentation(at: 0, direction: .rightToLeft)?.image === first)
-        model.cachedImages[1] = second
-        let restored = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft)).image
-        #expect(restored !== reversed)
-
-        model.cachedImages[1] = page(CGSize(width: 32, height: 48), color: .green)
-        let replacement = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft))
-        #expect(replacement.image !== restored)
-        #expect(replacement.logicalSize == CGSize(width: 64, height: 48))
-    }
-
-    @Test func composingAnotherPairAndDiscardingKeepsAtMostOneEntry() throws {
-        let first = page(CGSize(width: 32, height: 32), color: .red)
-        let second = page(CGSize(width: 32, height: 32), color: .blue)
-        let model = spread(first, second)
-        model.spreads.append(.init(id: 1, primaryPage: 1, secondaryPage: 2))
-        model.cachedImages[2] = first
-        let previous = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).image
-        _ = model.spreadPresentation(at: 1, direction: .leftToRight)
-        let current = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).image
-        #expect(current !== previous)
-        model.discardSpreadComposition()
-        #expect(model.spreadPresentation(at: 0, direction: .leftToRight)?.image !== current)
-        _ = model.prepareForGallery(targetGid: 471, targetToken: "fixture")
-        #expect(model.spreadPresentation(at: 0, direction: .leftToRight) == nil)
-    }
-
-    @Test func enteringVerticalDiscardsSpreadAndKeepsHorizontalPreference() throws {
+    @Test func unchangedSourcesDoNotResetAndToggleKeepsLogicalPage() throws {
         let first = page(CGSize(width: 32, height: 32), color: .red)
         let second = page(CGSize(width: 32, height: 32), color: .blue)
         let model = ReaderViewModel()
@@ -1293,35 +1275,23 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         model.applyOpeningPage(2, galleryID: model.gid)
         model.cachedImages[1] = first
         model.cachedImages[2] = second
+        model.updateReadingDirection(.leftToRight)
         model.setDoublePagePreference(true)
-        let original = try #require(model.spreadPresentation(at: 1, direction: .leftToRight)).image
-        model.updateReadingDirection(.rightToLeft)
-        #expect(model.spreadPresentation(at: 1, direction: .leftToRight)?.image === original)
+        let original = try #require(model.spreadPresentation(at: 1, direction: .leftToRight)).canvas
+        let view = ReaderZoomArtworkView(artwork: original)
+        #expect(!view.apply(original))
+        let reversed = try #require(model.spreadPresentation(at: 1, direction: .rightToLeft)).canvas
+        #expect(view.apply(reversed))
+        #expect((view.subviews.first as? UIImageView)?.image === second)
         model.updateReadingDirection(.topToBottom)
         #expect(!model.isDoublePageEnabled)
-        #expect(model.spreads.map(\.pages) == [[0], [1], [2], [3], [4]])
         #expect(model.verticalScrollPage == 2)
-        model.updateLayout(screenWidth: 1024, screenHeight: 680)
-        model.toggleDoublePage()
-        #expect(!model.isDoublePageEnabled)
         model.updateReadingDirection(.leftToRight)
         #expect(model.isDoublePageEnabled)
         #expect(model.currentPage == 2)
-        #expect(model.spreadPresentation(at: 1, direction: .leftToRight)?.image !== original)
-    }
-
-    private func rgb(_ image: CGImage, x: Int) throws -> [UInt8] {
-        let sample = try #require(image.cropping(to: CGRect(x: x, y: 8, width: 1, height: 1)))
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let ok = pixel.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
-                                          bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-            return true
-        }
-        #expect(ok)
-        return pixel
+        model.toggleDoublePage()
+        #expect(!model.isDoublePageEnabled)
+        #expect(model.currentPage == 2)
     }
 
     @Test func pressedPageUsesActualDrawnBoundsRatherThanCenterSplit() throws {
@@ -1342,21 +1312,18 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         #expect(fallback.page(at: CGPoint(x: -0.1, y: 0.5)) == nil)
     }
 
-    @Test func originalVisualOrderMatchesBothReadingDirections() throws {
+    @Test func visualOrderUsesOriginalImagesForBothDirections() throws {
         let first = page(CGSize(width: 32, height: 32), color: .red)
         let second = page(CGSize(width: 32, height: 32), color: .blue)
         let model = spread(first, second)
-        let ltr = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)?.image.cgImage)
-        let rtl = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft)?.image.cgImage)
-        let ltrLeft = try rgb(ltr, x: 8)
-        let ltrRight = try rgb(ltr, x: 40)
-        let rtlLeft = try rgb(rtl, x: 8)
-        let rtlRight = try rgb(rtl, x: 40)
-        #expect(ltrLeft == rtlRight)
-        #expect(ltrRight == rtlLeft)
-        #expect(ltrLeft[0] > ltrLeft[2])
-        #expect(ltrRight[2] > ltrRight[0])
+        let ltr = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        let rtl = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft)).canvas
+        #expect(ltr.layers.map(\.page) == [0, 1])
+        #expect(rtl.layers.map(\.page) == [1, 0])
+        #expect(ltr.layers[0].image === first)
+        #expect(rtl.layers[0].image === second)
     }
+
 }
 #endif
 
@@ -1691,38 +1658,20 @@ struct ReaderSharedMemorySpreadTests {
         #expect(vm.image(at: 0) === primary)
         #expect(vm.image(at: 1) == nil)
         let fallback = vm.spreadPresentation(at: 0, direction: .leftToRight)
-        #expect(fallback?.image === primary)
-        #expect(fallback?.logicalSize == nil)
+        #expect(fallback?.canvas.layers.first?.image === primary)
+        #expect(fallback?.canvas.layers.count == 1)
 
         await vm.loadDownloadedPage(1, from: secondURL, source: secondURL.absoluteString)
         let secondary = try #require(vm.cachedImages[1])
         vm.cachedImages.removeAll()
         #expect(vm.image(at: 0) === primary)
         #expect(vm.image(at: 1) === secondary)
-        let composed = try #require(vm.spreadPresentation(at: 0, direction: .leftToRight))
-        #expect(composed.image !== primary)
-        #expect(composed.image !== secondary)
+        let spread = try #require(vm.spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        #expect(spread.size == CGSize(width: 2, height: 1))
+        #expect(spread.layers.count == 2)
+        #expect(spread.layers[0].image === primary)
+        #expect(spread.layers[1].image === secondary)
         #expect(vm.cachedImages.isEmpty)
-        #if os(iOS)
-        #expect(composed.logicalSize == CGSize(width: 2, height: 1))
-        #expect(vm.spreadPresentation(at: 0, direction: .leftToRight)?.image === composed.image)
-
-        // Unrelated prefetch should not recompose an NSCache-only pair.
-        vm.cachedImages[2] = primary
-        #expect(vm.spreadPresentation(at: 0, direction: .leftToRight)?.image === composed.image)
-
-        // Restoring the identical source is harmless, but subsequent eviction
-        // intentionally releases the raster even if both image entries stay warm.
-        vm.cachedImages[0] = primary
-        #expect(vm.spreadPresentation(at: 0, direction: .leftToRight)?.image === composed.image)
-        vm.cachedImages.removeValue(forKey: 0)
-        #expect(vm.image(at: 0) === primary)
-        let afterEviction = try #require(vm.spreadPresentation(at: 0, direction: .leftToRight))
-        #expect(afterEviction.image !== composed.image)
-        #else
-        #expect(composed.logicalSize == nil)
-        #expect(composed.image.size == NSSize(width: 2, height: 1))
-        #endif
     }
 
 }

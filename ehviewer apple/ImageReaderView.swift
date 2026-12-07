@@ -290,9 +290,6 @@ struct ImageReaderView: View {
         }
         .statusBarHidden(AppSettings.shared.readingFullscreen)
         .persistentSystemOverlays(AppSettings.shared.readingFullscreen ? .hidden : .automatic)
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-            vm.discardSpreadComposition()
-        }
         #endif
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
@@ -574,7 +571,12 @@ struct ImageReaderView: View {
         vm.startPageInput()
         readingDirection = ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.largeReaderPages { readingDirection = .leftToRight }
+        if EhOfflineUIFixture.largeReaderPages {
+            readingDirection = .leftToRight
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER_PAIR"] == "1" {
+                vm.setDoublePagePreference(true)
+            }
+        }
         if EhOfflineUIFixture.autoPageScenario == "end-spread" {
             vm.setDoublePagePreference(true)
         }
@@ -646,7 +648,6 @@ struct ImageReaderView: View {
         ReaderBrightnessOwnership.shared.remove(readerInstanceID)
         ReaderBatteryStatus.shared.remove(readerInstanceID)
         volumePageTurner.remove(readerInstanceID)
-        vm.discardSpreadComposition()
         #endif
         vm.stopPageInput()
         #if os(iOS)
@@ -926,9 +927,9 @@ struct ImageReaderView: View {
     }
     #endif
 
-    // MARK: - Spread Page View (双页合成视图)
+    // MARK: - Spread Page View
 
-    /// 显示一个 spread (单页或双页合成) — 使用 ViewModel 合成图
+    /// The native zoom host uses the same canvas for one or two source pages.
     private func spreadPageView(spread: PageSpread) -> some View {
         let presentation = vm.spreadPresentation(at: spread.id, direction: readingDirection)
         let active = spread.pages.contains(vm.currentPage)
@@ -939,8 +940,15 @@ struct ImageReaderView: View {
                     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(presentation.displayedPage.map { "第 \($0 + 1) 页图片" } ?? "双页图片")
+                    .accessibilityValue(EhOfflineUIFixture.largeReaderPages
+                        ? presentation.canvas.layers.map {
+                            let bitmap = $0.image.cgImage
+                            return "\(bitmap?.width ?? 0)x\(bitmap?.height ?? 0)"
+                        }.joined(separator: "|") + (active && isZoomed ? "|zoomed" : "|fit")
+                        : "")
                     .accessibilityIdentifier(presentation.displayedPage.map { "reader-drawn-page-\($0 + 1)" }
-                                             ?? "reader-drawn-spread")
+                                             ?? (EhOfflineUIFixture.largeReaderPages && active
+                                                 ? "reader-fixture-active-spread" : "reader-drawn-spread"))
                     #endif
                     #if os(iOS)
                     .accessibilityActions {
@@ -991,8 +999,8 @@ struct ImageReaderView: View {
     }
 
     private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, active: Bool) -> ZoomableImageView {
-        let view = ZoomableImageView(
-            image: spread.image,
+        var view = ZoomableImageView(
+            image: spread.canvas.layers[0].image,
             scaleMode: scaleMode,
             startPosition: startPosition,
             allowsHorizontalScrollAtMinZoom: false,
@@ -1006,16 +1014,13 @@ struct ImageReaderView: View {
                 }
             }
         )
+        view.canvas = spread.canvas
         #if os(iOS)
-        var sizedView = view
-        sizedView.logicalImageSize = spread.logicalSize
-        sizedView.onImageLongPress = active ? { point in
+        view.onImageLongPress = active ? { point in
             if let page = spread.page(at: point) { pressedSpreadPage = page }
         } : nil
-        return sizedView
-        #else
-        return view
         #endif
+        return view
     }
 
     /// One status for the displayed image or spread. A prefetched placeholder
