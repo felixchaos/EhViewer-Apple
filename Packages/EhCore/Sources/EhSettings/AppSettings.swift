@@ -7,7 +7,7 @@ import Foundation
 // SwiftUI View 读取这些属性时不会被 observation tracking 捕获，设置变化不触发 UI 刷新。
 //
 // 修复策略:
-// - 需要实时 UI 联动的属性 (listMode, showJpnTitle, isLogin 等) 改为支持 observation
+// - 需要实时 UI 联动的属性 (listMode, showJpnTitle 等) 改为支持 observation
 //   使用 access/withMutation 包裹 UserDefaults 读写，让 @Observable 正常追踪
 // - 不影响 UI 的纯后台配置保持 @ObservationIgnored
 //   避免不必要的 View 重绘
@@ -225,19 +225,6 @@ public final class AppSettings: @unchecked Sendable {
     }
 
     // MARK: - 用户身份 (UI 联动)
-    public var isLogin: Bool {
-        get {
-            trackPreference(\.isLogin)
-            return _defaults.bool(forKey: "is_login")
-        }
-        set {
-            guard newValue != _defaults.bool(forKey: "is_login") else { return }
-            withMutation(keyPath: \.isLogin) {
-                _defaults.set(newValue, forKey: "is_login")
-            }
-        }
-    }
-
     public var displayName: String? {
         get {
             trackPreference(\.displayName)

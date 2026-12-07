@@ -273,7 +273,6 @@ struct LoginView: View {
             }
             profile.rememberLoginName(username, for: memberID)
             profile.broadcastSessionChange()
-            AppSettings.shared.isLogin = true
             warnIfCredentialsNotPersisted()
             self.password = ""
             appState.checkLoginStatus()
@@ -345,7 +344,6 @@ struct WebViewLoginView: View {
                     loginDetected = true
                     AccountProfileStore.shared.beginImportedSession()
                     warnIfCredentialsNotPersisted()
-                    AppSettings.shared.isLogin = true
                     appState.checkLoginStatus()
                     dismiss()
                 }
@@ -738,7 +736,6 @@ struct CookieLoginView: View {
                                                         igneous: cookies.igneous)
         AccountProfileStore.shared.beginImportedSession()
         warnIfCredentialsNotPersisted()
-        AppSettings.shared.isLogin = true
         appState.checkLoginStatus()
         dismiss()
     }

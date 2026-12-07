@@ -232,7 +232,7 @@ struct SettingsView: View {
         #if os(macOS)
         macSettingsContent
             .navigationTitle("设置")
-            .onAppear { vm.checkLoginState() }
+            .onAppear { profile.synchronize() }
         #else
         Form {
             switch scope {
@@ -286,7 +286,7 @@ struct SettingsView: View {
         .toggleStyle(EhSettingsSwitchStyle())
         .navigationTitle(titleOverride ?? scope.title)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { vm.checkLoginState() }
+        .onAppear { profile.synchronize() }
         #endif
     }
 
@@ -424,7 +424,6 @@ struct SettingsView: View {
                 .environment(inheritedAppState ?? standaloneAppState)
         }
         .onChange(of: profile.memberID) { _, memberID in
-            vm.checkLoginState()
             if memberID != nil { vm.showLogin = false }
         }
         .task(id: profile.memberID) {
@@ -1856,7 +1855,6 @@ SOFTWARE.
 @MainActor
 @Observable
 class SettingsViewModel {
-    var isLoggedIn = false
     var showLogoutConfirm = false
     var showLogin = false
 
@@ -2023,23 +2021,14 @@ class SettingsViewModel {
 
     init() {
         reloadProxyDraft()
-        checkLoginState()
-    }
-
-    func checkLoginState() {
-        let profile = AccountProfileStore.shared
-        profile.synchronize()
-        isLoggedIn = profile.isSignedIn
     }
 
     func logout() async {
         await EhCookieManager.shared.signOutAndWait()
         AccountProfileStore.shared.signOut()
-        AppSettings.shared.isLogin = false
         AppSettings.shared.displayName = nil
         AppSettings.shared.userId = nil
         AppSettings.shared.avatar = nil
-        checkLoginState()
     }
 
     /// 网络诊断

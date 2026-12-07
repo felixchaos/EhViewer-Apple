@@ -45,7 +45,8 @@ enum EhOfflineUIFixture {
         .flatMap { UUID(uuidString: $0) }
     static let startupSiteFlow = inlineLoginFlow && startupSiteID != nil
     static let startupAdmissionFlow = startupSiteFlow && ProcessInfo.processInfo.environment["EH_FIXTURE_ADMISSION"] == "1"
-    static var drawerMember: String?
+    static let commentAuthFixture = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENT_AUTH"] == "signed-in"
+    static var drawerMember: String? = commentAuthFixture ? "970021" : nil
 
     private static func seedStartupSite() {
         guard startupSiteFlow, let id = startupSiteID?.uuidString else { return }
@@ -315,7 +316,11 @@ enum EhOfflineUIFixture {
 
     static func rotateDetailSession(gid: Int64, token: String) {
         guard detailSessionFixture, gid == galleryInfoChild.gid, token == galleryInfoChild.token else { return }
-        AccountProfileStore.shared.broadcastSessionChange()
+        if commentAuthFixture {
+            switchDrawerMember(nil)
+        } else {
+            AccountProfileStore.shared.broadcastSessionChange()
+        }
         var info = galleryInfoChild
         info.title = "Atlas in the New Session"
         GalleryCache.shared.putDetail(.init(info: info, comments: .init(comments: [

@@ -51,13 +51,12 @@ struct GalleryCommentsView: View {
         guard !Task.isCancelled, sessionIsCurrent else { throw CancellationError() }
     }
 
-    /// 未登录时不显示发表入口 —— 点了也只会拿到服务端的拒绝
     private var canComment: Bool {
-        guard sessionIsCurrent else { return false }
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.commentsFixture(gid: gid) { return true }
-        #endif
-        return AppSettings.shared.isLogin
+        sessionIsCurrent && AccountProfileStore.shared.isSignedIn
+    }
+
+    private func requireCommentAccount() throws {
+        guard !Task.isCancelled, canComment else { throw CancellationError() }
     }
 
     private var galleryUrl: String {
@@ -129,11 +128,11 @@ struct GalleryCommentsView: View {
             if sessionIsCurrent, let updated { onChanged(updated, openedSession) }
         }
         .task(id: voteRequest) {
-            guard sessionIsCurrent, let request = voteRequest else { return }
+            guard canComment, let request = voteRequest else { return }
             defer { if voteRequest == request { voteRequest = nil } }
             do {
                 let updated = try await vm.voteComment(commentId: request.id) {
-                    try requireCurrentSession()
+                    try requireCommentAccount()
                     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                     if EhOfflineUIFixture.commentsRefreshFixture(gid: gid) {
                         let prior = vm.comments.first(where: { $0.id == request.id })
@@ -195,11 +194,11 @@ struct GalleryCommentsView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if sessionIsCurrent, let target = composing {
+            if canComment, let target = composing {
                 CommentComposerView(
                     isEditing: target.comment != nil,
                     loadOriginal: {
-                        try requireCurrentSession()
+                        try requireCommentAccount()
                         guard let id = target.comment?.id else { return "" }
                         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                         if EhOfflineUIFixture.commentsFixture(gid: gid) { return "[b]Fixture original[/b]" }
@@ -209,7 +208,7 @@ struct GalleryCommentsView: View {
                         ).comment
                     },
                     post: { text in
-                        try requireCurrentSession()
+                        try requireCommentAccount()
                         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                         if EhOfflineUIFixture.commentsFixture(gid: gid) {
                             return GalleryCommentList(comments: [
@@ -299,15 +298,15 @@ struct GalleryCommentsView: View {
             set: { if !$0 && actionCommentID == comment.id { actionCommentID = nil } }
         ), titleVisibility: .visible) {
             Button("复制评论内容") { copyComment(comment) }
-            if comment.editable {
+            if canComment && comment.editable {
                 Button("编辑") { composing = CommentComposeTarget(comment: comment) }
             }
-            if comment.voteUpAble && voteRequest == nil && !vm.isLoading {
+            if canComment && comment.voteUpAble && voteRequest == nil && !vm.isLoading {
                 Button(comment.voteUpEd ? "撤销赞同" : "赞同") {
                     voteRequest = CommentVoteRequest(id: comment.id, direction: 1)
                 }
             }
-            if comment.voteDownAble && voteRequest == nil && !vm.isLoading {
+            if canComment && comment.voteDownAble && voteRequest == nil && !vm.isLoading {
                 Button(comment.voteDownEd ? "撤销反对" : "反对") {
                     voteRequest = CommentVoteRequest(id: comment.id, direction: -1)
                 }

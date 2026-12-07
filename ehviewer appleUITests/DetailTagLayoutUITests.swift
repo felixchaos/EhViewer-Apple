@@ -31,11 +31,58 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Old comments only"].exists)
     }
 
+    @MainActor func testCommentActionsFollowTheAccountNotLegacyLoginDefaults() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_GALLERY_INFO"] = "detail-session"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+
+        func openComments() {
+            let home = app.buttons["gallery-grid-900010019001"].firstMatch
+            XCTAssertTrue(home.waitForExistence(timeout: 8))
+            home.tap()
+            let comments = app.buttons["gallery-detail-comments"].firstMatch
+            let scroll = app.scrollViews.firstMatch
+            for _ in 0..<5 where !comments.isHittable { scroll.swipeUp() }
+            XCTAssertTrue(comments.isHittable, app.debugDescription)
+            comments.tap()
+            XCTAssertTrue(app.staticTexts["Old comments only"].waitForExistence(timeout: 5), app.debugDescription)
+        }
+
+        let compose = app.buttons["gallery-comments-compose"].firstMatch
+        app.launchArguments = ["-list_mode", "2", "-is_login", "YES"]
+        app.launch()
+        openComments()
+        XCTAssertFalse(compose.exists, "Legacy true must not grant a guest comment access")
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_COMMENT_AUTH"] = "signed-in"
+        app.launchArguments = ["-list_mode", "2", "-is_login", "NO"]
+        app.launch()
+        openComments()
+        XCTAssertTrue(compose.waitForExistence(timeout: 5), "Committed identity must not depend on a legacy false")
+        compose.tap()
+        let input = app.textViews["gallery-comment-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("Neutral draft")
+        let switchSession = app.buttons["gallery-comments-fixture-switch-session"].firstMatch
+        XCTAssertTrue(switchSession.isHittable)
+        switchSession.tap()
+        XCTAssertTrue(app.staticTexts["gallery-comments-session-ended"].waitForExistence(timeout: 5))
+        XCTAssertFalse(input.exists)
+        XCTAssertFalse(compose.exists)
+    }
+
     @MainActor func testEmptyCommentsOpenAndInlineComposerReturnsToTheSameDetail() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_COMMENTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_COMMENT_AUTH"] = "signed-in"
         app.launchArguments += ["-show_gallery_comment", "YES", "-list_mode", "0"]
         app.launch()
 
@@ -99,6 +146,8 @@ final class DetailTagLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_COMMENTS"] = "refresh"
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_COMMENT_AUTH"] = "signed-in"
         app.launchArguments += ["-show_gallery_comment", "YES", "-list_mode", "0"]
         app.launch()
 
