@@ -159,6 +159,37 @@ struct GalleryDetailView: View {
     @State private var downloadNetworkConfirmation: DownloadNetworkPrompt?
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     @State private var removalPrompt: DownloadRemovalPrompt?
+    #if os(macOS)
+    @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
+    @State private var macDetailVisible = false
+
+    private var canUseMacGalleryCommands: Bool {
+        guard macDetailVisible, workspaceIsActive, macCommandGate.allows() else { return false }
+        guard vm.readerLaunchItem == nil, openVersion == nil, relatedList == nil, coverSearch == nil else {
+            return false
+        }
+        guard !showGalleryInfo, !showVersions, !showRatingDialog, !showFavoritePicker else { return false }
+        return coverPreview == nil && resourceRoute == nil && downloadNetworkConfirmation == nil && removalPrompt == nil
+    }
+
+    private func macRequestDownload() {
+        guard canUseMacGalleryCommands else { return }
+        requestDownload()
+    }
+
+    private func macToggleFavorite() {
+        guard canUseMacGalleryCommands else { return }
+        toggleFavorite()
+    }
+
+    private var macGalleryCommands: MacGalleryCommands? {
+        guard canUseMacGalleryCommands else { return nil }
+        let canDownload = [.enqueue, .resume, .retry].contains(vm.downloadAction)
+        let download: (() -> Void)? = canDownload ? { macRequestDownload() } : nil
+        let favorite: (() -> Void)? = vm.isRefreshing ? nil : { macToggleFavorite() }
+        return MacGalleryCommands(download: download, favorite: favorite)
+    }
+    #endif
 
     private struct DownloadRemovalPrompt {
         let gid: Int64
@@ -404,25 +435,9 @@ struct GalleryDetailView: View {
             }
         }
         #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: .downloadGallery)) { _ in
-            guard workspaceIsActive else { return }
-            requestDownload()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .favoriteGallery)) { _ in
-            guard workspaceIsActive else { return }
-            if vm.isFavorited {
-                Task { await vm.removeFavorite(gid: gallery.gid, token: gallery.token) }
-            } else {
-                let defaultSlot = AppSettings.shared.defaultFavSlot
-                if defaultSlot == -1 {
-                    vm.addLocalFavorite(gallery: gallery)
-                } else if defaultSlot >= 0 && defaultSlot <= 9 {
-                    Task { await vm.addFavorite(gid: gallery.gid, token: gallery.token, slot: defaultSlot) }
-                } else {
-                    showFavoritePicker = true
-                }
-            }
-        }
+        .focusedSceneValue(\.ehMacGalleryCommands, macGalleryCommands)
+        .onAppear { macDetailVisible = true }
+        .onDisappear { macDetailVisible = false }
         #endif
         #if os(iOS)
         .fullScreenCover(isPresented: $showRatingDialog) {
@@ -800,19 +815,7 @@ struct GalleryDetailView: View {
                 symbol: vm.isFavorited ? "heart.fill" : "heart",
                 tint: vm.isFavorited ? EhColor.danger : EhColor.label
             ) {
-                Haptics.impact()
-                if vm.isFavorited {
-                    Task { await vm.removeFavorite(gid: gallery.gid, token: gallery.token) }
-                } else {
-                    let defaultSlot = AppSettings.shared.defaultFavSlot
-                    if defaultSlot == -1 {
-                        vm.addLocalFavorite(gallery: gallery)
-                    } else if defaultSlot >= 0 && defaultSlot <= 9 {
-                        Task { await vm.addFavorite(gid: gallery.gid, token: gallery.token, slot: defaultSlot) }
-                    } else {
-                        showFavoritePicker = true
-                    }
-                }
+                toggleFavorite()
             }
             .disabled(vm.isRefreshing)
             .accessibilityIdentifier("gallery-detail-favorite")
@@ -839,6 +842,23 @@ struct GalleryDetailView: View {
                 onCancel: { showFavoritePicker = false }
             )
             .presentationDetents([.medium])
+        }
+    }
+
+    private func toggleFavorite() {
+        guard !vm.isRefreshing else { return }
+        Haptics.impact()
+        if vm.isFavorited {
+            Task { await vm.removeFavorite(gid: gallery.gid, token: gallery.token) }
+        } else {
+            let defaultSlot = AppSettings.shared.defaultFavSlot
+            if defaultSlot == -1 {
+                vm.addLocalFavorite(gallery: gallery)
+            } else if defaultSlot >= 0 && defaultSlot <= 9 {
+                Task { await vm.addFavorite(gid: gallery.gid, token: gallery.token, slot: defaultSlot) }
+            } else {
+                showFavoritePicker = true
+            }
         }
     }
 

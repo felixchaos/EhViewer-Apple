@@ -151,98 +151,7 @@ struct EhViewerApp: App {
         }
         #if os(macOS)
         .defaultSize(width: 1100, height: 750)
-        .commands {
-            SidebarCommands()
-
-            // 自定义菜单
-            CommandGroup(replacing: .newItem) {
-                Button("新建窗口") {
-                    if let url = URL(string: "ehviewer://new-window") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                .keyboardShortcut("n", modifiers: .command)
-            }
-
-            CommandMenu("浏览") {
-                Button("首页") {
-                    NotificationCenter.default.post(name: .navigateToHome, object: nil)
-                }
-                .keyboardShortcut("1", modifiers: .command)
-
-                Button("热门") {
-                    NotificationCenter.default.post(name: .navigateToPopular, object: nil)
-                }
-                .keyboardShortcut("2", modifiers: .command)
-
-                Button("排行榜") {
-                    NotificationCenter.default.post(name: .navigateToTopList, object: nil)
-                }
-                .keyboardShortcut("3", modifiers: .command)
-
-                Button("收藏") {
-                    NotificationCenter.default.post(name: .navigateToFavorites, object: nil)
-                }
-                .keyboardShortcut("4", modifiers: .command)
-
-                Divider()
-
-                Button("刷新") {
-                    NotificationCenter.default.post(name: .refresh, object: nil)
-                }
-                .keyboardShortcut("r", modifiers: .command)
-
-                Divider()
-
-                Button("搜索") {
-                    NotificationCenter.default.post(name: .focusSearch, object: nil)
-                }
-                .keyboardShortcut("f", modifiers: .command)
-            }
-
-            CommandMenu("画廊") {
-                Button("下载") {
-                    NotificationCenter.default.post(name: .downloadGallery, object: nil)
-                }
-                .keyboardShortcut("s", modifiers: .command)
-
-                Button("收藏") {
-                    NotificationCenter.default.post(name: .favoriteGallery, object: nil)
-                }
-                .keyboardShortcut("d", modifiers: .command)
-            }
-
-            CommandMenu("阅读") {
-                Button("上一页") {
-                    NotificationCenter.default.post(name: .previousPage, object: nil)
-                }
-                .keyboardShortcut(.leftArrow, modifiers: [])
-
-                Button("下一页") {
-                    NotificationCenter.default.post(name: .nextPage, object: nil)
-                }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-
-                Button("下一页 (空格)") {
-                    NotificationCenter.default.post(name: .nextPage, object: nil)
-                }
-                .keyboardShortcut(.space, modifiers: [])
-
-                Divider()
-
-                Button("退出阅读") {
-                    NotificationCenter.default.post(name: .exitReader, object: nil)
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-
-                Divider()
-
-                Button("全屏") {
-                    NotificationCenter.default.post(name: .toggleFullscreen, object: nil)
-                }
-                .keyboardShortcut("f", modifiers: [.command, .control])
-            }
-        }
+        .commands { MacWorkspaceCommands() }
         #endif
 
         #if os(macOS)
@@ -257,18 +166,6 @@ struct EhViewerApp: App {
 // MARK: - Navigation Notifications
 
 extension Notification.Name {
-    static let navigateToHome = Notification.Name("navigateToHome")
-    static let navigateToPopular = Notification.Name("navigateToPopular")
-    static let navigateToTopList = Notification.Name("navigateToTopList")
-    static let navigateToFavorites = Notification.Name("navigateToFavorites")
-    static let refresh = Notification.Name("refresh")
-    static let focusSearch = Notification.Name("focusSearch")
-    static let downloadGallery = Notification.Name("downloadGallery")
-    static let favoriteGallery = Notification.Name("favoriteGallery")
-    static let previousPage = Notification.Name("previousPage")
-    static let nextPage = Notification.Name("nextPage")
-    static let exitReader = Notification.Name("exitReader")
-    static let toggleFullscreen = Notification.Name("toggleFullscreen")
     static let openGalleryFromClipboard = Notification.Name("openGalleryFromClipboard")
     /// 标签搜索 (对齐 Android: onTagClick → mUrlBuilder.set(tag) → mHelper.refresh())
     static let tagSearchRequested = Notification.Name("tagSearchRequested")

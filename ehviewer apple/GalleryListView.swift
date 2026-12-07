@@ -49,6 +49,33 @@ struct GalleryListView: View {
     @Environment(\.ehBrowsePageVisible) private var browsePageVisible
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    #if os(macOS)
+    @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
+    @State private var macBrowseVisible = false
+
+    private var canUseMacBrowseCommands: Bool {
+        guard macBrowseVisible, workspaceIsActive,
+              macCommandGate.allows(), browsePageVisible, !embeddedFavorites else { return false }
+        return !showAdvancedSearch && !showQuickSearch && !showTagSelector
+            && selectionBindings?.isSelecting.wrappedValue != true
+    }
+
+    private func macRefreshBrowse() {
+        guard canUseMacBrowseCommands else { return }
+        viewModel.refresh(mode: effectiveMode)
+    }
+
+    private func macFocusSearch() {
+        guard canUseMacBrowseCommands, !hidesOwnSearchBar else { return }
+        isSearchFocused = true
+    }
+
+    private var macBrowseCommands: MacBrowseCommands? {
+        guard canUseMacBrowseCommands else { return nil }
+        let search: (() -> Void)? = hidesOwnSearchBar ? nil : { macFocusSearch() }
+        return MacBrowseCommands(refresh: { macRefreshBrowse() }, search: search)
+    }
+    #endif
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     #if os(iOS)
     @Environment(\.ehTabBarScrollVisibility) private var compactScrollVisibility
@@ -453,6 +480,11 @@ struct GalleryListView: View {
             // 同样用 effectiveMode，否则切站点会把用户正在看的搜索结果换成首页
             viewModel.refresh(mode: effectiveMode)
         }
+        #if os(macOS)
+        .focusedSceneValue(\.ehMacBrowseCommands, macBrowseCommands)
+        .onAppear { macBrowseVisible = true }
+        .onDisappear { macBrowseVisible = false }
+        #endif
         .onChange(of: workspaceIsActive) { _, active in
             if active && needsSiteRefresh {
                 needsSiteRefresh = false

@@ -241,6 +241,11 @@ struct MainTabView: View {
                     .accessibilityHidden(!current || downloadSetup != nil || isDirectReaderPresented)
                     .ehSuspendTabBarDriver(!current)
                     .environment(\.ehWorkspaceIsActive, current)
+                    #if os(macOS)
+                    .environment(\.ehMacWorkspaceCommandGate, MacWorkspaceCommandGate(workspaceID: workspace.id) {
+                        active.id == workspace.id && downloadSetup == nil
+                    })
+                    #endif
                     .environment(\.galleryViewportSize, geometry.size)
                     #if os(iOS)
                     .environment(\.ehOpenBrowseDrawer, openDrawer)
@@ -623,6 +628,7 @@ private struct MainTabWorkspace: View {
     /// 剪贴板打开画廊 (iOS sheet 展示)
     @State private var clipboardGallery: GalleryInfo?
     #if os(macOS)
+    @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
     @State private var selectedGalleries: [Tab: GalleryInfo] = [:]
     @State private var selectedGalleryOrigins: [Tab: WorkspaceGalleryDestination] = [:]
     @State private var mountedMacTabs: Set<Tab> = []
@@ -691,22 +697,7 @@ private struct MainTabWorkspace: View {
         .onChange(of: selectedTab, initial: true) { _, tab in
             mountedMacTabs.insert(tab)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToHome)) { _ in
-            guard workspaceIsActive, !isBatchSelecting else { return }
-            workspace.navigation.select(.home)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToPopular)) { _ in
-            guard workspaceIsActive, !isBatchSelecting else { return }
-            workspace.navigation.select(.popular)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToTopList)) { _ in
-            guard workspaceIsActive, !isBatchSelecting else { return }
-            workspace.navigation.select(.toplist)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToFavorites)) { _ in
-            guard workspaceIsActive, !isBatchSelecting else { return }
-            workspace.navigation.select(.favorites)
-        }
+        .focusedSceneValue(\.ehMacTabCommands, macTabCommands)
         // 全局强调色：链接、开关、选中态一次性统一到琥珀，
         // 不必逐个视图替换散落的 .blue / .accentColor
         .tint(EhColor.accent)
@@ -770,6 +761,14 @@ private struct MainTabWorkspace: View {
     }
 
     #if os(macOS)
+    private var macTabCommands: MacTabCommands? {
+        guard workspaceIsActive, macCommandGate.allows(), !isBatchSelecting else { return nil }
+        return MacTabCommands { tab in
+            guard macCommandGate.allows(), !isBatchSelecting else { return }
+            workspace.navigation.select(tab)
+        }
+    }
+
     private var macTabs: [Tab] {
         Tab.sidebarTabs.filter { $0 == selectedTab || mountedMacTabs.contains($0) }
     }
@@ -782,6 +781,9 @@ private struct MainTabWorkspace: View {
             .accessibilityElement(children: .contain)
             .accessibilityHidden(!active)
             .environment(\.ehWorkspaceIsActive, workspaceIsActive && active)
+            .environment(\.ehMacWorkspaceCommandGate, MacWorkspaceCommandGate(workspaceID: workspace.id, tab: tab) {
+                macCommandGate.allows() && selectedTab == tab && !isBatchSelecting
+            })
             .transformPreference(EhWorkspaceBatchSelectionKey.self) { if !active { $0 = false } }
     }
 

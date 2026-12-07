@@ -151,6 +151,8 @@ struct ImageReaderView: View {
     /// macOS 键盘焦点 — `.onKeyPress` 需要视图先获得焦点
     /// (iOS 不能这么做: 程序化聚焦会弹出软键盘，见 KeyCommandCatcher)
     @FocusState private var isReaderFocused: Bool
+    @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     #endif
 
     #if os(iOS)
@@ -455,6 +457,7 @@ struct ImageReaderView: View {
             .allowsHitTesting(false)
         }
         #else
+        .focusedSceneValue(\.ehMacReaderCommands, macReaderCommands)
         .focusable()
         .focused($isReaderFocused)
         .onAppear { isReaderFocused = true }
@@ -761,6 +764,16 @@ struct ImageReaderView: View {
     private func goToNextPage(automatically: Bool = false) {
         navigate(.step(forward: true, automatic: automatically))
     }
+
+    #if os(macOS)
+    private var macReaderCommands: MacReaderCommands? {
+        guard workspaceIsActive, macCommandGate.allows() else { return nil }
+        let canTurn = vm.totalPages > 0 && !showSettings && !showPageGrid && !showTutorial
+        return MacReaderCommands(previous: canTurn ? { goToPreviousPage() } : nil,
+                                 next: canTurn ? { goToNextPage() } : nil,
+                                 close: { closeReader() })
+    }
+    #endif
 
     private func goToPreviousPage() {
         navigate(.step(forward: false, automatic: false))
