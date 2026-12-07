@@ -604,6 +604,16 @@ enum EhOfflineUIFixture {
             AppSettings.shared.historyInfoSize = 731
             AppSettings.shared.colorFilterColor = 0x80112233
         }
+        if let id = ProcessInfo.processInfo.environment["EH_FIXTURE_SETTINGS_FILE"],
+           UUID(uuidString: id) != nil,
+           let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            AppSettings.shared.downloadListPagination = false
+            AppSettings.shared.downloadPageSize = 50
+            removeOldImageFixtures(in: documents, prefix: "settings-fixture-", extension: "json")
+            let file = documents.appendingPathComponent("settings-fixture-" + id + ".json")
+            try? Data(#"{"download_list_pagination":true,"download_page_size":100}"#.utf8)
+                .write(to: file, options: .atomic)
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_READ_CACHE_CLEAR_FAILURE"] == "1" {
             seedBlockedReadingCache()
         } else if ProcessInfo.processInfo.environment["EH_FIXTURE_READ_CACHE_LIMIT"] == "1" {

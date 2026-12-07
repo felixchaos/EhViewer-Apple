@@ -24,8 +24,22 @@ public final class AppSettings: @unchecked Sendable {
     // macro automatically. These helpers keep settings controls and their
     // dependent rows in sync without introducing a second source of truth.
     private func readPreference<Value>(_ keyPath: KeyPath<AppSettings, Value>, _ read: () -> Value) -> Value {
-        access(keyPath: keyPath)
+        trackPreference(keyPath)
         return read()
+    }
+
+    @ObservationIgnored private var backupRestoreSignal: Bool { false }
+
+    private func trackPreference<Value>(_ keyPath: KeyPath<AppSettings, Value>) {
+        access(keyPath: keyPath)
+        access(keyPath: \.backupRestoreSignal)
+    }
+
+    /// Bulk restore writes the validated snapshot directly to defaults. Notify
+    /// existing observers once, after the entire new snapshot is readable.
+    @MainActor
+    func publishBackupRestore() {
+        withMutation(keyPath: \.backupRestoreSignal) {}
     }
 
     private func updatePreference<Value>(_ keyPath: KeyPath<AppSettings, Value>, _ write: () -> Void) {
@@ -39,7 +53,7 @@ public final class AppSettings: @unchecked Sendable {
     // MARK: - 站点选择 (UI 联动)
     public var gallerySite: EhSite {
         get {
-            access(keyPath: \.gallerySite)
+            trackPreference(\.gallerySite)
             return EhSite(rawValue: _defaults.integer(forKey: "gallery_site")) ?? .eHentai
         }
         set {
@@ -145,7 +159,7 @@ public final class AppSettings: @unchecked Sendable {
     /// Default for newly submitted downloads, independent of browser/reader settings.
     public var defaultDownloadQuality: DownloadQuality {
         get {
-            access(keyPath: \.defaultDownloadQuality)
+            trackPreference(\.defaultDownloadQuality)
             if let raw = _defaults.string(forKey: "default_download_quality"),
                let quality = DownloadQuality(rawValue: raw) { return quality }
             return downloadOriginImage ? .original : DownloadQuality(rawValue: imageResolution.rawValue) ?? .auto
@@ -161,7 +175,7 @@ public final class AppSettings: @unchecked Sendable {
     /// own snapshotted preference and isolated site session.
     public var imageResolution: ImageResolution {
         get {
-            access(keyPath: \.imageResolution)
+            trackPreference(\.imageResolution)
             let raw = _defaults.string(forKey: "image_resolution") ?? "a"
             return ImageResolution(rawValue: raw) ?? .auto
         }
@@ -193,7 +207,7 @@ public final class AppSettings: @unchecked Sendable {
     // MARK: - 外观 (UI 联动)
     public var listMode: ListMode {
         get {
-            access(keyPath: \.listMode)
+            trackPreference(\.listMode)
             return ListMode(rawValue: _defaults.integer(forKey: "list_mode")) ?? .list
         }
         set {
@@ -206,7 +220,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var showJpnTitle: Bool {
         get {
-            access(keyPath: \.showJpnTitle)
+            trackPreference(\.showJpnTitle)
             return _defaults.bool(forKey: "show_jpn_title")
         }
         set {
@@ -220,7 +234,7 @@ public final class AppSettings: @unchecked Sendable {
     // MARK: - 用户身份 (UI 联动)
     public var isLogin: Bool {
         get {
-            access(keyPath: \.isLogin)
+            trackPreference(\.isLogin)
             return _defaults.bool(forKey: "is_login")
         }
         set {
@@ -233,7 +247,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var displayName: String? {
         get {
-            access(keyPath: \.displayName)
+            trackPreference(\.displayName)
             return _defaults.string(forKey: "display_name")
         }
         set {
@@ -246,7 +260,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var userId: String? {
         get {
-            access(keyPath: \.userId)
+            trackPreference(\.userId)
             return _defaults.string(forKey: "user_id")
         }
         set {
@@ -259,7 +273,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var avatar: String? {
         get {
-            access(keyPath: \.avatar)
+            trackPreference(\.avatar)
             return _defaults.string(forKey: "avatar")
         }
         set {
@@ -274,7 +288,7 @@ public final class AppSettings: @unchecked Sendable {
     public static let themeKey = "theme"
     public var theme: Int {
         get {
-            access(keyPath: \.theme)
+            trackPreference(\.theme)
             return _defaults.integer(forKey: Self.themeKey)
         }
         set {
@@ -287,7 +301,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var launchPage: Int {
         get {
-            access(keyPath: \.launchPage)
+            trackPreference(\.launchPage)
             return _defaults.integer(forKey: "launch_page")
         }
         set {
@@ -305,7 +319,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var showGalleryPages: Bool {
         get {
-            access(keyPath: \.showGalleryPages)
+            trackPreference(\.showGalleryPages)
             return _defaults.bool(forKey: "show_gallery_pages")
         }
         set {
@@ -318,7 +332,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var showTagTranslations: Bool {
         get {
-            access(keyPath: \.showTagTranslations)
+            trackPreference(\.showTagTranslations)
             return _defaults.object(forKey: "show_tag_translations") as? Bool ?? true
         }
         set {
@@ -332,7 +346,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var showGalleryComment: Bool {
         get {
-            access(keyPath: \.showGalleryComment)
+            trackPreference(\.showGalleryComment)
             return _defaults.object(forKey: "show_gallery_comment") as? Bool ?? true
         }
         set {
@@ -346,7 +360,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var showGalleryRating: Bool {
         get {
-            access(keyPath: \.showGalleryRating)
+            trackPreference(\.showGalleryRating)
             return _defaults.object(forKey: "show_gallery_rating") as? Bool ?? true
         }
         set {
@@ -360,7 +374,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var showReadProgress: Bool {
         get {
-            access(keyPath: \.showReadProgress)
+            trackPreference(\.showReadProgress)
             return _defaults.object(forKey: "show_read_progress") as? Bool ?? true
         }
         set {
@@ -427,7 +441,7 @@ public final class AppSettings: @unchecked Sendable {
 
     public var keepScreenOn: Bool {
         get {
-            access(keyPath: \.keepScreenOn)
+            trackPreference(\.keepScreenOn)
             return _defaults.bool(forKey: "keep_screen_on")
         }
         set {
@@ -472,7 +486,7 @@ public final class AppSettings: @unchecked Sendable {
     /// 音量键翻页
     public var volumePage: Bool {
         get {
-            access(keyPath: \.volumePage)
+            trackPreference(\.volumePage)
             return _defaults.bool(forKey: "volume_page")
         }
         set {
@@ -592,7 +606,7 @@ public final class AppSettings: @unchecked Sendable {
     /// 是否需要显示 18+ 警告 (首次启动时显示) — UI 联动
     public var showWarning: Bool {
         get {
-            access(keyPath: \.showWarning)
+            trackPreference(\.showWarning)
             return _defaults.object(forKey: "show_warning") as? Bool ?? true
         }
         set {
@@ -607,7 +621,7 @@ public final class AppSettings: @unchecked Sendable {
     /// 是否已选择站点 (首次启动引导) — UI 联动
     public var hasSelectedSite: Bool {
         get {
-            access(keyPath: \.hasSelectedSite)
+            trackPreference(\.hasSelectedSite)
             return _defaults.bool(forKey: "has_selected_site")
         }
         set {
@@ -621,7 +635,7 @@ public final class AppSettings: @unchecked Sendable {
     /// 是否跳过登录 (游客模式) — UI 联动
     public var skipSignIn: Bool {
         get {
-            access(keyPath: \.skipSignIn)
+            trackPreference(\.skipSignIn)
             return _defaults.bool(forKey: "skip_sign_in")
         }
         set {
@@ -635,7 +649,7 @@ public final class AppSettings: @unchecked Sendable {
     // MARK: - 隐私安全 (UI 联动)
     public var enableSecurity: Bool {
         get {
-            access(keyPath: \.enableSecurity)
+            trackPreference(\.enableSecurity)
             return _defaults.bool(forKey: "enable_secure")
         }
         set {

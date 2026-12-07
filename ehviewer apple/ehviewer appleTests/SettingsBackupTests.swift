@@ -1,10 +1,18 @@
 import EhSettings
 import Foundation
+import Observation
 import Testing
 import SwiftUI
 @testable import ehviewer_apple
 
 struct SettingsBackupTests {
+    private final class RestoreObservation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls = 0
+        func record() { lock.withLock { calls += 1 } }
+        var count: Int { lock.withLock { calls } }
+    }
+
     @Test func themeArchiveKeepsAppleOrdinalsAndRoundTripsBlack() throws {
         let name = "theme-backup-\(UUID())"
         let store = try #require(UserDefaults(suiteName: name))
@@ -73,6 +81,48 @@ struct SettingsBackupTests {
         _ = try SettingsBackup.restoreAppJSON(Data(#"{"default_download_quality":"original"}"#.utf8))
         #expect(AppSettings.shared.defaultDownloadQuality == .original)
         #expect(cookies().map { $0.value.split(separator: "-") } == current)
+    }
+
+    @MainActor
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["EH_OFFLINE_UNIT_TEST_HOST"] == "1"))
+    func appRestoreNotifiesExistingPreferenceObserversOnlyAfterCommit() throws {
+        try #require(EhUnitTestHost.isOffline)
+        let settings = AppSettings.shared
+        let defaults = UserDefaults.standard
+        let keys = ["download_list_pagination", "download_page_size", "show_gallery_pages"]
+        let oldValues = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in oldValues { defaults.set(value, forKey: key) } }
+        settings.downloadListPagination = false
+        settings.downloadPageSize = 50
+        settings.showGalleryPages = false
+
+        let observation = RestoreObservation()
+        withObservationTracking {
+            _ = settings.downloadListPagination
+            _ = settings.downloadPageSize
+            _ = settings.showGalleryPages
+        } onChange: {
+            observation.record()
+            #expect(settings.downloadListPagination)
+            #expect(settings.downloadPageSize == 100)
+            #expect(settings.showGalleryPages)
+        }
+        let report = try SettingsBackup.restoreAppJSON(Data(#"{"download_list_pagination":true,"download_page_size":100,"show_gallery_pages":true}"#.utf8))
+        #expect(report.appliedCount == 3)
+        #expect(observation.count == 1)
+        // Observe a second time; invalid/unknown payloads must not publish a batch.
+        let rejected = RestoreObservation()
+        withObservationTracking {
+            _ = settings.downloadPageSize
+        } onChange: {
+            rejected.record()
+        }
+        #expect(throws: SettingsBackup.RestoreError.invalidValue(key: "download_list_pagination")) {
+            _ = try SettingsBackup.restoreAppJSON(Data(#"{"download_list_pagination":"invalid","download_page_size":150}"#.utf8))
+        }
+        #expect(try SettingsBackup.restoreAppJSON(Data(#"{"not_a_preference":true}"#.utf8)).appliedCount == 0)
+        #expect(rejected.count == 0)
+        #expect(settings.downloadPageSize == 100)
     }
 
     @Test func exportKeepsTheFlatArchiveKeysAndValues() throws {

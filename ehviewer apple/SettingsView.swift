@@ -1260,6 +1260,7 @@ struct SettingsView: View {
                 settingsBackupImportMessage = nil
                 showSettingsBackupImportPicker = true
             }
+            .accessibilityIdentifier("settings-backup-import")
             .fileImporter(
                 isPresented: $showSettingsBackupImportPicker,
                 allowedContentTypes: [.json],

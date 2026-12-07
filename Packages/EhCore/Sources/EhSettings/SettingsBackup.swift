@@ -108,6 +108,7 @@ public enum SettingsBackup {
         if previous != EhConfigSync.Preferences(settings: .shared) {
             EhConfigSync.apply()
         }
+        if report.appliedCount > 0 { AppSettings.shared.publishBackupRestore() }
         return report
     }
 

@@ -1,6 +1,66 @@
 import XCTest
 
 final class OfflineImageArchiveUITests: XCTestCase {
+    @MainActor func testNativeSettingsJSONImportUpdatesDownloadPagination() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
+                          "Run the real Files picker as a separate native smoke test.")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let id = UUID().uuidString
+        let name = "settings-fixture-" + id
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SETTINGS_FILE"] = id
+        app.launch()
+        let mainMenu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        XCTAssertTrue(mainMenu.waitForExistence(timeout: 8))
+        mainMenu.tap()
+        let settings = app.buttons["adaptive-tab-sidebar-item-settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let advanced = app.buttons["drawer-settings-advanced"].firstMatch
+        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
+        advanced.tap()
+
+        func reveal(_ item: XCUIElement) {
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.24))
+            for _ in 0..<14 where !item.isHittable {
+                lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(item.isHittable, app.debugDescription)
+        }
+
+        let importer = app.descendants(matching: .any)["settings-backup-import"].firstMatch
+        reveal(importer)
+        importer.tap()
+        XCUIDevice.shared.orientation = .portrait
+        openLocalAppFolder(app)
+        let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                                                 name, name)).firstMatch
+        if !file.waitForExistence(timeout: 3) {
+            let search = try XCTUnwrap(app.searchFields.allElementsBoundByIndex.last(where: \.isHittable),
+                                       app.debugDescription)
+            search.tap()
+            search.typeText("settings-fixture")
+            let submit = app.keyboards.buttons["Search"].firstMatch
+            if submit.exists { submit.tap() }
+        }
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        tapVisibleFile(file, in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["Browse View (Picker)"].firstMatch.waitForNonExistence(timeout: 8))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        reveal(app.staticTexts["已导入 2 项设置。"].firstMatch)
+        app.navigationBars["高级"].buttons.firstMatch.tap()
+        let downloads = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 5))
+        downloads.tap()
+        let pagination = app.switches["settings-download-pagination"].firstMatch
+        reveal(pagination)
+        XCTAssertEqual(pagination.value as? String, "1", app.debugDescription)
+    }
+
     @MainActor func testNativeCBZPickerRevealsAndMeasuresImportThenHistoryResumes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
                           "Run the real Files picker as a separate native smoke test.")
