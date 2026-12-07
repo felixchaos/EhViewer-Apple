@@ -234,6 +234,7 @@ class ReaderViewModel {
 
     func startPageInput() {
         acceptsPageInput = true
+        readerSurfaceRetired = false
     }
 
     func stopPageInput() {
@@ -242,10 +243,8 @@ class ReaderViewModel {
         requireFreshVerticalViewportInput()
         #endif
         horizontalPaging = ReaderPagingCommit()
-        pageTurnTask?.cancel()
-        pageTurnTask = nil
-        preloadTask?.cancel()
-        pageMaintenanceGeneration &+= 1
+        readerSurfaceRetired = true
+        retireImageWork()
     }
 
     /// The reader session is the only writer of logical page and reading progress.
@@ -368,6 +367,26 @@ class ReaderViewModel {
     var pagePreviewDirectory: URL? { downloadDir }
     @ObservationIgnored private var openingGalleryHint: GalleryInfo?
     @ObservationIgnored private var readerImageSession: UInt64 = 0
+    @ObservationIgnored private var readerSurfaceRetired = false
+
+    private var canStartImageWork: Bool { !Task.isCancelled && !readerSurfaceRetired }
+
+    /// Page cells may disappear during a turn without cancelling their bytes.
+    /// Only the owning reader's retirement or gallery replacement ends all work.
+    private func retireImageWork() {
+        readerImageSession &+= 1
+        pageMaintenanceGeneration &+= 1
+        pageTurnTask?.cancel()
+        pageTurnTask = nil
+        preloadTask?.cancel()
+        preloadTask = nil
+        for page in activeDownloadPages() { cancelDownload(page) }
+        loadingPages.removeAll()
+        pageRetryOwners.removeAll()
+        downloadingImages.removeAll()
+        retryingPages.removeAll()
+        downloadProgress.removeAll()
+    }
 
     @ObservationIgnored private var localPageRevisions: [Int: String] = [:]
 
@@ -891,13 +910,15 @@ class ReaderViewModel {
         gid: Int64, token: String, pageCount: Int,
         previewSet: PreviewSet?, initialPage: Int?, galleryHint: GalleryInfo? = nil
     ) async {
+        guard canStartImageWork else { return }
         let needsLoad = prepareForGallery(targetGid: gid, targetToken: token)
+        let session = readerImageSession
         if let galleryHint, galleryHint.gid == gid, galleryHint.token == token {
             openingGalleryHint = galleryHint
         }
         if needsLoad {
             await setupLocalGallery()
-            guard !Task.isCancelled else { return }
+            guard canStartImageWork, readerImageSession == session else { return }
             if pageCount > 0 {
                 totalPages = pageCount
             }
@@ -907,13 +928,13 @@ class ReaderViewModel {
             if totalPages == 0, !OfflineGallery.isImported(gid: gid, token: token) {
                 await fetchGalleryInfo()
             }
-            guard !Task.isCancelled, totalPages > 0 else { return }
+            guard canStartImageWork, readerImageSession == session, totalPages > 0 else { return }
             computeSpreads()
         }
 
         // A cached gallery may still open at a different thumbnail or at the
         // saved resume page. Cache identity is not a navigation policy.
-        guard !Task.isCancelled, self.gid == gid, self.token == token else { return }
+        guard canStartImageWork, readerImageSession == session else { return }
         resolveOpeningPage(initialPage)
         if needsLoad {
             await loadCurrentPage()
@@ -989,12 +1010,9 @@ class ReaderViewModel {
     /// UI 会因 totalPages == 0 立即切入 Loading 状态
     private func resetState() {
         appliedOpeningRequest = nil
-        readerImageSession &+= 1
+        retireImageWork()
         horizontalPaging = ReaderPagingCommit()
-        pageTurnTask?.cancel()
-        pageTurnTask = nil
         verticalPositionRequest = nil
-        for page in activeDownloadPages() { cancelDownload(page) }
         // 页面状态
         currentPage = 0
         totalPages = 0
@@ -1012,8 +1030,6 @@ class ReaderViewModel {
         cachedImages.removeAll()
         errorPages.removeAll()
         errorMessages.removeAll()
-        retryingPages.removeAll()
-        downloadProgress.removeAll()
         retryGeneration.removeAll()
 
         // 私有状态
@@ -1021,12 +1037,7 @@ class ReaderViewModel {
         showKeys.removeAll()
         skipHathKeys.removeAll()
         usedSkipHathKeys.removeAll()
-        preloadTask?.cancel()
-        preloadTask = nil
         lastPreloadAnchor = nil
-        loadingPages.removeAll()
-        pageRetryOwners.removeAll()
-        downloadingImages.removeAll()
         downloadDir = nil
         openingGalleryHint = nil
     }
@@ -1035,11 +1046,12 @@ class ReaderViewModel {
 
     /// Read available numbered files first; a directory does not mean the gallery is complete.
     func setupLocalGallery() async {
+        guard canStartImageWork else { return }
         let gallery = gid
         let session = readerImageSession
         let galleryToken = token
         let dir = await AppDownloadRuntime.manager.readerLocalGalleryDirectory(gid: gallery, token: galleryToken)
-        guard !Task.isCancelled, gid == gallery, readerImageSession == session else { return }
+        guard canStartImageWork, gid == gallery, readerImageSession == session else { return }
         downloadDir = dir
     }
 
@@ -1065,6 +1077,8 @@ class ReaderViewModel {
     // MARK: - Network: Gallery Info
 
     func fetchGalleryInfo() async {
+        guard canStartImageWork else { return }
+        let session = readerImageSession
         let site = GalleryActionService.siteBaseURL
         let urlStr = "\(site)g/\(gid)/\(token)/"
         guard let url = URL(string: urlStr) else { return }
@@ -1078,7 +1092,8 @@ class ReaderViewModel {
             let requestedGID = gid
             let requestedToken = token
             let (data, response) = try await Self.session.data(for: request)
-            guard !Task.isCancelled, gid == requestedGID, token == requestedToken,
+            guard canStartImageWork, readerImageSession == session,
+                  gid == requestedGID, token == requestedToken,
                   let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
                   let html = String(data: data, encoding: .utf8) else { return }
             let range = NSRange(html.startIndex..., in: html)
@@ -1109,7 +1124,7 @@ class ReaderViewModel {
 
     private func claimPageMaintenance(_ page: Int) -> PageMaintenanceOwner? {
         // A queued callback must not reclaim work for a page that is no longer selected.
-        guard page == currentPage, !Task.isCancelled else { return nil }
+        guard page == currentPage, canStartImageWork else { return nil }
         pageMaintenanceGeneration &+= 1
         return PageMaintenanceOwner(
             page: page, session: readerImageSession, selection: pageSelectionGeneration,
@@ -1118,7 +1133,7 @@ class ReaderViewModel {
     }
 
     private func canLoadForPageSelection(_ owner: PageMaintenanceOwner) -> Bool {
-        !Task.isCancelled && owner.page == currentPage && owner.session == readerImageSession
+        canStartImageWork && owner.page == currentPage && owner.session == readerImageSession
             && owner.selection == pageSelectionGeneration
     }
 
@@ -1203,13 +1218,14 @@ class ReaderViewModel {
     func downloadImageData(
         _ index: Int, cacheLookup: (@Sendable (Int64, Int) async -> Data?)? = nil
     ) async {
+        guard canStartImageWork else { return }
         if let inFlight = downloadTasks[index] {
             // 已经有人在下这一页，等它就行，不要再发一个请求
             await inFlight.task.value
             return
         }
-        // Task {} 不继承调用方的取消状态：视图消失、预加载被取消，
-        // 都不会再打断已经开始的下载。要停只能显式调 cancelDownload。
+        // The reader owns this task; page-cell and prefetch cancellation
+        // must not reset bytes while the same reader is still visible.
         let identity = UUID()
         let owner = ImageDownloadOwner(
             gallery: gid, session: readerImageSession, retry: retryGeneration[index, default: 0], slot: identity
@@ -1361,9 +1377,8 @@ class ReaderViewModel {
                 //   TLS 握手失败 / DNS 解析失败时裸 session 永远失败 (issue #6)
                 if Self.shouldFallbackToEhAPI(error) {
                     if let data = await fetchFallbackImage(url), !data.isEmpty,
-                       let img = await Task.detached(priority: .userInitiated, operation: {
-                           Self.downsampledImage(data: data)
-                       }).value {
+                       ownsDownload(index, owner),
+                       let img = await Self.decodeAwayFromMainActor({ Self.downsampledImage(data: data) }) {
                         guard ownsDownload(index, owner) else { return }
                         #if DEBUG
                         if let fixture = directResponseFixture {
@@ -1464,9 +1479,7 @@ class ReaderViewModel {
         if let decode {
             image = await decode()
         } else {
-            image = await Task.detached(priority: .userInitiated) {
-                Self.downsampledImage(data: data)
-            }.value
+            image = await Self.decodeAwayFromMainActor { Self.downsampledImage(data: data) }
         }
         guard ownsDownload(index, owner) else { return }
         guard let image else {
@@ -1507,6 +1520,7 @@ class ReaderViewModel {
     func readPageFromDiskCache(
         _ index: Int, lookup: (@Sendable (Int64, Int) async -> Data?)? = nil
     ) async -> ReaderDiskCacheResult {
+        guard canStartImageWork else { return .stale }
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
@@ -1522,15 +1536,7 @@ class ReaderViewModel {
         guard let bytes else { return .missing }
 
         // A decoded disk-cache result can also arrive after a retry or switch.
-        let worker = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled else { return nil as PlatformImage? }
-            return Self.downsampledImage(data: bytes)
-        }
-        let image = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
+        let image = await Self.decodeAwayFromMainActor { Self.downsampledImage(data: bytes) }
         guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return .stale }
         guard let image else { return .missing }
 
@@ -1545,7 +1551,7 @@ class ReaderViewModel {
         _ index: Int,
         cacheLookup: (@Sendable (Int64, Int) async -> Data?)? = nil
     ) async -> ReaderPageExport? {
-        guard index >= 0, index < totalPages else { return nil }
+        guard canStartImageWork, index >= 0, index < totalPages else { return nil }
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
@@ -1569,7 +1575,7 @@ class ReaderViewModel {
     }
 
     private func ownsImageRead(_ index: Int, gallery: Int64, session: UInt64, retry: Int) -> Bool {
-        !Task.isCancelled && gid == gallery && readerImageSession == session
+        canStartImageWork && gid == gallery && readerImageSession == session
             && retryGeneration[index, default: 0] == retry
     }
 
@@ -1603,6 +1609,7 @@ class ReaderViewModel {
         _ index: Int, from url: URL, source: String,
         decode: (@Sendable (URL) -> PlatformImage?)? = nil
     ) async {
+        guard canStartImageWork else { return }
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
@@ -1635,15 +1642,9 @@ class ReaderViewModel {
         let start = ProcessInfo.processInfo.systemUptime
         traceFixtureDecode(index, phase: "start")
         #endif
-        let worker = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled else { return nil as PlatformImage? }
+        let image = await Self.decodeAwayFromMainActor {
             if let decode { return decode(url) }
             return Self.readAndDecodeDownloadedPage(url)
-        }
-        let image = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
         }
         guard ownsImageRead(index, gallery: gallery, session: session, retry: retry),
               imageURLs[index] == source else { return }
@@ -1660,6 +1661,21 @@ class ReaderViewModel {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         traceFixtureDecode(index, phase: "done", duration: ProcessInfo.processInfo.systemUptime - start)
         #endif
+    }
+
+    nonisolated private static func decodeAwayFromMainActor(
+        _ operation: @escaping @Sendable () -> PlatformImage?
+    ) async -> PlatformImage? {
+        guard !Task.isCancelled else { return nil }
+        let worker = Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return nil as PlatformImage? }
+            return operation()
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     nonisolated private static func readAndDecodeDownloadedPage(_ url: URL) -> PlatformImage? {
@@ -1782,7 +1798,7 @@ class ReaderViewModel {
 
     /// 带重试的页面 URL 获取 (最多 5 次)
     func loadPageWithRetry(_ index: Int, resolver: PageResolver? = nil) async {
-        guard !Task.isCancelled, pageRetryOwners[index] == nil else { return }
+        guard canStartImageWork, pageRetryOwners[index] == nil else { return }
         let context = resolutionContext(index)
         let owner = UUID()
         pageRetryOwners[index] = owner
@@ -1816,7 +1832,7 @@ class ReaderViewModel {
     }
 
     func loadPage(_ index: Int, resolver: PageResolver? = nil) async {
-        guard !Task.isCancelled, index >= 0, index < totalPages else { return }
+        guard canStartImageWork, index >= 0, index < totalPages else { return }
         guard imageURLs[index] == nil, loadingPages[index] == nil else { return }
 
         let context = resolutionContext(index)
@@ -1911,6 +1927,7 @@ class ReaderViewModel {
     }
 
     func retryLoadPage(_ index: Int) async {
+        guard canStartImageWork else { return }
         cancelDownload(index)
         if let key = decodedCacheKey(for: index) { Self.imageCache.removeObject(forKey: key) }
         imageURLs[index] = nil
@@ -2000,7 +2017,8 @@ class ReaderViewModel {
     /// 卡死可以发生在任意时刻（取消随时可能来），一次性的 `.task` 只在
     /// 出现时跑一次，之后再卡就没人管了。
     func superviseLoading(of index: Int) async {
-        while !Task.isCancelled {
+        let session = readerImageSession
+        while canStartImageWork && readerImageSession == session {
             if isImageReady(index) || errorPages.contains(index) { return }
             if isStalled(index) {
                 if imageURLs[index] == nil {
@@ -2028,6 +2046,7 @@ class ReaderViewModel {
     ///   2. 按距离排序后分批发出，保证「下一页」永远排在「下五页」前面拿到带宽
     ///   3. 每批之间检查取消，快速连翻时上一轮会被立刻中止
     func preload(around page: Int) async {
+        guard canStartImageWork else { return }
         let budget = effectivePreloadCount
         let restrictLocalDecodes = restrictsSpeculativeLocalDecodes(at: page)
         let visible = restrictLocalDecodes ? protectedVisiblePages(at: page) : []

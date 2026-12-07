@@ -626,6 +626,29 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed)
     }
 
+    @MainActor func testCloseDuringLoadingAndReopenResumesWithoutStaleProgress() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "spread")
+        let indicator = app.descendants(matching: .any)["reader-image-loading"].firstMatch
+        XCTAssertTrue(waitForValue("50%", of: indicator, timeout: 10))
+        let close = app.buttons["reader-close"].firstMatch
+        if !close.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50)).tap()
+        }
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        read.tap()
+        XCTAssertTrue(indicator.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["reader-drawn-spread"].exists)
+        let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
+        XCTAssertTrue(spread.waitForExistence(timeout: 24))
+        XCTAssertTrue(indicator.waitForNonExistence(timeout: 4))
+    }
+
     @MainActor func testDoubleSpreadHasOneIndicatorWhenOneImageFinishesEarlier() throws {
         let app = try openReader(mode: "spread")
         let active = app.descendants(matching: .any).matching(identifier: "reader-image-loading")

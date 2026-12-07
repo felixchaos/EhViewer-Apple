@@ -686,6 +686,74 @@ struct ReaderDiskCacheOwnershipTests {
         #expect(vm.cachedImages[0] == nil)
     }
 
+    @Test func closingReaderRetiresOnlyItsWorkAndReopenRejectsLateResults() async {
+        let firstReader = ReaderViewModel()
+        let otherReader = ReaderViewModel()
+        firstReader.gid = 900010001015
+        otherReader.gid = firstReader.gid
+        firstReader.startPageInput()
+        otherReader.startPageInput()
+        let old = HeldReaderCacheLookup()
+        let other = HeldReaderCacheLookup()
+        let new = HeldReaderCacheLookup()
+
+        let oldTask = Task { await firstReader.downloadImageData(0, cacheLookup: { _, _ in await old.read() }) }
+        await old.waitUntilStarted()
+        let otherTask = Task { await otherReader.downloadImageData(0, cacheLookup: { _, _ in await other.read() }) }
+        await other.waitUntilStarted()
+        firstReader.downloadProgress[0] = 0.6
+        firstReader.stopPageInput()
+
+        #expect(firstReader.activeDownloadPages().isEmpty)
+        #expect(firstReader.downloadProgress.isEmpty)
+        #expect(otherReader.activeDownloadPages() == [0])
+        await firstReader.downloadImageData(0, cacheLookup: { _, _ in
+            Issue.record("A retired reader may not schedule new image work.")
+            return nil
+        })
+
+        firstReader.startPageInput()
+        let newTask = Task { await firstReader.downloadImageData(0, cacheLookup: { _, _ in await new.read() }) }
+        await new.waitUntilStarted()
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")!
+        await old.finish(with: png)
+        await oldTask.value
+        #expect(firstReader.activeDownloadPages() == [0])
+        #expect(firstReader.cachedImages[0] == nil)
+        #expect(firstReader.errorPages.isEmpty)
+        await new.finish(with: png)
+        await newTask.value
+        #expect(firstReader.cachedImages[0] != nil)
+        await other.finish()
+        await otherTask.value
+        firstReader.stopPageInput()
+        otherReader.stopPageInput()
+    }
+
+    @Test func cancellingACellWaitKeepsTheSameReadersTaskAlive() async {
+        let reader = ReaderViewModel()
+        reader.gid = 900010001016
+        reader.startPageInput()
+        let source = HeldReaderCacheLookup()
+        let visibleCell = Task { await reader.downloadImageData(0, cacheLookup: { _, _ in await source.read() }) }
+        await source.waitUntilStarted()
+        let slot = reader.imageDownloadOwner(for: 0)?.slot
+        visibleCell.cancel()
+        #expect(reader.imageDownloadOwner(for: 0)?.slot == slot)
+        let nextCell = Task {
+            await reader.downloadImageData(0, cacheLookup: { _, _ in
+                Issue.record("A reappearing page must join the pending bytes, not start a second request.")
+                return nil
+            })
+        }
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")!
+        await source.finish(with: png)
+        await visibleCell.value
+        await nextCell.value
+        #expect(reader.cachedImages[0] != nil)
+        reader.stopPageInput()
+    }
+
     @Test func cancelledLookupCannotDropItsReplacementTaskSlot() async {
         let vm = ReaderViewModel()
         vm.gid = 900010001013
