@@ -1381,12 +1381,14 @@ final class FavoritesOfflineUITests: XCTestCase {
         let localTitle = localRow.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(localTitle.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(localTitle.isHittable, app.debugDescription)
+        XCTAssertTrue(localRow.images["gallery-row-favorite-membership"].firstMatch.waitForExistence(timeout: 5))
         localTitle.tap()
         XCTAssertTrue(heart.waitForExistence(timeout: 8), app.debugDescription)
         expectSelection(true, heart: heart)
         heart.tap()
         expectSelection(false, heart: heart)
         back(app)
+        XCTAssertTrue(localRow.waitForNonExistence(timeout: 5))
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
         tab("历史", in: app)
         XCTAssertTrue(app.staticTexts["阅读历史"].waitForExistence(timeout: 6))
@@ -1555,7 +1557,16 @@ final class FavoritesOfflineUITests: XCTestCase {
         tab("历史", in: app)
         let historyList = app.collectionViews["history-compact-list"].firstMatch
         let importedRead = historyList.staticTexts["Imported reading 54"].firstMatch
-        XCTAssertTrue(importedRead.waitForExistence(timeout: 8))
+        if !clearResume {
+            // Existing more-recent fixture rows can put the imported records
+            // below the initial viewport. Find the actual imported entry.
+            app.buttons["history-search-toggle"].firstMatch.tap()
+            let search = app.textFields["history-search-field"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            search.typeText("Imported reading 54")
+        }
+        XCTAssertTrue(importedRead.waitForExistence(timeout: 8), app.debugDescription)
+        if !clearResume { app.buttons["取消"].firstMatch.tap() }
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "历史")).firstMatch.exists)
         if clearResume {
             XCTAssertTrue(app.staticTexts["Reimported previous reading"].firstMatch.exists)

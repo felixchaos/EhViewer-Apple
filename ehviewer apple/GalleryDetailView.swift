@@ -379,16 +379,6 @@ struct GalleryDetailView: View {
             // committed session should replace a loaded snapshot.
             await vm.activate(scope)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .galleryFavoriteChanged)) { note in
-            if note.userInfo?["localBulk"] as? Bool == true {
-                let local = try? EhDatabase.shared.containsLocalFavorite(gid: gallery.gid)
-                vm.favoriteDidChange(local: local, cloudSlot: nil)
-                return
-            }
-            guard note.userInfo?["gid"] as? Int64 == gallery.gid else { return }
-            vm.favoriteDidChange(local: note.userInfo?["local"] as? Bool,
-                                 cloudSlot: note.userInfo?["cloudSlot"] as? Int)
-        }
         .task(id: downloadObservation) { [key = downloadObservation] in
             await downloadStatus.observe(key)
         }
@@ -827,14 +817,14 @@ struct GalleryDetailView: View {
             .layoutPriority(1)
 
             EhSquareIconButton(
-                symbol: vm.isFavorited ? "heart.fill" : "heart",
-                tint: vm.isFavorited ? EhColor.danger : EhColor.label
+                symbol: isFavorited ? "heart.fill" : "heart",
+                tint: isFavorited ? EhColor.danger : EhColor.label
             ) {
                 toggleFavorite()
             }
-            .disabled(vm.isRefreshing)
+            .disabled(vm.isRefreshing || vm.favoriteMutationInFlight)
             .accessibilityIdentifier("gallery-detail-favorite")
-            .accessibilityAddTraits(vm.isFavorited ? .isSelected : [])
+            .accessibilityAddTraits(isFavorited ? .isSelected : [])
             // 对齐 Android: 长按收藏始终弹出收藏夹选择，即使已设默认
             .onLongPressGesture { showFavoritePicker = true }
 
@@ -860,10 +850,12 @@ struct GalleryDetailView: View {
         }
     }
 
+    private var isFavorited: Bool { vm.isFavorited(in: detailScope) }
+
     private func toggleFavorite() {
-        guard !vm.isRefreshing else { return }
+        guard !vm.isRefreshing, !vm.favoriteMutationInFlight else { return }
         Haptics.impact()
-        if vm.isFavorited {
+        if isFavorited {
             Task { await vm.removeFavorite(gid: gallery.gid, token: gallery.token) }
         } else {
             let defaultSlot = AppSettings.shared.defaultFavSlot
@@ -1306,9 +1298,7 @@ class GalleryDetailViewModel {
     private var loadedDetailScope: GalleryDetailScope?
     var errorMessage: String?
     var detail: GalleryDetail?
-    private var favoriteMutationInFlight = false
-    private(set) var favoriteState = GalleryActionService.FavoriteState(local: false, cloud: false)
-    var isFavorited: Bool { favoriteState.isFavorited }
+    private(set) var favoriteMutationInFlight = false
     private var detailLifetime = UUID()
     private var ratingRequestID: UUID?
     var ratingPending: Bool { ratingRequestID != nil }
@@ -1370,7 +1360,6 @@ class GalleryDetailViewModel {
         isLoading = false
         errorMessage = nil
         detail = nil
-        favoriteState = .init(local: false, cloud: false)
         hasReadingProgress = false
         processedComments = []
     }
@@ -1387,8 +1376,7 @@ class GalleryDetailViewModel {
 
     func loadDetail(
         gid: Int64, token: String, forceReload: Bool = false,
-        fetchDetail: ((String) async throws -> GalleryDetail)? = nil,
-        readLocalFavorite: (() throws -> Bool)? = nil
+        fetchDetail: ((String) async throws -> GalleryDetail)? = nil
     ) async {
         guard !isLoading, !forceReload || canRefreshDetail else { return }
         let requestID = UUID()
@@ -1447,8 +1435,6 @@ class GalleryDetailViewModel {
                 $0.info.token == token ? $0 : nil
             } ?? result : result
             loadedDetailScope = scope
-            applyFavoriteState(gid: gid, cloud: self.detail?.isFavorited ?? result.isFavorited,
-                               readLocal: readLocalFavorite)
             preprocessComments(self.detail?.comments.comments ?? result.comments.comments)
             checkReadingProgress(gid: gid)
         } catch {
@@ -1461,17 +1447,10 @@ class GalleryDetailViewModel {
         }
     }
 
-    private func applyFavoriteState(gid: Int64, cloud: Bool, readLocal: (() throws -> Bool)?) {
-        if let readLocal {
-            favoriteState = GalleryActionService.favoriteState(cloud: cloud, readLocal: readLocal)
-        } else {
-            favoriteState = GalleryActionService.shared.favoriteState(gid: gid, cloud: cloud)
-        }
-    }
-
-    func favoriteDidChange(local: Bool?, cloudSlot: Int?) {
-        if let local { favoriteState.local = local }
-        if let cloudSlot { favoriteState.cloud = cloudSlot >= 0 }
+    func isFavorited(in scope: GalleryDetailScope, cache: GalleryStatusCache = .shared) -> Bool {
+        let detailCloudFavorite = hasCurrentDetail(scope) && (detail?.isFavorited ?? false)
+        return cache.isLocallyFavorited(gid: scope.gid)
+            || cache.isCloudFavorited(gid: scope.gid, fallback: detailCloudFavorite)
     }
 
     func addFavorite(gid: Int64, token: String, slot: Int) async {
@@ -1483,7 +1462,6 @@ class GalleryDetailViewModel {
         do {
             try await actions.addFavorite(gid: gid, token: token, slot: slot, context: context)
             guard actions.isCurrentCloudFavoriteContext(context) else { return }
-            favoriteDidChange(local: nil, cloudSlot: slot)
             Haptics.success()
         } catch {
             // The shared service reports failure without changing the existing heart.
@@ -1492,9 +1470,7 @@ class GalleryDetailViewModel {
 
     func addLocalFavorite(gallery: GalleryInfo) {
         guard !favoriteMutationInFlight else { return }
-        if GalleryActionService.shared.addLocalFavorite(gallery: gallery) {
-            favoriteDidChange(local: true, cloudSlot: nil)
-        }
+        GalleryActionService.shared.addLocalFavorite(gallery: gallery)
     }
 
     func removeFavorite(gid: Int64, token: String) async {
@@ -1505,12 +1481,7 @@ class GalleryDetailViewModel {
         let context = actions.cloudFavoriteContext
         do {
             let location = try await actions.removeFavorite(gid: gid, token: token, context: context)
-            switch location {
-            case .local: favoriteDidChange(local: false, cloudSlot: nil)
-            case .cloud:
-                guard actions.isCurrentCloudFavoriteContext(context) else { return }
-                favoriteDidChange(local: nil, cloudSlot: -1)
-            }
+            if location == .cloud, !actions.isCurrentCloudFavoriteContext(context) { return }
             Haptics.impact()
         } catch {
             // The shared service reports failure without changing the existing heart.

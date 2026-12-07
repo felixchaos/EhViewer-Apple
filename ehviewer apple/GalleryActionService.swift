@@ -23,20 +23,6 @@ final class GalleryActionService {
 
     // MARK: - 收藏
 
-    struct FavoriteState: Equatable {
-        var local: Bool
-        var cloud: Bool
-        var isFavorited: Bool { local || cloud }
-    }
-
-    func favoriteState(gid: Int64, cloud: Bool) -> FavoriteState {
-        Self.favoriteState(cloud: cloud, readLocal: { try EhDatabase.shared.containsLocalFavorite(gid: gid) })
-    }
-
-    static func favoriteState(cloud: Bool, readLocal: () throws -> Bool) -> FavoriteState {
-        FavoriteState(local: (try? readLocal()) ?? false, cloud: cloud)
-    }
-
     enum FavoriteLocation: Equatable { case local, cloud }
 
     /// Prefer removing a local copy without touching the network. If both copies
@@ -147,7 +133,6 @@ final class GalleryActionService {
         record.simpleLanguage = gallery.simpleLanguage
         do {
             try EhDatabase.shared.insertLocalFavorite(record)
-            postFavoriteUpdate(gid: gallery.gid, local: true)
             EhToast.success("已添加至本地收藏")
             return true
         } catch {
@@ -181,14 +166,6 @@ final class GalleryActionService {
 
     func removeLocalFavorite(gid: Int64) throws {
         try EhDatabase.shared.deleteLocalFavorite(gid: gid)
-        postFavoriteUpdate(gid: gid, local: false)
-    }
-
-    /// A single notification for an atomic bulk import, without one reload per row.
-    func localFavoritesDidImport() {
-        GalleryStatusCache.shared.reloadLocalFavorites()
-        NotificationCenter.default.post(name: .galleryFavoriteChanged, object: nil,
-                                        userInfo: ["localBulk": true])
     }
 
     func recordCloudFavorite(gid: Int64, slot: Int) {
@@ -198,14 +175,9 @@ final class GalleryActionService {
             GalleryCache.shared.putDetail(cached)
         }
         GalleryCache.shared.clearListCache()
-        postFavoriteUpdate(gid: gid, cloudSlot: slot)
-    }
-
-    private func postFavoriteUpdate(gid: Int64, local: Bool? = nil, cloudSlot: Int? = nil) {
-        var data: [String: Any] = ["gid": gid]
-        if let local { data["local"] = local }
-        if let cloudSlot { data["cloudSlot"] = cloudSlot }
-        NotificationCenter.default.post(name: .galleryFavoriteChanged, object: nil, userInfo: data)
+        GalleryStatusCache.shared.recordCloudSlot(slot, gid: gid)
+        NotificationCenter.default.post(name: .galleryCloudFavoriteChanged, object: nil,
+                                        userInfo: ["gid": gid, "cloudSlot": slot])
     }
 
     // MARK: - 下载
@@ -317,11 +289,7 @@ final class GalleryActionService {
 
 extension Notification.Name {
     /// 画廊收藏状态变化 (userInfo: gid, favorited, slot?)
-    static let galleryFavoriteChanged = Notification.Name("galleryFavoriteChanged")
-    /// 画廊下载状态变化 (userInfo: gid, downloading)
-    ///
-    /// 此前只有收藏有通知，下载没有：点了下载之后下载页、列表行全都不动，
-    /// 得杀进程重进才看得到。
-    /// 浏览/阅读历史变化 (userInfo: gid)
+    static let galleryCloudFavoriteChanged = Notification.Name("galleryCloudFavoriteChanged")
+    /// 首页续读目标变化。
     static let continueReadingChanged = Notification.Name("continueReadingChanged")
 }

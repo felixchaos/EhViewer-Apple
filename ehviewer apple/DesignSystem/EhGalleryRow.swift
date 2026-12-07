@@ -247,6 +247,8 @@ struct EhGalleryRow: View {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(EhColor.danger)
+                        .accessibilityLabel("已收藏")
+                        .accessibilityIdentifier("gallery-row-favorite-membership")
                 }
                 ForEach(meta) { item in
                     Text(item.text)

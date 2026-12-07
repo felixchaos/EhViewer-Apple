@@ -17,32 +17,22 @@ final class GalleryStatusCache {
     private var changedCloudSlots: [Int64: Int] = [:]
     private var cloudFavoriteGeneration = UUID()
     @ObservationIgnored private var downloadMembershipTask: Task<Void, Never>?
-
-    private init() {
-        NotificationCenter.default.addObserver(
-            forName: .galleryFavoriteChanged, object: nil, queue: .main
-        ) { [weak self] note in
-            guard let gid = note.userInfo?["gid"] as? Int64 else { return }
-            let local = note.userInfo?["local"] as? Bool
-            let cloudSlot = note.userInfo?["cloudSlot"] as? Int
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let local {
-                    if local { self.favoritedGids.insert(gid) }
-                    else { self.favoritedGids.remove(gid) }
-                }
-                if let cloudSlot { self.changedCloudSlots[gid] = cloudSlot }
-            }
-        }
-    }
+    @ObservationIgnored private var localFavoriteMembershipTask: Task<Void, Never>?
 
     func isDownloaded(gid: Int64) -> Bool { downloadedGids.contains(gid) }
-    func isFavorited(gid: Int64) -> Bool { favoritedGids.contains(gid) }
+    func isLocallyFavorited(gid: Int64) -> Bool { favoritedGids.contains(gid) }
 
-    /// 已收藏 = 云端收藏夹里有，或本地收藏里有。
-    /// 对齐 Android：本地收藏和云端收藏在列表上是同一个心形标记。
+    func isCloudFavorited(gid: Int64, fallback: Bool) -> Bool {
+        changedCloudSlots[gid].map { $0 >= 0 } ?? fallback
+    }
+
     func isFavorited(_ gallery: GalleryInfo) -> Bool {
-        (changedCloudSlots[gallery.gid] ?? gallery.favoriteSlot) >= 0 || favoritedGids.contains(gallery.gid)
+        isLocallyFavorited(gid: gallery.gid)
+            || isCloudFavorited(gid: gallery.gid, fallback: gallery.favoriteSlot >= 0)
+    }
+
+    func recordCloudSlot(_ slot: Int, gid: Int64) {
+        changedCloudSlots[gid] = slot
     }
 
     var cloudFavoriteContext: CloudFavoriteContext {
@@ -61,16 +51,22 @@ final class GalleryStatusCache {
         UserDefaults.standard.removeObject(forKey: "fav_last_sync")
     }
 
-    func reloadLocalFavorites() {
-        if let records = try? EhDatabase.shared.getAllLocalFavorites() {
-            favoritedGids = Set(records.map(\.gid))
+    func observeLocalFavoriteMembership(in database: EhDatabase) async {
+        do {
+            for try await ids in database.observeLocalFavoriteIDs() {
+                guard !Task.isCancelled else { return }
+                if favoritedGids != ids { favoritedGids = ids }
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            debugLog("[Favorites] Badge observation failed: \(error)")
         }
     }
 
-    /// One process-wide observer, even when multiple windows are mounted.
+    /// One process-wide observer per source, even when multiple windows are mounted.
     func activate() {
         guard downloadMembershipTask == nil else { return }
-        reloadLocalFavorites()
+        localFavoriteMembershipTask = Task { await observeLocalFavoriteMembership(in: .shared) }
         downloadMembershipTask = Task { [weak self] in
             let manager = AppDownloadRuntime.manager
             for await _ in await manager.observeRegisteredDownloads() {

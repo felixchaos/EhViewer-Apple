@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 import EhModels
 import EhCookie
-import EhDatabase
+@testable import EhDatabase
 #if os(iOS)
 import UIKit
 #endif
@@ -92,7 +92,7 @@ struct FavoriteRegressionTests {
         }
         #expect(try db.containsLocalFavorite(gid: gid))
         let gallery = GalleryInfo(gid: gid, token: "unused", favoriteSlot: -1)
-        #expect(!GalleryStatusCache.shared.isFavorited(gallery))
+        #expect(!GalleryStatusCache.shared.isCloudFavorited(gid: gid, fallback: false))
         let current = actions.cloudFavoriteContext
         try await actions.moveLocalFavoriteToCloud(gid: gid, token: "unused", slot: 4, context: current) {}
         #expect(!(try db.containsLocalFavorite(gid: gid)))
@@ -100,52 +100,77 @@ struct FavoriteRegressionTests {
         await credentials.signOutAndWait()
     }
 
-    @Test func warmAndColdDetailsUseLiveLocalState() async {
+    private func waitForLocalFavorite(_ expected: Bool, cache: GalleryStatusCache, gid: Int64) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while cache.isLocallyFavorited(gid: gid) != expected, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(cache.isLocallyFavorited(gid: gid) == expected)
+    }
+
+    @Test func warmAndColdDetailsUseLiveLocalState() async throws {
         let gid: Int64 = -189321
         defer { GalleryCache.shared.removeDetail(gid: gid) }
-        let synthetic = GalleryDetail(info: GalleryInfo(gid: gid, token: "unused"))
-        var savedLocal = true
+        let gallery = GalleryInfo(gid: gid, token: "unused")
+        let synthetic = GalleryDetail(info: gallery)
+        let db = try EhDatabase(inMemory: true)
+        let cache = GalleryStatusCache()
+        let observer = Task { await cache.observeLocalFavoriteMembership(in: db) }
+        defer { observer.cancel() }
+        let scope = GalleryDetailScope(gid: gid, token: gallery.token,
+                                       session: GalleryActionService.shared.cloudFavoriteContext)
         var calls = 0
         let vm = GalleryDetailViewModel()
-        await vm.loadDetail(gid: gid, token: "unused", fetchDetail: { _ in calls += 1; return synthetic },
-                            readLocalFavorite: { savedLocal })
-        #expect(vm.isFavorited)
-        #expect(vm.favoriteState.local && !vm.favoriteState.cloud)
+        await vm.loadDetail(gid: gid, token: gallery.token, fetchDetail: { _ in calls += 1; return synthetic })
+        #expect(!vm.isFavorited(in: scope, cache: cache))
+
+        try db.insertLocalFavorite(.init(gid: gid, token: gallery.token, title: "Fixture"))
+        try await waitForLocalFavorite(true, cache: cache, gid: gid)
+        #expect(vm.isFavorited(in: scope, cache: cache))
+        #expect(cache.isFavorited(gallery))
         #expect(calls == 1)
 
         vm.reset()
-        await vm.loadDetail(gid: gid, token: "unused", fetchDetail: { _ in calls += 1; return synthetic },
-                            readLocalFavorite: { savedLocal })
-        #expect(vm.isFavorited)
+        await vm.loadDetail(gid: gid, token: gallery.token, fetchDetail: { _ in calls += 1; return synthetic })
+        #expect(vm.isFavorited(in: scope, cache: cache))
         #expect(calls == 1)
 
-        savedLocal = false
-        vm.reset()
-        await vm.loadDetail(gid: gid, token: "unused", fetchDetail: { _ in calls += 1; return synthetic },
-                            readLocalFavorite: { savedLocal })
-        #expect(!vm.isFavorited)
+        try db.deleteLocalFavorite(gid: gid)
+        try await waitForLocalFavorite(false, cache: cache, gid: gid)
+        #expect(!vm.isFavorited(in: scope, cache: cache))
+        #expect(!cache.isFavorited(gallery))
         #expect(calls == 1)
     }
 
-    @Test func cachedCloudAndLocalStateAreIndependent() async {
+    @Test func cachedCloudAndLocalStateAreIndependent() async throws {
         let gid: Int64 = -189322
         defer {
             GalleryCache.shared.removeDetail(gid: gid)
             GalleryStatusCache.shared.resetCloudState()
         }
-        GalleryCache.shared.putDetail(GalleryDetail(info: GalleryInfo(gid: gid, token: "unused"),
-                                                    isFavorited: true))
+        let db = try EhDatabase(inMemory: true)
+        let cache = GalleryStatusCache()
+        let observer = Task { await cache.observeLocalFavoriteMembership(in: db) }
+        defer { observer.cancel() }
+        let gallery = GalleryInfo(gid: gid, token: "unused")
+        let current = GalleryActionService.shared.cloudFavoriteContext
+        let scope = GalleryDetailScope(gid: gid, token: gallery.token, session: current)
+        GalleryCache.shared.putDetail(GalleryDetail(info: gallery, isFavorited: true))
         let vm = GalleryDetailViewModel()
-        await vm.loadDetail(gid: gid, token: "unused", fetchDetail: { _ in
+        await vm.loadDetail(gid: gid, token: gallery.token, fetchDetail: { _ in
             Issue.record("Cached detail unexpectedly fetched")
             return GalleryDetail()
-        }, readLocalFavorite: { true })
-        #expect(vm.favoriteState.local && vm.favoriteState.cloud)
-        vm.favoriteDidChange(local: false, cloudSlot: nil)
-        #expect(vm.isFavorited)
+        })
+        try db.insertLocalFavorite(.init(gid: gid, token: gallery.token, title: "Fixture"))
+        try await waitForLocalFavorite(true, cache: cache, gid: gid)
+        #expect(vm.isFavorited(in: scope, cache: cache))
+        try db.deleteLocalFavorite(gid: gid)
+        try await waitForLocalFavorite(false, cache: cache, gid: gid)
+        #expect(vm.isFavorited(in: scope, cache: cache))
+
         GalleryActionService.shared.recordCloudFavorite(gid: gid, slot: -1)
-        vm.favoriteDidChange(local: nil, cloudSlot: -1)
-        #expect(!vm.isFavorited)
+        cache.recordCloudSlot(-1, gid: gid)
+        #expect(!vm.isFavorited(in: scope, cache: cache))
         #expect(GalleryCache.shared.getDetail(gid: gid)?.isFavorited == false)
     }
 

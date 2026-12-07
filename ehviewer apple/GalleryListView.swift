@@ -448,7 +448,7 @@ struct GalleryListView: View {
         .onChange(of: viewModel.galleries) { _, list in
             visibleGalleries?.wrappedValue = list
         }
-        .onReceive(NotificationCenter.default.publisher(for: .galleryFavoriteChanged)) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .galleryCloudFavoriteChanged)) { notification in
             // 收藏状态同步: 详情页收藏/取消收藏后，列表内对应画廊的收藏标记实时更新，无需刷新
             guard let userInfo = notification.userInfo,
                   let gid = userInfo["gid"] as? Int64 else { return }

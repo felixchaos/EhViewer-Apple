@@ -340,6 +340,12 @@ public final class EhDatabase: Sendable {
         }.values(in: dbQueue, bufferingPolicy: .bufferingNewest(1)))
     }
 
+    public func observeLocalFavoriteIDs() -> LibraryObservation<Set<Int64>> {
+        LibraryObservation(source: ValueObservation.tracking { db in
+            Set(try Int64.fetchAll(db, sql: "SELECT gid FROM localFavorite"))
+        }.values(in: dbQueue, bufferingPolicy: .bufferingNewest(1)))
+    }
+
     public func deleteLocalFavorite(gid: Int64) throws {
         try dbQueue.write { db in
             _ = try LocalFavoriteRecord.deleteOne(db, key: gid)
