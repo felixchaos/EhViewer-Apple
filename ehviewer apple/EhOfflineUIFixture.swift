@@ -171,6 +171,17 @@ enum EhOfflineUIFixture {
     private static var coverSearchAttempts = 0
     private static var coverAppendAttempts = 0
 
+    static var coverSearchSessionFixture: Bool { galleryInfoMode == "cover-search-session" }
+    private static var coverSessionRotated = false
+
+    static func rotateCoverSearchSession() {
+        guard coverSearchSessionFixture else { return }
+        coverSessionRotated = true
+        AccountProfileStore.shared.broadcastSessionChange()
+        seedCoverSearch()
+        GalleryCache.shared.putDetail(.init(info: galleryInfoChild))
+    }
+
     static func coverSearchFirstPage(image: Data) async throws -> GalleryListResult? {
         guard enabled else { return nil }
         guard coverSearchFixtureURL != nil, galleryInfoMode != "cover-search-missing",
@@ -178,6 +189,9 @@ enum EhOfflineUIFixture {
         coverSearchAttempts += 1
         let attempt = coverSearchAttempts
         try await Task.sleep(for: .milliseconds(350))
+        if coverSearchSessionFixture && coverSessionRotated {
+            return GalleryListResult(galleries: [secondCoverMatch], pages: -1)
+        }
         if galleryInfoMode == "cover-search-retry", attempt == 1 { throw CoverSearchFixtureError.rejected }
         let cursor = galleryInfoMode == "cover-search-untrusted"
             ? "https://fixture.invalid/?f_shash=atlas&next=42" : "/?f_shash=atlas&next=42"
@@ -186,8 +200,14 @@ enum EhOfflineUIFixture {
 
     static func coverSearchNextPage(url: URL) async throws -> GalleryListResult? {
         guard enabled else { return nil }
-        guard galleryInfoMode == "cover-search-retry", url.absoluteString == "https://e-hentai.org/?f_shash=atlas&next=42" else {
+        guard galleryInfoMode == "cover-search-retry" || coverSearchSessionFixture,
+              url.absoluteString == "https://e-hentai.org/?f_shash=atlas&next=42" else {
             throw CoverSearchFixtureError.rejected
+        }
+        if coverSearchSessionFixture {
+            // A network task already dispatched can complete despite retirement.
+            await Task.detached { try? await Task.sleep(for: .seconds(5)) }.value
+            return GalleryListResult(galleries: [secondCoverMatch], pages: -1)
         }
         coverAppendAttempts += 1
         if coverAppendAttempts == 1 { throw CoverSearchFixtureError.rejected }

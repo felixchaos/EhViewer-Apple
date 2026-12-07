@@ -308,6 +308,32 @@ struct GalleryAuxiliaryRecoveryTests {
         GalleryCache.shared.removeDetail(gid: gid)
     }
 
+    @Test func coverSearchRetirementRejectsLatePageEvenIfSiteReturns() async {
+        let old = GalleryCoverSearchSession()
+        let new = GalleryCoverSearchSession()
+        let started = Gate(), release = Gate()
+        await old.loadInitial(site: .eHentai, isCurrent: { true }) {
+            .init(galleries: [.init(gid: 1)], pages: -1, nextHref: "/?f_shash=atlas&next=42")
+        }
+        let finishing = Task {
+            await old.loadMore(attempt: 1, site: .eHentai, isCurrent: { true }) { url in
+                #expect(url.absoluteString == "https://e-hentai.org/?f_shash=atlas&next=42")
+                started.open()
+                await release.wait()
+                return .init(galleries: [.init(gid: 2)], pages: -1)
+            }
+        }
+        await started.wait()
+        old.retire()
+        await new.loadInitial(site: .eHentai, isCurrent: { true }) {
+            .init(galleries: [.init(gid: 3)], pages: -1)
+        }
+        release.open()
+        await finishing.value
+        #expect(old.galleries.isEmpty && old.nextURL == nil && !old.appending)
+        #expect(new.galleries.map(\.gid) == [3])
+    }
+
     private final class Gate {
         private var opened = false
         private var waiter: CheckedContinuation<Void, Never>?

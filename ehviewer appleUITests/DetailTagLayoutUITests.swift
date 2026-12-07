@@ -676,6 +676,35 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testCoverSearchRetiresPendingPaginationOnAccountSwitch() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("cover-search-session")
+        let entry = try openCoverSearchDetail(app)
+        entry.tap()
+
+        let original = app.buttons["cover-search-result-900010019003"].firstMatch
+        let fresh = app.buttons["cover-search-result-900010019004"].firstMatch
+        let next = app.buttons["cover-search-next"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        next.tap()
+        let change = app.buttons["cover-search-fixture-switch-session"].firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 3))
+        change.tap()
+        let ended = app.descendants(matching: .any)["cover-search-session-ended"].firstMatch
+        XCTAssertTrue(ended.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(original.exists)
+        XCTAssertFalse(next.exists)
+        XCTAssertTrue(ended.isHittable)
+
+        app.navigationBars["封面搜索"].buttons.firstMatch.tap()
+        XCTAssertTrue(entry.isHittable)
+        entry.tap()
+        XCTAssertTrue(fresh.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(original.exists)
+        XCTAssertFalse(next.exists)
+    }
+
     @MainActor func testWideCoverSearchRejectsForeignCursorAndHandlesMissingCache() throws {
         #if os(iOS)
         continueAfterFailure = false

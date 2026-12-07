@@ -259,8 +259,9 @@ struct GalleryDetailView: View {
                         similarityAction(GallerySimilarity.resolve(detail))
                         if detail.info.gid > 0, let url = detailCoverURL {
                             Button {
-                                openDetailChild(.coverSearch(.init(url: url, site: AppSettings.shared.gallerySite,
-                                                                 fixCoverLink: AppSettings.shared.fixThumbUrl)))
+                                openDetailChild(.coverSearch(.init(url: url, site: GallerySiteSession.effectiveSite,
+                                    fixCoverLink: AppSettings.shared.fixThumbUrl,
+                                    context: GalleryActionService.shared.cloudFavoriteContext)))
                             } label: {
                                 Label("封面搜索", systemImage: "photo.badge.magnifyingglass")
                                     .font(EhFont.body)
