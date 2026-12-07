@@ -264,7 +264,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         }
 
         XCTAssertTrue(page2.waitForExistence(timeout: 7))
-        XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        hideReaderChrome(in: app)
         func set(_ toggle: XCUIElement, to enabled: Bool) {
             let value = enabled ? "1" : "0"
             if toggle.value as? String != value {
@@ -302,6 +302,65 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testReaderBatteryDisplayTogglesAndSurvivesReopening() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", compactTapFixture: true, batteryFixture: true)
+        let sample = app.staticTexts.matching(NSPredicate(format: "label == %@", "61%")).firstMatch
+        let battery = app.switches["reader-settings-show-battery"].firstMatch
+        let done = app.buttons["reader-settings-done"]
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.67))
+        let close = app.buttons["reader-close"]
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        let page = app.staticTexts["Fixture page 2"]
+        XCTAssertTrue(page.waitForExistence(timeout: 6))
+        hideReaderChrome(in: app)
+
+        func setDisplay(_ enabled: Bool) {
+            upper.tap()
+            XCTAssertTrue(done.waitForExistence(timeout: 5))
+            for _ in 0..<3 where !battery.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(battery.isHittable, app.debugDescription)
+            let value = enabled ? "1" : "0"
+            if battery.value as? String != value {
+                battery.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            }
+            XCTAssertEqual(battery.value as? String, value)
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        }
+
+        setDisplay(true)
+        XCTAssertTrue(sample.waitForExistence(timeout: 4), app.debugDescription)
+        setDisplay(false)
+        XCTAssertTrue(sample.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(page.exists)
+        setDisplay(true)
+        XCTAssertTrue(sample.waitForExistence(timeout: 4), app.debugDescription)
+        lower.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        XCTAssertFalse(sample.exists)
+        read.tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 6))
+        hideReaderChrome(in: app)
+        XCTAssertTrue(sample.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(page.exists)
+    }
+
+    @MainActor private func hideReaderChrome(in app: XCUIApplication) {
+        let close = app.buttons["reader-close"]
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60))
+        for _ in 0..<3 {
+            if !close.exists { return }
+            // If the seek panel timed out, the first tap reveals it; the next hides the chrome.
+            center.tap()
+            if close.waitForNonExistence(timeout: 1.5) { return }
+        }
+        XCTAssertFalse(close.exists, app.debugDescription)
     }
 
     /// Exercise the tablet-only tap map on an offline landscape simulator.
@@ -696,7 +755,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
 
     @MainActor private func openReader(mode: String, splitCenter: Bool = false, legacy: Bool = false,
                                            autoPage: String? = nil, compactTapFixture: Bool = false,
-                                           fit: Bool = false) throws -> XCUIApplication {
+                                           fit: Bool = false, batteryFixture: Bool = false) throws -> XCUIApplication {
         if !splitCenter && autoPage == nil && !compactTapFixture {
             try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_LOADING"] == "1")
         }
@@ -713,6 +772,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
             app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
             app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
         }
+        if batteryFixture { app.launchEnvironment["EH_FIXTURE_READER_BATTERY"] = "1" }
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         if fit { app.launchArguments += ["-page_scaling", "3"] }
         app.launch()

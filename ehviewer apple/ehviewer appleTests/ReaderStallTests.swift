@@ -1620,15 +1620,15 @@ struct ReaderSharedMemorySpreadTests {
 }
 
 @MainActor
-struct ReaderIdleTimerOwnershipTests {
+struct ReaderSystemFlagOwnershipTests {
     @MainActor private final class IdleFlag {
         var value: Bool
         var writes: [Bool] = []
 
         init(_ value: Bool = false) { self.value = value }
 
-        func makeOwnership() -> ReaderIdleTimerOwnership {
-            ReaderIdleTimerOwnership(readFlag: { self.value }, writeFlag: {
+        func makeOwnership() -> ReaderSystemFlagOwnership {
+            ReaderSystemFlagOwnership(readFlag: { self.value }, writeFlag: {
                 self.writes.append($0)
                 self.value = $0
             })
@@ -1639,17 +1639,17 @@ struct ReaderIdleTimerOwnershipTests {
         let flag = IdleFlag()
         let ownership = flag.makeOwnership()
         let reader = UUID()
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: false)
+        ownership.update(reader, requested: false)
         #expect(flag.writes.isEmpty)
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: true)
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: true)
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: false)
+        ownership.update(reader, requested: true)
+        ownership.update(reader, requested: true)
+        ownership.update(reader, requested: false)
         #expect(flag.writes == [true, false])
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: true)
-        ownership.update(reader, isVisible: true, sceneIsActive: false, keepAwake: true)
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: true)
+        ownership.update(reader, requested: true)
+        ownership.update(reader, requested: false)
+        ownership.update(reader, requested: true)
         ownership.remove(reader)
-        ownership.update(reader, isVisible: false, sceneIsActive: true, keepAwake: true)
+        ownership.update(reader, requested: false)
         #expect(flag.writes == [true, false, true, false, true, false])
     }
 
@@ -1658,12 +1658,12 @@ struct ReaderIdleTimerOwnershipTests {
         let ownership = flag.makeOwnership()
         let first = UUID()
         let second = UUID()
-        ownership.update(first, isVisible: true, sceneIsActive: true, keepAwake: true)
-        ownership.update(second, isVisible: true, sceneIsActive: true, keepAwake: true)
+        ownership.update(first, requested: true)
+        ownership.update(second, requested: true)
         ownership.remove(first)
         #expect(flag.value)
         #expect(flag.writes == [true])
-        ownership.update(second, isVisible: true, sceneIsActive: false, keepAwake: true)
+        ownership.update(second, requested: false)
         ownership.remove(second)
         #expect(flag.writes == [true, false])
     }
@@ -1672,17 +1672,57 @@ struct ReaderIdleTimerOwnershipTests {
         let flag = IdleFlag(true)
         let ownership = flag.makeOwnership()
         let reader = UUID()
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: true)
+        ownership.update(reader, requested: true)
         ownership.remove(reader)
         #expect(flag.value)
         #expect(flag.writes.isEmpty)
 
         // First owner of a later cycle captures a fresh baseline.
         flag.value = false
-        ownership.update(reader, isVisible: true, sceneIsActive: true, keepAwake: true)
+        ownership.update(reader, requested: true)
         ownership.remove(reader)
         #expect(!flag.value)
         #expect(flag.writes == [true, false])
+    }
+
+    @Test(arguments: [true, false])
+    func batterySurvivesEitherOrderOfClosingTwoReaders(_ closeFirst: Bool) {
+        let flag = IdleFlag()
+        var sample = ReaderBatterySample(fraction: 0.61, charging: false)
+        var reads = 0
+        let status = ReaderBatteryStatus(monitoring: flag.makeOwnership()) { reads += 1; return sample }
+        let first = UUID(), second = UUID()
+        status.update(first, requested: false)
+        #expect(reads == 0 && status.sample == nil)
+        status.update(first, requested: true)
+        status.update(second, requested: true)
+        #expect(reads == 1 && flag.writes == [true])
+        #expect(status.sample?.percentage == 61)
+
+        status.remove(closeFirst ? first : second)
+        #expect(flag.value && status.sample?.percentage == 61)
+        sample = ReaderBatterySample(fraction: 0.60, charging: true)
+        status.refresh()
+        #expect(status.sample?.percentage == 60 && status.sample?.charging == true)
+        status.remove(closeFirst ? second : first)
+        status.refresh()
+        #expect(flag.writes == [true, false] && status.sample == nil && reads == 2)
+    }
+
+    @Test func invalidDeviceReadoutIsUnavailableAndInheritedMonitoringStaysEnabled() {
+        let flag = IdleFlag(true)
+        var fraction: Float = -1
+        let status = ReaderBatteryStatus(monitoring: flag.makeOwnership()) {
+            ReaderBatterySample(fraction: fraction, charging: false)
+        }
+        let owner = UUID()
+        status.update(owner, requested: true)
+        #expect(status.sample == nil)
+        fraction = 0
+        status.refresh()
+        #expect(status.sample?.percentage == 0)
+        status.update(owner, requested: false)
+        #expect(flag.value && flag.writes.isEmpty && status.sample == nil)
     }
 }
 

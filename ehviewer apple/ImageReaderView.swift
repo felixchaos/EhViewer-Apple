@@ -70,7 +70,11 @@ struct ImageReaderView: View {
     }
 
     private var wantsIdleTimerDisabled: Bool {
-        isReaderVisible && scenePhase == .active && AppSettings.shared.keepScreenOn
+        isReaderVisible && isReaderSceneActive && AppSettings.shared.keepScreenOn
+    }
+
+    private var wantsBatteryMonitoring: Bool {
+        isReaderVisible && isReaderSceneActive && AppSettings.shared.showBattery
     }
     #endif
     /// 页面网格（对齐 Android 阅读器的「目录」）——
@@ -280,6 +284,7 @@ struct ImageReaderView: View {
         .onChange(of: wantsIdleTimerDisabled) { _, _ in
             updateIdleTimerOwnership()
         }
+        .onChange(of: wantsBatteryMonitoring) { updateBatteryMonitoring() }
         .onChange(of: volumePagingEnabled) { _, _ in
             updateVolumePaging()
         }
@@ -591,7 +596,7 @@ struct ImageReaderView: View {
         #if os(iOS)
         isReaderVisible = true
         updateIdleTimerOwnership()
-        UIDevice.current.isBatteryMonitoringEnabled = true
+        updateBatteryMonitoring()
         updateReaderBrightness()
         updateVolumePaging()
         #endif
@@ -624,9 +629,11 @@ struct ImageReaderView: View {
     }
 
     private func updateIdleTimerOwnership() {
-        ReaderIdleTimerOwnership.shared.update(readerInstanceID, isVisible: isReaderVisible,
-                                               sceneIsActive: scenePhase == .active,
-                                               keepAwake: AppSettings.shared.keepScreenOn)
+        ReaderSystemFlagOwnership.idleTimer.update(readerInstanceID, requested: wantsIdleTimerDisabled)
+    }
+
+    private func updateBatteryMonitoring() {
+        ReaderBatteryStatus.shared.update(readerInstanceID, requested: wantsBatteryMonitoring)
     }
     #endif
 
@@ -635,9 +642,9 @@ struct ImageReaderView: View {
         pageExportTask = nil
         #if os(iOS)
         isReaderVisible = false
-        ReaderIdleTimerOwnership.shared.remove(readerInstanceID)
+        ReaderSystemFlagOwnership.idleTimer.remove(readerInstanceID)
         ReaderBrightnessOwnership.shared.remove(readerInstanceID)
-        UIDevice.current.isBatteryMonitoringEnabled = false
+        ReaderBatteryStatus.shared.remove(readerInstanceID)
         volumePageTurner.remove(readerInstanceID)
         vm.discardSpreadComposition()
         #endif
@@ -1925,12 +1932,10 @@ private struct ReaderInformationHeader: View {
 
     @ViewBuilder private var batteryView: some View {
         #if os(iOS)
-        let fraction = UIDevice.current.batteryLevel
-        if (0...1).contains(fraction) {
-            let level = Int((fraction * 100).rounded())
-            let charging = UIDevice.current.batteryState == .charging
+        if let sample = ReaderBatteryStatus.shared.sample {
+            let level = sample.percentage
             HStack(spacing: 3) {
-                Image(systemName: charging ? "battery.100.bolt" : "battery.\((level / 25) * 25)")
+                Image(systemName: sample.charging ? "battery.100.bolt" : "battery.\((level / 25) * 25)")
                     .font(.caption)
                     .accessibilityHidden(true)
                 Text("\(level)%")
