@@ -31,4 +31,36 @@ final class DetailDownloadManagementUITests: XCTestCase {
         offline.tap()
         XCTAssertTrue(app.buttons["reader-close"].waitForExistence(timeout: 8))
     }
+
+    @MainActor func testRemovalUpdatesSameDetailAndAfterReopening() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launch()
+
+        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let manage = app.buttons["gallery-detail-download"].firstMatch
+        let finished = "管理下载，已下载"
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", finished), object: manage)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+        manage.tap()
+        app.buttons["移除离线文件…"].firstMatch.tap()
+        app.alerts["移除离线文件？"].buttons["移除下载文件"].tap()
+        let updated = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label != finished },
+            object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
+        let actionAfterRemoval = manage.label
+        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        let reopened = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label == actionAfterRemoval },
+            object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 8), .completed)
+    }
 }

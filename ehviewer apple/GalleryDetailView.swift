@@ -144,6 +144,12 @@ struct GalleryDetailView: View {
 
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     @State private var vm = GalleryDetailViewModel()
+    @State private var downloadStatus = GalleryDetailDownloadStatus()
+
+    private var downloadAction: GalleryDetailDownloadAction? { downloadStatus.action(for: gallery.gid) }
+    private var downloadObservation: GalleryDetailDownloadStatus.ObservationKey {
+        downloadStatus.observationKey(for: gallery.gid, active: workspaceIsActive)
+    }
     @State private var navigation = GalleryDetailNavigation()
     @State private var readerLaunch: ReaderLaunch?
     @State private var coverPreview: CoverPreview?
@@ -178,7 +184,7 @@ struct GalleryDetailView: View {
 
     private var macGalleryCommands: MacGalleryCommands? {
         guard canUseMacGalleryCommands else { return nil }
-        let canDownload = [.enqueue, .resume, .retry].contains(vm.downloadAction)
+        let canDownload = downloadAction.map { [.enqueue, .resume, .retry].contains($0) } ?? false
         let download: (() -> Void)? = canDownload ? { macRequestDownload() } : nil
         let favorite: (() -> Void)? = vm.isRefreshing ? nil : { macToggleFavorite() }
         return MacGalleryCommands(download: download, favorite: favorite)
@@ -382,12 +388,8 @@ struct GalleryDetailView: View {
             vm.favoriteDidChange(local: note.userInfo?["local"] as? Bool,
                                  cloudSlot: note.userInfo?["cloudSlot"] as? Int)
         }
-        // Fix F3-2: 每次详情页出现时重新查询下载状态 (解决导航栈返回时状态不同步)
-        .onAppear {
-            Task {
-                let dlState = await AppDownloadRuntime.manager.getTaskState(gid: gallery.gid)
-                vm.downloadState = dlState
-            }
+        .task(id: downloadObservation) { [key = downloadObservation] in
+            await downloadStatus.observe(key)
         }
         #if os(macOS)
         .focusedSceneValue(\.ehMacGalleryCommands, macGalleryCommands)
@@ -413,7 +415,7 @@ struct GalleryDetailView: View {
                         matching: [prompt.gid: prompt.identity], in: prompt.root
                     )
                     outcome.reportFailure()
-                    vm.downloadState = await AppDownloadRuntime.manager.getTaskState(gid: prompt.gid)
+                    downloadStatus.invalidate()
                 }
             }
         } message: { _ in
@@ -861,12 +863,12 @@ struct GalleryDetailView: View {
     }
 
     private func requestDownload() {
-        guard [.enqueue, .resume, .retry].contains(vm.downloadAction) else { return }
-        if vm.downloadAction == .enqueue {
+        guard let downloadAction, [.enqueue, .resume, .retry].contains(downloadAction) else { return }
+        if downloadAction == .enqueue {
             let downloadable = vm.detail?.info ?? gallery
             downloadSetup?(DownloadSetupRequest(galleries: [downloadable]) {
                 Haptics.impact()
-                await vm.refreshDownloadState(gid: downloadable.gid)
+                downloadStatus.invalidate()
             })
             return
         }
@@ -874,14 +876,14 @@ struct GalleryDetailView: View {
             Haptics.impact()
             Task {
                 await GalleryActionService.shared.download([gallery], placement: .existingOnly)
-                await vm.refreshDownloadState(gid: gallery.gid)
+                downloadStatus.invalidate()
             }
         }
     }
 
     @ViewBuilder
     private var detailDownloadControl: some View {
-        let action = vm.downloadAction
+        let action = downloadAction ?? .enqueue
         if action == .openReader {
             Menu {
                 Button {
@@ -904,7 +906,7 @@ struct GalleryDetailView: View {
             EhSquareIconButton(symbol: action.detailSymbol) {
                 requestDownload()
             }
-            .disabled(!action.isActionable)
+            .disabled(downloadAction == nil || !action.isActionable)
             .accessibilityLabel(Text(action.detailLabel))
             .accessibilityIdentifier("gallery-detail-download")
             #if os(macOS)
@@ -1279,15 +1281,11 @@ class GalleryDetailViewModel {
     private var favoriteMutationInFlight = false
     private(set) var favoriteState = GalleryActionService.FavoriteState(local: false, cloud: false)
     var isFavorited: Bool { favoriteState.isFavorited }
-    var downloadState: Int = DownloadManager.stateInvalid
     private(set) var ratingPending = false
     /// Perf P0-5: 一次性读取阅读进度，避免 body 中读 UserDefaults
     var hasReadingProgress = false
     /// Perf P0-4: 预处理后的评论 (HTML 已剥离，避免 body 中执行 regex)
     var processedComments: [ProcessedComment] = []
-    /// Fix F3-4: 下载状态轮询任务
-    @ObservationIgnored
-    var downloadPollingTask: Task<Void, Never>?
 
     // MARK: - Processed Comment (Perf P0-4)
 
@@ -1333,21 +1331,14 @@ class GalleryDetailViewModel {
     var canRefreshDetail: Bool { !isLoading && !ratingPending && !favoriteMutationInFlight }
     var hasGalleryCredentials: Bool { detail?.apiUid ?? -1 > 0 && !(detail?.apiKey.isEmpty ?? true) }
 
-    deinit {
-        downloadPollingTask?.cancel()
-    }
-
     /// 重置所有状态，准备加载新画廊 (修复 SwiftUI 视图复用导致显示旧数据的问题)
     func reset() {
-        downloadPollingTask?.cancel()
-        downloadPollingTask = nil
         detailLoadID = nil
         loadedDetailScope = nil
         isLoading = false
         errorMessage = nil
         detail = nil
         favoriteState = .init(local: false, cloud: false)
-        downloadState = DownloadManager.stateInvalid
         hasReadingProgress = false
         processedComments = []
     }
@@ -1413,8 +1404,6 @@ class GalleryDetailViewModel {
                 throw EhError.parseError("Unexpected gallery identity")
             }
 
-            let dlState = await AppDownloadRuntime.manager.getTaskState(gid: gid)
-            guard isCurrent() else { return }
             if !isCached {
                 GalleryCache.shared.putDetail(result)
                 if !result.tags.isEmpty {
@@ -1428,10 +1417,8 @@ class GalleryDetailViewModel {
             loadedDetailScope = scope
             applyFavoriteState(gid: gid, cloud: self.detail?.isFavorited ?? result.isFavorited,
                                readLocal: readLocalFavorite)
-            downloadState = dlState
             preprocessComments(self.detail?.comments.comments ?? result.comments.comments)
             checkReadingProgress(gid: gid)
-            startDownloadPollingIfNeeded(gid: gid)
         } catch {
             guard isCurrent() else { return }
             if forceReload, detail != nil {
@@ -1531,41 +1518,6 @@ class GalleryDetailViewModel {
     /// 在 loadDetail 成功后调用 — 避免 body 每次重算时读 UserDefaults
     func checkReadingProgress(gid: Int64) {
         hasReadingProgress = ReaderProgressStore().savedPage(for: gid) != nil
-    }
-
-    func refreshDownloadState(gid: Int64) async {
-        downloadState = await AppDownloadRuntime.manager.getTaskState(gid: gid)
-        startDownloadPollingIfNeeded(gid: gid)
-    }
-
-    /// Fix F3-4: 当下载状态为进行中/等待时，每 2 秒轮询状态更新
-    func startDownloadPollingIfNeeded(gid: Int64) {
-        // 只在下载中/等待中状态才轮询
-        guard downloadState == DownloadManager.stateDownload || downloadState == DownloadManager.stateWait else {
-            downloadPollingTask?.cancel()
-            downloadPollingTask = nil
-            return
-        }
-        // 避免重复启动
-        guard downloadPollingTask == nil else { return }
-
-        downloadPollingTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, let self = self else { break }
-                let newState = await AppDownloadRuntime.manager.getTaskState(gid: gid)
-                self.downloadState = newState
-                // 状态不再是“进行中”时停止轮询
-                if newState != DownloadManager.stateDownload && newState != DownloadManager.stateWait {
-                    break
-                }
-            }
-            self?.downloadPollingTask = nil
-        }
-    }
-
-    var downloadAction: GalleryDetailDownloadAction {
-        .init(state: downloadState)
     }
 
     func rateGallery(gid: Int64, token: String, rating: Float) async {

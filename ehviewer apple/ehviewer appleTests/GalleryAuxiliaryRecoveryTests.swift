@@ -1,3 +1,4 @@
+import EhDownload
 import EhModels
 import Foundation
 import Testing
@@ -332,6 +333,67 @@ struct GalleryAuxiliaryRecoveryTests {
         await finishing.value
         #expect(old.galleries.isEmpty && old.nextURL == nil && !old.appending)
         #expect(new.galleries.map(\.gid) == [3])
+    }
+
+    @Test func detailDownloadObservationStopsWhenQueueCompletes() async {
+        let status = GalleryDetailDownloadStatus()
+        let key = status.observationKey(for: 7, active: true)
+        var samples = [DownloadManager.stateWait, DownloadManager.stateDownload, DownloadManager.stateFinish]
+        var waiting: [GalleryDetailDownloadAction?] = []
+        #expect(status.action(for: 7) == nil)
+        await status.observe(key, read: { gid in
+            #expect(gid == 7)
+            return samples.removeFirst()
+        }, wait: { waiting.append(status.action(for: 7)) })
+        #expect(samples.isEmpty)
+        #expect(waiting == [.queued, .downloading])
+        #expect(status.action(for: 7) == .openReader)
+        #expect(status.action(for: 8) == nil)
+        await status.observe(status.observationKey(for: 7, active: false), read: { _ in
+            Issue.record("An inactive detail must not read the download queue")
+            return DownloadManager.stateInvalid
+        })
+    }
+
+    @Test func detailDownloadObservationDiscardsAQueueReadStartedBeforeRemoval() async {
+        let status = GalleryDetailDownloadStatus()
+        let started = Gate(), release = Gate()
+        let key = status.observationKey(for: 7, active: true)
+        let old = Task {
+            await status.observe(key, read: { _ in
+                started.open()
+                await release.wait()
+                return DownloadManager.stateFinish
+            })
+        }
+        await started.wait()
+        status.invalidate()
+        await status.observe(status.observationKey(for: 7, active: true),
+                             read: { _ in DownloadManager.stateInvalid })
+        release.open()
+        await old.value
+        #expect(status.action(for: 7) == .enqueue)
+    }
+
+    @Test func cancelledDetailDownloadObservationDiscardsInFlightRead() async {
+        let status = GalleryDetailDownloadStatus()
+        let started = Gate(), release = Gate()
+        let key = status.observationKey(for: 7, active: true)
+        let first = Task {
+            await status.observe(key, read: { _ in
+                started.open()
+                await release.wait()
+                return DownloadManager.stateFinish
+            })
+        }
+        await started.wait()
+        first.cancel()
+        await status.observe(status.observationKey(for: 8, active: true),
+                             read: { _ in DownloadManager.stateFailed })
+        release.open()
+        await first.value
+        #expect(status.action(for: 7) == nil)
+        #expect(status.action(for: 8) == .retry)
     }
 
     private final class Gate {
