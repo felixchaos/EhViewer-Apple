@@ -50,8 +50,8 @@ struct ImageReaderView: View {
     @State private var showSettings = false
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
-    @State private var idleTimerReaderID = UUID()
-    @State private var readerScreen: UIScreen?
+    @State private var readerInstanceID = UUID()
+    @State private var readerWindow = WorkspaceNativeWindowSource()
     @State private var isReaderVisible = false
 
     private var requestedReaderBrightness: Int? {
@@ -60,8 +60,8 @@ struct ImageReaderView: View {
     }
 
     private func updateReaderBrightness() {
-        ReaderBrightnessOwnership.shared.update(idleTimerReaderID,
-            endpoint: ReaderBrightnessOwnership.endpoint(for: readerScreen),
+        ReaderBrightnessOwnership.shared.update(readerInstanceID,
+            endpoint: ReaderBrightnessOwnership.endpoint(for: readerWindow.window?.windowScene?.screen),
             percent: requestedReaderBrightness)
     }
 
@@ -157,7 +157,7 @@ struct ImageReaderView: View {
 
     #if os(iOS)
     /// 音量键 / 媒体模式翻页器
-    @State private var volumePageTurner = VolumeKeyPageTurner()
+    private var volumePageTurner: VolumeKeyPageTurner { .shared }
     @State private var verticalMediaScroll = ReaderVerticalMediaScroll()
     @State private var verticalZoom: CGFloat = 1
     @State private var verticalPinchActive = false
@@ -267,13 +267,15 @@ struct ImageReaderView: View {
         }
         #if os(iOS)
         .background {
-            ReaderBrightnessWindowProbe { screen in
-                if readerScreen !== screen { readerScreen = screen }
+            WorkspaceNativeWindowProbe { window in
+                readerWindow.window = window
+                updateReaderBrightness()
+                updateVolumePaging()
             }
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
         }
-        .onChange(of: readerScreen) { _, _ in updateReaderBrightness() }
+        .onReceive(WorkspaceNativeWindowSource.updates) { _ in updateVolumePaging() }
         .onChange(of: requestedReaderBrightness) { _, _ in updateReaderBrightness() }
         .onChange(of: wantsIdleTimerDisabled) { _, _ in
             updateIdleTimerOwnership()
@@ -351,15 +353,15 @@ struct ImageReaderView: View {
                 .padding(8).foregroundStyle(.white).background(.black)
             } else if EhOfflineUIFixture.volumePagingFixture {
                 VStack {
-                    Button("Fixture volume down") { volumePageTurner.sendFixtureVolume(0.4) }
-                    Button("Fixture volume up") { volumePageTurner.sendFixtureVolume(0.6) }
+                    Button("Fixture volume down") { volumePageTurner.sendFixtureVolume(0.4, owner: readerInstanceID) }
+                    Button("Fixture volume up") { volumePageTurner.sendFixtureVolume(0.6, owner: readerInstanceID) }
                     Text("Fixture page \(vm.currentPage + 1)")
                     if EhOfflineUIFixture.readerPhaseFixture {
                         Button(fixtureReaderInactive ? "Fixture activate" : "Fixture deactivate") {
                             fixtureReaderInactive.toggle()
                         }
                         Button("Fixture auto page") { toggleAutoPage() }
-                        Button("Fixture queue volume") { fixtureRetiredVolumeDelivery = volumePageTurner.fixtureDelivery(0.4) }
+                        Button("Fixture queue volume") { fixtureRetiredVolumeDelivery = volumePageTurner.fixtureDelivery(0.4, owner: readerInstanceID) }
                         Button("Fixture deliver queued") {
                             fixtureRetiredVolumeDelivery?()
                             fixtureRetiredVolumeDelivery = nil
@@ -606,14 +608,8 @@ struct ImageReaderView: View {
 
     #if os(iOS)
     private func updateVolumePaging() {
-        if volumePagingEnabled {
-            volumePageTurner.start(
-                onNext: { stepFromPagingKey(forward: true) },
-                onPrevious: { stepFromPagingKey(forward: false) }
-            )
-        } else {
-            volumePageTurner.stop()
-        }
+        volumePageTurner.update(readerInstanceID, host: readerWindow, enabled: volumePagingEnabled,
+                                onStep: { stepFromPagingKey(forward: $0) })
     }
 
     private func stepFromPagingKey(forward: Bool) {
@@ -628,7 +624,7 @@ struct ImageReaderView: View {
     }
 
     private func updateIdleTimerOwnership() {
-        ReaderIdleTimerOwnership.shared.update(idleTimerReaderID, isVisible: isReaderVisible,
+        ReaderIdleTimerOwnership.shared.update(readerInstanceID, isVisible: isReaderVisible,
                                                sceneIsActive: scenePhase == .active,
                                                keepAwake: AppSettings.shared.keepScreenOn)
     }
@@ -639,10 +635,10 @@ struct ImageReaderView: View {
         pageExportTask = nil
         #if os(iOS)
         isReaderVisible = false
-        ReaderIdleTimerOwnership.shared.remove(idleTimerReaderID)
-        ReaderBrightnessOwnership.shared.remove(idleTimerReaderID)
+        ReaderIdleTimerOwnership.shared.remove(readerInstanceID)
+        ReaderBrightnessOwnership.shared.remove(readerInstanceID)
         UIDevice.current.isBatteryMonitoringEnabled = false
-        volumePageTurner.stop()
+        volumePageTurner.remove(readerInstanceID)
         vm.discardSpreadComposition()
         #endif
         vm.stopPageInput()

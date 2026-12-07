@@ -9,7 +9,7 @@ import AppKit
 /// Only the window that hosts the current workspace can supply its identity.
 /// Weak ownership avoids retaining dismissed coordinator/hosting windows.
 @MainActor
-final class DownloadNotificationWindowSource {
+final class WorkspaceNativeWindowSource {
     static let updates = Publishers.MergeMany(changes.map { NotificationCenter.default.publisher(for: $0) })
     #if os(iOS)
     weak var window: UIWindow?
@@ -43,7 +43,7 @@ final class DownloadNotificationWindowSource {
 }
 
 #if os(iOS)
-struct DownloadNotificationWindowProbe: UIViewRepresentable {
+struct WorkspaceNativeWindowProbe: UIViewRepresentable {
     var onMove: (UIWindow?) -> Void
 
     func makeUIView(context: Context) -> Probe {
@@ -67,7 +67,7 @@ struct DownloadNotificationWindowProbe: UIViewRepresentable {
     }
 }
 #elseif os(macOS)
-struct DownloadNotificationWindowProbe: NSViewRepresentable {
+struct WorkspaceNativeWindowProbe: NSViewRepresentable {
     var onMove: (NSWindow?) -> Void
 
     func makeNSView(context: Context) -> Probe {

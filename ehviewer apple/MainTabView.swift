@@ -58,7 +58,7 @@ struct MainTabView: View {
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.colorScheme) private var visibleScheme
     private let notificationInbox = DownloadNotificationInbox.shared
-    @State private var notificationWindow = DownloadNotificationWindowSource()
+    @State private var notificationWindow = WorkspaceNativeWindowSource()
     @State private var downloadSetup: DownloadSetupRequest?
     #if os(iOS)
     @State private var directReaderGallery: GalleryInfo?
@@ -112,7 +112,7 @@ struct MainTabView: View {
     var body: some View {
         workspaceSurface
             .background {
-                DownloadNotificationWindowProbe { window in
+                WorkspaceNativeWindowProbe { window in
                     notificationWindow.window = window
                     openDownloadNotification()
                 }
@@ -120,7 +120,7 @@ struct MainTabView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .onReceive(DownloadNotificationWindowSource.updates) { _ in openDownloadNotification() }
+            .onReceive(WorkspaceNativeWindowSource.updates) { _ in openDownloadNotification() }
             .onChange(of: notificationInbox.pending, initial: true) { openDownloadNotification() }
             .onChange(of: canOpenDownloadNotification) { openDownloadNotification() }
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
