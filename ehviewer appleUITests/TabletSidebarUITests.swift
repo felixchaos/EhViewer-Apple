@@ -1105,7 +1105,7 @@ final class TabletSidebarUITests: XCTestCase {
         try selectDrawerDestination("favorites", in: app)
 
         let row = app.staticTexts["Workspace local favorite"].firstMatch
-        let menu = app.buttons["favorites-main-menu"].firstMatch
+        let cancel = app.buttons["favorites-search-cancel"].firstMatch
         let applied = app.buttons["favorites-applied-query"].firstMatch
         let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索收藏")).firstMatch
         let search = app.buttons["favorites-search-apply"].firstMatch
@@ -1125,12 +1125,12 @@ final class TabletSidebarUITests: XCTestCase {
         let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > 800 }, object: nil)
         wait(for: [wide], timeout: 8)
         let wideEditor = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in menu.isHittable && search.isHittable }, object: nil
+            predicate: NSPredicate { _, _ in cancel.isHittable && search.isHittable }, object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [wideEditor], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(field.value as? String, "Workspace never-match")
 
-        menu.tap()
+        cancel.tap()
         XCTAssertTrue(applied.waitForExistence(timeout: 5))
         XCTAssertEqual(applied.value as? String, "Workspace")
         XCTAssertTrue(row.isHittable)

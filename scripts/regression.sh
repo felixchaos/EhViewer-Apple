@@ -1,6 +1,6 @@
 #!/bin/bash
-# Headless synthetic regression on macOS. Never boots a pre-existing simulator,
-# signs an app, or runs live account/FileProvider tests.
+# Headless synthetic regression on macOS. Reuse requires an explicitly selected
+# test-only simulator. No signing, live account, or FileProvider operations.
 set -euo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 output_root=${EH_QA_OUTPUT_ROOT:-${TMPDIR:-/tmp}}
@@ -32,6 +32,85 @@ run() {
     return 1
 }
 
+# A focused gate for the current architecture branch. The caller may reuse an
+# explicitly named test device, but never point the fixture at an ordinary simulator.
+if [[ ${1:-} == --flows-existing ]]; then
+    if [[ $# != 2 ]]; then
+        echo 'usage: scripts/regression.sh --flows-existing DEDICATED_TEST_SIM_UUID' >&2
+        exit 2
+    fi
+    candidate=$2
+    if pgrep -x xcodebuild >/dev/null; then
+        echo 'Another Xcode build or test is running.' >&2
+        exit 3
+    fi
+    xcrun simctl list devices --json > "$out/devices.json"
+    python3 - "$out/devices.json" "$candidate" <<'PYCODE'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    devices = [
+        d for runtime in json.load(f)["devices"].values() for d in runtime
+    ]
+if any(d.get("state") not in ("Shutdown", "Creating") for d in devices):
+    raise SystemExit("A simulator is active; nothing was started or stopped.")
+selected = [d for d in devices if d["udid"] == sys.argv[2]]
+if len(selected) != 1 or not selected[0].get("isAvailable") or selected[0]["state"] != "Shutdown" or not selected[0]["name"].startswith("EhViewer Offline Regression "):
+    raise SystemExit("Select an available, shut-down EhViewer Offline Regression test simulator by UUID.")
+PYCODE
+    selectors=()
+    while IFS= read -r selector; do
+        case "$selector" in ''|\#*) continue ;; esac
+        selectors+=("-only-testing:ehviewer appleUITests/$selector")
+    done < scripts/architecture-flow-tests.txt
+    if [[ ${#selectors[@]} == 0 ]]; then
+        echo 'The architecture regression manifest is empty.' >&2
+        exit 2
+    fi
+    printf 'Commit: %s\nLogs: %s\n' "$(git rev-parse HEAD)" "$out"
+    build=(-project "$project" -scheme 'ehviewer offline UI' -configuration Release
+        -jobs "$jobs" -destination 'generic/platform=iOS Simulator'
+        -derivedDataPath "$cache/ui" CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES
+        ONLY_ACTIVE_ARCH=YES "ARCHS=$(uname -m)"
+        'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) EH_OFFLINE_UI_FIXTURE')
+    if [[ -n ${EH_QA_PACKAGE_CHECKOUTS:-} ]]; then
+        build+=(-clonedSourcePackagesDirPath "$EH_QA_PACKAGE_CHECKOUTS" -disableAutomaticPackageResolution)
+    fi
+    run flow-build xcodebuild build-for-testing "${build[@]}" || exit "$status"
+    if pgrep -x xcodebuild >/dev/null || xcrun simctl list devices booted | grep -q '(Booted)'; then
+        echo 'The build or simulator slot became occupied; no device was started or stopped.' >&2
+        exit 3
+    fi
+    xcrun simctl boot "$candidate"
+    device=$candidate
+    xcrun simctl bootstatus "$device" -b > "$out/simulator.log" 2>&1
+    product=$(find "$cache/ui/Build/Products" -maxdepth 1 -name 'ehviewer offline UI_*.xctestrun' -print -quit)
+    # XCTest can wait 60 seconds for each missing keyboard animation-idle
+    # callback. Keep a finite case budget without timing out a valid workflow.
+    run flows env TEST_RUNNER_EH_RUN_READER_GESTURES=1 xcodebuild test-without-building \
+        -xctestrun "$product" -destination "id=$device" -parallel-testing-enabled NO \
+        -maximum-concurrent-test-simulator-destinations 1 -test-timeouts-enabled YES \
+        -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 \
+        -resultBundlePath "$out/flows.xcresult" "${selectors[@]}" || true
+    xcrun xcresulttool get test-results summary --path "$out/flows.xcresult" > "$out/flows-summary.json"
+    python3 - "$out/flows-summary.json" "${#selectors[@]}" <<'PYCODE'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    summary = json.load(f)
+expected = int(sys.argv[2])
+passed = summary.get("passedTests", 0)
+failed = summary.get("failedTests", 0)
+skipped = summary.get("skippedTests", 0)
+print(f"Workflows: {passed}/{expected} passed, {failed} failed, {skipped} skipped")
+if passed != expected or failed or skipped or summary.get("expectedFailures", 0):
+    raise SystemExit("Workflow gate did not execute and pass every configured case.")
+PYCODE
+    exit "$status"
+fi
+
 # Package tests can be used independently on macOS with no simulator.
 printf 'Logs: %s\n' "$out"
 printf 'Commit: %s\n' "$(git rev-parse HEAD)"
@@ -51,6 +130,7 @@ if [[ $# != 2 ]]; then
     cat >&2 <<'USAGE'
 usage: scripts/regression.sh --packages-only
    or: scripts/regression.sh SIM_DEVICE_TYPE SIM_RUNTIME
+   or: scripts/regression.sh --flows-existing DEDICATED_TEST_SIM_UUID
 Get identifiers from `xcrun simctl list devicetypes` and `xcrun simctl list runtimes`.
 The runner uses one new synthetic simulator. It leaves it shut down for inspecting test failures.
 USAGE

@@ -26,3 +26,11 @@ do not share that build cache between simultaneous runners.
 A fresh simulator is created and shut down by the runner. Do not run on a real
 account, edit Keychain entries, sign, upload, or reuse a user's simulator.
 regression-matrix.tsv separates tested behavior from build-only and absent gates.
+
+Focused cross-module gate on an explicitly designated test simulator:
+  scripts/regression.sh --flows-existing DEDICATED_TEST_SIM_UUID
+Use a shut-down device named "EhViewer Offline Regression <identifier>" with no
+other simulator or Xcode build running. The runner neither erases the device
+nor tests user data. It executes scripts/architecture-flow-tests.txt with
+synthetic fixtures and fails if any named workflow fails, is skipped, or does
+not run. Use a test-only simulator: this mode installs the test bundle there.
