@@ -170,8 +170,10 @@ struct EhTokenSearchField: UIViewRepresentable {
     var allowsProgrammaticFocus: Bool
     var onSubmit: () -> Void
 
-    func makeUIView(context: Context) -> UISearchTextField {
-        let field = UISearchTextField()
+    func makeUIView(context: Context) -> NativeField {
+        let field = NativeField()
+        context.coordinator.attach(field)
+        field.focusCoordinator = context.coordinator
         field.placeholder = placeholder
         field.borderStyle = .none
         field.backgroundColor = .clear
@@ -210,7 +212,7 @@ struct EhTokenSearchField: UIViewRepresentable {
         return field
     }
 
-    func updateUIView(_ field: UISearchTextField, context: Context) {
+    func updateUIView(_ field: NativeField, context: Context) {
         context.coordinator.parent = self
 
         field.accessibilityIdentifier = accessibilityID
@@ -232,10 +234,23 @@ struct EhTokenSearchField: UIViewRepresentable {
             }
         }
 
-        if allowsProgrammaticFocus && isFocused && !field.isFirstResponder {
-            field.becomeFirstResponder()
-        } else if !isFocused && field.isFirstResponder {
-            field.resignFirstResponder()
+        context.coordinator.applyHostFocus(to: field)
+    }
+
+    static func dismantleUIView(_ field: NativeField, coordinator: Coordinator) {
+        coordinator.detach(field)
+        field.focusCoordinator = nil
+        field.delegate = nil
+        field.removeTarget(coordinator, action: nil, for: .allEvents)
+        if field.isFirstResponder { field.resignFirstResponder() }
+    }
+
+    final class NativeField: UISearchTextField {
+        weak var focusCoordinator: Coordinator?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { focusCoordinator?.fieldEnteredWindow(self) }
         }
     }
 
@@ -259,8 +274,48 @@ struct EhTokenSearchField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: EhTokenSearchField
+        private weak var attachedField: NativeField?
+        private var lastPresentedHostFocus: Bool?
+        private var focusOnAttachment = false
 
         init(parent: EhTokenSearchField) { self.parent = parent }
+
+        func attach(_ field: NativeField) {
+            attachedField = field
+            lastPresentedHostFocus = nil
+            focusOnAttachment = false
+        }
+
+        func detach(_ field: NativeField) {
+            guard attachedField === field else { return }
+            attachedField = nil
+            focusOnAttachment = false
+        }
+
+        func applyHostFocus(to field: NativeField) {
+            let requested = parent.isFocused
+            let previous = lastPresentedHostFocus
+            guard requested != previous else { return }
+            lastPresentedHostFocus = requested
+            focusOnAttachment = false
+            if requested && parent.allowsProgrammaticFocus && !field.isFirstResponder {
+                if field.window == nil { focusOnAttachment = true }
+                else { field.becomeFirstResponder() }
+            } else if !requested && previous == true && field.isFirstResponder {
+                // Only a presented true-to-false change is a dismiss command.
+                // A false render while UIKit is publishing begin-editing is an
+                // old observation, not permission to take focus away.
+                field.resignFirstResponder()
+            }
+        }
+
+        func fieldEnteredWindow(_ field: NativeField) {
+            guard attachedField === field, focusOnAttachment else { return }
+            focusOnAttachment = false
+            if parent.isFocused && parent.allowsProgrammaticFocus && !field.isFirstResponder {
+                field.becomeFirstResponder()
+            }
+        }
 
         @objc func textChanged(_ field: UISearchTextField) {
             parent.text = field.text ?? ""
@@ -285,8 +340,9 @@ struct EhTokenSearchField: UIViewRepresentable {
         // Publish its current state, not a queued begin-editing event.
         private func synchronizeFocus(of field: UITextField) {
             DispatchQueue.main.async { [weak self, weak field] in
-                guard let self, let field else { return }
-                self.parent.isFocused = field.isFirstResponder
+                guard let self, let field, self.attachedField === field, field.window != nil else { return }
+                let actual = field.isFirstResponder
+                if self.parent.isFocused != actual { self.parent.isFocused = actual }
             }
         }
 

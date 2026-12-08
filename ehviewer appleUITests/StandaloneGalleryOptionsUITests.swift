@@ -152,12 +152,17 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
 
     @MainActor private func submit(in app: XCUIApplication) {
         let field = searchField(in: app)
-        field.tap()
+        XCTAssertTrue(field.isHittable, app.debugDescription)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
-        if !focused.waitForExistence(timeout: 2) {
-            field.tap()
+        if !focused.waitForExistence(timeout: 4) {
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "Standalone focus after tapping the visible field"
+            capture.lifetime = .keepAlways
+            add(capture)
         }
-        XCTAssertTrue(focused.waitForExistence(timeout: 4))
+        XCTAssertTrue(focused.exists, app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         focused.typeText("\n")
     }
 }
