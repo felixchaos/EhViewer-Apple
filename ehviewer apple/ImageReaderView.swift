@@ -15,7 +15,6 @@ import CryptoKit
 import EhModels
 import EhSpider
 import EhSettings
-import EhDatabase
 import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
@@ -323,7 +322,16 @@ struct ImageReaderView: View {
             )
             guard !Task.isCancelled else { return }
             failedToOpen = vm.totalPages == 0
-            if !failedToOpen { recordReadingHistory() }
+            if !failedToOpen {
+                do {
+                    try await ReadingHistoryStore.noteReaderOpened(
+                        gid: gid, token: token, pages: vm.totalPages, browseHint: galleryHint)
+                } catch is CancellationError {
+                    // A reader closed before the storage actor accepted the open.
+                } catch {
+                    debugLog("Failed to record reading history: \(error)")
+                }
+            }
         }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         .overlay(alignment: .trailing) {
@@ -650,80 +658,10 @@ struct ImageReaderView: View {
         #if os(iOS)
         // The mounted Home list can refresh after dismissal, but a window
         // closing must never publish its local page as the shared resume.
-        if vm.totalPages > 0, ReaderProgressStore().recentGalleryID == gid {
-            NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
+        if vm.totalPages > 0 {
+            Task { [gid] in await ReadingHistoryStore.shared.readerDidClose(gid: gid) }
         }
         #endif
-    }
-
-    /// Keep known history and local metadata when no detail has been loaded.
-    private static func historyRecordFromLocalSources(gid: Int64, pages: Int) -> HistoryRecord? {
-        if let existing = (try? EhDatabase.shared.getHistory(gid: gid)) ?? nil {
-            return existing
-        }
-        if let dl = (try? EhDatabase.shared.getDownload(gid: gid)) ?? nil {
-            var r = HistoryRecord(gid: gid, token: dl.token, title: dl.title,
-                                  titleJpn: dl.titleJpn, thumb: dl.thumb,
-                                  category: dl.category, posted: dl.posted,
-                                  uploader: dl.uploader, rating: dl.rating,
-                                  simpleLanguage: dl.simpleLanguage,
-                                  pages: dl.pages > 0 ? dl.pages : pages,
-                                  mode: 0, date: Date())
-            r.simpleTags = dl.simpleTags
-            return r
-        }
-        if let fav = (try? EhDatabase.shared.getLocalFavorite(gid: gid)) ?? nil {
-            var r = HistoryRecord(gid: gid, token: fav.token, title: fav.title,
-                                  titleJpn: fav.titleJpn, thumb: fav.thumb,
-                                  category: fav.category, posted: fav.posted,
-                                  uploader: fav.uploader, rating: fav.rating,
-                                  simpleLanguage: fav.simpleLanguage,
-                                  pages: fav.pages > 0 ? fav.pages : pages,
-                                  mode: 0, date: Date())
-            r.simpleTags = fav.simpleTags
-            return r
-        }
-        return nil
-    }
-
-    private func historyRecord(from info: GalleryInfo) -> HistoryRecord {
-        var record = HistoryRecord(
-            gid: info.gid, token: info.token, title: info.bestTitle,
-            category: info.category.rawValue, pages: vm.totalPages, mode: 0, date: Date()
-        )
-        record.titleJpn = info.titleJpn
-        record.thumb = info.thumb
-        record.posted = info.posted
-        record.uploader = info.uploader
-        record.rating = info.rating
-        record.simpleTags = info.simpleTags
-        record.simpleLanguage = info.simpleLanguage
-        return record
-    }
-
-    /// A direct read can have a usable Browse row without a cached detail.
-    /// Publish the resume target only after its matching History row is saved.
-    private func recordReadingHistory() {
-        guard !Task.isCancelled, vm.totalPages > 0 else { return }
-        let record: HistoryRecord
-        if let detail = GalleryCache.shared.getDetail(gid: gid) {
-            record = historyRecord(from: detail.info)
-        } else if var previous = Self.historyRecordFromLocalSources(gid: gid, pages: vm.totalPages) {
-            previous.date = Date()
-            previous.pages = vm.totalPages
-            record = previous
-        } else if let galleryHint, galleryHint.gid == gid, galleryHint.token == token,
-                  [galleryHint.title, galleryHint.titleJpn].compactMap({ $0 })
-                    .contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            record = historyRecord(from: galleryHint)
-        } else {
-            return
-        }
-        do {
-            try ReadingHistoryStore.recordRead(record)
-        } catch {
-            debugLog("Failed to record reading history: \(error)")
-        }
     }
 
     // MARK: - Navigation

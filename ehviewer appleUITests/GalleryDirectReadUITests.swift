@@ -254,9 +254,11 @@ final class GalleryDirectReadUITests: XCTestCase {
         let close = app.buttons["reader-close"]
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         close.tap()
-        let profile = app.buttons["我的"].firstMatch
-        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: profile)
-        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed)
+        // Downward browsing can leave the floating tabs hidden. Verify the
+        // actual destination restored, rather than requiring the profile tab.
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8), app.debugDescription)
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(row.frame.midY, originalY, accuracy: 2)
 
         for _ in 0..<6 {

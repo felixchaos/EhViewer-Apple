@@ -543,7 +543,8 @@ class HistoryViewModel {
 
     func observeHistory(limit: Int) async {
         do {
-            for try await snapshot in EhDatabase.shared.observeHistory(limit: limit) {
+            let history = await ReadingHistoryStore.shared.observeHistory(limit: limit)
+            for try await snapshot in history {
                 guard !Task.isCancelled else { return }
                 records = snapshot
             }
@@ -556,18 +557,22 @@ class HistoryViewModel {
     func deleteByGid(_ gid: Int64) { delete(gids: [gid]) }
 
     func delete(gids: Set<Int64>) {
-        do {
-            try ReadingHistoryStore.remove(gids)
-        } catch {
-            debugLog("Failed to delete history: \(error)")
+        Task {
+            do {
+                try await ReadingHistoryStore.shared.remove(gids)
+            } catch {
+                debugLog("Failed to delete history: \(error)")
+            }
         }
     }
 
     func clearAll() {
-        do {
-            try ReadingHistoryStore.clear()
-        } catch {
-            debugLog("Failed to clear history: \(error)")
+        Task {
+            do {
+                try await ReadingHistoryStore.shared.clear()
+            } catch {
+                debugLog("Failed to clear history: \(error)")
+            }
         }
     }
 }

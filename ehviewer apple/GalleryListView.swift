@@ -425,7 +425,7 @@ struct GalleryListView: View {
         .ehReaderModal($homeReaderLaunch)
         .task(id: continueReadingRevision) {
             guard case .home = mode else { return }
-            let snapshot = await ContinueReadingSnapshot.load()
+            let snapshot = await ReadingHistoryStore.shared.resumeSnapshot()
             guard !Task.isCancelled else { return }
             continueReading = snapshot
             isRefreshingContinueReading = false

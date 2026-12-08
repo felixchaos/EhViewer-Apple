@@ -11,22 +11,6 @@ import EhModels
 import EhDatabase
 import EhSettings
 
-/// Loaded by the mounted Home view, not by the optional row itself. A List
-/// has no row to mount while the record is absent, so a row task cannot bootstrap it.
-struct ContinueReadingSnapshot: Sendable {
-    let record: HistoryRecord
-    let progress: Int?
-
-    static func load() async -> Self? {
-        await Task.detached(priority: .userInitiated) {
-            let progress = ReaderProgressStore()
-            guard let gid = progress.recentGalleryID(now: Date(), maxAge: 86_400),
-                  let record = try? EhDatabase.shared.getHistory(gid: gid) else { return nil }
-            return Self(record: record, progress: progress.savedPage(for: gid))
-        }.value
-    }
-}
-
 /// 继续阅读卡片 — 显示最近阅读的画廊，一键跳转阅读器
 struct ContinueReadingCard: View {
     let snapshot: ContinueReadingSnapshot

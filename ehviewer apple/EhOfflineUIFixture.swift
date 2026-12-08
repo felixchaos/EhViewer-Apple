@@ -1113,8 +1113,8 @@ enum EhOfflineUIFixture {
         }
         if downloadProgressReset {
             AppSettings.shared.recentDownloadLabel = nil
-            try? ReadingHistoryStore.recordRead(.init(gid: synthetic.gid, token: synthetic.token,
-                                                     title: synthetic.title ?? "", pages: synthetic.pages, date: Date()))
+            try? await ReadingHistoryStore.noteReaderOpened(
+                gid: synthetic.gid, token: synthetic.token, pages: synthetic.pages, browseHint: synthetic)
         }
         // A real download record and images enter through the usual persistence API.
         // Open the fixture UI only once all pages are available, so it cannot fall back to the network.

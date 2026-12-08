@@ -252,9 +252,54 @@ public final class EhDatabase: Sendable {
 
     public func insertHistory(_ record: HistoryRecord, retainingNewestAtMost maxCount: Int? = nil) throws {
         try dbQueue.write { db in
-            try record.save(db)
-            if let maxCount { try Self.trimHistory(in: db, maxCount: maxCount) }
+            try Self.saveHistory(record, in: db, maxCount: maxCount)
         }
+    }
+
+    /// Resolve local metadata, save the opened gallery and enforce the history
+    /// limit in the same transaction. Imports and deletes cannot interleave
+    /// between the metadata lookup and the write.
+    public func recordOpenedGallery(
+        gid: Int64, pages: Int, detail: HistoryRecord?, browseHint: HistoryRecord?,
+        maxCount: Int, openedAt: Date = Date()
+    ) throws -> HistoryRecord? {
+        guard pages > 0 else { return nil }
+        return try dbQueue.write { db in
+            let source: HistoryRecord?
+            if let detail, detail.gid == gid {
+                source = detail
+            } else if let history = try HistoryRecord.fetchOne(db, key: gid) {
+                source = history
+            } else if let download = try DownloadRecord.fetchOne(db, key: gid) {
+                var record = HistoryRecord(
+                    gid: gid, token: download.token, title: download.title,
+                    titleJpn: download.titleJpn, thumb: download.thumb, category: download.category,
+                    posted: download.posted, uploader: download.uploader, rating: download.rating,
+                    simpleLanguage: download.simpleLanguage)
+                record.simpleTags = download.simpleTags
+                source = record
+            } else if let favorite = try LocalFavoriteRecord.fetchOne(db, key: gid) {
+                var record = HistoryRecord(
+                    gid: gid, token: favorite.token, title: favorite.title,
+                    titleJpn: favorite.titleJpn, thumb: favorite.thumb, category: favorite.category,
+                    posted: favorite.posted, uploader: favorite.uploader, rating: favorite.rating,
+                    simpleLanguage: favorite.simpleLanguage)
+                record.simpleTags = favorite.simpleTags
+                source = record
+            } else {
+                source = browseHint.flatMap { $0.gid == gid ? $0 : nil }
+            }
+            guard var record = source else { return nil }
+            record.date = openedAt
+            record.pages = pages
+            try Self.saveHistory(record, in: db, maxCount: maxCount)
+            return try HistoryRecord.exists(db, key: gid) ? record : nil
+        }
+    }
+
+    private static func saveHistory(_ record: HistoryRecord, in db: Database, maxCount: Int?) throws {
+        try record.save(db)
+        if let maxCount { try trimHistory(in: db, maxCount: maxCount) }
     }
 
     private static func historyRequest(limit: Int) -> QueryInterfaceRequest<HistoryRecord> {
