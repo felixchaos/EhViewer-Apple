@@ -1346,6 +1346,25 @@ enum EhOfflineUIFixture {
     }
 
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_JUMP"] == "1",
+           let url = URLComponents(string: url) {
+            func value(_ name: String) -> String? { url.queryItems?.first { $0.name == name }?.value }
+            let searched = value("f_search")
+            if value("next") == "jump-fixture-cursor" {
+                let title = searched == "neutral route" ? "Same search next page" : "Lost query on next page"
+                return .init(galleries: [.init(gid: 900010026019, token: "fixture", title: title)], pages: -1)
+            }
+            if value("jump") == "1d" {
+                let title = searched == "neutral route" ? "Manual jump result" : "Lost query on manual jump"
+                return .init(galleries: [.init(gid: 900010026018, token: "fixture", title: title)], pages: -1,
+                             nextHref: "https://e-hentai.org/?f_search=neutral%20route&next=jump-fixture-cursor")
+            }
+            if searched != nil {
+                let title = searched == "neutral route" ? "Search result before jump" : "Unexpected search"
+                return .init(galleries: [.init(gid: 900010026017, token: "fixture", title: title)])
+            }
+            return .init(galleries: [synthetic])
+        }
         if let galleryFilterMode {
             if galleryFilterMode == "paging" {
                 let cursor = "https://e-hentai.org/?next=local-filter-fixture"

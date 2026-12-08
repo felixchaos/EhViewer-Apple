@@ -75,17 +75,46 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertEqual(removeFavorite.label, "取消收藏")
     }
 
-    @MainActor private func openPushedList() -> XCUIApplication {
+    @MainActor func testManualJumpReplacesRowsAndNextCursorKeepsTheSearch() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = openPushedList(manualJump: true)
+        let original = app.staticTexts["Search result before jump"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+
+        let entry = app.buttons["gallery-list-jump"].firstMatch
+        XCTAssertTrue(entry.isHittable, app.debugDescription)
+        entry.tap()
+        let jump = app.navigationBars["跳页"].buttons["跳转"].firstMatch
+        XCTAssertTrue(jump.waitForExistence(timeout: 6))
+        jump.tap()
+
+        let updated = app.staticTexts["Manual jump result"].firstMatch
+        let following = app.staticTexts["Same search next page"].firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 8), app.debugDescription)
+        if !following.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(following.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(original.exists)
+        XCTAssertFalse(app.staticTexts["Lost query on next page"].exists)
+        XCTAssertEqual(searchField(in: app).value as? String, "neutral route")
+    }
+
+    @MainActor private func openPushedList(manualJump: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
+        if manualJump {
+            app.launchEnvironment["EH_FIXTURE_LIST_JUMP"] = "1"
+            app.launchArguments += ["-list_mode", "0"]
+        } else {
+            app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
+        }
         app.launchEnvironment["EH_FIXTURE_STANDALONE_LIST"] = "1"
         app.launch()
         let entry = app.buttons["Fixture standalone list"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         entry.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        let title = manualJump ? "Search result before jump" : "Synthetic Gallery"
+        XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 8))
         return app
     }
 

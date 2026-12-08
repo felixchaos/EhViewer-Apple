@@ -597,7 +597,9 @@ struct GalleryListView: View {
             #endif
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             .navigationDestination(for: StandaloneListFixture.self) { _ in
-                GalleryListView(mode: .home, isPushed: true)
+                let mode: GalleryListRequest.Source = ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_JUMP"] == "1"
+                    ? .search(keyword: "neutral route") : .home
+                GalleryListView(mode: mode, isPushed: true)
                     .task {
                         AppSettings.shared.defaultFavSlot = -2
                         AppSettings.shared.hasDefaultDownloadLabel = false
@@ -1743,6 +1745,8 @@ struct GalleryListView: View {
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
                 }
+                .accessibilityLabel("跳页")
+                .accessibilityIdentifier("gallery-list-jump")
                 .disabled(viewModel.galleries.isEmpty || workspaceRoute?.origin.isLocal == true)
             }
         }
@@ -2453,21 +2457,6 @@ class GalleryListViewModel {
         self.listRequest = listRequest
     }
 
-    private func requestGalleryList(_ url: String) async throws -> GalleryListResult {
-        var url = url
-        if let workspaceRoute {
-            if workspaceRoute.origin.isLocal {
-                return workspaceRoute.localList(extra: searchText, filters: currentFilters)
-            }
-            url = workspaceRoute.preservingScope(of: url, extra: searchText, filters: currentFilters,
-                                                 site: AppSettings.shared.gallerySite)
-        }
-        let context = GalleryActionService.shared.cloudFavoriteContext
-        let result = try await fetchListResponse(url)
-        guard context == GalleryActionService.shared.cloudFavoriteContext else { throw CancellationError() }
-        return result
-    }
-
     private func fetchListResponse(_ url: String) async throws -> GalleryListResult {
         if let listRequest { return try await listRequest(url) }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -2535,61 +2524,35 @@ class GalleryListViewModel {
     }
 
     func loadGalleries(mode: GalleryListRequest.Source) {
-        guard !isLoading else {
-            print("[EhVM] loadGalleries: SKIPPED (already loading)")
-            return
-        }
-        print("[EhVM] loadGalleries: START mode=\(mode)")
+        guard !isLoading else { return }
+        startFirstPage(mode: mode, useCache: true)
+    }
 
-        listEpoch &+= 1
-        let requestEpoch = listEpoch
-        currentMode = mode
-
-        // ★ 换模式/换筛选条件时必须丢弃上一次的分页游标，
-        //   否则"加载更多"会用别的列表的 nextHref 继续翻页 (issue #8 问题一)
-        prevHref = nil
-        nextHref = nil
-        currentPage = 0
-
-        // 先查缓存 (空结果不视为有效缓存 — 可能是之前网络失败)
-        let descriptor = listRequestDescriptor(for: mode)
-        let cacheKey = descriptor.cacheKey(page: 0)
-        if workspaceRoute?.origin.isLocal != true, workspaceRoute?.origin.scope != .allFavorites,
-           let cached = GalleryCache.shared.getListResult(forKey: cacheKey),
-           !cached.galleries.isEmpty {
-            print("[EhVM] loadGalleries: CACHE HIT \(cached.galleries.count) galleries")
+    private func startFirstPage(mode: GalleryListRequest.Source, useCache: Bool) {
+        let plan = firstPagePlan(mode: mode, clearRows: false)
+        if useCache, let key = plan.cacheKey,
+           let cached = GalleryCache.shared.getListResult(forKey: key), !cached.galleries.isEmpty {
             replaceLoadedGalleries(cached.galleries)
             hasMore = cached.hasMore
             totalPages = cached.totalPages ?? 0
-            // 游标随缓存一起恢复，保证继续翻页接的是这一页的下一页
             prevHref = cached.prevHref
             nextHref = cached.nextHref
-            currentCacheKey = cacheKey
+            isLoading = false
             return
         }
 
-        isLoading = true
-        errorMessage = nil
-        currentCacheKey = workspaceRoute?.origin.isLocal == true ? nil : cacheKey
-
         Task {
-            // 超时保护: 如果网络请求超过 20 秒仍未完成，显示错误让用户可以重试
-            let fetchTask = Task {
-                await fetchPage(descriptor, page: 0, replacementEpoch: requestEpoch)
+            let fetch = Task { await execute(plan) }
+            let timeout = Task {
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                guard plan.epoch == listEpoch, isLoading, !hasLoadedGalleries else { return }
+                listEpoch &+= 1
+                fetch.cancel()
+                isLoading = false
+                errorMessage = "网络请求超时。检查网络或 VPN 设置后重试。"
             }
-            let timeoutTask = Task {
-                do { try await Task.sleep(for: .seconds(20)) }
-                catch { return }
-                // 仅在仍处于加载状态且画廊为空时触发超时
-                if requestEpoch == self.listEpoch && self.isLoading && !self.hasLoadedGalleries {
-                    fetchTask.cancel()
-                    self.isLoading = false
-                    self.errorMessage = "网络请求超时。检查网络或 VPN 设置后重试。"
-                    print("[EhVM] loadGalleries: TIMEOUT after 20s")
-                }
-            }
-            await fetchTask.value
-            timeoutTask.cancel()
+            await fetch.value
+            timeout.cancel()
         }
     }
 
@@ -2618,37 +2581,18 @@ class GalleryListViewModel {
     }
 
     func reloadFavoriteSearch(mode: GalleryListRequest.Source) {
-        isLoading = false
-        loadGalleries(mode: mode)
+        startFirstPage(mode: mode, useCache: true)
     }
 
     func refresh(mode: GalleryListRequest.Source) {
-        // 刷新时清除当前 mode 的缓存
-        if let key = currentCacheKey {
-            GalleryCache.shared.removeListResult(forKey: key)
-        }
-        // 不清除 galleries — loadGalleries/fetchPage 成功后会替换
-        // 避免列表被清空后触发 ProgressView，导致 .refreshable 任务被 SwiftUI 取消
-        isLoading = false  // 重置状态，确保 loadGalleries 不会被 guard 拦截
-        loadGalleries(mode: mode)
+        if let key = currentCacheKey { GalleryCache.shared.removeListResult(forKey: key) }
+        startFirstPage(mode: mode, useCache: false)
     }
 
     /// 异步刷新 — 用于 .refreshable ，等待网络请求完成后才结束下拉动画
     func refreshAsync(mode: GalleryListRequest.Source) async {
-        if let key = currentCacheKey {
-            GalleryCache.shared.removeListResult(forKey: key)
-        }
-        // Retain visible rows during refresh, but do not start another page.
-        isLoading = true
-        currentMode = mode
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-        let descriptor = listRequestDescriptor(for: mode)
-        let cacheKey = descriptor.cacheKey(page: 0)
-        currentCacheKey = cacheKey
-        await fetchPage(descriptor, page: 0)
+        if let key = currentCacheKey { GalleryCache.shared.removeListResult(forKey: key) }
+        await execute(firstPagePlan(mode: mode, clearRows: false))
     }
 
     func performSearch(query: String, filters: GalleryListRequest.Filters) {
@@ -2681,255 +2625,67 @@ class GalleryListViewModel {
     @discardableResult
     private func replaceList(source: GalleryListRequest.Source, query: String,
                              filters: GalleryListRequest.Filters) -> Task<Void, Never> {
-        listEpoch &+= 1
-        let epoch = listEpoch
         querySession.commit(query, filters: filters)
-        currentMode = source
-        replaceLoadedGalleries([])
-        isLoading = true
-        hasMore = false
-        totalPages = 0
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-        let descriptor = listRequestDescriptor(for: source)
-        currentCacheKey = workspaceRoute?.origin.isLocal == true ? nil : descriptor.cacheKey(page: 0)
-        return Task { await fetchPage(descriptor, page: 0, replacementEpoch: epoch) }
+        let plan = firstPagePlan(mode: source, clearRows: true)
+        return Task { await execute(plan) }
     }
 
     @discardableResult
     func applyQuickSearch(
         _ preset: GalleryBrowseSearch, storedCategory: Int, legacyAdvanced: Bool
     ) -> Task<Void, Never> {
-        listEpoch &+= 1
-        let requestEpoch = listEpoch
         querySession.commit(preset.query, filters: preset.initialFilters)
-        replaceLoadedGalleries([])
-        isLoading = true
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-
-        return Task {
-            await fetchQuickSearch(preset, storedCategory: storedCategory, legacyAdvanced: legacyAdvanced,
-                                   requestEpoch: requestEpoch)
-        }
-    }
-
-    private func fetchQuickSearch(
-        _ preset: GalleryBrowseSearch, storedCategory: Int, legacyAdvanced: Bool, requestEpoch: UInt64
-    ) async {
-        guard requestEpoch == listEpoch else { return }
-        do {
-            let url = preset.standaloneURL(site: AppSettings.shared.gallerySite,
-                                           storedCategory: storedCategory, legacyAdvanced: legacyAdvanced)
-            let result = try await requestGalleryList(url)
-            guard requestEpoch == listEpoch else { return }
-
-            self.replaceLoadedGalleries(result.galleries)
-            // ★ 记录分页游标: 快速搜索的 URL 是这里现拼的，
-            //   不记下来 loadMore 会退回 page=N 分页并按 mode 重新拼 URL → 加载到别的列表
-            self.prevHref = result.prevHref
-            self.nextHref = result.nextHref
-            self.totalPages = result.pages
-            // ★ 防止分页回绕: nextPage 必须 > 0 才有下一页 (E-Hentai 末页 ptt ">" 链接回 page=0)
-            if result.pages < 0 {
-                self.hasMore = result.nextHref != nil
-            } else {
-                self.hasMore = (result.nextPage ?? 0) > 0
-                if !self.hasMore { self.nextHref = nil }
-            }
-            self.isLoading = false
-        } catch {
-            guard requestEpoch == listEpoch else { return }
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                self.isLoading = false
-                return
-            }
-            self.errorMessage = EhError.localizedMessage(for: error)
-            self.isLoading = false
-        }
+        let url = preset.standaloneURL(site: AppSettings.shared.gallerySite, storedCategory: storedCategory,
+                                       legacyAdvanced: legacyAdvanced)
+        return startJump(url, source: .search(keyword: preset.query), cursor: .page(0), markFavoriteSync: false)
     }
 
     func loadMore(mode: GalleryListRequest.Source) async {
         guard !isLoading, hasMore else { return }
-        let requestEpoch = listEpoch
+        let descriptor = listRequestDescriptor(for: mode)
+        let href: String?
+        if case .toplist = mode { href = nextHref.flatMap(EhURL.topListNavigationUrl) }
+        else { href = nextHref }
 
-        // ★ 始终优先使用 nextHref 翻页
-        // ptt 和 searchnav 模式都会提供完整 href (包含 next=TIMESTAMP 等跳页上下文)
-        // 这确保日期跳转后能按日期顺序加载，不会因丢失上下文而循环
-        let navigationHref: String?
-        if case .toplist = mode {
-            navigationHref = nextHref.flatMap(EhURL.topListNavigationUrl)
-        } else {
-            navigationHref = nextHref
-        }
-        if let nextHref = navigationHref {
-            isLoading = true
-            do {
-                let result = try await requestGalleryList(nextHref)
-                guard requestEpoch == listEpoch else { return }
-
-                // ★ 去重保护: 如果新加载的画廊全部已在列表中，说明分页回绕了
-                let newCount = self.appendLoadedGalleries(result.galleries)
-                if !result.galleries.isEmpty && newCount == 0 {
-                    // 全重复 → 到达尽头，停止加载
-                    self.hasMore = false
-                    self.isLoading = false
-                    return
-                }
-
-                self.prevHref = result.prevHref
-                self.nextHref = result.nextHref
-                self.totalPages = result.pages
-                if result.pages < 0 {
-                    // searchnav 模式: 有 #unext 才继续
-                    self.hasMore = result.nextHref != nil
-                } else {
-                    // ptt 模式: 末页的 ">" 会回绕到 page=0，nextHref 同样要丢弃
-                    self.hasMore = (result.nextPage ?? 0) > 0
-                    if !self.hasMore { self.nextHref = nil }
-                }
-                self.isLoading = false
-            } catch {
-                guard requestEpoch == listEpoch else { return }
-                if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    self.isLoading = false
-                    return
-                }
-                self.errorMessage = EhError.localizedMessage(for: error)
-                self.isLoading = false
-            }
-            return
-        }
-
-        // Page-based 翻页 fallback (仅在无 href 时使用)
-        isLoading = true
-        currentPage += 1
-        await fetchPage(listRequestDescriptor(for: mode), page: currentPage)
+        let nextPage = currentPage + 1
+        let plan = makePlan(url: href ?? descriptor.pageURL(nextPage, site: AppSettings.shared.gallerySite),
+                            source: descriptor.source, writes: .append,
+                            cursor: href == nil ? .page(nextPage) : .cursorPage)
+        await execute(plan)
     }
-    
-    /// 跳转到指定页 (对齐 Android ContentHelper.goTo(page), 仅 TopList 使用)
+
+    /// A manual page selection replaces rows; it is never an append.
     func goToPage(_ page: Int, mode: GalleryListRequest.Source) {
         guard page >= 0 && page < totalPages else { return }
-        
-        replaceLoadedGalleries([])
-        isLoading = true
-        errorMessage = nil
-        currentPage = page
-        currentMode = mode
-        
-        Task {
-            await fetchPage(listRequestDescriptor(for: mode), page: page)
-        }
+        let descriptor = listRequestDescriptor(for: mode)
+        startJump(descriptor.pageURL(page, site: AppSettings.shared.gallerySite), source: descriptor.source,
+                  cursor: .page(page), markFavoriteSync: page == 0)
     }
 
-    /// 通用日期跳转 (对齐 Android GoToDialog: 所有模式统一使用日期选择器)
-    func goToDate(_ date: Date, mode: GalleryListRequest.Source) {
+    @discardableResult
+    func goToDate(_ date: Date, mode: GalleryListRequest.Source) -> Task<Void, Never>? {
+        let descriptor = listRequestDescriptor(for: mode)
+        let site = AppSettings.shared.gallerySite
         if case .favorites = mode {
-            // 收藏模式: ?seek=YYYY-MM-DD
-            goToFavoritesDate(date, mode: mode)
-        } else {
-            // 普通模式: ?next=UNIX_TIMESTAMP (对齐 Android: 日期转时间戳跳转)
-            goToNormalDate(date, mode: mode)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd"
+            guard let url = descriptor.favoritesDateURL(day: formatter.string(from: date), site: site) else { return nil }
+            return startJump(url, source: descriptor.source, cursor: .hrefOnly, markFavoriteSync: false)
         }
+        guard let base = descriptor.dateSeekBaseURL(site: site) else { return nil }
+        let separator = base.contains("?") ? "&" : "?"
+        let url = "\(base)\(separator)next=\(Int(date.timeIntervalSince1970))"
+        return startJump(url, source: descriptor.source, cursor: .seek)
     }
 
-    /// 普通画廊按日期跳转 (对齐 Android GoToDialog 普通模式: ?next=TIMESTAMP)
-    private func goToNormalDate(_ date: Date, mode: GalleryListRequest.Source) {
-        replaceLoadedGalleries([])
-        isLoading = true
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-        currentMode = mode
-        
-        Task {
-            await fetchNormalSeek(date: date, mode: mode)
-        }
+    @discardableResult
+    func goToFavoritesHref(_ href: String, mode: GalleryListRequest.Source) -> Task<Void, Never> {
+        startJump(href, source: listRequestDescriptor(for: mode).source, cursor: .hrefOnly)
     }
 
-    /// 收藏跳转到指定日期 (对齐 Android FavoritesScene: ?seek=YYYY-MM-DD)
-    func goToFavoritesDate(_ date: Date, mode: GalleryListRequest.Source) {
-        guard case .favorites(let slot) = mode else { return }
-        
-        replaceLoadedGalleries([])
-        isLoading = true
-        errorMessage = nil
-        currentPage = 0
-        prevHref = nil
-        nextHref = nil
-        currentMode = mode
-        
-        Task {
-            await fetchFavoritesSeek(slot: slot, date: date)
-        }
-    }
-
-    /// 收藏通过 URL 导航 (prev/next 链接)
-    func goToFavoritesHref(_ href: String, mode: GalleryListRequest.Source) {
-        replaceLoadedGalleries([])
-        isLoading = true
-        errorMessage = nil
-        currentMode = mode
-        
-        Task {
-            do {
-                let result = try await requestGalleryList(href)
-                self.replaceLoadedGalleries(result.galleries)
-                recordFavoriteSyncIfNeeded(mode: mode)
-                self.hasMore = result.nextHref != nil
-                self.prevHref = result.prevHref
-                self.nextHref = result.nextHref
-                self.totalPages = result.pages
-                self.isLoading = false
-            } catch {
-                if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    self.isLoading = false
-                    return
-                }
-                self.errorMessage = EhError.localizedMessage(for: error)
-                self.isLoading = false
-            }
-        }
-    }
-
-    /// 快捷跳转 (对齐 Android jumpHrefBuild + onTimeSelected)
-    /// appendParam 为 "jump=1d" / "seek=2024-01-15" 之类的 URL 追加参数
-    func goToJump(_ appendParam: String, mode: GalleryListRequest.Source) {
-        replaceLoadedGalleries([])
-        isLoading = true
-        errorMessage = nil
-        currentMode = mode
-
-        Task {
-            let jumpUrl = buildJumpUrl(appendParam, mode: mode)
-            do {
-                let result = try await requestGalleryList(jumpUrl)
-                self.replaceLoadedGalleries(result.galleries)
-                recordFavoriteSyncIfNeeded(mode: mode)
-                // ★ 防止回绕: nextHref 优先, 否则 nextPage 须 > 0
-                if result.nextHref != nil {
-                    self.hasMore = true
-                } else {
-                    self.hasMore = (result.nextPage ?? 0) > 0
-                }
-                self.prevHref = result.prevHref
-                self.nextHref = result.nextHref
-                self.totalPages = result.pages
-                self.isLoading = false
-            } catch {
-                if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    self.isLoading = false
-                    return
-                }
-                self.errorMessage = EhError.localizedMessage(for: error)
-                self.isLoading = false
-            }
-        }
+    @discardableResult
+    func goToJump(_ appendParam: String, mode: GalleryListRequest.Source) -> Task<Void, Never> {
+        startJump(buildJumpUrl(appendParam, mode: mode), source: listRequestDescriptor(for: mode).source, cursor: .seek)
     }
 
     /// 构建跳转 URL (对齐 Android ListUrlBuilder.jumpHrefBuild)
@@ -2968,150 +2724,145 @@ class GalleryListViewModel {
         return "\(baseUrl)\(separator)\(appendParam)"
     }
 
-    /// 普通画廊按日期跳转 (对齐 Android: ?next=UNIX_TIMESTAMP)
-    private func fetchNormalSeek(date: Date, mode: GalleryListRequest.Source) async {
-        let site = AppSettings.shared.gallerySite
-        let timestamp = Int(date.timeIntervalSince1970)
+    private enum ListWrites {
+        case replace(mergeLocalFavorites: Bool)
+        case append
+    }
 
-        guard let baseUrl = listRequestDescriptor(for: mode).dateSeekBaseURL(site: site) else { return }
+    private enum ListCursor {
+        case page(Int)
+        case cursorPage
+        case seek
+        case hrefOnly
 
-        // 附加 next=TIMESTAMP 参数
-        let separator = baseUrl.contains("?") ? "&" : "?"
-        let seekUrl = "\(baseUrl)\(separator)next=\(timestamp)"
-
-        do {
-            let result = try await requestGalleryList(seekUrl)
-            self.replaceLoadedGalleries(result.galleries)
-            recordFavoriteSyncIfNeeded(mode: mode)
-            // ★ 防止回绕: nextHref 优先, 否则 nextPage 须 > 0
-            if result.nextHref != nil {
-                self.hasMore = true
-            } else {
-                self.hasMore = (result.nextPage ?? 0) > 0
+        func allowsNext(_ result: GalleryListResult, source: GalleryListRequest.Source) -> Bool {
+            switch self {
+            case .hrefOnly: return result.nextHref != nil
+            case .seek: return result.nextHref != nil || (result.nextPage ?? 0) > 0
+            case .cursorPage:
+                return result.pages < 0 ? result.nextHref != nil : (result.nextPage ?? 0) > 0
+            case .page(let number):
+                if case .popular = source { return false }
+                if case .favorites = source { return result.nextHref != nil }
+                return result.pages < 0 ? result.nextHref != nil : (result.nextPage ?? 0) > number
             }
-            self.prevHref = result.prevHref
-            self.nextHref = result.nextHref
-            self.totalPages = result.pages
-            self.isLoading = false
-        } catch {
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                self.isLoading = false
-                return
-            }
-            self.errorMessage = EhError.localizedMessage(for: error)
-            self.isLoading = false
         }
     }
 
-    /// 按日期跳转收藏 (对齐 Android: ?seek=YYYY-MM-DD)
-    private func fetchFavoritesSeek(slot: Int, date: Date) async {
-        let site = AppSettings.shared.gallerySite
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let dateStr = formatter.string(from: date)
-        
-        guard let favUrl = listRequestDescriptor(for: .favorites(slot: slot))
-            .favoritesDateURL(day: dateStr, site: site) else { return }
+    private struct ListPlan {
+        let epoch: UInt64
+        let source: GalleryListRequest.Source
+        let writes: ListWrites
+        let cursor: ListCursor
+        let scopedURL: String
+        let query: String
+        let filters: GalleryListRequest.Filters
+        let account: CloudFavoriteContext?
+        let cacheKey: String?
+        let markFavoriteSync: Bool
+    }
 
-        do {
-            let result = try await requestGalleryList(favUrl)
-            self.replaceLoadedGalleries(result.galleries)
-            self.hasMore = result.nextHref != nil
-            self.prevHref = result.prevHref
-            self.nextHref = result.nextHref
-            self.totalPages = result.pages
-            self.isLoading = false
-        } catch {
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                self.isLoading = false
-                return
+    private func firstPagePlan(mode: GalleryListRequest.Source, clearRows: Bool) -> ListPlan {
+        let descriptor = listRequestDescriptor(for: mode)
+        let key = listRequest == nil && workspaceRoute?.origin.isLocal != true
+            && workspaceRoute?.origin.scope != .allFavorites ? descriptor.cacheKey(page: 0) : nil
+        return makePlan(url: descriptor.pageURL(0, site: AppSettings.shared.gallerySite), source: descriptor.source,
+                        writes: .replace(mergeLocalFavorites: true), cursor: .page(0),
+                        clearRows: clearRows, cacheKey: key, markFavoriteSync: true)
+    }
+
+    @discardableResult
+    private func startJump(_ url: String, source: GalleryListRequest.Source, cursor: ListCursor,
+                           markFavoriteSync: Bool = true) -> Task<Void, Never> {
+        let plan = makePlan(url: url, source: source, writes: .replace(mergeLocalFavorites: false),
+                            cursor: cursor, clearRows: true, markFavoriteSync: markFavoriteSync)
+        return Task { await execute(plan) }
+    }
+
+    private func makePlan(url: String, source: GalleryListRequest.Source, writes: ListWrites, cursor: ListCursor,
+                          clearRows: Bool = false, cacheKey: String? = nil, markFavoriteSync: Bool = false) -> ListPlan {
+        listEpoch &+= 1
+        isLoading = true
+        errorMessage = nil
+        currentMode = source
+        if case .replace = writes {
+            prevHref = nil
+            nextHref = nil
+            hasMore = false
+            currentPage = 0
+            currentCacheKey = cacheKey
+            if clearRows {
+                replaceLoadedGalleries([])
+                totalPages = 0
             }
-            self.errorMessage = EhError.localizedMessage(for: error)
-            self.isLoading = false
+        }
+        let query = searchText
+        let filters = currentFilters
+        let local = workspaceRoute?.origin.isLocal == true
+        let scopedURL = !local ? workspaceRoute?.preservingScope(of: url, extra: query, filters: filters,
+                            site: AppSettings.shared.gallerySite) ?? url : url
+        return ListPlan(epoch: listEpoch, source: source, writes: writes, cursor: cursor, scopedURL: scopedURL,
+                        query: query, filters: filters, account: local ? nil : GalleryActionService.shared.cloudFavoriteContext,
+                        cacheKey: cacheKey, markFavoriteSync: markFavoriteSync)
+    }
+
+    private func execute(_ plan: ListPlan) async {
+        guard plan.epoch == listEpoch else { return }
+        do {
+            try checkListCancellation(plan)
+            let result: GalleryListResult
+            if let route = workspaceRoute, route.origin.isLocal {
+                result = route.localList(extra: plan.query, filters: plan.filters)
+            } else {
+                result = try await fetchListResponse(plan.scopedURL)
+            }
+            guard plan.epoch == listEpoch else { return }
+            try checkListCancellation(plan)
+            publish(result, from: plan)
+        } catch {
+            guard plan.epoch == listEpoch else { return }
+            isLoading = false
+            guard !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            errorMessage = EhError.localizedMessage(for: error)
         }
     }
 
-    private func fetchPage(
-        _ descriptor: GalleryListRequest, page: Int, replacementEpoch: UInt64? = nil
-    ) async {
-        let mode = descriptor.source
-        if let replacementEpoch {
-            guard replacementEpoch == listEpoch else { return }
-        } else if page == 0 {
-            listEpoch &+= 1
+    private func checkListCancellation(_ plan: ListPlan) throws {
+        try Task.checkCancellation()
+        if let account = plan.account, account != GalleryActionService.shared.cloudFavoriteContext {
+            throw CancellationError()
         }
-        let requestEpoch = listEpoch
-        print("[EhVM] fetchPage: mode=\(mode) page=\(page)")
-        do {
-            let urlString = descriptor.pageURL(page, site: AppSettings.shared.gallerySite)
-            let result = try await requestGalleryList(urlString)
-            guard requestEpoch == listEpoch else { return }
+    }
 
-            if page == 0 {
-                if let workspaceRoute, workspaceRoute.origin.scope == .allFavorites {
-                    let local = workspaceRoute.localList(extra: searchText, filters: currentFilters).galleries
-                    let localIDs = Set(local.map(\.gid))
-                    self.replaceLoadedGalleries(local + result.galleries.filter { !localIDs.contains($0.gid) })
-                } else {
-                    self.replaceLoadedGalleries(result.galleries)
-                }
-                recordFavoriteSyncIfNeeded(mode: mode)
+    private func publish(_ result: GalleryListResult, from plan: ListPlan) {
+        switch plan.writes {
+        case .replace(let mergeLocalFavorites):
+            if mergeLocalFavorites, let route = workspaceRoute, route.origin.scope == .allFavorites {
+                let local = route.localList(extra: plan.query, filters: plan.filters).galleries
+                replaceLoadedGalleries(local + result.galleries)
             } else {
-                self.appendLoadedGalleries(result.galleries)
+                replaceLoadedGalleries(result.galleries)
             }
-            self.prevHref = result.prevHref
-            self.nextHref = result.nextHref
-            // 解析总页数 (对齐 Android: GalleryListParser 返回的 pages)
-            self.totalPages = result.pages
-
-            // ★ 防止分页循环: 根据模式正确判断 hasMore
-            if case .popular = mode {
-                // Popular 不分页
-                self.hasMore = false
-            } else if case .favorites = mode {
-                // 收藏夹使用 href-based 翻页
-                self.hasMore = result.nextHref != nil
-            } else if result.pages < 0 {
-                // searchnav 模式 (解析器置 pages = -1): 只能靠 #unext 判断
-                self.hasMore = result.nextHref != nil
-            } else {
-                // ptt 分页: nextPage 必须 > 当前 page 才有下一页
-                // E-Hentai 末页 ptt ">" 链接会回绕到 page=0，
-                // 此时 nextHref 也是回绕链接，必须一并丢弃 ——
-                // 否则 loadMore 会优先用它翻回第一页，表现为"列表从头循环" (issue #8 问题一)
-                self.hasMore = (result.nextPage ?? 0) > page
-                if !self.hasMore { self.nextHref = nil }
-            }
-            
-            self.isLoading = false
-            print("[EhVM] fetchPage: SUCCESS — \(self.galleries.count) galleries loaded")
-
-            // 缓存第一页结果
-            if page == 0 && listRequest == nil && workspaceRoute?.origin.isLocal != true && workspaceRoute?.origin.scope != .allFavorites {
-                let cacheKey = descriptor.cacheKey(page: 0)
-                GalleryCache.shared.putListResult(
-                    CachedGalleryListResult(
-                        galleries: self.loadedGalleries,
-                        hasMore: self.hasMore,
-                        nextPage: result.nextPage,
-                        totalPages: self.totalPages,
-                        prevHref: result.prevHref,
-                        nextHref: result.nextHref
-                    ),
-                    forKey: cacheKey
-                )
-            }
-
-        } catch {
-            guard requestEpoch == listEpoch else { return }
-            self.isLoading = false  // 始终重置，包括取消
-            print("[EhVM] fetchPage: ERROR \(error)")
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                print("[EhVM] fetchPage: cancelled, no errorMessage set")
+        case .append:
+            if appendLoadedGalleries(result.galleries) == 0 && !result.galleries.isEmpty {
+                hasMore = false
+                nextHref = nil
+                isLoading = false
                 return
             }
-            self.errorMessage = EhError.localizedMessage(for: error)
         }
+        if case .page(let page) = plan.cursor { currentPage = page }
+        totalPages = result.pages
+        prevHref = result.prevHref
+        hasMore = plan.cursor.allowsNext(result, source: plan.source)
+        nextHref = hasMore ? result.nextHref : nil
+        if plan.markFavoriteSync { recordFavoriteSyncIfNeeded(mode: plan.source) }
+        if let key = plan.cacheKey {
+            GalleryCache.shared.putListResult(.init(galleries: loadedGalleries, hasMore: hasMore,
+                nextPage: hasMore ? result.nextPage : nil, totalPages: totalPages,
+                prevHref: prevHref, nextHref: nextHref), forKey: key)
+        }
+        isLoading = false
     }
 
     private func listRequestDescriptor(for mode: GalleryListRequest.Source) -> GalleryListRequest {

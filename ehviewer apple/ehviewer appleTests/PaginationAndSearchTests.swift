@@ -737,6 +737,86 @@ struct StandaloneQuickSearchOwnershipTests {
 }
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct BrowseRequestOwnershipTests {
+    private func result(_ id: Int64, next: String? = nil) -> GalleryListResult {
+        .init(galleries: [.init(gid: id, token: "neutral", title: "Fixture \(id)")], pages: -1, nextHref: next)
+    }
+
+    @Test func aDelayedJumpCannotReplaceACompletedSearchOrItsNextPage() async {
+        let old = HeldQuickSearchResult()
+        let fresh = "https://search.invalid/fresh-page"
+        var requests: [String] = []
+        let model = GalleryListViewModel(filterGalleries: { _ in 0 }, listRequest: { url in
+            requests.append(url)
+            if url.contains("jump=1d") { return try await old.request() }
+            if url == fresh { return result(3) }
+            #expect(url.contains("f_search=new"))
+            return result(2, next: fresh)
+        })
+        let jump = model.goToJump("jump=1d", mode: .home)
+        await old.waitUntilRequested()
+        await model.applyQuickSearchSnapshot(.init(query: "new")).value
+        old.finish(.success(result(1, next: "https://search.invalid/stale")))
+        await jump.value
+        #expect(model.galleries.map(\.gid) == [2] && model.nextHref == fresh)
+        #expect(!model.isLoading && model.errorMessage == nil)
+
+        await model.loadMore(mode: .search(keyword: "new"))
+        #expect(requests.last == fresh)
+        #expect(model.galleries.map(\.gid) == [2, 3])
+    }
+
+    @Test func aDelayedDateErrorCannotFinishANewerRequest() async throws {
+        let old = HeldQuickSearchResult()
+        let newest = HeldQuickSearchResult()
+        let model = GalleryListViewModel(filterGalleries: { _ in 0 }, listRequest: { url in
+            if url.contains("next=1700000000") { return try await old.request() }
+            #expect(url.contains("f_search=new"))
+            return try await newest.request()
+        })
+        let older = try #require(model.goToDate(Date(timeIntervalSince1970: 1_700_000_000), mode: .home))
+        await old.waitUntilRequested()
+        let replacement = model.applyQuickSearchSnapshot(.init(query: "new"))
+        await newest.waitUntilRequested()
+        old.finish(.failure(URLError(.timedOut)))
+        await older.value
+        #expect(model.isLoading && model.errorMessage == nil && model.galleries.isEmpty)
+        newest.finish(.success(result(5)))
+        await replacement.value
+        #expect(model.galleries.map(\.gid) == [5] && !model.isLoading)
+    }
+
+    @Test func oldFavoriteCursorDoesNotAppendOrReplaceANewerSelection() async {
+        let first = HeldQuickSearchResult()
+        let before = "https://search.invalid/older"
+        let after = "https://search.invalid/newer"
+        let next = "https://search.invalid/continuation"
+        let model = GalleryListViewModel(filterGalleries: { _ in 0 }, listRequest: { url in
+            if url == before { return try await first.request() }
+            #expect(url == after)
+            return .init(galleries: [.init(gid: 12, title: "Selected page")], pages: 4, nextHref: next)
+        })
+        let old = model.goToFavoritesHref(before, mode: .favorites(slot: 3))
+        await first.waitUntilRequested()
+        await model.goToFavoritesHref(after, mode: .favorites(slot: 3)).value
+        first.finish(.success(result(11)))
+        await old.value
+        #expect(model.galleries.map(\.gid) == [12] && model.nextHref == next && model.hasMore)
+    }
+
+    @Test func unsupportedDateSelectionLeavesTheLoadedListIntact() {
+        let model = GalleryListViewModel(filterGalleries: { _ in 0 }, listRequest: { _ in
+            Issue.record("An unsupported date must not dispatch a request.")
+            return .init()
+        })
+        model.replaceLoadedGalleries([.init(gid: 1)])
+        #expect(model.goToDate(.now, mode: .subscription) == nil)
+        #expect(model.galleries.map(\.gid) == [1] && !model.isLoading)
+    }
+}
+
+@MainActor
 private final class HeldQuickSearchResult {
     private var response: CheckedContinuation<GalleryListResult, any Error>?
     private var start: CheckedContinuation<Void, Never>?
