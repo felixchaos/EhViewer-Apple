@@ -179,8 +179,8 @@ struct FavoriteRegressionTests {
         let item = GalleryInfo(gid: gid, token: "unused", favoriteSlot: 1)
         let home = GalleryListViewModel(filterGalleries: { _ in 0 })
         let category = GalleryListViewModel(filterGalleries: { _ in 0 })
-        home.galleries = [item]
-        category.galleries = [item]
+        home.replaceLoadedGalleries([item])
+        category.replaceLoadedGalleries([item])
         home.applyCloudFavoriteChange(gid: gid, slot: 2, mode: .home)
         category.applyCloudFavoriteChange(gid: gid, slot: 2, mode: .favorites(slot: 1))
         #expect(home.galleries.first?.favoriteSlot == 2)

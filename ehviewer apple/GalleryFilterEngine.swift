@@ -20,48 +20,51 @@ import Foundation
 import EhModels
 import EhDatabase
 
-@Observable
-@MainActor
-final class GalleryFilterEngine {
-    static let shared = GalleryFilterEngine()
+/// Owns the last durable snapshot for settings and every live browse workspace.
+@MainActor @Observable
+final class GalleryFilterStore {
+    static let shared = GalleryFilterStore(database: .shared)
 
-    private(set) var filters: [FilterRecord] = []
+    struct Snapshot {
+        let revision: UInt64
+        let rules: [FilterRecord]
+    }
 
-    private init() {
-        reload()
-        NotificationCenter.default.addObserver(
-            forName: .galleryFiltersChanged, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
+    private(set) var snapshot: Snapshot
+    @ObservationIgnored private let commit: (EhDatabase.GalleryFilterMutation) throws -> [FilterRecord]
+
+    convenience init(database: EhDatabase) {
+        self.init(initialRules: (try? database.getAllFilters()) ?? [], commit: database.mutateGalleryFilters)
+    }
+
+    init(initialRules: [FilterRecord], commit: @escaping (EhDatabase.GalleryFilterMutation) throws -> [FilterRecord]) {
+        snapshot = Snapshot(revision: 0, rules: initialRules)
+        self.commit = commit
+    }
+
+    func apply(_ mutation: EhDatabase.GalleryFilterMutation) throws {
+        let committed = try commit(mutation)
+        snapshot = Snapshot(revision: snapshot.revision &+ 1, rules: committed)
+    }
+
+    func isTagBlocked(_ tag: String) -> Bool {
+        let key = tag.trimmingCharacters(in: .whitespaces).lowercased()
+        return snapshot.rules.contains {
+            $0.enable && $0.mode == 2 && $0.text?.trimmingCharacters(in: .whitespaces).lowercased() == key
         }
     }
+}
 
-    func reload() {
-        filters = ((try? EhDatabase.shared.getAllFilters()) ?? []).filter(\.enable)
-    }
-
-    /// 这一本要不要挡掉
-    func shouldHide(_ gallery: GalleryInfo) -> Bool {
-        guard !filters.isEmpty else { return false }
-        for filter in filters where matches(filter, gallery) { return true }
-        return false
-    }
-
-    /// 挡掉列表里命中过滤规则的条目，返回被挡掉的数量
-    @discardableResult
-    func apply(to galleries: inout [GalleryInfo]) -> Int {
-        guard !filters.isEmpty else { return 0 }
+enum GalleryFilterEngine {
+    static func apply(_ rules: [FilterRecord], to galleries: inout [GalleryInfo]) -> Int {
+        let active = rules.filter(\.enable)
+        guard !active.isEmpty else { return 0 }
         let before = galleries.count
-        galleries.removeAll { shouldHide($0) }
+        galleries.removeAll { gallery in active.contains { matches($0, gallery) } }
         return before - galleries.count
     }
 
-    /// 命中这条规则的原因（用于告诉用户「为什么这本被挡了」）
-    func matchReason(for gallery: GalleryInfo) -> FilterRecord? {
-        filters.first { matches($0, gallery) }
-    }
-
-    private func matches(_ filter: FilterRecord, _ gallery: GalleryInfo) -> Bool {
+    private static func matches(_ filter: FilterRecord, _ gallery: GalleryInfo) -> Bool {
         let text = filter.text?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
         guard !text.isEmpty else { return false }
 
@@ -102,9 +105,4 @@ final class GalleryFilterEngine {
         guard let colon = s.firstIndex(of: ":") else { return (nil, s) }
         return (String(s[s.startIndex..<colon]), String(s[s.index(after: colon)...]))
     }
-}
-
-extension Notification.Name {
-    /// 过滤规则增删改后发出，引擎据此重新加载
-    static let galleryFiltersChanged = Notification.Name("galleryFiltersChanged")
 }

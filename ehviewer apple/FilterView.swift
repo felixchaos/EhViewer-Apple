@@ -9,7 +9,7 @@ import SwiftUI
 import EhDatabase
 
 struct FilterView: View {
-    @State private var vm = FilterViewModel()
+    private let store = GalleryFilterStore.shared
     @State private var showAddSheet = false
 
     var body: some View {
@@ -23,14 +23,15 @@ struct FilterView: View {
 
             // 快速屏蔽 (对齐 Android BlackListActivity)
             Section("常用屏蔽") {
-                ForEach(vm.quickBlockPresets, id: \.tag) { preset in
+                ForEach(Self.quickBlockPresets, id: \.tag) { preset in
+                    let blocked = store.isTagBlocked(preset.tag)
                     Button {
-                        vm.toggleQuickBlock(tag: preset.tag)
+                        apply(.toggleTag(preset.tag))
                     } label: {
                         HStack(spacing: EhSpacing.row) {
-                            Image(systemName: vm.isTagBlocked(preset.tag)
+                            Image(systemName: blocked
                                   ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(vm.isTagBlocked(preset.tag)
+                                .foregroundStyle(blocked
                                                  ? EhColor.accent : EhColor.tertiaryLabel)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(preset.displayName).foregroundStyle(EhColor.label)
@@ -52,22 +53,22 @@ struct FilterView: View {
             // 得把两个区合起来看。按类型分组之后，「我屏蔽了哪些标签」
             // 一眼就能数清，启用与否由行上的开关表达。
             ForEach(Self.modeOrder, id: \.self) { mode in
-                let rules = vm.filters.filter { $0.mode == mode }
+                let rules = store.snapshot.rules.filter { $0.mode == mode }
                 if !rules.isEmpty {
                     Section(Self.modeTitle(mode)) {
                         ForEach(rules, id: \.id) { filter in
                             FilterRow(filter: filter) { isOn in
-                                vm.setEnabled(filter, isOn)
+                                if let id = filter.id { apply(.setEnabled(id: id, isOn)) }
                             }
                         }
                         .onDelete { offsets in
-                            vm.delete(rules: rules, at: offsets)
+                            apply(.delete(ids: offsets.compactMap { rules[$0].id }))
                         }
                     }
                 }
             }
 
-            if vm.filters.isEmpty {
+            if store.snapshot.rules.isEmpty {
                 Section {
                     Text("无过滤规则。可新增规则，或在画廊详情长按标签并选择「屏蔽这个标签」。")
                         .font(EhFont.caption)
@@ -89,10 +90,36 @@ struct FilterView: View {
             }
         }
         .sheet(isPresented: $showAddSheet) {
-            AddFilterSheet(vm: vm)
+            AddFilterSheet { text, mode in apply(.add(mode: mode, text: text)) }
         }
-        .task { vm.loadFilters() }
     }
+
+    @discardableResult
+    private func apply(_ mutation: EhDatabase.GalleryFilterMutation) -> Bool {
+        do {
+            try store.apply(mutation)
+            return true
+        } catch {
+            EhToast.failure("未能保存过滤规则")
+            debugLog("Filter mutation failed: \(error)")
+            return false
+        }
+    }
+
+    // 快速屏蔽预设 (对齐 Android BlackList)
+    private struct QuickBlockPreset {
+        let displayName: String
+        let tag: String
+    }
+
+    private static let quickBlockPresets: [QuickBlockPreset] = [
+        QuickBlockPreset(displayName: "扶她 (Futanari)", tag: "female:futanari"),
+        QuickBlockPreset(displayName: "R-18G (猎奇)", tag: "mixed:guro"),
+        QuickBlockPreset(displayName: "人兽 (Bestiality)", tag: "female:bestiality"),
+        QuickBlockPreset(displayName: "兽人 (Furry)", tag: "male:furry"),
+        QuickBlockPreset(displayName: "NTR (寝取)", tag: "female:netorare"),
+        QuickBlockPreset(displayName: "药物 (Drug)", tag: "female:drugs"),
+    ]
 
     private static let modeOrder = [2, 3, 0, 1, 4, 5]
 
@@ -129,13 +156,14 @@ struct FilterRow: View {
                 .foregroundStyle(filter.enable ? EhColor.label : EhColor.tertiaryLabel)
         }
         .tint(EhColor.accentFill)
+        .accessibilityIdentifier("gallery-filter-rule-\(filter.text ?? "")")
     }
 }
 
 // MARK: - Add Filter Sheet
 
 struct AddFilterSheet: View {
-    @Bindable var vm: FilterViewModel
+    let onAdd: (String, Int) -> Bool
     @Environment(\.dismiss) private var dismiss
 
     @State private var filterText = ""
@@ -179,8 +207,7 @@ struct AddFilterSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加") {
-                        vm.addFilter(text: filterText, mode: filterMode)
-                        dismiss()
+                        if onAdd(filterText, filterMode) { dismiss() }
                     }
                     .disabled(filterText.isEmpty)
                 }
@@ -199,96 +226,6 @@ struct AddFilterSheet: View {
         default: return ""
         }
     }
-}
-
-// MARK: - ViewModel
-
-@Observable
-class FilterViewModel {
-    var filters: [FilterRecord] = []
-
-    // 快速屏蔽预设 (对齐 Android BlackList)
-    struct QuickBlockPreset {
-        let displayName: String
-        let tag: String
-    }
-
-    let quickBlockPresets: [QuickBlockPreset] = [
-        QuickBlockPreset(displayName: "扶她 (Futanari)", tag: "female:futanari"),
-        QuickBlockPreset(displayName: "R-18G (猎奇)", tag: "mixed:guro"),
-        QuickBlockPreset(displayName: "人兽 (Bestiality)", tag: "female:bestiality"),
-        QuickBlockPreset(displayName: "兽人 (Furry)", tag: "male:furry"),
-        QuickBlockPreset(displayName: "NTR (寝取)", tag: "female:netorare"),
-        QuickBlockPreset(displayName: "药物 (Drug)", tag: "female:drugs"),
-    ]
-
-    func isTagBlocked(_ tag: String) -> Bool {
-        filters.contains { $0.mode == 2 && $0.text == tag && $0.enable }
-    }
-
-    /// 常用屏蔽是个开关，不是单向按钮：点第二下要能取消。
-    /// 此前只有「屏蔽」按钮，屏蔽完变成一个对勾，想撤销得去下面的列表里找。
-    func toggleQuickBlock(tag: String) {
-        if let existing = filters.first(where: { $0.mode == 2 && $0.text == tag }) {
-            if let id = existing.id { try? EhDatabase.shared.deleteFilter(id: id) }
-            loadFilters()
-            notifyChanged()
-            EhToast.info("已取消屏蔽「\(tag)」")
-        } else {
-            addFilter(text: tag, mode: 2)
-        }
-    }
-
-    func loadFilters() {
-        do {
-            filters = try EhDatabase.shared.getAllFilters()
-        } catch {
-            debugLog("Failed to load filters: \(error)")
-        }
-    }
-
-    func addFilter(text: String, mode: Int) {
-        let record = FilterRecord(mode: mode, text: text, enable: true)
-        do {
-            try EhDatabase.shared.insertFilter(record)
-            loadFilters()
-            notifyChanged()
-            EhToast.success("已添加规则")
-        } catch {
-            EhToast.failure("添加规则失败")
-            debugLog("Failed to add filter: \(error)")
-        }
-    }
-
-    /// 原地改启用状态。此前是「删掉再插入」，id 会变、列表顺序会跳。
-    func setEnabled(_ filter: FilterRecord, _ enabled: Bool) {
-        var updated = filter
-        updated.enable = enabled
-        do {
-            try EhDatabase.shared.updateFilter(updated)
-            loadFilters()
-            notifyChanged()
-        } catch {
-            EhToast.failure("改不动这条规则")
-            debugLog("Failed to toggle filter: \(error)")
-        }
-    }
-
-    func delete(rules: [FilterRecord], at offsets: IndexSet) {
-        for index in offsets {
-            guard let id = rules[index].id else { continue }
-            try? EhDatabase.shared.deleteFilter(id: id)
-        }
-        loadFilters()
-        notifyChanged()
-    }
-
-    /// 让过滤引擎重新加载 —— 不发这个通知，改完规则要重启 App 才生效
-    private func notifyChanged() {
-        NotificationCenter.default.post(name: .galleryFiltersChanged, object: nil)
-    }
-
-
 }
 
 #Preview {

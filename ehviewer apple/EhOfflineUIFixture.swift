@@ -629,11 +629,34 @@ enum EhOfflineUIFixture {
     static let detailCardWidthFixture =
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_CARD_WIDTH"] == "1"
 
+    private static let galleryFilterMode = ProcessInfo.processInfo.environment["EH_FIXTURE_GALLERY_FILTER"]
+    private static let filterFixtureRule = "artist:field map fixture"
+    private static let filterFixtureGallery = GalleryInfo(
+        gid: 900010026001, token: "fixture", title: "Filterable Atlas", pages: 3,
+        simpleTags: [filterFixtureRule]
+    )
+    private static let filterFixtureOther = GalleryInfo(
+        gid: 900010026002, token: "fixture", title: "Unrelated Trail Guide", pages: 3
+    )
+
+    private static func seedGalleryFilterFlow() {
+        guard let galleryFilterMode else { return }
+        let database = EhDatabase.shared
+        let fixtureRules = (try? database.getAllFilters())?.filter { $0.text == filterFixtureRule } ?? []
+        for id in fixtureRules.compactMap(\.id) { try? database.deleteFilter(id: id) }
+        if galleryFilterMode == "paging" {
+            try? database.insertFilter(.init(mode: 2, text: filterFixtureRule))
+        }
+        GalleryCache.shared.putDetail(.init(info: filterFixtureGallery,
+            tags: [.init(groupName: "artist", tags: ["field map fixture"])]))
+    }
+
     static func seed() {
         // Every synthetic session starts unlocked so a failed rotation UI
         // assertion cannot leave the next test stuck in the previous lock.
         UserDefaults.standard.set(0, forKey: "screen_rotation")
         seedStartupSite()
+        seedGalleryFilterFlow()
         if reauthenticationFlow {
             AppSettings.shared.showWarning = false
             AppSettings.shared.enableSecurity = false
@@ -1323,6 +1346,15 @@ enum EhOfflineUIFixture {
     }
 
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        if let galleryFilterMode {
+            if galleryFilterMode == "paging" {
+                let cursor = "https://e-hentai.org/?next=local-filter-fixture"
+                return url == cursor
+                    ? .init(galleries: [filterFixtureOther], pages: -1)
+                    : .init(galleries: [filterFixtureGallery], pages: -1, nextHref: cursor)
+            }
+            return .init(galleries: [filterFixtureGallery, filterFixtureOther])
+        }
         if galleryInfoMode != nil { return GalleryListResult(galleries: [galleryInfoChild]) }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_DRAFT"] == "1",
            let request = URLComponents(string: url) {

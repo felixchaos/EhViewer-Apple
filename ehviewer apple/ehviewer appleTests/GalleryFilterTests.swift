@@ -10,6 +10,7 @@
 
 import Testing
 import EhModels
+import EhDatabase
 @testable import ehviewer_apple
 
 @MainActor
@@ -17,22 +18,22 @@ struct GalleryFilterTests {
 
     @Test func listReplacementAndPaginationKeepFiltering() {
         let model = makeListModel()
-        model.galleries = [GalleryInfo(gid: 1), GalleryInfo(gid: 2)]
+        model.replaceLoadedGalleries([GalleryInfo(gid: 1), GalleryInfo(gid: 2)])
         #expect(model.galleries.map(\.gid) == [1])
         #expect(model.filteredOutCount == 1)
 
-        model.galleries.append(contentsOf: [GalleryInfo(gid: 3), GalleryInfo(gid: 4)])
+        model.appendLoadedGalleries([GalleryInfo(gid: 3), GalleryInfo(gid: 4)])
         #expect(model.galleries.map(\.gid) == [1, 3])
-        #expect(model.filteredOutCount == 1)
+        #expect(model.filteredOutCount == 2)
     }
 
-    @Test func favoriteSubscriptWriteKeepsExistingVisibleList() {
+    @Test func favoriteChangeKeepsExistingVisibleList() {
         let model = makeListModel()
-        model.galleries = [GalleryInfo(gid: 1), GalleryInfo(gid: 2), GalleryInfo(gid: 3)]
-        model.galleries[0].favoriteSlot = 5
+        model.replaceLoadedGalleries([GalleryInfo(gid: 1), GalleryInfo(gid: 2), GalleryInfo(gid: 3)])
+        model.applyCloudFavoriteChange(gid: 1, slot: 5, mode: .home)
         #expect(model.galleries.map(\.gid) == [1, 3])
         #expect(model.galleries.map(\.favoriteSlot) == [5, -2])
-        model.galleries[0].favoriteSlot = -1
+        model.applyCloudFavoriteChange(gid: 1, slot: -1, mode: .home)
         #expect(model.galleries.map(\.favoriteSlot) == [-1, -2])
     }
 
@@ -50,7 +51,7 @@ struct GalleryFilterTests {
             #expect(url == second)
             return GalleryListResult(galleries: [GalleryInfo(gid: 2)], pages: -1, nextHref: first)
         })
-        model.galleries = [GalleryInfo(gid: 1), GalleryInfo(gid: 1)]
+        model.replaceLoadedGalleries([GalleryInfo(gid: 1), GalleryInfo(gid: 1)])
         #expect(model.galleries.map(\.gid) == [1])
         model.hasMore = true
         model.nextHref = first
@@ -81,7 +82,7 @@ struct GalleryFilterTests {
                 oldRequest?.resume(throwing: CancellationError())
                 refresh?.resume(throwing: CancellationError())
             }
-            model.galleries = [GalleryInfo(gid: 1)]
+            model.replaceLoadedGalleries([GalleryInfo(gid: 1)])
             model.hasMore = true
             model.nextHref = next
             let loadMore = Task { await model.loadMore(mode: .home) }
@@ -115,6 +116,41 @@ struct GalleryFilterTests {
             #expect(model.nextHref == "https://example.invalid/fresh")
             #expect(!model.isLoading)
         }
+    }
+
+    @Test func committedRulesReprojectEarlierPagesAndDoNotResurrectRetiredFavorites() throws {
+        let rule = FilterRecord(mode: 2, text: "artist:fixture map")
+        let store = GalleryFilterStore(initialRules: []) { mutation in
+            switch mutation {
+            case .add: [rule]
+            case .delete: []
+            default: throw EhDatabase.GalleryFilterMutationError.unavailable
+            }
+        }
+        let model = GalleryListViewModel(filterStore: store)
+        model.replaceLoadedGalleries([GalleryInfo(gid: 1, simpleTags: ["artist:fixture map"]), GalleryInfo(gid: 2)])
+        model.nextHref = "https://example.invalid/?next=1"
+        let unaffected = GalleryListViewModel(filterStore: store)
+        unaffected.replaceLoadedGalleries([GalleryInfo(gid: 4)])
+
+        try store.apply(.add(mode: 2, text: "artist:fixture map"))
+        #expect(model.galleries.map(\.gid) == [2])
+        model.appendLoadedGalleries([GalleryInfo(gid: 1), GalleryInfo(gid: 3, simpleTags: ["artist:fixture map"])])
+        #expect(model.filteredOutCount == 2)
+        #expect(unaffected.galleries.map(\.gid) == [4])
+        #expect(model.nextHref == "https://example.invalid/?next=1")
+        model.applyCloudFavoriteChange(gid: 1, slot: 7, mode: .home)
+        model.applyCloudFavoriteChange(gid: 3, slot: -1, mode: .favorites(slot: 7))
+        #expect(throws: EhDatabase.GalleryFilterMutationError.self) {
+            try store.apply(.setEnabled(id: 1, false))
+        }
+        #expect(model.galleries.map(\.gid) == [2])
+
+        try store.apply(.delete(ids: [1]))
+        #expect(model.galleries.map(\.gid) == [1, 2])
+        #expect(model.galleries.first?.favoriteSlot == 7)
+        model.applyCloudFavoriteChange(gid: 1, slot: -1, mode: .favorites(slot: 7))
+        #expect(model.galleries.map(\.gid) == [2])
     }
 
     private func makeListModel() -> GalleryListViewModel {

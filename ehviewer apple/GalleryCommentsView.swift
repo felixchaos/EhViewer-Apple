@@ -354,9 +354,7 @@ struct GalleryCommentsView: View {
     /// E-Hentai 的用户名，和上传者同一个命名空间）。
     private func blockCommenter(_ user: String) {
         do {
-            try EhDatabase.shared.insertFilter(
-                FilterRecord(mode: 1, text: user, enable: true)
-            )
+            try GalleryFilterStore.shared.apply(.add(mode: 1, text: user))
             EhToast.success("已屏蔽「\(user)」")
         } catch {
             EhToast.failure("屏蔽失败")

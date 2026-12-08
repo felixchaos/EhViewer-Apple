@@ -980,6 +980,70 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testBlockingDetailTagUpdatesMountedBrowseAndSettingsCanUndoIt() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_GALLERY_FILTER"] = "detail"
+        app.launchArguments += ["-list_mode", "0"]
+        app.launch()
+        let atlas = app.staticTexts["Filterable Atlas"].firstMatch
+        let trail = app.staticTexts["Unrelated Trail Guide"].firstMatch
+        XCTAssertTrue(atlas.waitForExistence(timeout: 8))
+        XCTAssertTrue(trail.exists)
+        atlas.tap()
+        let back = app.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        let chip = app.buttons["field map fixture"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 8))
+        chip.press(forDuration: 0.8)
+        let block = app.buttons["屏蔽这个标签"].firstMatch
+        XCTAssertTrue(block.waitForExistence(timeout: 6), app.debugDescription)
+        block.tap()
+        XCTAssertTrue(block.waitForNonExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(trail.waitForExistence(timeout: 6))
+        XCTAssertTrue(atlas.waitForNonExistence(timeout: 6), "The loaded list must immediately reflect the stored rule.")
+
+        let profile = app.buttons["我的"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 6))
+        profile.tap()
+        let filters = app.buttons["过滤器"].firstMatch
+        XCTAssertTrue(filters.waitForExistence(timeout: 6), app.debugDescription)
+        filters.tap()
+        let rule = app.switches["gallery-filter-rule-artist:field map fixture"].firstMatch
+        XCTAssertTrue(rule.waitForExistence(timeout: 6), app.debugDescription)
+        for _ in 0..<3 where !rule.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(rule.isHittable, app.debugDescription)
+        XCTAssertEqual(rule.value as? String, "1")
+        // A native Switch's accessibility frame can cover the whole settings row.
+        rule.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: rule)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
+        app.navigationBars["过滤器"].firstMatch.buttons.firstMatch.tap()
+        app.buttons["首页"].firstMatch.tap()
+        XCTAssertTrue(atlas.waitForExistence(timeout: 6))
+        XCTAssertTrue(trail.exists)
+    }
+
+    @MainActor func testAnEntireFilteredPageCanAdvanceToTheNextCursor() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_GALLERY_FILTER"] = "paging"
+        app.launchArguments += ["-list_mode", "0"]
+        app.launch()
+        let next = app.buttons["gallery-filter-next-page"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Filterable Atlas"].exists)
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Unrelated Trail Guide"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Filterable Atlas"].exists)
+        XCTAssertTrue(next.waitForNonExistence(timeout: 6))
+    }
+
     @MainActor func testLongGalleryTagWrapsWithinViewportWithoutClippingOtherTags() {
         continueAfterFailure = false
         let app = XCUIApplication()

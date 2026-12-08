@@ -415,7 +415,7 @@ struct GalleryListView: View {
             viewModel.seedQuery(from: mode)
             viewModel.loadSearchHistory()
             // 安全兜底: 确保数据加载在任何分支下都能触发
-            if viewModel.galleries.isEmpty && !viewModel.isLoading {
+            if !viewModel.hasLoadedGalleries && !viewModel.isLoading {
                 // effectiveMode：上面几行刚把 favSearchKeyword 写进 searchText，
                 // 用 mode 会忽略它，首次进入收藏搜索页会加载成整个收藏夹
                 viewModel.loadGalleries(mode: effectiveMode)
@@ -503,7 +503,7 @@ struct GalleryListView: View {
     // Favorites provides its own navigation and search controls.
     @ViewBuilder
     private var favoritesListContent: some View {
-        if viewModel.galleries.isEmpty && !viewModel.isLoading {
+        if !viewModel.hasLoadedGalleries && !viewModel.isLoading {
             if viewModel.errorMessage != nil { errorView }
             else if !hidesEmptyState { emptyStateView }
             // When the local section has rows, it supplies the empty cloud state.
@@ -546,7 +546,7 @@ struct GalleryListView: View {
             Group {
                 if viewModel.galleries.isEmpty && viewModel.errorMessage != nil && !viewModel.isLoading {
                     errorView
-                } else if viewModel.galleries.isEmpty && !viewModel.isLoading {
+                } else if !viewModel.hasLoadedGalleries && !viewModel.isLoading {
                     // 加载完但一条都没有：此前直接渲染空 List，屏幕一片白，
                     // 用户分不清是没结果、没登录，还是界面坏了
                     if !hidesEmptyState { emptyStateView }
@@ -727,7 +727,7 @@ struct GalleryListView: View {
             }
         }
         .task {
-            if viewModel.galleries.isEmpty {
+            if !viewModel.hasLoadedGalleries {
                 viewModel.loadGalleries(mode: effectiveMode)
             }
         }
@@ -901,7 +901,7 @@ struct GalleryListView: View {
                 }
                 .padding(.horizontal, metrics.inset)
                 .padding(.vertical, 4)
-                if viewModel.hasMore { waterfallPagination }
+                galleryScrollPagination
             }
             .background(appearance.windowBackground)
         }
@@ -1045,7 +1045,9 @@ struct GalleryListView: View {
             }
 
             // 加载更多
-            if viewModel.hasMore {
+            if allLoadedGalleriesHidden && !viewModel.isLoading {
+                filteredGalleryFooter.listRowSeparator(.hidden)
+            } else if viewModel.hasMore && !allLoadedGalleriesHidden {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .padding()
@@ -1111,9 +1113,7 @@ struct GalleryListView: View {
                     .accessibilityLabel(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
                     .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
                 }
-                if viewModel.hasMore {
-                    waterfallPagination
-                }
+                galleryScrollPagination
             }
             // Gaps between covers are part of the scrolling surface too.
             .contentShape(Rectangle())
@@ -1151,9 +1151,13 @@ struct GalleryListView: View {
         }
     }
 
-    private var waterfallPagination: some View {
-        GalleryWaterfallPagination(pageEnd: viewModel.galleries.last?.gid) {
-            await viewModel.loadMore(mode: effectiveMode)
+    @ViewBuilder private var galleryScrollPagination: some View {
+        if allLoadedGalleriesHidden && !viewModel.isLoading {
+            filteredGalleryFooter
+        } else if viewModel.hasMore && !allLoadedGalleriesHidden {
+            GalleryWaterfallPagination(pageEnd: viewModel.galleries.last?.gid) {
+                await viewModel.loadMore(mode: effectiveMode)
+            }
         }
     }
     #endif
@@ -1200,7 +1204,7 @@ struct GalleryListView: View {
         sidebarContent
             .navigationTitle(navigationTitle)
             .task {
-                if viewModel.galleries.isEmpty {
+                if !viewModel.hasLoadedGalleries {
                     viewModel.loadGalleries(mode: effectiveMode)
                 }
             }
@@ -1252,7 +1256,9 @@ struct GalleryListView: View {
                             }
                         }
 
-                        if viewModel.hasMore {
+                        if allLoadedGalleriesHidden && !viewModel.isLoading {
+                            filteredGalleryFooter
+                        } else if viewModel.hasMore && !allLoadedGalleriesHidden {
                             ProgressView()
                                 .frame(maxWidth: .infinity)
                                 .padding()
@@ -1988,6 +1994,25 @@ struct GalleryListView: View {
         viewModel.errorMessage?.contains("临时封禁") == true
     }
 
+    private var allLoadedGalleriesHidden: Bool {
+        viewModel.galleries.isEmpty && viewModel.filteredOutCount > 0
+    }
+
+    private var filteredGalleryFooter: some View {
+        VStack(spacing: 8) {
+            Text("当前画廊已被本地规则过滤")
+                .foregroundStyle(.secondary)
+            if viewModel.hasMore {
+                Button("加载下一页") {
+                    Task { await viewModel.loadMore(mode: effectiveMode) }
+                }
+                .accessibilityIdentifier("gallery-filter-next-page")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+    }
+
     /// 空结果态。按当前模式给出对应的下一步，而不是一句笼统的「暂无内容」。
     @ViewBuilder
     private var emptyStateView: some View {
@@ -2328,30 +2353,62 @@ private enum StandaloneListFixture: Hashable {
 @MainActor
 @Observable
 class GalleryListViewModel {
-    /// Filter a local value before publishing it, never mutate observed storage in its own observer.
-    /// Array appends and favorite subscript updates write back through this setter.
-    var galleries: [GalleryInfo] {
-        get { visibleGalleries }
-        set {
-            var seen = Set<Int64>()
-            var filtered = newValue.filter { seen.insert($0.gid).inserted }
-            let hidden = filterGalleries(&filtered)
-            visibleGalleries = filtered
-            filteredOutCount = hidden
-        }
+    // Paging and membership changes only touch raw results for this query.
+    // A change to local rules changes visibility, not the query/cursor.
+    private var loadedGalleries: [GalleryInfo] = [] {
+        didSet { cachedVisibility = nil }
     }
 
-    private var visibleGalleries: [GalleryInfo] = []
+    var hasLoadedGalleries: Bool { !loadedGalleries.isEmpty }
+    var galleries: [GalleryInfo] { visibility.galleries }
+    var filteredOutCount: Int { visibility.hidden }
+
+    private struct Visibility {
+        let revision: UInt64
+        let galleries: [GalleryInfo]
+        let hidden: Int
+    }
+
+    @ObservationIgnored private var cachedVisibility: Visibility?
+    @ObservationIgnored private let filterStore: GalleryFilterStore?
+    @ObservationIgnored private let filterGalleries: (@MainActor (inout [GalleryInfo]) -> Int)?
+
+    private var visibility: Visibility {
+        let snapshot = filterStore?.snapshot
+        var galleries = loadedGalleries
+        let revision = snapshot?.revision ?? 0
+        if let cachedVisibility, cachedVisibility.revision == revision { return cachedVisibility }
+        let hidden = filterGalleries?(&galleries) ?? GalleryFilterEngine.apply(snapshot?.rules ?? [], to: &galleries)
+        let result = Visibility(revision: revision, galleries: galleries, hidden: hidden)
+        cachedVisibility = result
+        return result
+    }
+
+    private func uniqueGalleries(_ galleries: [GalleryInfo], excluding: [GalleryInfo] = []) -> [GalleryInfo] {
+        var seen = Set(excluding.map(\.gid))
+        return galleries.filter { seen.insert($0.gid).inserted }
+    }
+
+    func replaceLoadedGalleries(_ galleries: [GalleryInfo]) {
+        loadedGalleries = uniqueGalleries(galleries)
+    }
+
+    @discardableResult
+    func appendLoadedGalleries(_ galleries: [GalleryInfo]) -> Int {
+        let unique = uniqueGalleries(galleries, excluding: loadedGalleries)
+        if !unique.isEmpty { loadedGalleries.append(contentsOf: unique) }
+        return unique.count
+    }
+
     func applyCloudFavoriteChange(gid: Int64, slot: Int, mode: GalleryListRequest.Source) {
-        guard let index = visibleGalleries.firstIndex(where: { $0.gid == gid }) else { return }
+        guard let index = loadedGalleries.firstIndex(where: { $0.gid == gid }) else { return }
         if case let .favorites(category) = mode, slot < 0 || (category >= 0 && category != slot) {
-            visibleGalleries.remove(at: index)
+            loadedGalleries.remove(at: index)
         } else {
-            visibleGalleries[index].favoriteSlot = slot
+            loadedGalleries[index].favoriteSlot = slot
         }
     }
 
-    @ObservationIgnored private let filterGalleries: @MainActor (inout [GalleryInfo]) -> Int
     @ObservationIgnored private var listEpoch: UInt64 = 0
     @ObservationIgnored private let listRequest: ((String) async throws -> GalleryListResult)?
     @ObservationIgnored private let workspaceRoute: TagWorkspaceRoute?
@@ -2385,12 +2442,14 @@ class GalleryListViewModel {
     }()
 
     init(filterGalleries: (@MainActor (inout [GalleryInfo]) -> Int)? = nil,
+         filterStore: GalleryFilterStore? = nil,
          listRequest: ((String) async throws -> GalleryListResult)? = nil,
          initialFilters: GalleryListRequest.Filters = .init(),
          workspaceRoute: TagWorkspaceRoute? = nil, initialSearchText: String = "") {
         self.workspaceRoute = workspaceRoute
         self.querySession = .init(query: initialSearchText, filters: initialFilters, knownQualifiers: Self.searchQualifiers)
-        self.filterGalleries = filterGalleries ?? { GalleryFilterEngine.shared.apply(to: &$0) }
+        self.filterGalleries = filterGalleries
+        self.filterStore = filterGalleries == nil ? (filterStore ?? .shared) : nil
         self.listRequest = listRequest
     }
 
@@ -2420,8 +2479,6 @@ class GalleryListViewModel {
         return try await EhAPI.shared.getGalleryList(url: url)
     }
 
-    /// 最近一次加载被过滤器挡掉的条数，用来在列表底部说明「少了几本」
-    private(set) var filteredOutCount = 0
     var isLoading = false
     var errorMessage: String?
     var hasMore = false
@@ -2501,7 +2558,7 @@ class GalleryListViewModel {
            let cached = GalleryCache.shared.getListResult(forKey: cacheKey),
            !cached.galleries.isEmpty {
             print("[EhVM] loadGalleries: CACHE HIT \(cached.galleries.count) galleries")
-            galleries = cached.galleries
+            replaceLoadedGalleries(cached.galleries)
             hasMore = cached.hasMore
             totalPages = cached.totalPages ?? 0
             // 游标随缓存一起恢复，保证继续翻页接的是这一页的下一页
@@ -2524,7 +2581,7 @@ class GalleryListViewModel {
                 do { try await Task.sleep(for: .seconds(20)) }
                 catch { return }
                 // 仅在仍处于加载状态且画廊为空时触发超时
-                if requestEpoch == self.listEpoch && self.isLoading && self.galleries.isEmpty {
+                if requestEpoch == self.listEpoch && self.isLoading && !self.hasLoadedGalleries {
                     fetchTask.cancel()
                     self.isLoading = false
                     self.errorMessage = "网络请求超时。检查网络或 VPN 设置后重试。"
@@ -2548,14 +2605,14 @@ class GalleryListViewModel {
             nextHref = nil
             prevHref = nil
             if let route = workspaceRoute, route.origin.scope == .allFavorites {
-                galleries = route.localList(extra: searchText, filters: currentFilters).galleries
+                replaceLoadedGalleries(route.localList(extra: searchText, filters: currentFilters).galleries)
             } else {
-                galleries = []
+                replaceLoadedGalleries([])
             }
             return true
         }
-        for index in visibleGalleries.indices where visibleGalleries[index].favoriteSlot >= 0 {
-            visibleGalleries[index].favoriteSlot = -1
+        for index in loadedGalleries.indices where loadedGalleries[index].favoriteSlot >= 0 {
+            loadedGalleries[index].favoriteSlot = -1
         }
         return false
     }
@@ -2628,7 +2685,7 @@ class GalleryListViewModel {
         let epoch = listEpoch
         querySession.commit(query, filters: filters)
         currentMode = source
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         hasMore = false
         totalPages = 0
@@ -2648,7 +2705,7 @@ class GalleryListViewModel {
         listEpoch &+= 1
         let requestEpoch = listEpoch
         querySession.commit(preset.query, filters: preset.initialFilters)
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         errorMessage = nil
         currentPage = 0
@@ -2671,7 +2728,7 @@ class GalleryListViewModel {
             let result = try await requestGalleryList(url)
             guard requestEpoch == listEpoch else { return }
 
-            self.galleries = result.galleries
+            self.replaceLoadedGalleries(result.galleries)
             // ★ 记录分页游标: 快速搜索的 URL 是这里现拼的，
             //   不记下来 loadMore 会退回 page=N 分页并按 mode 重新拼 URL → 加载到别的列表
             self.prevHref = result.prevHref
@@ -2716,16 +2773,14 @@ class GalleryListViewModel {
                 guard requestEpoch == listEpoch else { return }
 
                 // ★ 去重保护: 如果新加载的画廊全部已在列表中，说明分页回绕了
-                let existingGids = Set(self.galleries.map { $0.gid })
-                let newGalleries = result.galleries.filter { !existingGids.contains($0.gid) }
-                if result.galleries.count > 0 && newGalleries.isEmpty {
+                let newCount = self.appendLoadedGalleries(result.galleries)
+                if !result.galleries.isEmpty && newCount == 0 {
                     // 全重复 → 到达尽头，停止加载
                     self.hasMore = false
                     self.isLoading = false
                     return
                 }
 
-                self.galleries.append(contentsOf: newGalleries)
                 self.prevHref = result.prevHref
                 self.nextHref = result.nextHref
                 self.totalPages = result.pages
@@ -2760,7 +2815,7 @@ class GalleryListViewModel {
     func goToPage(_ page: Int, mode: GalleryListRequest.Source) {
         guard page >= 0 && page < totalPages else { return }
         
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         errorMessage = nil
         currentPage = page
@@ -2784,7 +2839,7 @@ class GalleryListViewModel {
 
     /// 普通画廊按日期跳转 (对齐 Android GoToDialog 普通模式: ?next=TIMESTAMP)
     private func goToNormalDate(_ date: Date, mode: GalleryListRequest.Source) {
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         errorMessage = nil
         currentPage = 0
@@ -2801,7 +2856,7 @@ class GalleryListViewModel {
     func goToFavoritesDate(_ date: Date, mode: GalleryListRequest.Source) {
         guard case .favorites(let slot) = mode else { return }
         
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         errorMessage = nil
         currentPage = 0
@@ -2816,7 +2871,7 @@ class GalleryListViewModel {
 
     /// 收藏通过 URL 导航 (prev/next 链接)
     func goToFavoritesHref(_ href: String, mode: GalleryListRequest.Source) {
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         errorMessage = nil
         currentMode = mode
@@ -2824,7 +2879,7 @@ class GalleryListViewModel {
         Task {
             do {
                 let result = try await requestGalleryList(href)
-                self.galleries = result.galleries
+                self.replaceLoadedGalleries(result.galleries)
                 recordFavoriteSyncIfNeeded(mode: mode)
                 self.hasMore = result.nextHref != nil
                 self.prevHref = result.prevHref
@@ -2845,7 +2900,7 @@ class GalleryListViewModel {
     /// 快捷跳转 (对齐 Android jumpHrefBuild + onTimeSelected)
     /// appendParam 为 "jump=1d" / "seek=2024-01-15" 之类的 URL 追加参数
     func goToJump(_ appendParam: String, mode: GalleryListRequest.Source) {
-        galleries = []
+        replaceLoadedGalleries([])
         isLoading = true
         errorMessage = nil
         currentMode = mode
@@ -2854,7 +2909,7 @@ class GalleryListViewModel {
             let jumpUrl = buildJumpUrl(appendParam, mode: mode)
             do {
                 let result = try await requestGalleryList(jumpUrl)
-                self.galleries = result.galleries
+                self.replaceLoadedGalleries(result.galleries)
                 recordFavoriteSyncIfNeeded(mode: mode)
                 // ★ 防止回绕: nextHref 优先, 否则 nextPage 须 > 0
                 if result.nextHref != nil {
@@ -2926,7 +2981,7 @@ class GalleryListViewModel {
 
         do {
             let result = try await requestGalleryList(seekUrl)
-            self.galleries = result.galleries
+            self.replaceLoadedGalleries(result.galleries)
             recordFavoriteSyncIfNeeded(mode: mode)
             // ★ 防止回绕: nextHref 优先, 否则 nextPage 须 > 0
             if result.nextHref != nil {
@@ -2960,7 +3015,7 @@ class GalleryListViewModel {
 
         do {
             let result = try await requestGalleryList(favUrl)
-            self.galleries = result.galleries
+            self.replaceLoadedGalleries(result.galleries)
             self.hasMore = result.nextHref != nil
             self.prevHref = result.prevHref
             self.nextHref = result.nextHref
@@ -2996,13 +3051,13 @@ class GalleryListViewModel {
                 if let workspaceRoute, workspaceRoute.origin.scope == .allFavorites {
                     let local = workspaceRoute.localList(extra: searchText, filters: currentFilters).galleries
                     let localIDs = Set(local.map(\.gid))
-                    self.galleries = local + result.galleries.filter { !localIDs.contains($0.gid) }
+                    self.replaceLoadedGalleries(local + result.galleries.filter { !localIDs.contains($0.gid) })
                 } else {
-                    self.galleries = result.galleries
+                    self.replaceLoadedGalleries(result.galleries)
                 }
                 recordFavoriteSyncIfNeeded(mode: mode)
             } else {
-                self.galleries.append(contentsOf: result.galleries)
+                self.appendLoadedGalleries(result.galleries)
             }
             self.prevHref = result.prevHref
             self.nextHref = result.nextHref
@@ -3036,7 +3091,7 @@ class GalleryListViewModel {
                 let cacheKey = descriptor.cacheKey(page: 0)
                 GalleryCache.shared.putListResult(
                     CachedGalleryListResult(
-                        galleries: self.galleries,
+                        galleries: self.loadedGalleries,
                         hasMore: self.hasMore,
                         nextPage: result.nextPage,
                         totalPages: self.totalPages,

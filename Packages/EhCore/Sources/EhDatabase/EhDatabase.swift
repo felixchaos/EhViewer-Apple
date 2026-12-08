@@ -478,9 +478,60 @@ public final class EhDatabase: Sendable {
 
     // MARK: - 过滤器操作
 
+    public enum GalleryFilterMutation: Sendable {
+        case add(mode: Int, text: String)
+        case toggleTag(String)
+        case setEnabled(id: Int64, Bool)
+        case delete(ids: [Int64])
+    }
+
+    public enum GalleryFilterMutationError: Error, Sendable {
+        case unavailable, emptyText, missingRule
+    }
+
+    /// Mutate rules and read the snapshot on the same durable transaction.
+    public func mutateGalleryFilters(_ mutation: GalleryFilterMutation) throws -> [FilterRecord] {
+        guard !isDegraded else { throw GalleryFilterMutationError.unavailable }
+        return try dbQueue.write { db in
+            switch mutation {
+            case .add(let mode, let text):
+                try Self.applyFilterAddition(mode: mode, text: text, toggle: false, in: db)
+            case .toggleTag(let text):
+                try Self.applyFilterAddition(mode: 2, text: text, toggle: true, in: db)
+            case .setEnabled(let id, let enabled):
+                guard var rule = try FilterRecord.fetchOne(db, key: id) else {
+                    throw GalleryFilterMutationError.missingRule
+                }
+                rule.enable = enabled
+                try rule.update(db)
+            case .delete(let ids):
+                for id in ids { _ = try FilterRecord.deleteOne(db, key: id) }
+            }
+            return try FilterRecord.order(Column("id").asc).fetchAll(db)
+        }
+    }
+
+    private static func applyFilterAddition(mode: Int, text: String, toggle: Bool, in db: Database) throws {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { throw GalleryFilterMutationError.emptyText }
+        let normalized = text.lowercased()
+        let matching = try FilterRecord.filter(Column("mode") == mode).order(Column("id").asc).fetchAll(db)
+            .filter { $0.text?.trimmingCharacters(in: .whitespaces).lowercased() == normalized }
+        if toggle, matching.contains(where: \.enable) {
+            for id in matching.compactMap(\.id) { _ = try FilterRecord.deleteOne(db, key: id) }
+        } else if !matching.contains(where: \.enable) {
+            if var rule = matching.first {
+                rule.enable = true
+                try rule.update(db)
+            } else {
+                try FilterRecord(mode: mode, text: text).insert(db)
+            }
+        }
+    }
+
     public func getAllFilters() throws -> [FilterRecord] {
         try dbQueue.read { db in
-            try FilterRecord.fetchAll(db)
+            try FilterRecord.order(Column("id").asc).fetchAll(db)
         }
     }
 

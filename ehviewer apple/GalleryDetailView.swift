@@ -1133,9 +1133,7 @@ struct GalleryDetailView: View {
         let name = MyTagsView.plainTagName(from: fullTag)
         guard !name.isEmpty else { return }
         do {
-            try EhDatabase.shared.insertFilter(
-                FilterRecord(mode: 2, text: name, enable: true)
-            )
+            try GalleryFilterStore.shared.apply(.add(mode: 2, text: name))
             EhToast.success("已屏蔽「\(name)」")
         } catch {
             EhToast.failure("屏蔽标签失败")
