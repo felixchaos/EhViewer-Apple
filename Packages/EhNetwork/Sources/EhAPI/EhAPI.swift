@@ -336,12 +336,17 @@ public actor EhAPI {
 
     /// 登录 (对应 Android signIn)
     /// 先尝试 API 登录，如果被 Cloudflare 拦截 (403) 则抛出 cloudflare403 提示用户使用网页登录
-    public func signIn(username: String, password: String) async throws -> String {
+    public struct PasswordLogin: Sendable {
+        public let name: String
+        public let credentials: EhCredentials
+    }
+
+    public func signIn(username: String, password: String) async throws -> PasswordLogin {
         guard let url = URL(string: EhURL.signInUrl) else {
             throw EhError.invalidUrl
         }
 
-        let request = EhRequestBuilder.buildPostFormRequest(
+        var request = EhRequestBuilder.buildPostFormRequest(
             url: url,
             formFields: [
                 ("UserName", username),
@@ -354,21 +359,84 @@ public actor EhAPI {
             origin: EhURL.signInOrigin
         )
 
-        let (data, response, revision) = try await sanitizedData(for: request)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let passwordRequest = request
 
-        // 检测 Cloudflare 拦截: forums.e-hentai.org 可能会返回 403 + Cloudflare challenge
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 403 {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            if body.lowercased().contains("cloudflare") || body.lowercased().contains("cf-") ||
-               body.contains("Just a moment") || body.contains("challenge-platform") {
-                throw EhError.cloudflare403
+        await EhRateLimiter.shared.waitApiSlot()
+        try Task.checkCancellation()
+        let login = URLSession(configuration: Self.passwordLoginConfiguration(
+            proxy: AppSettings.shared.appliedProxy.connectionProxyDictionary
+        ))
+        defer { login.finishTasksAndInvalidate() }
+        let data: Data
+        let response: URLResponse
+        let snapshot: [HTTPCookie]
+        do {
+            (data, response) = try await executeWithRetry(maxRetries: Self.maxRetries) {
+                try Task.checkCancellation()
+                return try await login.data(for: passwordRequest)
             }
+            snapshot = login.configuration.httpCookieStorage?.cookies(for: url) ?? []
+        } catch let originalError where Self.shouldTryDirectFallback(originalError) {
+            try Task.checkCancellation()
+            let requestAtIP = EhDNS.shared.forceDomainFronting(to: passwordRequest, includeSharedCookies: false)
+            guard requestAtIP.url != passwordRequest.url else { throw originalError }
+            let direct = URLSession(configuration: Self.passwordLoginConfiguration(proxy: [:], direct: true),
+                                    delegate: DomainFrontingDelegate(blockRedirects: false), delegateQueue: nil)
+            defer { direct.finishTasksAndInvalidate() }
+            do { (data, response) = try await direct.data(for: requestAtIP) }
+            catch { try Task.checkCancellation(); throw originalError }
+            var cookies = direct.configuration.httpCookieStorage?.cookies(for: url) ?? []
+            // A TLS-validated fronted response can carry forum-domain Set-Cookie
+            // headers that the private IP-origin jar did not accept. Never remap
+            // a response from a different host or an unrelated redirect.
+            if let http = response as? HTTPURLResponse,
+               http.url?.scheme == "https", http.url?.host == requestAtIP.url?.host,
+               requestAtIP.value(forHTTPHeaderField: "Host") == url.host {
+                cookies = Self.loginResponseCookies(http, originalURL: url) + cookies
+            }
+            snapshot = cookies
         }
+        try Task.checkCancellation()
+        return try Self.parsePasswordLogin(data, response: response, cookies: snapshot)
+    }
 
-        try checkResponse(response, data: data, revision: revision)
+    static func passwordLoginConfiguration(
+        proxy: [AnyHashable: Any]?, direct: Bool = false
+    ) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = direct ? 10 : 15
+        configuration.timeoutIntervalForResource = direct ? 20 : 30
+        configuration.connectionProxyDictionary = proxy
+        return configuration
+    }
 
-        let body = String(data: data, encoding: .utf8) ?? ""
-        return try SignInParser.parse(body)
+    private static func loginResponseCookies(
+        _ response: HTTPURLResponse, originalURL: URL
+    ) -> [HTTPCookie] {
+        let headers = response.allHeaderFields.reduce(into: [String: String]()) { headers, field in
+            if let key = field.key as? String, let value = field.value as? String { headers[key] = value }
+        }
+        return HTTPCookie.cookies(withResponseHeaderFields: headers, for: originalURL)
+    }
+
+    private static func isPasswordChallenge(_ data: Data, response: URLResponse) -> Bool {
+        guard (response as? HTTPURLResponse)?.statusCode == 403 else { return false }
+        let body = (String(data: data, encoding: .utf8) ?? "").lowercased()
+        return ["cloudflare", "cf-", "just a moment", "challenge-platform"].contains(where: body.contains)
+    }
+
+    static func parsePasswordLogin(
+        _ data: Data, response: URLResponse, cookies: [HTTPCookie]
+    ) throws -> PasswordLogin {
+        if isPasswordChallenge(data, response: response) { throw EhError.cloudflare403 }
+        if let failure = EhResponsePolicy.failure(for: response, data: data, requestUrl: nil) { throw failure }
+        let name = try SignInParser.parse(String(data: data, encoding: .utf8) ?? "")
+        guard let pair = EhCookieManager.forumLoginPair(in: cookies) else { throw EhError.loginSessionUnavailable }
+        return PasswordLogin(name: name, credentials: pair)
     }
 
     /// 获取画廊列表 (对应 Android getGalleryList)
@@ -1384,6 +1452,7 @@ public enum EhError: LocalizedError, Sendable {
     case igneousWrong
     /// Cloudflare 403 拦截 — 需要使用网页登录通过验证
     case cloudflare403
+    case loginSessionUnavailable
     /// 画廊包含攻击性内容 (对应 Android OffensiveException)
     case offensive
     /// 画廊已删除 — pining for the fjords (对应 Android PiningException)
@@ -1402,6 +1471,7 @@ public enum EhError: LocalizedError, Sendable {
         case .sadPanda: return "Sad Panda — 请登录或检查 Cookie"
         case .kokomade: return "今回はここまで — 访问受限"
         case .httpError(let code, _): return "HTTP 错误 \(code)"
+        case .loginSessionUnavailable: return "登录会话不可用。"
         case .cloudflare403: return "Cloudflare 安全验证拦截 — 请使用下方「网页登录」通过验证后登录"
         case .parseError(let msg): return "解析失败: \(msg)"
         case .networkError(let msg): return "网络错误: \(msg)"

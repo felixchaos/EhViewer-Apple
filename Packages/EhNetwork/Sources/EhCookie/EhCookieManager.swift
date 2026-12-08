@@ -295,6 +295,23 @@ public final class EhCookieManager: @unchecked Sendable {
         }
     }
 
+    /// Credentials must come from one accepted forum domain in the supplied
+    /// attempt's snapshot, never from the app's ambient cookie jar.
+    public static func forumLoginPair(in cookies: [HTTPCookie]) -> EhCredentials? {
+        let now = Date()
+        for domain in [domainForums, "e-hentai.org"] {
+            let scoped = cookies.filter {
+                $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == domain &&
+                    ($0.expiresDate.map { $0 > now } ?? true)
+            }
+            if let member = scoped.first(where: { $0.name == keyIPBMemberId && !$0.value.isEmpty })?.value,
+               let hash = scoped.first(where: { $0.name == keyIPBPassHash && !$0.value.isEmpty })?.value {
+                return EhCredentials(memberId: member, passHash: hash)
+            }
+        }
+        return nil
+    }
+
     /// Commit an imported pair on the writer before publishing its exact revision.
     @discardableResult
     public func applyImportedLogin(
@@ -308,9 +325,8 @@ public final class EhCookieManager: @unchecked Sendable {
                     removePersistedAuthCookies()
                     let credentials = EhCredentials(memberId: memberId, passHash: passHash, igneous: igneous)
                     // Write the supplied values together; do not read a stale cookie jar.
-                    if EhCredentialStore.isAvailable {
-                        Self.credentialPersistenceFailed = !EhCredentialStore.save(credentials)
-                    }
+                    Self.credentialPersistenceFailed =
+                        !EhCredentialStore.isAvailable || !EhCredentialStore.save(credentials)
                     rewriteAuthCookiesAsSession(credentials)
                     return advanceSession()
                 }
@@ -321,30 +337,8 @@ public final class EhCookieManager: @unchecked Sendable {
         return committed
     }
 
-    /// 登录后同步 Cookie 到 ExHentai 域名
-    /// 对应 Android 代码: 登录后将 memberId/passHash 复制到 ExHentai 域名
-    public func syncLoginCookies() {
-        guard let memberId = memberId, let passHash = passHash else { return }
-
-        // 同步到 exhentai
-        setCookie(name: Self.keyIPBMemberId, value: memberId, domain: Self.domainExhentai)
-        setCookie(name: Self.keyIPBPassHash, value: passHash, domain: Self.domainExhentai)
-
-        // nw=1 跳过内容警告页面 (Android 硬编码注入)
-        injectNWCookie()
-
-        // 账号密码登录走的是 URLSession，而它的 httpCookieStorage 就是
-        // HTTPCookieStorage.shared：服务端返回的 Set-Cookie 带着真实过期时间，
-        // 在任何 App 代码跑起来之前就已经被当成持久 Cookie 写进容器了。
-        // 这里把它收编：存进钥匙串，再把落盘的那份换成会话 Cookie。
-        secureAuthCookies()
-    }
-
-    /// 把当前罐子里的认证 Cookie 收编成「钥匙串持久 + 会话副本」。
-    ///
-    /// 任何不经 setCookie 而让认证 Cookie 进到罐子里的路径（URLSession 自动
-    /// 存储、WebView 同步）登录之后都必须调它，否则 pass hash 会以明文
-    /// 留在容器的 Cookies.binarycookies 里 —— 那正是改钥匙串要消除的东西。
+    /// Authentication acquisition uses private stores and submits its fresh pair
+    /// through the writer. This migration remains for pre-existing shared cookies.
     @discardableResult
     public func secureAuthCookies() -> Bool {
         writeQueue.sync {

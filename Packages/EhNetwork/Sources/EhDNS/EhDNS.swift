@@ -205,7 +205,7 @@ public final class EhDNS: @unchecked Sendable {
     /// 强制域名前置 — 无视 isEnabled 设置
     /// 用于: VPN 代理 503 回退时，绕过 HTTP 代理同时使用内置 DNS 真实 IP
     /// 避免 Clash fake-ip 模式下 TLS 握手失败
-    public func forceDomainFronting(to request: URLRequest) -> URLRequest {
+    public func forceDomainFronting(to request: URLRequest, includeSharedCookies: Bool = true) -> URLRequest {
         guard let url = request.url, let host = url.host else { return request }
 
         let ips = forceResolve(host: host)
@@ -225,7 +225,7 @@ public final class EhDNS: @unchecked Sendable {
         modifiedRequest.setValue(host, forHTTPHeaderField: "Host")
 
         // 手动携带 Cookie (关键: URL 域名变成 IP 后, HTTPCookieStorage 不会自动匹配 cookies)
-        if let cookies = HTTPCookieStorage.shared.cookies(for: url), !cookies.isEmpty {
+        if includeSharedCookies, let cookies = HTTPCookieStorage.shared.cookies(for: url), !cookies.isEmpty {
             let cookieHeaders = HTTPCookie.requestHeaderFields(with: cookies)
             for (key, value) in cookieHeaders {
                 // 如果原始请求已有 Cookie header, 合并; 否则直接设置

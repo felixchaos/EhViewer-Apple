@@ -48,6 +48,8 @@ struct LoginView: View {
     @State private var password = ""
     @State private var showsPassword = false
     @State private var isLoading = false
+    @State private var passwordAttempt: EhCookieManager.ImportAttempt?
+    @State private var passwordTask: Task<Void, Never>?
     @State private var invalidField: Field?
     @State private var errorMessage: String?
     @State private var blockedByChallenge = false
@@ -193,6 +195,13 @@ struct LoginView: View {
             }
         }
         .interactiveDismissDisabled(isLoading)
+        .onDisappear {
+            passwordAttempt?.cancel()
+            passwordAttempt = nil
+            passwordTask?.cancel()
+            passwordTask = nil
+            isLoading = false
+        }
     }
 
     private func routeButton(_ label: String, method: LoginMethod) -> some View {
@@ -250,50 +259,66 @@ struct LoginView: View {
         showsPassword = false
         isLoading = true
         let name = username, secret = password
-        Task { await signIn(username: name, password: secret) }
+        let attempt = EhCookieManager.ImportAttempt()
+        passwordAttempt = attempt
+        passwordTask = Task { await signIn(username: name, password: secret, attempt: attempt) }
     }
 
-    private func signIn(username: String, password: String) async {
-        defer { isLoading = false }
+    private func signIn(username: String, password: String, attempt: EhCookieManager.ImportAttempt) async {
+        defer {
+            if passwordAttempt === attempt {
+                passwordAttempt = nil
+                passwordTask = nil
+                isLoading = false
+            }
+        }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.inlineLoginFlow {
             fixtureSubmissionCount += 1
             try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, passwordAttempt === attempt else { return }
             blockedByChallenge = true
             errorMessage = "需要浏览器验证。"
             return
         }
         #endif
         do {
-            _ = try await EhAPI.shared.signIn(username: username, password: password)
-            let cookies = EhCookieManager.shared
-            cookies.syncLoginCookies()
-            cookies.injectNWCookie()
-            let profile = AccountProfileStore.shared
-            profile.synchronize()
-            guard let memberID = profile.memberID else {
-                errorMessage = "登录会话不可用。"
-                return
+            let login = try await EhAPI.shared.signIn(username: username, password: password)
+            guard passwordAttempt === attempt, !Task.isCancelled else { return }
+            guard let member = login.credentials.memberId, let hash = login.credentials.passHash else {
+                throw EhError.loginSessionUnavailable
             }
-            profile.rememberLoginName(username, for: memberID)
+            let manager = EhCookieManager.shared
+            guard let revision = await manager.applyImportedLogin(
+                memberId: member, passHash: hash, igneous: login.credentials.igneous, attempt: attempt
+            ), revision == manager.sessionRevision else { return }
+
+            let profile = AccountProfileStore.shared
+            profile.rememberLoginName(login.name, for: member)
             profile.broadcastSessionChange()
             warnIfCredentialsNotPersisted()
+            guard passwordAttempt === attempt, revision == manager.sessionRevision else { return }
             self.password = ""
-            onEntry(.signedIn(cookies.sessionRevision))
+            onEntry(.signedIn(revision))
             if allowsDismiss { dismiss() }
         } catch let error as EhParseError {
+            guard passwordAttempt === attempt else { return }
             switch error {
             case .signInError(let msg): errorMessage = msg
             case .parseFailure(let msg): errorMessage = "解析失败：\(msg)"
             }
         } catch let error as EhError {
+            guard passwordAttempt === attempt else { return }
             if case .cloudflare403 = error {
                 blockedByChallenge = true
                 errorMessage = "需要浏览器验证。"
+            } else if case .loginSessionUnavailable = error {
+                errorMessage = error.localizedDescription
             } else {
                 errorMessage = "网络错误：\(error.localizedDescription)"
             }
         } catch {
+            guard passwordAttempt === attempt, !(error is CancellationError) else { return }
             errorMessage = "网络错误：\(error.localizedDescription)"
         }
     }
@@ -465,13 +490,8 @@ struct WebViewLogin {
         private func receiveCookies(_ cookies: [HTTPCookie]) {
             cookieReadPending = false
             guard presentation != nil, !submitting else { return }
-            let forumCookies = cookies.filter {
-                let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                return domain == "forums.e-hentai.org" || domain == "e-hentai.org"
-            }
-            guard let member = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBMemberId })?.value,
-                  let hash = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBPassHash })?.value,
-                  !member.isEmpty, !hash.isEmpty else {
+            guard let pair = EhCookieManager.forumLoginPair(in: cookies),
+                  let member = pair.memberId, let hash = pair.passHash else {
                 if readAgain {
                     readAgain = false
                     readCookies()
