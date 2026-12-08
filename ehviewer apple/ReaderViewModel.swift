@@ -294,6 +294,7 @@ class ReaderViewModel {
         currentPage = target
         lazyCurrentPage = target
         verticalScrollPage = target
+        cancelDistantDownloads(from: target)
         syncSpreadIndex()
         if !viewportIsVertical && layoutReadingDirection == .topToBottom {
             #if os(iOS)
@@ -366,8 +367,26 @@ class ReaderViewModel {
     @ObservationIgnored private var downloadDir: URL?
     var pagePreviewDirectory: URL? { downloadDir }
     @ObservationIgnored private var openingGalleryHint: GalleryInfo?
+    @ObservationIgnored let decodeReaderID = UUID()
+    @ObservationIgnored private let decodeAdmission: ReaderDecodeAdmission
     @ObservationIgnored private var readerImageSession: UInt64 = 0
     @ObservationIgnored private var readerSurfaceRetired = false
+
+    init(decodeAdmission: ReaderDecodeAdmission? = nil) {
+        self.decodeAdmission = decodeAdmission ?? Self.sharedDecodeAdmission
+    }
+
+    private static let sharedDecodeAdmission = ReaderDecodeAdmission(
+        capacity: readerMemoryBytes <= 4 * 1024 * 1024 * 1024 ? 1 : 2
+    )
+
+    private func decodePage(
+        _ page: Int, _ operation: @escaping @Sendable () -> PlatformImage?
+    ) async -> PlatformImage? {
+        await decodeAdmission.decode(reader: decodeReaderID, page: page,
+                                     visible: protectedVisiblePages(at: currentPage).contains(page),
+                                     operation: operation)
+    }
 
     private var canStartImageWork: Bool { !Task.isCancelled && !readerSurfaceRetired }
 
@@ -731,11 +750,17 @@ class ReaderViewModel {
         guard spreads != updated else { return }
         spreads = updated
         spreadLayoutRevision &+= 1
+        updateDecodeVisibility()
     }
 
     /// 根据 currentPage 同步 currentSpreadIndex
     func syncSpreadIndex() {
         currentSpreadIndex = spreadIndex(for: currentPage)
+        updateDecodeVisibility()
+    }
+
+    private func updateDecodeVisibility() {
+        decodeAdmission.updateVisiblePages(protectedVisiblePages(at: currentPage), reader: decodeReaderID)
     }
 
     /// 查找某页所在的 spread 索引
@@ -803,7 +828,11 @@ class ReaderViewModel {
         let keepRange = lo...hi
 
         trimLocalPixelRetention(around: page, within: keepRange)
+        cancelDistantDownloads(from: page)
+    }
 
+    private func cancelDistantDownloads(from page: Int) {
+        let radius = retentionRadius
         // 真正离得远的页，把还在跑的下载停掉。
         //
         // 下载任务已经不随视图/预加载被取消了（见 downloadImageData），
@@ -975,6 +1004,8 @@ class ReaderViewModel {
         }
         if isDoublePageEnabled {
             syncSpreadIndex()
+        } else {
+            updateDecodeVisibility()
         }
     }
 
@@ -1378,7 +1409,7 @@ class ReaderViewModel {
                 if Self.shouldFallbackToEhAPI(error) {
                     if let data = await fetchFallbackImage(url), !data.isEmpty,
                        ownsDownload(index, owner),
-                       let img = await Self.decodeAwayFromMainActor({ Self.downsampledImage(data: data) }) {
+                       let img = await decodePage(index, { Self.downsampledImage(data: data) }) {
                         guard ownsDownload(index, owner) else { return }
                         #if DEBUG
                         if let fixture = directResponseFixture {
@@ -1479,7 +1510,7 @@ class ReaderViewModel {
         if let decode {
             image = await decode()
         } else {
-            image = await Self.decodeAwayFromMainActor { Self.downsampledImage(data: data) }
+            image = await decodePage(index) { Self.downsampledImage(data: data) }
         }
         guard ownsDownload(index, owner) else { return }
         guard let image else {
@@ -1536,7 +1567,7 @@ class ReaderViewModel {
         guard let bytes else { return .missing }
 
         // A decoded disk-cache result can also arrive after a retry or switch.
-        let image = await Self.decodeAwayFromMainActor { Self.downsampledImage(data: bytes) }
+        let image = await decodePage(index) { Self.downsampledImage(data: bytes) }
         guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return .stale }
         guard let image else { return .missing }
 
@@ -1640,9 +1671,9 @@ class ReaderViewModel {
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         let start = ProcessInfo.processInfo.systemUptime
-        traceFixtureDecode(index, phase: "start")
+        traceFixtureDecode(index, phase: "queued")
         #endif
-        let image = await Self.decodeAwayFromMainActor {
+        let image = await decodePage(index) {
             if let decode { return decode(url) }
             return Self.readAndDecodeDownloadedPage(url)
         }
@@ -1661,21 +1692,6 @@ class ReaderViewModel {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         traceFixtureDecode(index, phase: "done", duration: ProcessInfo.processInfo.systemUptime - start)
         #endif
-    }
-
-    nonisolated private static func decodeAwayFromMainActor(
-        _ operation: @escaping @Sendable () -> PlatformImage?
-    ) async -> PlatformImage? {
-        guard !Task.isCancelled else { return nil }
-        let worker = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled else { return nil as PlatformImage? }
-            return operation()
-        }
-        return await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
     }
 
     nonisolated private static func readAndDecodeDownloadedPage(_ url: URL) -> PlatformImage? {

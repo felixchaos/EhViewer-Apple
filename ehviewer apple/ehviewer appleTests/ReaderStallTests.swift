@@ -1932,3 +1932,88 @@ struct ReaderSeekSliderTests {
     }
 }
 #endif
+
+@MainActor
+struct ReaderDecodeAdmissionTests {
+    /// Two readers share one constrained decoder. Changing A's selected page
+    /// reprioritizes a waiting page; cancelling A's old work does not free a
+    /// slot until the synchronous decoder really exits.
+    @Test func jumpRetiresQueuedSpeculationAndLeavesOtherReaderUsable() async {
+        let admission = ReaderDecodeAdmission(capacity: 1)
+        let first = ReaderViewModel(decodeAdmission: admission)
+        let other = ReaderViewModel(decodeAdmission: admission)
+        first.gid = 900010001201
+        other.gid = 900010001202
+        first.totalPages = 35
+        other.totalPages = 2
+
+        func launch(
+            _ vm: ReaderViewModel, _ page: Int, _ name: String, _ decoder: HeldReaderFileDecode
+        ) -> Task<Void, Never> {
+            let file = URL(fileURLWithPath: "/fixture-only/\(name).png")
+            vm.imageURLs[page] = file.absoluteString
+            return Task {
+                await vm.loadDownloadedPage(page, from: file, source: file.absoluteString) { decoder.decode($0) }
+            }
+        }
+
+        let busy = HeldReaderFileDecode()
+        var busyStarted = busy.entered.makeAsyncIterator()
+        let firstPage = launch(first, 0, "admission-held", busy)
+        #expect(await busyStarted.next() == false)
+        defer { busy.release() }
+
+        let stale = HeldReaderFileDecode()
+        let new = HeldReaderFileDecode()
+        let unrelated = HeldReaderFileDecode()
+        let older = HeldReaderFileDecode()
+        defer { stale.release(); new.release(); unrelated.release(); older.release() }
+        func waitForPending(_ reader: UUID, count: Int) async {
+            let timeout = ContinuousClock().now + .seconds(2)
+            while admission.pendingPages(for: reader).count < count && ContinuousClock().now < timeout {
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+        let oldSpeculation = launch(first, 1, "admission-old-speculation", stale)
+        let olderSpeculation = launch(first, 2, "admission-older-speculation", older)
+        await waitForPending(first.decodeReaderID, count: 2)
+        let newSelection = launch(first, 30, "admission-jump", new)
+        await waitForPending(first.decodeReaderID, count: 3)
+        let otherWindow = launch(other, 0, "admission-other-window", unrelated)
+        await waitForPending(other.decodeReaderID, count: 1)
+        #expect(Set(admission.pendingPages(for: first.decodeReaderID)) == [1, 2, 30])
+        #expect(admission.pendingPages(for: other.decodeReaderID) == [0])
+
+        firstPage.cancel()
+        oldSpeculation.cancel()
+        await oldSpeculation.value
+        first.applyOpeningPage(30, galleryID: first.gid)
+        #expect(first.currentPage == 30)
+        #expect(admission.inFlightCount == 1)
+        #expect(first.cachedImages.isEmpty && other.cachedImages.isEmpty)
+
+        // A's promoted page and B are now visible, and both bypass the
+        // older still-queued speculative request.
+        let queuedAfterJump = admission.pendingPages(for: first.decodeReaderID)
+        #expect(queuedAfterJump == [2, 30])
+        busy.release()
+        await firstPage.value
+        var newStarted = new.entered.makeAsyncIterator()
+        var otherStarted = unrelated.entered.makeAsyncIterator()
+        // A's work was queued before B; resuming holds it until asserted.
+        #expect(await newStarted.next() == false)
+        #expect(other.cachedImages.isEmpty)
+        new.release()
+        await newSelection.value
+        #expect(await otherStarted.next() == false)
+        olderSpeculation.cancel()
+        await olderSpeculation.value
+        unrelated.release()
+        await otherWindow.value
+
+        #expect(first.cachedImages[0] == nil && first.cachedImages[1] == nil && first.cachedImages[2] == nil)
+        #expect(!first.errorPages.contains(0) && !first.errorPages.contains(1))
+        #expect(first.cachedImages[30] != nil && other.cachedImages[0] != nil)
+        #expect(admission.inFlightCount == 0)
+    }
+}
