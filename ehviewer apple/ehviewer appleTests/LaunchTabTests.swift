@@ -438,3 +438,59 @@ struct WorkspaceNavigationSessionTests {
     }
     #endif
 }
+
+
+@MainActor
+struct RightDrawerDragSessionTests {
+    @Test func contentAndTrailingEdgeKeepTheirOwnThresholdsAgainstTheSameWidth() {
+        var session = RightDrawerDragSession()
+        let swipe = DrawerDragID.swiftUI(UUID())
+        _ = session.receive(.begin(28), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.fraction(isOpen: false) == 0.1)
+        #expect(session.receive(.release(28, projected: 0), from: .content, id: swipe,
+                                allowed: true, isOpen: false, width: 280) == true)
+        #expect(session.fraction(isOpen: true) == 1)
+        _ = session.receive(.begin(28), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.release(28, projected: 84), from: .trailingEdge, id: swipe,
+                                allowed: true, isOpen: false, width: 280) == nil)
+        _ = session.receive(.begin(28), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.release(28, projected: 220), from: .trailingEdge, id: swipe,
+                                allowed: true, isOpen: false, width: 280) == true)
+    }
+
+    @Test func cancelAndResizeNeverBecomeLateReleases() {
+        var session = RightDrawerDragSession()
+        let swipe = DrawerDragID.swiftUI(UUID())
+        _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
+        session.retire()
+        #expect(session.receive(.release(95, projected: 240), from: .content, id: swipe,
+                                allowed: true, isOpen: false, width: 280) == nil)
+        _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.release(95, projected: 240), from: .content, id: swipe,
+                                allowed: true, isOpen: false, width: 220) == nil)
+        _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.cancel, from: .content, id: swipe, allowed: false, isOpen: false, width: 280) == nil)
+        #expect(session.fraction(isOpen: false) == 0)
+    }
+
+    @Test func aSecondSourceCannotCancelOrFinishTheActiveDrag() {
+        var session = RightDrawerDragSession()
+        let open = DrawerDragID.swiftUI(UUID())
+        let other = DrawerDragID.swiftUI(UUID())
+        _ = session.receive(.begin(30), from: .content, id: open, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.begin(180), from: .trailingEdge, id: other, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.cancel, from: .trailingEdge, id: other, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.release(180, projected: 230), from: .trailingEdge, id: other,
+                                allowed: true, isOpen: false, width: 280) == nil)
+        #expect(session.receive(.release(30, projected: 0), from: .content, id: open,
+                                allowed: true, isOpen: false, width: 280) == true)
+        _ = session.receive(.begin(45), from: .backScrim, id: other, allowed: true, isOpen: true, width: 280)
+        #expect(session.fraction(isOpen: true) == 1)
+        #expect(session.receive(.release(45, projected: 230), from: .backScrim, id: other,
+                                allowed: true, isOpen: true, width: 280) == nil)
+        _ = session.receive(.begin(85), from: .drawerLip, id: other, allowed: true, isOpen: true, width: 280)
+        #expect(session.fraction(isOpen: true) < 0.7)
+        #expect(session.receive(.release(85, projected: 0), from: .drawerLip, id: other,
+                                allowed: true, isOpen: true, width: 280) == false)
+    }
+}

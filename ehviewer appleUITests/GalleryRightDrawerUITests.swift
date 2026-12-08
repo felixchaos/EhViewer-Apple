@@ -114,17 +114,17 @@ final class GalleryRightDrawerUITests: XCTestCase {
 
         drag(from: waterfall.frame.midX, y: y, dx: -150, dy: 0)
         XCTAssertTrue(drawer.waitForExistence(timeout: 5), app.debugDescription)
-        scrim.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.5)).tap()
-        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
+        drag(from: scrim.frame.maxX + 6, y: y, dx: 108, dy: 0)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), "The drawer lip should dismiss without switching its pages.")
         let distance = min(130, y - waterfall.frame.minY - 22)
         XCTAssertGreaterThan(distance, 30)
         drag(from: x, y: y, dx: -6, dy: -distance)
         XCTAssertFalse(drawer.isHittable)
-        XCTAssertTrue(!cell.isHittable || abs(cell.frame.midY - y) > 20,
+        XCTAssertTrue(!cell.exists || cell.frame.isEmpty || abs(cell.frame.midY - y) > 20,
                       "The same edge-adjacent column must yield to vertical scrolling.")
         let next = try XCTUnwrap(cards.allElementsBoundByIndex.first {
-            $0.isHittable && abs($0.frame.maxX - right) < 5 &&
-                view.contains(CGPoint(x: x, y: $0.frame.midY))
+            abs($0.frame.maxX - right) < 5 &&
+                view.contains(CGPoint(x: x, y: $0.frame.midY)) && $0.isHittable
         })
         at(x, next.frame.midY).tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5), app.debugDescription)
@@ -134,34 +134,92 @@ final class GalleryRightDrawerUITests: XCTestCase {
         #endif
     }
 
-    @MainActor func testLandscapeClassicDrawerUsesListPaneTrailingEdge() throws {
-        try verifyClassicDrawerPane(legacy: false)
-    }
-
-    @MainActor func testLandscapeLegacyClassicDrawerUsesListPaneTrailingEdge() throws {
-        try verifyClassicDrawerPane(legacy: true)
-    }
-
-    @MainActor private func verifyClassicDrawerPane(legacy: Bool) throws {
+    @MainActor func testCompactWaterfallDrawerDoesNotStealSearchInputOrSwitchSource() throws {
         #if os(iOS)
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .landscapeLeft
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch()
+        let waterfall = app.scrollViews["gallery-waterfall-scroll"].firstMatch
+        let anchor = app.buttons["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(anchor.waitForExistence(timeout: 8))
+        let close = app.buttons["gallery-right-drawer-close"].firstMatch
+        let quick = app.buttons["gallery-right-quick-search"].firstMatch
+        let search = app.textFields["browse-query-field"].firstMatch
+        func pull(_ width: CGFloat, at y: CGFloat) {
+            let frame = app.frame
+            let x = waterfall.frame.midX - frame.minX
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: x / frame.width, dy: y))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -width, dy: 0)),
+                        withVelocity: .slow, thenHoldForDuration: 0.10)
+        }
+
+        search.tap()
+        search.typeText("neutral draft")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        pull(105, at: 0.38)
+        XCTAssertFalse(close.exists)
+        XCTAssertEqual(search.value as? String, "neutral draft")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+
+        // Switch to the already-applied adjacent source, then come back. A
+        // retained editor/viewport must not consume the new drawer gesture.
+        let subscribed = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
+        let home = app.buttons.matching(NSPredicate(format: "label == %@", "首页"))
+        let exit = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                      "adaptive-tab-sidebar-toggle", "退出搜索编辑")).firstMatch
+        XCTAssertTrue(exit.isHittable, app.debugDescription)
+        exit.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        try XCTUnwrap(subscribed.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertFalse(close.exists)
+        let visibleHome = home.allElementsBoundByIndex.filter(\.isHittable)
+        try XCTUnwrap(visibleHome.min(by: { $0.frame.minY < $1.frame.minY })).tap()
+        XCTAssertTrue(anchor.waitForExistence(timeout: 8))
+        let y = min(0.6, (anchor.frame.midY - app.frame.minY) / app.frame.height)
+        let before = anchor.frame
+        pull(16, at: y)
+        XCTAssertFalse(close.exists)
+        pull(105, at: y)
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(quick.isHittable)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(anchor.isHittable)
+        XCTAssertEqual(anchor.frame.midY, before.midY, accuracy: 3)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor func testLandscapeClassicDrawerUsesListPaneTrailingEdge() throws {
+        try verifyClassicDrawerPane(wide: true)
+    }
+
+    @MainActor func testCompactClassicDrawerDoesNotOpenFromListInterior() throws {
+        try verifyClassicDrawerPane(wide: false)
+    }
+
+    @MainActor private func verifyClassicDrawerPane(wide: Bool) throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = wide ? .landscapeLeft : .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launch(listMode: 0, legacy: legacy)
-        try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")
+        let app = launch(listMode: 0)
+        try XCTSkipUnless(!wide || app.frame.width >= 800, "Requires wide gallery")
         let toolbar = app.buttons["gallery-right-drawer-open"].firstMatch
         let drawer = app.buttons["gallery-right-drawer-close"].firstMatch
-        let filler = NSPredicate(format: "label BEGINSWITH %@", "Resume list filler")
-        XCTAssertTrue(app.staticTexts.matching(filler).firstMatch.waitForExistence(timeout: 8))
-        let row = app.collectionViews.cells.allElementsBoundByIndex.first { cell in
-            cell.isHittable && cell.staticTexts.matching(filler).firstMatch.exists
-                && cell.frame.midY > 190 && cell.frame.midY < app.frame.maxY - 32
-        }
-        let tile = try XCTUnwrap(row, app.debugDescription)
-        let paneMaxX = toolbar.frame.maxX + 16
+        let filler = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Resume list filler"))
+        XCTAssertTrue(filler.firstMatch.waitForExistence(timeout: 8))
+        // The compact first collection cell may be the full-width Continue
+        // Reading card, not the list item the accessibility hierarchy nests.
+        let tile = try XCTUnwrap(filler.allElementsBoundByIndex.first {
+            let y = $0.frame.midY
+            return y > 165 && y < app.frame.maxY - 90 && $0.isHittable
+        }, app.debugDescription)
+        let paneMaxX = min(app.frame.maxX, toolbar.frame.maxX + 16)
         let insetX = paneMaxX - 12
         let outsideX = app.frame.maxX - 14
-        let y = min(tile.frame.midY, app.frame.maxY - 38)
+        let y = min(tile.frame.midY + 12, app.frame.maxY - 42)
         func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
@@ -171,21 +229,23 @@ final class GalleryRightDrawerUITests: XCTestCase {
                            withVelocity: .slow, thenHoldForDuration: 0.08)
         }
 
-        print("classic pane x \(paneMaxX), home width \(app.frame.width), row \(tile.frame)")
-        drag(x: outsideX, dx: -155)
-        print("literal outside-edge opened: \(drawer.isHittable)")
-        if outsideX > paneMaxX + 10 {
-            XCTAssertFalse(drawer.isHittable, "The area outside the visible pane must not own its drawer.")
+        if wide && outsideX > paneMaxX + 10 {
+            drag(x: outsideX, dx: -155)
+            XCTAssertFalse(drawer.exists, "The area outside the visible pane must not own its drawer.")
+        } else {
+            drag(x: app.frame.midX + 35, dx: -155)
+            XCTAssertFalse(drawer.exists, "The interior of the classic list must not start a drawer swipe.")
         }
         drag(x: insetX, dx: -155)
         XCTAssertTrue(drawer.waitForExistence(timeout: 5),
                       "Horizontal drag must open from the usable list edge. \(app.debugDescription)")
+        XCTAssertLessThanOrEqual(drawer.frame.width, 46, "Accessibility must point at the close button, not the whole drawer.")
         drawer.tap()
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
         let oldY = tile.frame.midY
         drag(x: insetX, dx: -4, dy: -86)
         XCTAssertFalse(drawer.isHittable)
-        XCTAssertTrue(!tile.isHittable || abs(tile.frame.midY - oldY) > 20)
+        XCTAssertTrue(!tile.exists || tile.frame.isEmpty || abs(tile.frame.midY - oldY) > 20)
         let tappable = try XCTUnwrap(app.collectionViews.cells.allElementsBoundByIndex.first {
             $0.isHittable && !$0.buttons["home-continue-reading"].exists
                 && $0.frame.midY > 155 && $0.frame.midY < app.frame.maxY - 30
@@ -197,11 +257,10 @@ final class GalleryRightDrawerUITests: XCTestCase {
         #endif
     }
 
-    @MainActor private func launch(listMode: Int = 2, legacy: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(listMode: Int = 2) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launchArguments += ["-list_mode", String(listMode), "-thumb_size", "1", "-detail_card_width", "0"]
         app.launch()
         return app

@@ -293,7 +293,7 @@ nonisolated struct GalleryBrowseSearch: Equatable, Hashable {
 /// global settings, network or cache dependency: a browsing session supplies
 /// the site and uses the same description to request and cache its response.
 nonisolated struct GalleryListRequest: Sendable {
-    nonisolated enum Source: Sendable {
+    nonisolated enum Source: Sendable, Hashable {
         case home
         case subscription
         case popular
