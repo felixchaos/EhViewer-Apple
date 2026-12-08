@@ -76,28 +76,54 @@ public final class EhCookieManager: @unchecked Sendable {
         ))
     }
 
-    /// 启动时从钥匙串恢复。
-    ///
-    /// 已经有值就不覆盖——迁移期间旧版本留在 Cookie 罐里的持久 Cookie
-    /// 仍然有效，此时应该以它为准并顺手写进钥匙串。
     private func restoreCredentialsFromKeychain() {
-        // 钥匙串用不了时什么都不做：此时认证 Cookie 走的是持久 Cookie，
-        // 它们本来就还在罐子里
-        guard EhCredentialStore.isAvailable else { return }
+        Self.restoreAtStartup(
+            canUseStore: EhCredentialStore.isAvailable,
+            readCookies: {
+                let existing = getCookies(for: Self.domainEhentai)
+                return EhCredentials(memberId: existing[Self.keyIPBMemberId],
+                                     passHash: existing[Self.keyIPBPassHash],
+                                     igneous: igneous)
+            },
+            save: EhCredentialStore.save,
+            load: EhCredentialStore.load,
+            retireDurableCookies: removePersistedAuthCookies,
+            installSession: rewriteAuthCookiesAsSession
+        )
+    }
 
-        let existing = getCookies(for: Self.domainEhentai)
-        if existing[Self.keyIPBMemberId] != nil, existing[Self.keyIPBPassHash] != nil {
-            // 旧版本遗留的持久 Cookie：迁移到钥匙串，并把落盘的那份换成会话副本
-            let creds = EhCredentials(memberId: existing[Self.keyIPBMemberId],
-                                      passHash: existing[Self.keyIPBPassHash],
-                                      igneous: igneous)
-            EhCredentialStore.save(creds)
-            rewriteAuthCookiesAsSession(creds)
+    static func restoreAtStartup(
+        canUseStore: Bool,
+        readCookies: () -> EhCredentials,
+        save: (EhCredentials) -> Bool,
+        load: () -> EhCredentials?,
+        retireDurableCookies: () -> Void,
+        installSession: (EhCredentials) -> Void
+    ) {
+        guard canUseStore else { return }
+        let existing = readCookies()
+        if existing.memberId?.isEmpty == false, existing.passHash?.isEmpty == false {
+            // The cookie pair takes precedence even if migration is deferred.
+            // A failed save must not fall back to a possibly different account.
+            _ = commitSession(existing, save: save, retireDurableCookies: retireDurableCookies,
+                              installSession: installSession)
             return
         }
+        guard let stored = load(), !stored.isEmpty else { return }
+        installSession(stored)
+    }
 
-        guard let creds = EhCredentialStore.load(), !creds.isEmpty else { return }
-        rewriteAuthCookiesAsSession(creds)
+    /// Keep the old durable copy until its replacement has committed.
+    private static func commitSession(
+        _ credentials: EhCredentials,
+        save: (EhCredentials) -> Bool,
+        retireDurableCookies: () -> Void,
+        installSession: (EhCredentials) -> Void
+    ) -> Bool {
+        guard save(credentials) else { return false }
+        retireDurableCookies()
+        installSession(credentials)
+        return true
     }
 
     /// 同步写入一个 Cookie。
@@ -292,17 +318,12 @@ public final class EhCookieManager: @unchecked Sendable {
             // 钥匙串用不上时保持持久 Cookie（否则重启即登出），不要改写
             guard EhCredentialStore.isAvailable else { return false }
 
-            // 存不进去就绝对不能把 Cookie 换成会话副本——那样重启即登出，
-            // 而且用户完全不知道发生了什么。
-            guard EhCredentialStore.save(creds) else {
-                EhCookieManager.credentialPersistenceFailed = true
+            guard Self.commitSession(creds, save: EhCredentialStore.save,
+                                     retireDurableCookies: removePersistedAuthCookies,
+                                     installSession: rewriteAuthCookiesAsSession) else {
+                Self.credentialPersistenceFailed = true
                 return false
             }
-
-            // 先把已经落盘的那份删掉，再以会话 Cookie 重写。
-            // 只靠同名覆盖不够保险：不同 domain/path 组合会留下多条记录。
-            removePersistedAuthCookies()
-            rewriteAuthCookiesAsSession(creds)
             advanceSession()
             return true
         }
