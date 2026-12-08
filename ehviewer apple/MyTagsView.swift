@@ -10,44 +10,47 @@
 
 import SwiftUI
 import EhModels
-import EhAPI
 import EhSettings
 
 struct MyTagsView: View {
-    @State private var tags: [UserTag] = []
-    @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var busyTagId: String?
+    private let store = SubscriptionTagStore.shared
     @State private var showAddSheet = false
-    @State private var newTagName = ""
-
-    private var myTagsUrl: String {
-        EhURL.myTagsUrl(for: AppSettings.shared.gallerySite)
-    }
+    @State private var pickerScope: SubscriptionTagStore.Scope?
 
     var body: some View {
-        Group {
-            if isLoading && tags.isEmpty {
-                ProgressView("读取订阅标签…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorMessage, tags.isEmpty {
+        let current = store.scope
+        let snapshot = store.snapshot
+        VStack(spacing: 0) {
+            if snapshot.rows != nil, let message = snapshot.operationError ?? snapshot.loadError {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(EhFont.caption)
+                    .foregroundStyle(EhColor.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(EhSpacing.page)
+                    .accessibilityIdentifier("my-tags-operation-error")
+            }
+            if let rows = snapshot.rows, !rows.isEmpty {
+                list(rows, in: current, snapshot: snapshot)
+            } else if snapshot.rows == nil, let message = snapshot.operationError ?? snapshot.loadError {
                 ContentUnavailableView {
-                    Label("读不到订阅标签", systemImage: "tag.slash")
+                    Label("无法加载订阅标签", systemImage: "tag.slash")
                 } description: {
-                    Text(errorMessage)
+                    Text(message)
                 } actions: {
-                    Button("重试") { Task { await load() } }
+                    Button("重试") { Task { await store.refresh(in: current, force: true) } }
                 }
-            } else if tags.isEmpty {
+            } else if snapshot.rows == nil {
+                ProgressView("正在读取订阅标签")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 ContentUnavailableView {
                     Label("无订阅标签", systemImage: "tag")
                 } description: {
                     Text("「订阅」显示匹配标签的新画廊。")
                 } actions: {
-                    Button("添加标签") { showAddSheet = true }
+                    Button("添加标签") { openPicker(in: current) }
+                        .disabled(snapshot.isMutating)
                 }
-            } else {
-                list
             }
         }
         .navigationTitle("我的标签")
@@ -56,65 +59,51 @@ struct MyTagsView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showAddSheet = true
-                } label: {
+                Button { openPicker(in: current) } label: {
                     Label("添加标签", systemImage: "plus")
                 }
+                .disabled(snapshot.isMutating)
             }
         }
-        .task { await load() }
-        .refreshable { await load() }
-        // 用标签选择器而不是让用户手打完整标签名。
-        //
-        // 原来是个只有输入框的 alert，要求用户自己写出 `female:big breasts`
-        // 这种带命名空间的完整名——记不住就填错，填错了服务端静默忽略。
-        // 标签选择器本来就有：按命名空间浏览、带中文翻译、能搜索，
-        // 而且是同一套已经调好的 UI。
+        .task(id: current) { await store.refresh(in: current, force: true) }
+        .refreshable { await store.refresh(in: current, force: true) }
         .sheet(isPresented: $showAddSheet) {
-            TagSelectorView { keyword in
-                newTagName = Self.plainTagName(from: keyword)
-                Task { await add() }
+            TagSelectorView(confirmLabel: "添加标签") { keywords in
+                guard let scope = pickerScope else { return }
+                Task { await store.add(keywords, in: scope) }
             }
+        }
+        .onChange(of: current) {
+            pickerScope = nil
+            showAddSheet = false
         }
     }
 
-    private var list: some View {
+    private func openPicker(in scope: SubscriptionTagStore.Scope) {
+        pickerScope = scope
+        showAddSheet = true
+    }
+
+    private func list(_ rows: [UserTag], in scope: SubscriptionTagStore.Scope,
+                      snapshot: SubscriptionTagStore.Snapshot) -> some View {
         List {
             Section {
-                ForEach(tags) { tag in
-                    row(tag)
+                ForEach(rows) { tag in
+                    row(tag, busy: snapshot.busyTagID == tag.id)
+                        .deleteDisabled(snapshot.isMutating)
+                        .accessibilityIdentifier("my-tags-row-\(tag.id)")
                 }
-                .onDelete { indexSet in
-                    Task {
-                        for index in indexSet { await remove(tags[index]) }
-                    }
+                .onDelete { offsets in
+                    let selected = offsets.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
+                    Task { await store.remove(selected, in: scope) }
                 }
             } footer: {
-                Text("共 \(tags.count) 个标签。左滑删除。")
+                Text("共 \(rows.count) 个标签。左滑删除。")
             }
         }
     }
 
-    /// 把搜索语法还原成裸标签名。
-    ///
-    /// 标签选择器产出的是可直接搜索的 `female:"glasses$"`，
-    /// 而订阅接口要的是 `female:glasses`——引号与结尾锚点得去掉，
-    /// 带着它们提交服务端会静默忽略。
-    static func plainTagName(from keyword: String) -> String {
-        var t = keyword.trimmingCharacters(in: .whitespaces)
-        if let colon = t.firstIndex(of: ":") {
-            let ns = String(t[t.startIndex..<colon])
-            var name = String(t[t.index(after: colon)...])
-            name = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"$"))
-            t = ns + ":" + name
-        } else {
-            t = t.trimmingCharacters(in: CharacterSet(charactersIn: "\"$"))
-        }
-        return t
-    }
-
-    private func row(_ tag: UserTag) -> some View {
+    private func row(_ tag: UserTag, busy: Bool) -> some View {
         HStack(spacing: EhSpacing.row) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -140,7 +129,7 @@ struct MyTagsView: View {
 
             Spacer(minLength: 0)
 
-            if busyTagId == tag.userTagId {
+            if busy {
                 ProgressView().controlSize(.small)
             } else {
                 if tag.hidden {
@@ -180,43 +169,5 @@ struct MyTagsView: View {
     private func bareName(of tag: String) -> String {
         guard let idx = tag.firstIndex(of: ":") else { return tag }
         return String(tag[tag.index(after: idx)...])
-    }
-
-    // MARK: - 数据
-
-    private func load() async {
-        isLoading = true
-        errorMessage = nil
-        do {
-            tags = try await EhAPI.shared.getWatchedList(url: myTagsUrl).userTags
-        } catch {
-            errorMessage = EhError.localizedMessage(for: error)
-        }
-        isLoading = false
-    }
-
-    private func add() async {
-        let name = newTagName.trimmingCharacters(in: .whitespacesAndNewlines)
-        newTagName = ""
-        guard !name.isEmpty else { return }
-
-        do {
-            var tag = UserTag()
-            tag.tagName = name
-            tag.watched = true
-            tags = try await EhAPI.shared.addTag(url: myTagsUrl, tag: tag).userTags
-        } catch {
-            errorMessage = EhError.localizedMessage(for: error)
-        }
-    }
-
-    private func remove(_ tag: UserTag) async {
-        busyTagId = tag.userTagId
-        defer { busyTagId = nil }
-        do {
-            tags = try await EhAPI.shared.deleteWatchedTag(url: myTagsUrl, tag: tag).userTags
-        } catch {
-            errorMessage = EhError.localizedMessage(for: error)
-        }
     }
 }

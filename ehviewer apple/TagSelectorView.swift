@@ -13,8 +13,17 @@ import SwiftUI
 import EhSettings
 
 struct TagSelectorView: View {
-    /// 选中的标签以搜索语法形式回传，如 `f:"big breasts$"`
-    let onPick: (String) -> Void
+    private let confirmLabel: String
+    private let onConfirm: ([String]) -> Void
+
+    init(onPick: @escaping (String) -> Void) {
+        self.init(confirmLabel: "加入搜索") { $0.forEach(onPick) }
+    }
+
+    init(confirmLabel: String, onConfirm: @escaping ([String]) -> Void) {
+        self.confirmLabel = confirmLabel
+        self.onConfirm = onConfirm
+    }
 
     @Environment(\.dismiss) private var dismiss
 
@@ -74,8 +83,8 @@ struct TagSelectorView: View {
                         Button("清空") { picked.removeAll() }
                             .font(EhFont.caption)
                             .foregroundStyle(EhColor.secondaryLabel)
-                        Button("加入搜索") {
-                            picked.forEach(onPick)
+                        Button(confirmLabel) {
+                            onConfirm(picked)
                             dismiss()
                         }
                         .font(EhFont.button)

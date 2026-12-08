@@ -18,6 +18,8 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import EhModels
+import EhCookie
+import EhAPI
 import Testing
 #if os(iOS)
 import UIKit
@@ -492,5 +494,116 @@ struct RightDrawerDragSessionTests {
         #expect(session.fraction(isOpen: true) < 0.7)
         #expect(session.receive(.release(85, projected: 0), from: .drawerLip, id: other,
                                 allowed: true, isOpen: true, width: 280) == false)
+    }
+}
+
+@MainActor
+struct SubscriptionTagStoreTests {
+    @MainActor
+    private final class Fixture {
+        var account = "fixture-a"
+        var site = EhSite.eHentai
+        let revision = EhCookieManager.shared.sessionRevision
+        var rows = ["a", "b", "c", "d"].map { UserTag(userTagId: $0, tagName: "artist:fixture \($0)", tagWeight: 2) }
+        var commands: [String] = []
+        var delayLoad = false
+        var delayRemove = false
+        var deniedID: String?
+        var held: CheckedContinuation<[UserTag], any Error>?
+
+        lazy var store: SubscriptionTagStore = SubscriptionTagStore(identity: { [unowned self] in
+            .init(site: site, member: account, revision: revision)
+        }, transport: { [unowned self] (identity: SubscriptionTagStore.Identity,
+                                          command: EhAPI.SubscriptionTagRequest) async throws -> [UserTag] in
+            switch command {
+            case .load:
+                if delayLoad { return try await withCheckedThrowingContinuation { held = $0 } }
+            case let .add(tag):
+                var added = tag
+                added.userTagId = "added-\(rows.count)"
+                commands.append(tag.tagName)
+                rows.append(added)
+            case let .remove(tag):
+                commands.append("\(identity.member ?? "none"):\(tag.id)")
+                if delayRemove { return try await withCheckedThrowingContinuation { held = $0 } }
+                if deniedID == tag.id { throw URLError(.badServerResponse) }
+                rows.removeAll { $0.id == tag.id }
+                rows.reverse()
+            }
+            return rows
+        })
+
+        func waitForHeldRequest() async throws {
+            // Let the store enter the fake transport without relying on network timing.
+            for _ in 0..<200 {
+                if held != nil { return }
+                await Task.yield()
+            }
+            try #require(held != nil)
+        }
+    }
+
+    @Test func bothAddSelectionsAndOriginalDeleteTargetsSurviveWholeListResponses() async {
+        let f = Fixture()
+        let scope = f.store.scope
+        await f.store.refresh(in: scope)
+        let picked = [f.rows[0], f.rows[2]]
+        #expect(await f.store.remove(picked, in: scope) == .confirmed)
+        #expect(f.commands == ["fixture-a:a", "fixture-a:c"])
+        #expect(Set(f.store.snapshot.rows?.map(\.id) ?? []) == Set(["b","d"]))
+        #expect(await f.store.add(["artist:\"one$\"", "artist:\"two$\""], in: scope) == .confirmed)
+        #expect(f.commands.suffix(2) == ["artist:one","artist:two"])
+        #expect(f.store.snapshot.rows?.filter(\.watched).map(\.tagName) == ["artist:one", "artist:two"])
+    }
+
+    @Test func olderReadCannotRestoreRemovedTagWithinSameAccount() async throws {
+        let f = Fixture()
+        let scope = f.store.scope
+        await f.store.refresh(in: scope)
+        let previousRows = f.rows
+        f.delayLoad = true
+        let read = Task { await f.store.refresh(in: scope, force: true) }
+        try await f.waitForHeldRequest()
+        #expect(await f.store.remove([previousRows[0]], in: scope) == .confirmed)
+        f.held?.resume(returning: previousRows)
+        f.held = nil
+        await read.value
+        #expect(f.store.snapshot.rows?.map(\.id) == ["d", "c", "b"])
+    }
+
+    @Test func scopeSwitchRetiresPendingBatchAndOldPicker() async throws {
+        let f = Fixture()
+        let old = f.store.scope
+        await f.store.refresh(in: old)
+        let picks = [f.rows[0], f.rows[2]]
+        f.delayRemove = true
+        let deletion = Task { await f.store.remove(picks, in: old) }
+        try await f.waitForHeldRequest()
+        f.account = "fixture-b"
+        f.site = .exHentai
+        f.store.retire()
+        #expect(f.store.snapshot.rows == nil)
+        #expect(await f.store.add(["artist:old picker"], in: old) == .retired)
+        f.held?.resume(returning: picks)
+        f.held = nil
+        #expect(await deletion.value == .retired)
+        #expect(f.commands == ["fixture-a:a"])
+        f.rows = [.init(userTagId: "new", tagName: "artist:new neutral", hidden: true, tagWeight: -1)]
+        await f.store.refresh(in: f.store.scope)
+        #expect(f.store.snapshot.rows?.map(\.id) == ["new"])
+        #expect(f.store.snapshot.rows?.first?.tagWeight == -1)
+    }
+
+    @Test func failedSecondDeleteKeepsLastConfirmedRowsAndError() async {
+        let f = Fixture()
+        let scope = f.store.scope
+        await f.store.refresh(in: scope)
+        let picked = [f.rows[0], f.rows[2]]
+        f.deniedID = "c"
+        #expect(await f.store.remove(picked, in: scope) == .failed)
+        #expect(f.commands == ["fixture-a:a", "fixture-a:c"])
+        #expect(f.store.snapshot.rows?.map(\.id) == ["d", "c", "b"])
+        #expect(f.store.snapshot.operationError != nil)
+        #expect(!f.store.snapshot.isMutating)
     }
 }

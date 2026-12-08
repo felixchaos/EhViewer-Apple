@@ -57,6 +57,7 @@ enum GallerySiteSession {
     }
 
     private static func publishChange() {
+        SubscriptionTagStore.shared.retire()
         GalleryStatusCache.shared.retireAccountSnapshots()
         NotificationCenter.default.post(name: didChange, object: nil)
     }

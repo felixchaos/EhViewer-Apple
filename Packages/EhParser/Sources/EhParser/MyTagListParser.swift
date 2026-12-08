@@ -12,7 +12,7 @@ public enum MyTagListParser {
     )
 
     /// 解析用户标签列表 (对应 Android MyTagLitParser.parse)
-    public static func parse(_ body: String) throws -> UserTagList {
+    public static func parse(_ body: String, requiresContainer: Bool = false) throws -> UserTagList {
         var list = UserTagList()
 
         // 错误检测
@@ -25,6 +25,7 @@ public enum MyTagListParser {
 
         let doc = try SwiftSoup.parse(body)
         guard let outer = try doc.getElementById("usertags_outer") else {
+            if requiresContainer { throw EhParseError.parseFailure("My Tags") }
             return list
         }
 

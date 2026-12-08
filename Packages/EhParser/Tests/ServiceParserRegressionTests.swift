@@ -16,6 +16,14 @@ struct ServiceParserRegressionTests {
         }
     }
 
+    @Test func strictUserTagsDistinguishUnknownPageFromConfirmedEmptyList() throws {
+        #expect(throws: EhParseError.self) {
+            try MyTagListParser.parse("<main>Sign in required</main>", requiresContainer: true)
+        }
+        #expect(try MyTagListParser.parse("<div id='usertags_outer'></div>",
+                                         requiresContainer: true).userTags.isEmpty)
+    }
+
     @Test func userTagsKeepRecordIDAndFiltersButNotHeader() throws {
         let body = """
             <div id="usertags_outer">

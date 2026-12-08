@@ -245,6 +245,26 @@ public final class EhCookieManager: @unchecked Sendable {
         return Dictionary(uniqueKeysWithValues: cookies.map { ($0.name, $0.value) })
     }
 
+    /// Bind a private request to one committed credential snapshot. Automatic
+    /// cookie loading later would let a queued request use a different account.
+    public func bindingCookies(to request: URLRequest, ifCurrent expected: SessionRevision) -> URLRequest? {
+        writeQueue.sync {
+            guard sessionRevision == expected, let url = request.url else { return nil }
+            var cookies = storage.cookies(for: url) ?? []
+            if url.host == "e-hentai.org" {
+                cookies.removeAll { $0.name == Self.keyUConfig || $0.name == Self.keyNW }
+                if let bypass = HTTPCookie(properties: [.name: Self.keyNW, .value: "1",
+                                                       .domain: Self.domainEhentai, .path: "/"]) {
+                    cookies.append(bypass)
+                }
+            }
+            var scoped = request
+            scoped.httpShouldHandleCookies = false
+            scoped.setValue(HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], forHTTPHeaderField: "Cookie")
+            return scoped
+        }
+    }
+
     /// 获取特定 Cookie 值
     public func getCookie(name: String, for domain: String) -> String? {
         getCookies(for: domain)[name]

@@ -1085,7 +1085,8 @@ struct GalleryDetailView: View {
         // 看到某个标签的时候。
         .contextMenu {
             Button {
-                Task { await subscribeTag(fullTag) }
+                let scope = SubscriptionTagStore.shared.scope
+                Task { await subscribeTag(fullTag, in: scope) }
             } label: {
                 Label("订阅这个标签", systemImage: "bell")
             }
@@ -1110,27 +1111,20 @@ struct GalleryDetailView: View {
     }
 
     /// 订阅标签（加入「我的标签」，出现在订阅列表里）
-    private func subscribeTag(_ fullTag: String) async {
-        let name = MyTagsView.plainTagName(from: fullTag)
+    private func subscribeTag(_ fullTag: String, in scope: SubscriptionTagStore.Scope) async {
+        let name = SubscriptionTagStore.canonicalName(fullTag)
         guard !name.isEmpty else { return }
-        do {
-            var tag = UserTag()
-            tag.tagName = name
-            tag.watched = true
-            _ = try await EhAPI.shared.addTag(
-                url: EhURL.myTagsUrl(for: AppSettings.shared.gallerySite), tag: tag
-            )
-            EhToast.success("已订阅「\(name)」")
-        } catch {
-            // 只发触感 + print 等于没反馈：离线时用户完全不知道订阅没成
-            EhToast.failure("订阅标签失败")
-            debugLog("[GalleryDetail] 订阅标签失败: \(error)")
+        switch await SubscriptionTagStore.shared.add([name], in: scope) {
+        case .confirmed: EhToast.success("已订阅「\(name)」")
+        case .failed: EhToast.failure("订阅标签失败")
+        case .busy: EhToast.failure("正在修改订阅标签")
+        case .retired: break
         }
     }
 
     /// 屏蔽标签（写入本地过滤器，列表里带此标签的画廊会被挡掉）
     private func blockTag(_ fullTag: String) {
-        let name = MyTagsView.plainTagName(from: fullTag)
+        let name = SubscriptionTagStore.canonicalName(fullTag)
         guard !name.isEmpty else { return }
         do {
             try GalleryFilterStore.shared.apply(.add(mode: 2, text: name))

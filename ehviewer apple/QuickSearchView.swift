@@ -393,13 +393,11 @@ struct GalleryRightDrawerPages: View {
     let onDismiss: () -> Void
 
     @State private var page: Page = .quickSearch
-    @State private var tags: [UserTag]?
-    @State private var errorMessage: String?
-    @State private var retry = 0
-    private var site: EhSite { AppSettings.shared.gallerySite }
+    private let tagStore = SubscriptionTagStore.shared
 
     var body: some View {
-        VStack(spacing: 0) {
+        let load = LoadKey(page: page, scope: tagStore.scope)
+        return VStack(spacing: 0) {
             HStack {
                 Spacer()
                 Button(action: onDismiss) {
@@ -426,21 +424,15 @@ struct GalleryRightDrawerPages: View {
             }
         }
         .background(EhColor.background)
-        .task(id: LoadKey(page: page, site: site, retry: retry)) {
-            guard page == .subscriptions, tags == nil else { return }
-            await loadTags()
-        }
-        .onChange(of: site) { _, _ in
-            tags = nil
-            errorMessage = nil
-            retry += 1
+        .task(id: load) {
+            guard load.page == .subscriptions else { return }
+            await tagStore.refresh(in: load.scope, force: true)
         }
     }
 
     private struct LoadKey: Hashable {
         let page: Page
-        let site: EhSite
-        let retry: Int
+        let scope: SubscriptionTagStore.Scope
     }
 
     private var quickSearch: some View {
@@ -450,7 +442,9 @@ struct GalleryRightDrawerPages: View {
     }
 
     private var subscriptions: some View {
-        VStack(spacing: 0) {
+        let current = tagStore.scope
+        let snapshot = tagStore.snapshot
+        return VStack(spacing: 0) {
             HStack {
                 GalleryDrawerPageTitle("订阅标签", destination: "快速搜索", id: "gallery-right-subscriptions") {
                     switchTo(.quickSearch)
@@ -461,11 +455,11 @@ struct GalleryRightDrawerPages: View {
             .padding(.top, 14)
             .padding(.bottom, 10)
             EhHairline(inset: EhSpacing.page)
-            if let errorMessage {
+            if let errorMessage = snapshot.loadError, snapshot.rows == nil {
                 EhStateView(kind: .error(title: "无法加载订阅标签",
                                         message: errorMessage),
-                            primaryAction: ("重试", { retry += 1 }))
-            } else if let tags {
+                            primaryAction: ("重试", { Task { await tagStore.refresh(in: current, force: true) } }))
+            } else if let tags = snapshot.rows {
                 if tags.isEmpty {
                     EhStateView(kind: .empty(symbol: "tag", title: "无订阅标签", message: ""))
                 } else {
@@ -502,23 +496,6 @@ struct GalleryRightDrawerPages: View {
         withAnimation(.easeInOut(duration: 0.24)) { self.page = page }
     }
 
-    private func loadTags() async {
-        errorMessage = nil
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.enabled {
-            tags = [.init(userTagId: "offline", tagName: "artist:drawer fixture", watched: true)]
-            return
-        }
-        #endif
-        do {
-            let result = try await EhAPI.shared.getWatchedList(url: EhURL.myTagsUrl(for: site))
-            guard !Task.isCancelled else { return }
-            tags = result.userTags
-        } catch {
-            guard !Task.isCancelled else { return }
-            errorMessage = EhError.localizedMessage(for: error)
-        }
-    }
 }
 
 private struct GalleryDrawerPageTitle: View {

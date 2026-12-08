@@ -1255,54 +1255,60 @@ public actor EhAPI {
 
     // MARK: - 用户标签 API (对应 Android getWatchedList / addTag / deleteWatchedTag)
 
-    /// 获取用户标签列表 (对应 Android getWatchedList)
-    public func getWatchedList(url: String) async throws -> UserTagList {
-        guard let requestUrl = URL(string: url) else {
-            throw EhError.invalidUrl
-        }
-
-        let request = EhRequestBuilder.buildGetRequest(url: requestUrl)
-        let (data, response, revision) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, revision: revision)
-
-        let body = String(data: data, encoding: .utf8) ?? ""
-        return try MyTagListParser.parse(body)
+    public enum SubscriptionTagRequest: Sendable {
+        case load, add(UserTag), remove(UserTag)
     }
 
-    /// 添加用户标签 (对应 Android addTag)
-    public func addTag(url: String, tag: UserTag) async throws -> UserTagList {
-        guard let requestUrl = URL(string: url) else {
-            throw EhError.invalidUrl
+    /// One authenticated endpoint path. Never use shared cached HTML or
+    /// automatically replay an uncertain mutation.
+    public func subscriptionTags(_ command: SubscriptionTagRequest, site: EhSite,
+                                 revision: EhCookieManager.SessionRevision) async throws -> [UserTag] {
+        guard let url = URL(string: EhURL.myTagsUrl(for: site)) else { throw EhError.invalidUrl }
+        let credentials = EhCookieManager.shared
+        guard credentials.sessionRevision == revision else { throw CancellationError() }
+        var request: URLRequest
+        let isLoad: Bool
+        switch command {
+        case .load:
+            request = Self.accountProfileRequest(url)
+            isLoad = true
+        case let .add(tag):
+            request = EhRequestBuilder.buildPostRawFormRequest(url: url, rawBody: tag.addTagParam())
+            isLoad = false
+        case let .remove(tag):
+            request = EhRequestBuilder.buildPostRawFormRequest(url: url, rawBody: tag.deleteParam())
+            isLoad = false
+        }
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        await EhRateLimiter.shared.waitApiSlot()
+        try Task.checkCancellation()
+        guard let scoped = credentials.bindingCookies(to: request, ifCurrent: revision) else {
+            throw CancellationError()
         }
 
-        let request = EhRequestBuilder.buildPostRawFormRequest(
-            url: requestUrl,
-            rawBody: tag.addTagParam()
-        )
-
-        let (data, response, revision) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, revision: revision)
-
-        let body = String(data: data, encoding: .utf8) ?? ""
-        return try MyTagListParser.parse(body)
-    }
-
-    /// 删除用户标签 (对应 Android deleteWatchedTag)
-    public func deleteWatchedTag(url: String, tag: UserTag) async throws -> UserTagList {
-        guard let requestUrl = URL(string: url) else {
-            throw EhError.invalidUrl
+        let response: (Data, URLResponse)
+        do {
+            // Reuse the existing no-redirect proxy session for account commands.
+            response = try await imageSession.data(for: scoped)
+        } catch where isLoad && Self.shouldTryDirectFallback(error) {
+            try Task.checkCancellation()
+            guard credentials.sessionRevision == revision else { throw CancellationError() }
+            var fronted = EhDNS.shared.forceDomainFronting(to: scoped, includeSharedCookies: false)
+            guard fronted.url != scoped.url else { throw error }
+            fronted.httpShouldHandleCookies = false
+            fronted.cachePolicy = .reloadIgnoringLocalCacheData
+            response = try await directImageSession.data(for: fronted)
         }
-
-        let request = EhRequestBuilder.buildPostRawFormRequest(
-            url: requestUrl,
-            rawBody: tag.deleteParam()
-        )
-
-        let (data, response, revision) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, revision: revision)
-
-        let body = String(data: data, encoding: .utf8) ?? ""
-        return try MyTagListParser.parse(body)
+        guard credentials.sessionRevision == revision else { throw CancellationError() }
+        try Task.checkCancellation()
+        try checkResponse(response.1, data: response.0, revision: site == .exHentai ? revision : nil,
+                          requestUrl: url.absoluteString)
+        if let http = response.1 as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        return try MyTagListParser.parse(String(decoding: response.0, as: UTF8.self),
+                                         requiresContainer: true).userTags
     }
 
     // MARK: - 批量收藏 (对应 Android addFavoritesRange)
