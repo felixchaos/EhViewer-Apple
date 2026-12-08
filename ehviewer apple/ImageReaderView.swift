@@ -140,9 +140,6 @@ struct ImageReaderView: View {
 
     #if os(iOS)
     @State private var zoomedSinglePages: Set<Int> = []
-    // The model's spread index remains the committed one during a swipe
-    // so keyboard, tap and grid actions don't start from a transient ID.
-    @State private var nativeSpreadAnchor: Int?
     #endif
 
 
@@ -234,7 +231,7 @@ struct ImageReaderView: View {
                         #if os(macOS)
                         macOSPageReader(geometry: artworkGeometry)
                         #else
-                        horizontalPageReader
+                        horizontalPageReader(width: artworkGeometry.size.width)
                         #endif
                     }
                 }
@@ -751,82 +748,58 @@ struct ImageReaderView: View {
     // LazyHStack 只创建可见区域内的 View，40 页画廊 → 仅 ~3 个 View
 
     #if os(iOS)
-    private var horizontalPageReader: some View {
+    private func horizontalPageReader(width: CGFloat) -> some View {
         let surface: ReaderPagingCommit.Surface = vm.isDoublePageEnabled ? .spread : .single
-        let anchor = surface == .spread ? $nativeSpreadAnchor : Binding(
-            get: { vm.lazyCurrentPage }, set: { vm.lazyCurrentPage = $0 }
-        )
         let zoomed = surface == .spread ? isZoomed : zoomedSinglePages.contains(vm.currentPage)
         let blocked = zoomed || showSettings || showPageGrid
-        let onMovement: () -> Void = {
-            guard !blocked else { return }
-            vm.beginHorizontalPaging(surface)
-        }
-        let onRest: () -> Void = {
-            switch vm.settleHorizontalPaging(surface, anchor: anchor.wrappedValue) {
-            case .move(let page) where !blocked:
-                navigate(.horizontalViewport(page))
-            case .move, .restoreExplicitAnchor:
-                anchor.wrappedValue = surface == .spread ? vm.currentSpreadIndex : vm.currentPage
-            case .unchanged:
-                break
-            }
-        }
 
-        return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 0) {
-                switch surface {
-                case .spread:
-                    ForEach(vm.spreads) { spread in
-                        spreadPageView(spread: spread)
-                            .containerRelativeFrame(.horizontal)
-                            .id(spread.id)
-                    }
-                case .single:
-                    ForEach(0..<vm.totalPages, id: \.self) { page in
-                        pageImage(index: page)
-                            .containerRelativeFrame(.horizontal)
-                            .id(page)
-                    }
+        return ReaderHorizontalViewport(
+            placement: .init(anchor: vm.horizontalAnchor(for: surface), width: width,
+                             spreadRevision: surface == .spread ? vm.spreadLayoutRevision : 0),
+            blocked: blocked,
+            onMovement: {
+                guard !blocked else { return }
+                vm.beginHorizontalPaging(surface)
+            },
+            onRest: { anchor in
+                switch vm.settleHorizontalPaging(surface, anchor: anchor) {
+                case .move(let page) where !blocked:
+                    navigate(.horizontalViewport(page))
+                    return nil
+                case .move, .restoreExplicitAnchor:
+                    return vm.horizontalAnchor(for: surface)
+                case .unchanged:
+                    return nil
                 }
             }
-            .scrollTargetLayout()
-            .background(alignment: .topLeading) {
-                if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
-                    EmptyView()
-                } else {
-                    ReaderLegacyScroll(onMovement: onMovement, onRest: onRest)
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
+        ) {
+            switch surface {
+            case .spread:
+                ForEach(vm.spreads) { spread in
+                    spreadPageView(spread: spread)
+                        .containerRelativeFrame(.horizontal)
+                        .id(spread.id)
+                }
+            case .single:
+                ForEach(0..<vm.totalPages, id: \.self) { page in
+                    pageImage(index: page)
+                        .containerRelativeFrame(.horizontal)
+                        .id(page)
                 }
             }
         }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: anchor)
-        .scrollDisabled(blocked)
         .environment(\.layoutDirection, readingDirection == .rightToLeft ? .rightToLeft : .leftToRight)
-        .onAppear {
-            if surface == .spread { nativeSpreadAnchor = vm.currentSpreadIndex }
-        }
         .onDisappear {
             vm.cancelHorizontalPaging(surface)
             if surface == .single { zoomedSinglePages.removeAll() }
             else { isZoomed = false }
         }
-        .onChange(of: vm.currentSpreadIndex) { _, index in
-            if surface == .spread, nativeSpreadAnchor != index {
-                nativeSpreadAnchor = index
-                isZoomed = false
-            }
-        }
-        .onChange(of: vm.spreadLayoutRevision) { _, _ in
-            // A recycled ordinal can refer to different pages.
-            if surface == .spread { nativeSpreadAnchor = vm.currentSpreadIndex }
+        .onChange(of: vm.currentSpreadIndex) { _, _ in
+            if surface == .spread { isZoomed = false }
         }
         .onChange(of: blocked) { _, blocked in
             if blocked { vm.invalidateHorizontalPaging() }
         }
-        .modifier(ReaderNativePhase(onMovement: onMovement, onRest: onRest))
         .accessibilityScrollAction { edge in
             switch edge {
             case .leading: handleKeyNavigation(forward: false)
@@ -2322,6 +2295,76 @@ struct ScrollWheelPageNavigator: NSViewRepresentable {
 #endif
 
 #if os(iOS)
+/// A mounted scroll surface owns only its transient visible ID. Both layouts
+/// place the committed page after mounting; a previous surface has no anchor
+/// storage it can write back into a new layout.
+private struct ReaderHorizontalViewport<Pages: View>: View {
+    struct Placement: Equatable {
+        let anchor: Int?
+        let width: CGFloat
+        let spreadRevision: UInt64
+    }
+
+    let placement: Placement
+    let blocked: Bool
+    let onMovement: () -> Void
+    let onRest: (Int?) -> Int?
+    let pages: Pages
+    @State private var nativeAnchor: Int?
+
+    init(placement: Placement, blocked: Bool, onMovement: @escaping () -> Void,
+         onRest: @escaping (Int?) -> Int?, @ViewBuilder pages: () -> Pages) {
+        self.placement = placement
+        self.blocked = blocked
+        self.onMovement = onMovement
+        self.onRest = onRest
+        self.pages = pages()
+        _nativeAnchor = State(initialValue: placement.anchor)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            let rest = {
+                if let anchor = onRest(nativeAnchor) { place(anchor, with: proxy) }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 0) { pages }
+                    .scrollTargetLayout()
+                    .background(alignment: .topLeading) {
+                        if #available(iOS 18, *), !ReaderLegacyGesturePath.forceForFixture {
+                            EmptyView()
+                        } else {
+                            ReaderLegacyScroll(onMovement: onMovement, onRest: rest)
+                                .frame(width: 0, height: 0)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $nativeAnchor)
+            .scrollDisabled(blocked)
+            .modifier(ReaderNativePhase(onMovement: onMovement, onRest: rest))
+            .task(id: placement) {
+                guard let anchor = placement.anchor else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                // Recreating or resizing a lazy stack can begin at offset
+                // zero even with the right binding. Place the real viewport.
+                place(anchor, with: proxy)
+            }
+        }
+    }
+
+    private func place(_ anchor: Int, with proxy: ScrollViewProxy) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            nativeAnchor = anchor
+            proxy.scrollTo(anchor, anchor: .center)
+        }
+    }
+}
+
 private struct ReaderNativePhase: ViewModifier {
     let onMovement: () -> Void
     let onRest: () -> Void

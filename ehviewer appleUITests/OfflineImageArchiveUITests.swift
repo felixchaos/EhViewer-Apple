@@ -1,4 +1,5 @@
 import XCTest
+import ImageIO
 
 final class OfflineImageArchiveUITests: XCTestCase {
     @MainActor func testNativeSettingsJSONImportUpdatesDownloadPagination() throws {
@@ -174,6 +175,168 @@ final class OfflineImageArchiveUITests: XCTestCase {
         pages.tap()
         XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
     }
+    @MainActor func testNeutralSixPageArchiveImportsAndResumesAfterRelaunch() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let rawCount = environment["EH_TABLET_QA_ARCHIVE_CHUNKS"]
+        try XCTSkipUnless(rawCount != nil, "Requires a verified six-page synthetic CBZ.")
+        let count = try XCTUnwrap(rawCount.flatMap(Int.init))
+        XCTAssertTrue((1...16).contains(count))
+        let id = UUID().uuidString
+        let name = "image-fixture-" + id
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE"] = id
+        app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE_CHUNKS"] = rawCount
+        for index in 0..<count {
+            app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE_PART_\(index)"] =
+                try XCTUnwrap(environment["EH_TABLET_QA_ARCHIVE_PART_\(index)"])
+        }
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        app.launchArguments += ["-gallery_show_progress", "true"]
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        XCUIDevice.shared.orientation = .portrait
+        let actions = app.buttons["downloads-actions"].firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 8))
+        actions.tap()
+        let archive = app.buttons["导入 ZIP / CBZ"].firstMatch
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        archive.tap()
+        openLocalAppFolder(app)
+        let fixtureFolder = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@",
+                                                          "00-Reader-QA-Offline")).firstMatch
+        XCTAssertTrue(fixtureFolder.waitForExistence(timeout: 8), app.debugDescription)
+        fixtureFolder.tap()
+        let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                                                 name, name)).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        let fileSheet = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+        file.tap()
+        XCTAssertTrue(fileSheet.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        let gallery = app.staticTexts[name].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8), app.debugDescription)
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.62))
+        let pages = app.buttons["reader-pages"].firstMatch
+        let close = app.buttons["reader-close"].firstMatch
+
+        func showToolbar() {
+            if !pages.isHittable { center.tap() }
+            XCTAssertTrue(pages.waitForExistence(timeout: 6))
+        }
+
+        func expectPage(_ number: Int) {
+            let zoom = app.staticTexts["reader-zoom-page-\(number)"].firstMatch
+            let draw = app.descendants(matching: .any)["reader-drawn-page-\(number)"].firstMatch
+            let predicate = NSPredicate { _, _ in
+                (zoom.exists && zoom.isHittable) ||
+                    (draw.exists && draw.frame.contains(CGPoint(x: app.frame.midX, y: app.frame.midY)))
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 8),
+                           .completed, "Expected page \(number) to render.")
+        }
+
+        gallery.tap()
+        expectPage(1)
+        showToolbar()
+        pages.tap()
+        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["6"].waitForExistence(timeout: 6), "All six real archive pages must be registered.")
+        app.buttons["3"].tap()
+        expectPage(3)
+
+        // Panning within the tall page must remain on page 3.
+        if close.isHittable { center.tap() }
+        let tall = app.staticTexts["reader-zoom-page-3"].firstMatch
+        app.pinch(withScale: 1.85, velocity: 0.8)
+        func pan() -> (Int, Int)? {
+            guard let value = tall.value as? String else { return nil }
+            let parts = value.split(separator: "|").compactMap { Int($0) }
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }
+        func waitForPan(_ matches: @escaping ((Int, Int)) -> Bool) {
+            let predicate = NSPredicate { _, _ in pan().map(matches) ?? false }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)],
+                                          timeout: 6), .completed)
+        }
+        waitForPan { $0.0 > 1250 }
+        let start = try XCTUnwrap(pan())
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.76))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.24))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0)
+        waitForPan { $0.1 < start.1 - 60 }
+        let moved = try XCTUnwrap(pan())
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0)
+        waitForPan { $0.1 > moved.1 + 60 }
+        expectPage(3)
+
+        showToolbar()
+        pages.tap()
+        XCTAssertTrue(app.navigationBars["跳转到第 3 页"].waitForExistence(timeout: 5))
+        app.buttons["4"].tap()
+        expectPage(4)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        // Native spread canvases can expose several prefetched accessibility
+        // elements during rotation. Verify pixels in the visible viewport.
+        let wideArtwork = NSPredicate { _, _ in
+            Self.hasNeutralWidePagePixels(XCUIScreen.main.screenshot().pngRepresentation)
+        }
+        let orientationResult = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: wideArtwork, object: nil)], timeout: 8)
+        if orientationResult != .completed {
+            add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
+        }
+        XCTAssertEqual(orientationResult, .completed, "Rotated viewport must display the violet wide page.")
+        XCUIDevice.shared.orientation = .portrait
+        expectPage(4)
+        showToolbar()
+        close.tap()
+        XCTAssertTrue(gallery.waitForExistence(timeout: 6))
+
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_IMAGE_ARCHIVE")
+        app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_IMAGE_ARCHIVE_CHUNKS")
+        for index in 0..<count { app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_IMAGE_ARCHIVE_PART_\(index)") }
+        app.launch() // The archive is not reimported and there are no decoded images in memory.
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        gallery.tap()
+        expectPage(4)
+    }
+
+
+    private static func hasNeutralWidePagePixels(_ screenshot: Data) -> Bool {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 160
+        ] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(screenshot as CFData, nil),
+              let raster = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
+              raster.width > raster.height,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+        let side = 80
+        var rgba = [UInt8](repeating: 0, count: side * side * 4)
+        return rgba.withUnsafeMutableBytes { pixels in
+            guard let context = CGContext(data: pixels.baseAddress, width: side, height: side,
+                                          bitsPerComponent: 8, bytesPerRow: 4 * side,
+                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(raster, in: CGRect(x: 0, y: 0, width: side, height: side))
+            let color = (r: 66, g: 69, b: 135)
+            var matches = 0
+            for y in 26..<54 {
+                for x in 20..<60 {
+                    let index = (y * side + x) * 4
+                    if abs(Int(pixels[index]) - color.r) < 12 &&
+                        abs(Int(pixels[index + 1]) - color.g) < 12 &&
+                        abs(Int(pixels[index + 2]) - color.b) < 12 { matches += 1 }
+                }
+            }
+            return matches > 112
+        }
+    }
+
     @MainActor func testNativeFolderPickerCancelsAndImportsTwoImages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1")
         continueAfterFailure = false

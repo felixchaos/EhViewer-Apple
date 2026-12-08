@@ -110,7 +110,6 @@ struct ReaderResizeTests {
         let vm = ReaderViewModel()
         vm.totalPages = 10
         vm.applyOpeningPage(4, galleryID: vm.gid)
-        vm.lazyCurrentPage = 4
         vm.computeSpreads()
 
         vm.updateLayout(screenWidth: 820, screenHeight: 650)
@@ -120,11 +119,14 @@ struct ReaderResizeTests {
         #expect(vm.pageTurnTarget(forSpreadID: 3) == 5)
         #expect(vm.pageTurnTarget(forSpreadID: nil) == nil)
 
-        vm.lazyCurrentPage = 1 // stale scroll anchor from the old single-page view
+        #expect(vm.horizontalAnchor(for: .spread) == 2)
+        vm.startPageInput()
+        vm.beginHorizontalPaging(.spread)
         vm.updateLayout(screenWidth: 410, screenHeight: 800)
+        #expect(vm.settleHorizontalPaging(.spread, anchor: 1) == .unchanged)
         #expect(!vm.isDoublePageEnabled)
         #expect(vm.currentPage == 4)
-        #expect(vm.lazyCurrentPage == 4)
+        #expect(vm.horizontalAnchor(for: .single) == 4)
         #expect(vm.currentSpreadIndex == 4)
     }
 
@@ -467,13 +469,13 @@ struct ReaderOpeningTests {
             #expect(!vm.prepareForGallery(targetGid: 42, targetToken: "fixture"))
             vm.applyOpeningPage(nil, galleryID: 42, progress: progress)
             #expect(vm.currentPage == 7)
-            #expect(vm.lazyCurrentPage == 7)
+            #expect(vm.horizontalAnchor(for: .single) == 7)
             #expect(vm.verticalScrollPage == 7)
             #expect(vm.currentSpreadIndex == vm.spreadIndex(for: 7))
 
             vm.applyOpeningPage(3, galleryID: 42, progress: progress)
             #expect(vm.currentPage == 3)
-            #expect(vm.lazyCurrentPage == 3)
+            #expect(vm.horizontalAnchor(for: .single) == 3)
             #expect(vm.verticalScrollPage == 3)
             #expect(vm.currentSpreadIndex == vm.spreadIndex(for: 3))
 

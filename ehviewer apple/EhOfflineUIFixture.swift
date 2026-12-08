@@ -1304,11 +1304,28 @@ enum EhOfflineUIFixture {
     }
 
     private static func seedImageArchive(identifier: String) {
-        guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
-              let archive = Data(base64Encoded: "UEsDBBQAAAAIAAAAIVgx0+jTUgAAAF8AAAAGAAAAMTAucG5n6wzwc+flkuJiYGDg9fRwCQLSEkCswsEEJGXW5lYCKTVPF8eQijnJDyZFO4geMci6sMJxMVuvlAkSw8OQg6Hh7WL5DKH0RUAdDJ6ufi7rnBKaAFBLAwQUAAAACAAAACFYdmUcWVMAAABfAAAABQAAADIucG5n6wzwc+flkuJiYGDg9fRwCQLSEkCswsEEJGXW5lYCKTVPF8eQijnJN9SXO4oeMci6sMJxMVuvlAkSw8OQg0F8Zu66Gc7RV4A6GDxd/VzWOSU0AQBQSwECFAMUAAAACAAAACFYMdPo01IAAABfAAAABgAAAAAAAAAAAAAAgAEAAAAAMTAucG5nUEsBAhQDFAAAAAgAAAAhWHZlHFlTAAAAXwAAAAUAAAAAAAAAAAAAAIABdgAAADIucG5nUEsFBgAAAAACAAIAZwAAAOwAAAAAAA==") else { return }
-        removeOldImageFixtures(in: directory, prefix: "image-fixture-", extension: "cbz")
-        // Two tiny synthetic PNGs stored as normal ZIP DEFLATE members.
-        try? archive.write(to: directory.appendingPathComponent("image-fixture-" + identifier + ".cbz"),
+        guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let archive: Data
+        let destination: URL
+        let environment = ProcessInfo.processInfo.environment
+        if let chunks = environment["EH_FIXTURE_IMAGE_ARCHIVE_CHUNKS"].flatMap(Int.init) {
+            guard (1...16).contains(chunks) else { return }
+            let parts = (0..<chunks).compactMap { environment["EH_FIXTURE_IMAGE_ARCHIVE_PART_\($0)"] }
+            // The sandboxed simulator receives neutral bytes from the test
+            // runner; it never needs access to real host files.
+            guard parts.count == chunks, parts.allSatisfy({ $0.count <= 16_000 }),
+                  let data = Data(base64Encoded: parts.joined()) else { return }
+            archive = data
+            destination = directory.appendingPathComponent("00-Reader-QA-Offline", isDirectory: true)
+            try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        } else {
+            // Two tiny synthetic PNGs stored as normal ZIP DEFLATE members.
+            guard let data = Data(base64Encoded: "UEsDBBQAAAAIAAAAIVgx0+jTUgAAAF8AAAAGAAAAMTAucG5n6wzwc+flkuJiYGDg9fRwCQLSEkCswsEEJGXW5lYCKTVPF8eQijnJDyZFO4geMci6sMJxMVuvlAkSw8OQg6Hh7WL5DKH0RUAdDJ6ufi7rnBKaAFBLAwQUAAAACAAAACFYdmUcWVMAAABfAAAABQAAADIucG5n6wzwc+flkuJiYGDg9fRwCQLSEkCswsEEJGXW5lYCKTVPF8eQijnJN9SXO4oeMci6sMJxMVuvlAkSw8OQg0F8Zu66Gc7RV4A6GDxd/VzWOSU0AQBQSwECFAMUAAAACAAAACFYMdPo01IAAABfAAAABgAAAAAAAAAAAAAAgAEAAAAAMTAucG5nUEsBAhQDFAAAAAgAAAAhWHZlHFlTAAAAXwAAAAUAAAAAAAAAAAAAAIABdgAAADIucG5nUEsFBgAAAAACAAIAZwAAAOwAAAAAAA==") else { return }
+            archive = data
+            destination = directory
+        }
+        removeOldImageFixtures(in: destination, prefix: "image-fixture-", extension: "cbz")
+        try? archive.write(to: destination.appendingPathComponent("image-fixture-" + identifier + ".cbz"),
                            options: .atomic)
     }
 

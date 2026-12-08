@@ -152,9 +152,7 @@ class ReaderViewModel {
     var totalPages: Int = 0
     var gid: Int64 = 0
     var token: String = ""
-    /// Perf P0-1: scrollPosition 绑定用 Optional Int (ScrollView 要求 Binding<Int?>)
-    var lazyCurrentPage: Int? = 0
-    /// Perf P0-2: 垂直滚动模式页码追踪 (scrollPosition 绑定)
+    /// Visible index reported by the continuous vertical viewport.
     var verticalScrollPage: Int? = 0
 
     enum PageCommand {
@@ -292,7 +290,6 @@ class ReaderViewModel {
 
         let previous = currentPage
         currentPage = target
-        lazyCurrentPage = target
         verticalScrollPage = target
         cancelDistantDownloads(from: target)
         syncSpreadIndex()
@@ -665,13 +662,16 @@ class ReaderViewModel {
         isDoublePageEnabled = enabled
         invalidateHorizontalPaging()
         computeSpreads()
-        // Both scroll views can be rebuilt at a new size. Re-anchor them to the
-        // logical page (including the secondary page of a spread), not a stale ID.
-        lazyCurrentPage = currentPage
         syncSpreadIndex()
     }
 
-    /// A programmatic re-anchor can change the visible spread ID without turning a page.
+    /// Project the committed logical page onto the requested layout.
+    func horizontalAnchor(for surface: ReaderPagingCommit.Surface) -> Int? {
+        guard totalPages > 0 else { return nil }
+        return surface == .spread ? spreadIndex(for: currentPage) : currentPage
+    }
+
+    /// A different spread ID containing the current page is not a page turn.
     func pageTurnTarget(forSpreadID id: Int?) -> Int? {
         guard let id, spreads.indices.contains(id) else { return nil }
         let spread = spreads[id]
@@ -994,7 +994,6 @@ class ReaderViewModel {
         }
         // SwiftUI's onChange does not apply initial scroll values. Keep the
         // presentation anchors coherent even when the logical page stays put.
-        lazyCurrentPage = currentPage
         verticalScrollPage = currentPage
         if layoutReadingDirection == .topToBottom {
             #if os(iOS)
@@ -1047,7 +1046,6 @@ class ReaderViewModel {
         // 页面状态
         currentPage = 0
         totalPages = 0
-        lazyCurrentPage = 0
         verticalScrollPage = 0
 
         // 双页模式

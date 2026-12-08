@@ -414,6 +414,11 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let done = app.buttons["reader-settings-done"]
         let loading = app.descendants(matching: .any)["reader-image-loading"].firstMatch
         XCTAssertTrue(loading.waitForExistence(timeout: 5))
+        // Opening a page is not a forward gesture; set up the hidden state
+        // explicitly instead of relying on a scroll-position callback.
+        if close.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap()
+        }
         XCTAssertTrue(close.waitForNonExistence(timeout: 3))
         let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
         let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.75))
