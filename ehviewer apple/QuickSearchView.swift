@@ -7,95 +7,10 @@
 
 import SwiftUI
 import EhModels
-import EhAPI
 import EhDatabase
 import EhSettings
 
-struct QuickSearchView: View {
-    @State private var vm = QuickSearchViewModel()
-    @State private var showAddSheet = false
-    @Binding var selectedSearch: QuickSearchRecord?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if vm.searches.isEmpty {
-                    ContentUnavailableView("暂无快速搜索",
-                        systemImage: "magnifyingglass",
-                        description: Text("可从右上角新增快速搜索"))
-                } else {
-                    searchList
-                }
-            }
-            .navigationTitle("快速搜索")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-            }
-            .sheet(isPresented: $showAddSheet) {
-                AddQuickSearchSheet(vm: vm)
-            }
-        }
-        .task {
-            vm.loadSearches()
-        }
-    }
-
-    private var searchList: some View {
-        List {
-            ForEach(vm.searches, id: \.id) { search in
-                Button {
-                    selectedSearch = search
-                    dismiss()
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(search.name ?? Self.translateKeyword(search.keyword) ?? "未命名")
-                                .font(.body)
-                                .foregroundStyle(.primary)
-
-                            if let scope = BrowseQuickSearchSnapshot.scopeTitle(search) {
-                                Text(scope).font(.caption).foregroundStyle(.secondary)
-                            }
-
-                            if let keyword = search.keyword, !keyword.isEmpty {
-                                Text(keyword)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            .onDelete { indexSet in
-                vm.delete(at: indexSet)
-            }
-        }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #endif
-    }
-
+private enum QuickSearchTitle {
     /// 将搜索关键词中的英文标签翻译为中文
     /// 例: `f:"big breasts$"` → `女性:巨乳`
     static func translateKeyword(_ keyword: String?) -> String? {
@@ -211,7 +126,7 @@ struct QuickSearchView: View {
 // MARK: - Quick Search Drawer Content (对齐 Android QuickSearchScene / drawer_list.xml)
 
 struct QuickSearchDrawerContent: View {
-    @State private var vm = QuickSearchViewModel()
+    private let catalog = SavedSearchCatalog.shared
     @State private var pendingDeletion: [QuickSearchRecord] = []
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
@@ -230,7 +145,8 @@ struct QuickSearchDrawerContent: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let shown = catalog.records
+        return VStack(spacing: 0) {
             // 顶部标题栏 (对齐 Android drawer header)
             HStack(spacing: EhSpacing.meta) {
                 if let onSubscriptions {
@@ -243,7 +159,7 @@ struct QuickSearchDrawerContent: View {
                 }
                 Spacer()
                 #if os(iOS)
-                if !vm.searches.isEmpty {
+                if !shown.isEmpty {
                     Button(editMode.isEditing ? "完成" : "管理") {
                         editMode = editMode.isEditing ? .inactive : .active
                     }
@@ -254,9 +170,10 @@ struct QuickSearchDrawerContent: View {
                 // The drawer saves the applied request, not an unsubmitted edit.
                 Button {
                     guard let currentSearch else { return }
-                    if vm.addSearch(currentSearch) {
+                    do {
+                        try catalog.save(currentSearch)
                         Haptics.success()
-                    } else {
+                    } catch {
                         EhToast.failure("快速搜索保存失败")
                     }
                 } label: {
@@ -284,7 +201,13 @@ struct QuickSearchDrawerContent: View {
             EhHairline(inset: EhSpacing.page)
 
             // 搜索词列表
-            if vm.searches.isEmpty {
+            if case .failed = catalog.state {
+                EhStateView(kind: .error(title: "无法读取快速搜索", message: ""),
+                            primaryAction: ("重试", catalog.reload))
+            } else if case .notLoaded = catalog.state {
+                ProgressView("正在读取快速搜索")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shown.isEmpty {
                 EhStateView(kind: .empty(
                     symbol: "bookmark",
                     title: "无快速搜索",
@@ -294,12 +217,13 @@ struct QuickSearchDrawerContent: View {
                 ))
             } else {
                 List {
-                    ForEach(vm.searches, id: \.id) { search in
-                        let title = search.name ?? QuickSearchView.translateKeyword(search.keyword) ?? "未命名"
+                    ForEach(shown, id: \.id) { search in
+                        let title = search.name ?? QuickSearchTitle.translateKeyword(search.keyword) ?? "未命名"
                         HStack(spacing: 8) {
                             Button {
-                                guard !isManaging else { return }
-                                selectedSearch = search
+                                guard !isManaging, let id = search.id,
+                                      let current = catalog.record(id: id) else { return }
+                                selectedSearch = current
                                 onDismiss()
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -310,7 +234,7 @@ struct QuickSearchDrawerContent: View {
                                         Text(scope).font(.caption).foregroundStyle(EhColor.secondaryLabel)
                                     }
                                     if let keyword = search.keyword, !keyword.isEmpty, search.name != nil {
-                                        Text(QuickSearchView.translateKeyword(keyword) ?? keyword)
+                                        Text(QuickSearchTitle.translateKeyword(keyword) ?? keyword)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
@@ -334,13 +258,15 @@ struct QuickSearchDrawerContent: View {
                         }
                     }
                     .onMove { from, to in
-                        if !vm.move(from: from, to: to) {
+                        do {
+                            try catalog.move(in: shown.compactMap(\.id), from: from, to: to)
+                        } catch {
                             EhToast.failure("未能保存排序")
                         }
                     }
                     #if os(macOS)
                     .onDelete { offsets in
-                        pendingDeletion = offsets.compactMap { vm.searches.indices.contains($0) ? vm.searches[$0] : nil }
+                        pendingDeletion = offsets.compactMap { shown.indices.contains($0) ? shown[$0] : nil }
                     }
                     #endif
                 }
@@ -349,6 +275,7 @@ struct QuickSearchDrawerContent: View {
                 #endif
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .accessibilityIdentifier("quick-search-records")
             }
         }
         // 抽屉底色与 App 一致，并给左边缘一条细线把它与内容区分开。
@@ -361,17 +288,18 @@ struct QuickSearchDrawerContent: View {
                 .frame(width: 0.5)
                 .ignoresSafeArea()
         }
-        .task { vm.loadSearches() }
+        .task { catalog.loadIfNeeded() }
+        #if os(iOS)
+        .onChange(of: shown.isEmpty) { if shown.isEmpty { editMode = .inactive } }
+        #endif
         .alert("删除快速搜索？", isPresented: Binding(
             get: { !pendingDeletion.isEmpty },
             set: { if !$0 { pendingDeletion = [] } }
         ), presenting: pendingDeletion) { records in
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
-                if !vm.delete(records) { EhToast.failure("未能删除快速搜索") }
-                #if os(iOS)
-                if vm.searches.isEmpty { editMode = .inactive }
-                #endif
+                do { try catalog.delete(ids: records.compactMap(\.id)) }
+                catch { EhToast.failure("未能删除快速搜索") }
             }
         } message: { records in
             if records.count == 1, let record = records.first {
@@ -526,163 +454,6 @@ private struct GalleryDrawerPageTitle: View {
     }
 }
 
-// MARK: - Add Quick Search Sheet
-
-struct AddQuickSearchSheet: View {
-    @Bindable var vm: QuickSearchViewModel
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var name = ""
-    @State private var keyword = ""
-    @State private var minRating = 0
-    @State private var selectedCategories: Set<EhCategory> = []
-
-    private let allCategories: [EhCategory] = [
-        .doujinshi, .manga, .artistCG, .gameCG, .western,
-        .nonH, .imageSet, .cosplay, .asianPorn, .misc
-    ]
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("基本信息") {
-                    TextField("名称 (可选)", text: $name)
-                    TextField("搜索关键词", text: $keyword)
-                }
-
-                Section("最低评分") {
-                    Picker("最低评分", selection: $minRating) {
-                        Text("不限").tag(0)
-                        ForEach(2...5, id: \.self) { rating in
-                            HStack {
-                                ForEach(0..<rating, id: \.self) { _ in
-                                    Image(systemName: "star.fill")
-                                        .foregroundStyle(.orange)
-                                }
-                            }
-                            .tag(rating)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-
-                Section("分类筛选") {
-                    ForEach(allCategories, id: \.rawValue) { category in
-                        Toggle(category.name, isOn: Binding(
-                            get: { selectedCategories.contains(category) },
-                            set: { isOn in
-                                if isOn {
-                                    selectedCategories.insert(category)
-                                } else {
-                                    selectedCategories.remove(category)
-                                }
-                            }
-                        ))
-                    }
-                }
-            }
-            .navigationTitle("添加快速搜索")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        if save() {
-                            dismiss()
-                        } else {
-                            EhToast.failure("快速搜索保存失败")
-                        }
-                    }
-                    .disabled(keyword.isEmpty)
-                }
-            }
-        }
-    }
-
-    private func save() -> Bool {
-        let categoryMask = selectedCategories.reduce(0) { $0 | $1.rawValue }
-        var record = QuickSearchRecord(
-            name: name.isEmpty ? nil : name,
-            mode: 0,
-            category: categoryMask,
-            keyword: keyword
-        )
-        record.minRating = GalleryBrowseSearch.validMinimumRating(minRating) ?? 0
-        return vm.addSearch(record)
-    }
-}
-
-// MARK: - ViewModel
-
-@Observable
-class QuickSearchViewModel {
-    var searches: [QuickSearchRecord] = []
-
-    func loadSearches() {
-        do {
-            searches = try EhDatabase.shared.getAllQuickSearches()
-        } catch {
-            debugLog("Failed to load quick searches: \(error)")
-        }
-    }
-
-    @discardableResult
-    func addSearch(_ record: QuickSearchRecord) -> Bool {
-        let database = EhDatabase.shared
-        guard !database.isDegraded else { return false }
-        do {
-            try database.insertQuickSearch(record)
-            loadSearches()
-            return true
-        } catch {
-            debugLog("Failed to add quick search: \(error)")
-            return false
-        }
-    }
-
-    func move(from offsets: IndexSet, to destination: Int) -> Bool {
-        let database = EhDatabase.shared
-        let previous = searches.compactMap(\.id)
-        guard !database.isDegraded, previous.count == searches.count,
-              offsets.allSatisfy(searches.indices.contains),
-              (0...searches.count).contains(destination) else { return false }
-        var reordered = previous
-        reordered.move(fromOffsets: offsets, toOffset: destination)
-        do {
-            try database.reorderQuickSearches(from: previous, to: reordered)
-            loadSearches()
-            return true
-        } catch {
-            debugLog("Failed to reorder quick searches: \(error)")
-            loadSearches()
-            return false
-        }
-    }
-
-    func delete(at offsets: IndexSet) {
-        let records = offsets.compactMap { searches.indices.contains($0) ? searches[$0] : nil }
-        if !delete(records) { EhToast.failure("未能删除快速搜索") }
-    }
-
-    func delete(_ records: [QuickSearchRecord]) -> Bool {
-        let database = EhDatabase.shared
-        guard !database.isDegraded else { return false }
-        do {
-            try database.deleteQuickSearches(ids: records.compactMap(\.id))
-            loadSearches()
-            return true
-        } catch {
-            debugLog("Failed to delete quick searches: \(error)")
-            loadSearches()
-            return false
-        }
-    }
-}
-
 #Preview {
-    QuickSearchView(selectedSearch: .constant(nil))
+    QuickSearchDrawerContent(selectedSearch: .constant(nil), currentSearch: nil, onDismiss: {})
 }

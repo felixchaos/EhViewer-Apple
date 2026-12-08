@@ -121,4 +121,30 @@ struct QuickSearchPersistenceTests {
         restored.id = nil
         #expect(restored == snapshot)
     }
+
+    @Test func mutationReturnsTheExactCommittedSnapshotAndRejectsStaleReorder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("quick-search.sqlite")
+        let db = try EhDatabase(storageURL: url)
+        var first = QuickSearchRecord(name: "first", mode: 5, category: 2, keyword: "neutral")
+        first.browseSnapshotVersion = 1
+        first.minRating = 4
+        let initial = try db.mutateQuickSearches(.insert(first))
+        let firstID = try #require(initial.first?.id)
+        #expect(initial.first?.minRating == 4)
+        let appended = try db.mutateQuickSearches(.insert(QuickSearchRecord(name: "second")))
+        let ids = appended.compactMap(\.id)
+        let desired = Array(ids.reversed())
+        let reordered = try db.mutateQuickSearches(.reorder(expected: ids, desired: desired))
+        #expect(reordered.compactMap(\.id) == desired)
+        #expect(throws: EhDatabase.QuickSearchOrderError.staleOrder) {
+            try db.mutateQuickSearches(.reorder(expected: ids, desired: ids))
+        }
+        #expect(try db.getAllQuickSearches() == reordered)
+        let remaining = try db.mutateQuickSearches(.delete([firstID]))
+        #expect(remaining.map(\.name) == ["second"])
+        #expect(try EhDatabase(storageURL: url).getAllQuickSearches() == remaining)
+    }
 }

@@ -72,3 +72,62 @@ struct BrowseQuickSearchSnapshotTests {
                                                      applying: .init(mode: .uploader))) == nil)
     }
 }
+
+@MainActor
+struct SavedSearchCatalogTests {
+    @Test func aStaleGestureCannotMoveDifferentRowsAndConfirmationStillDeletesItsID() throws {
+        let installed = ["first", "second", "third", "fourth"].enumerated().map { index, name in
+            var row = QuickSearchRecord(name: name)
+            row.id = Int64(index + 1)
+            return row
+        }
+        var durable = installed
+        var writes = 0
+        let catalog = SavedSearchCatalog(read: { durable }, commit: { mutation in
+            writes += 1
+            switch mutation {
+            case .insert: Issue.record("Unexpected insert")
+            case let .delete(ids):
+                durable.removeAll { row in row.id.map(ids.contains) == true }
+            case let .reorder(expected, desired):
+                #expect(expected == durable.compactMap(\.id))
+                durable = desired.compactMap { id in durable.first { $0.id == id } }
+            }
+            return durable
+        })
+        catalog.loadIfNeeded()
+        let rendered = catalog.records.compactMap(\.id)
+        let confirmation = rendered[1]
+        try catalog.move(in: rendered, from: [1, 3], to: 0)
+        #expect(catalog.records.map(\.name) == ["second", "fourth", "first", "third"])
+        #expect(throws: EhDatabase.QuickSearchOrderError.staleOrder) {
+            try catalog.move(in: rendered, from: [1], to: 4)
+        }
+        #expect(catalog.record(id: confirmation)?.name == "second")
+        try catalog.delete(ids: [confirmation])
+        #expect(catalog.record(id: confirmation) == nil)
+        #expect(catalog.records.map(\.name) == ["fourth", "first", "third"])
+        #expect(durable == catalog.records)
+        #expect(writes == 2, "The stale gesture must never reach the persistence owner.")
+    }
+
+    @Test func failedWriteKeepsTheLastConfirmedRowsAndUnloadedFailureRemainsRetryable() throws {
+        var row = QuickSearchRecord(name: "last confirmed")
+        row.id = 17
+        let expected = [row]
+        var readable = false
+        let catalog = SavedSearchCatalog(read: {
+            if !readable { throw EhDatabase.QuickSearchStorageError.unavailable }
+            return expected
+        }, commit: { _ in throw EhDatabase.QuickSearchStorageError.unavailable })
+        catalog.loadIfNeeded()
+        guard case .failed = catalog.state else { Issue.record("Expected an explicit load failure"); return }
+        readable = true
+        catalog.reload()
+        #expect(catalog.records == expected)
+        #expect(throws: EhDatabase.QuickSearchStorageError.unavailable) {
+            try catalog.delete(ids: [17])
+        }
+        #expect(catalog.records == expected)
+    }
+}

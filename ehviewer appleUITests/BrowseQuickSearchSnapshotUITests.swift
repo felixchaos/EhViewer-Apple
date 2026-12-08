@@ -1,7 +1,7 @@
 import XCTest
 
 final class BrowseQuickSearchSnapshotUITests: XCTestCase {
-    @MainActor func testSaveAppliedSubscriptionSearchThenReplayFromHomeAfterRelaunch() {
+    @MainActor func testSaveAppliedSubscriptionSearchThenReplayFromHomeAfterRelaunch() throws {
         continueAfterFailure = false
         #if os(iOS)
         XCUIDevice.shared.orientation = .portrait
@@ -9,6 +9,8 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        let keyword = "saved" + UUID().uuidString.prefix(6).lowercased()
+        app.launchEnvironment["EH_FIXTURE_SAVED_SEARCH_KEYWORD"] = keyword
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         app.buttons["订阅"].firstMatch.tap()
@@ -23,7 +25,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         app.buttons["advanced-search-query-open"].tap()
         let field = app.textFields["advanced-search-query-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        field.typeText("offlineparity")
+        field.typeText(keyword)
         app.buttons["advanced-search-return-to-options"].tap()
         options.buttons["应用"].tap()
         XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 8))
@@ -32,17 +34,37 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         let save = app.buttons["quick-search-save-current"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 6))
         XCTAssertTrue(save.isEnabled)
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", keyword, "订阅")).firstMatch
+        XCTAssertFalse(saved.exists, "This execution must save its own query, not find an older fixture.")
         save.tap()
-        let firstSaved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "offlineparity", "订阅")).firstMatch
-        XCTAssertTrue(firstSaved.waitForExistence(timeout: 6))
+        func revealSaved() {
+            let list = app.collectionViews["quick-search-records"].firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 6), app.debugDescription)
+            for _ in 0..<10 {
+                if saved.exists, saved.isHittable { return }
+                list.swipeUp(velocity: .fast)
+            }
+            XCTFail("The newly saved query did not appear in the shared catalog.")
+        }
+        revealSaved()
+
+        // The Home drawer is a different Browse source, in the same app run.
+        let close = app.buttons["gallery-right-drawer-close"].firstMatch
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        let home = app.buttons.matching(NSPredicate(format: "label == %@", "首页"))
+            .allElementsBoundByIndex.filter(\.isHittable).min(by: { $0.frame.minY < $1.frame.minY })
+        try XCTUnwrap(home).tap()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        openDrawer(in: app)
+        revealSaved()
 
         app.terminate()
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openDrawer(in: app)
-        let reopened = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "offlineparity", "订阅")).firstMatch
-        XCTAssertTrue(reopened.waitForExistence(timeout: 6))
-        reopened.tap()
+        revealSaved()
+        saved.tap()
         XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Global fixture result"].exists)
     }

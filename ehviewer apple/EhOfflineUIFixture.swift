@@ -1575,7 +1575,8 @@ enum EhOfflineUIFixture {
            let request = URLComponents(string: url) {
             let watched = request.path == "/watched"
             let term = request.queryItems?.first { $0.name == "f_search" }?.value
-            if term == "offlineparity" {
+            let savedTerm = ProcessInfo.processInfo.environment["EH_FIXTURE_SAVED_SEARCH_KEYWORD"]
+            if term == "offlineparity" || (term != nil && term == savedTerm) {
                 return GalleryListResult(galleries: [.init(gid: watched ? 900010009101 : 900010009102,
                     token: "fixture", title: watched ? "Scoped fixture result" : "Global fixture result")])
             }

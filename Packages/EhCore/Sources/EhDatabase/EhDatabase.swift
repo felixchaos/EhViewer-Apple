@@ -412,28 +412,52 @@ public final class EhDatabase: Sendable {
         }
     }
 
-    public enum QuickSearchOrderError: Error {
+    public enum QuickSearchOrderError: Error, Sendable {
         case staleOrder
     }
 
-    public func reorderQuickSearches(from expectedIDs: [Int64], to desiredIDs: [Int64]) throws {
-        try dbQueue.write { db in
-            let storedIDs = try Self.orderedQuickSearches.fetchAll(db).compactMap(\.id)
-            guard expectedIDs == storedIDs,
-                  desiredIDs.count == storedIDs.count,
-                  Set(desiredIDs) == Set(storedIDs) else { throw QuickSearchOrderError.staleOrder }
-            guard storedIDs != desiredIDs else { return }
-            for (position, id) in desiredIDs.enumerated() {
-                try db.execute(sql: "UPDATE quickSearch SET sortPosition = ? WHERE id = ?",
-                               arguments: [position, id])
+    public enum QuickSearchMutation: Sendable {
+        case insert(QuickSearchRecord)
+        case delete([Int64])
+        case reorder(expected: [Int64], desired: [Int64])
+    }
+
+    public enum QuickSearchStorageError: Error, Sendable {
+        case unavailable
+    }
+
+    /// Publish only what this write committed, using the established ordering.
+    /// Returning the snapshot inside the transaction prevents a successful
+    /// write followed by a failed read from leaving a mounted list out of date.
+    public func mutateQuickSearches(_ mutation: QuickSearchMutation) throws -> [QuickSearchRecord] {
+        guard !isDegraded else { throw QuickSearchStorageError.unavailable }
+        return try dbQueue.write { db in
+            switch mutation {
+            case let .insert(record):
+                try record.insert(db)
+            case let .delete(ids):
+                for id in Set(ids) { _ = try QuickSearchRecord.deleteOne(db, key: id) }
+            case let .reorder(expectedIDs, desiredIDs):
+                let storedIDs = try Self.orderedQuickSearches.fetchAll(db).compactMap(\.id)
+                guard expectedIDs == storedIDs, desiredIDs.count == storedIDs.count,
+                      Set(desiredIDs) == Set(storedIDs) else { throw QuickSearchOrderError.staleOrder }
+                if storedIDs != desiredIDs {
+                    for (position, id) in desiredIDs.enumerated() {
+                        try db.execute(sql: "UPDATE quickSearch SET sortPosition = ? WHERE id = ?",
+                                       arguments: [position, id])
+                    }
+                }
             }
+            return try Self.orderedQuickSearches.fetchAll(db)
         }
     }
 
+    public func reorderQuickSearches(from expectedIDs: [Int64], to desiredIDs: [Int64]) throws {
+        _ = try mutateQuickSearches(.reorder(expected: expectedIDs, desired: desiredIDs))
+    }
+
     public func insertQuickSearch(_ record: QuickSearchRecord) throws {
-        try dbQueue.write { db in
-            try record.insert(db)
-        }
+        _ = try mutateQuickSearches(.insert(record))
     }
 
     public func deleteQuickSearch(id: Int64) throws {
@@ -441,9 +465,7 @@ public final class EhDatabase: Sendable {
     }
 
     public func deleteQuickSearches(ids: [Int64]) throws {
-        try dbQueue.write { db in
-            for id in ids { _ = try QuickSearchRecord.deleteOne(db, key: id) }
-        }
+        _ = try mutateQuickSearches(.delete(ids))
     }
 
     // MARK: - 下载标签操作
