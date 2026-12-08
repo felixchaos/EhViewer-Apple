@@ -368,23 +368,23 @@ class ReaderViewModel {
     var pagePreviewDirectory: URL? { downloadDir }
     @ObservationIgnored private var openingGalleryHint: GalleryInfo?
     @ObservationIgnored let decodeReaderID = UUID()
-    @ObservationIgnored private let decodeAdmission: ReaderDecodeAdmission
+    @ObservationIgnored private let decodeAdmission: BitmapDecodeAdmission<PlatformImage>
     @ObservationIgnored private var readerImageSession: UInt64 = 0
     @ObservationIgnored private var readerSurfaceRetired = false
 
-    init(decodeAdmission: ReaderDecodeAdmission? = nil) {
+    init(decodeAdmission: BitmapDecodeAdmission<PlatformImage>? = nil) {
         self.decodeAdmission = decodeAdmission ?? Self.sharedDecodeAdmission
     }
 
-    private static let sharedDecodeAdmission = ReaderDecodeAdmission(
+    private static let sharedDecodeAdmission = BitmapDecodeAdmission<PlatformImage>(
         capacity: readerMemoryBytes <= 4 * 1024 * 1024 * 1024 ? 1 : 2
     )
 
     private func decodePage(
         _ page: Int, _ operation: @escaping @Sendable () -> PlatformImage?
     ) async -> PlatformImage? {
-        await decodeAdmission.decode(reader: decodeReaderID, page: page,
-                                     visible: protectedVisiblePages(at: currentPage).contains(page),
+        await decodeAdmission.decode(owner: decodeReaderID, item: page,
+                                     preferred: protectedVisiblePages(at: currentPage).contains(page),
                                      operation: operation)
     }
 
@@ -760,7 +760,7 @@ class ReaderViewModel {
     }
 
     private func updateDecodeVisibility() {
-        decodeAdmission.updateVisiblePages(protectedVisiblePages(at: currentPage), reader: decodeReaderID)
+        decodeAdmission.prioritize(protectedVisiblePages(at: currentPage), owner: decodeReaderID)
     }
 
     /// 查找某页所在的 spread 索引

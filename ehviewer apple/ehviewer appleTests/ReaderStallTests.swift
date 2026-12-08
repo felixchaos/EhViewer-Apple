@@ -1939,7 +1939,7 @@ struct ReaderDecodeAdmissionTests {
     /// reprioritizes a waiting page; cancelling A's old work does not free a
     /// slot until the synchronous decoder really exits.
     @Test func jumpRetiresQueuedSpeculationAndLeavesOtherReaderUsable() async {
-        let admission = ReaderDecodeAdmission(capacity: 1)
+        let admission = BitmapDecodeAdmission<PlatformImage>(capacity: 1)
         let first = ReaderViewModel(decodeAdmission: admission)
         let other = ReaderViewModel(decodeAdmission: admission)
         first.gid = 900010001201
@@ -1970,7 +1970,7 @@ struct ReaderDecodeAdmissionTests {
         defer { stale.release(); new.release(); unrelated.release(); older.release() }
         func waitForPending(_ reader: UUID, count: Int) async {
             let timeout = ContinuousClock().now + .seconds(2)
-            while admission.pendingPages(for: reader).count < count && ContinuousClock().now < timeout {
+            while admission.pendingItems(for: reader).count < count && ContinuousClock().now < timeout {
                 try? await Task.sleep(for: .milliseconds(2))
             }
         }
@@ -1981,8 +1981,8 @@ struct ReaderDecodeAdmissionTests {
         await waitForPending(first.decodeReaderID, count: 3)
         let otherWindow = launch(other, 0, "admission-other-window", unrelated)
         await waitForPending(other.decodeReaderID, count: 1)
-        #expect(Set(admission.pendingPages(for: first.decodeReaderID)) == [1, 2, 30])
-        #expect(admission.pendingPages(for: other.decodeReaderID) == [0])
+        #expect(Set(admission.pendingItems(for: first.decodeReaderID)) == [1, 2, 30])
+        #expect(admission.pendingItems(for: other.decodeReaderID) == [0])
 
         firstPage.cancel()
         oldSpeculation.cancel()
@@ -1994,7 +1994,7 @@ struct ReaderDecodeAdmissionTests {
 
         // A's promoted page and B are now visible, and both bypass the
         // older still-queued speculative request.
-        let queuedAfterJump = admission.pendingPages(for: first.decodeReaderID)
+        let queuedAfterJump = admission.pendingItems(for: first.decodeReaderID)
         #expect(queuedAfterJump == [2, 30])
         busy.release()
         await firstPage.value

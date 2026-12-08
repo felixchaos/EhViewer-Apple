@@ -128,6 +128,39 @@ struct ThumbnailImageLoaderTests {
         #expect(await two.value != nil)
     }
 
+    @Test func queuedThumbnailCancelsBeforeDecodingWithoutInterruptingAnotherImage() async throws {
+        let admission = BitmapDecodeAdmission<LoadedThumbnail>(capacity: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let (started, marker) = AsyncStream<Void>.makeStream()
+        let holding = Task {
+            await admission.decode {
+                marker.yield(())
+                _ = gate.wait(timeout: .now() + 5)
+                return nil
+            }
+        }
+        defer { gate.signal() }
+        for await _ in started { break }
+        let first = ThumbnailImageLoader.request(for: try fixtureURL(), site: .eHentai)
+        let next = ThumbnailImageLoader.request(for: try fixtureURL(), site: .eHentai)
+        let stale = Task { await ThumbnailDecoder.decode(png, for: first, admission: admission) }
+        let fresh = Task { await ThumbnailDecoder.decode(png, for: next, admission: admission) }
+        defer { stale.cancel(); fresh.cancel() }
+
+        try await requireState { admission.inFlightCount == 1 && admission.pendingCount == 2 }
+        holding.cancel()
+        stale.cancel()
+        #expect(await stale.value == nil)
+        #expect(admission.inFlightCount == 1)
+        #expect(admission.pendingCount == 1)
+        gate.signal()
+        _ = await holding.value
+        let image = await fresh.value
+        #expect(image?.image.size.width == 1)
+        #expect(image?.receipt.request.url == next.url)
+        #expect(admission.inFlightCount == 0)
+    }
+
     private func fixtureURL() throws -> URL {
         try #require(URL(string: "https://thumbnail-test.invalid/\(UUID().uuidString).png"))
     }

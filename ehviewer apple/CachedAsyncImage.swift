@@ -76,7 +76,7 @@ nonisolated struct ThumbnailReceipt: Hashable, Sendable {
     }
 }
 
-nonisolated struct LoadedThumbnail {
+nonisolated struct LoadedThumbnail: Sendable {
     let image: PlatformImage
     let receipt: ThumbnailReceipt
 }
@@ -93,9 +93,15 @@ enum ThumbnailDecoder {
     /// 取一个宽松值保证清晰度，同时避免把 4000px 原图整张解进内存。
     static let defaultMaxPixel: CGFloat = 1200
 
-    static func decode(_ data: Data, for request: URLRequest, maxPixel: CGFloat = defaultMaxPixel) async -> LoadedThumbnail? {
-        guard !Task.isCancelled else { return nil }
-        let loaded = await Task.detached(priority: .userInitiated) { () -> LoadedThumbnail? in
+    private static let admission = BitmapDecodeAdmission<LoadedThumbnail>(
+        capacity: ProcessInfo.processInfo.physicalMemory <= 4 * 1024 * 1024 * 1024 ? 1 : 2
+    )
+
+    static func decode(
+        _ data: Data, for request: URLRequest, maxPixel: CGFloat = defaultMaxPixel,
+        admission: BitmapDecodeAdmission<LoadedThumbnail>? = nil
+    ) async -> LoadedThumbnail? {
+        await (admission ?? Self.admission).decode {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
                 return nil
             }
@@ -120,8 +126,7 @@ enum ThumbnailDecoder {
             let image = UIImage(cgImage: cgImage)
             #endif
             return LoadedThumbnail(image: image, receipt: ThumbnailReceipt(request: request, encoded: data))
-        }.value
-        return Task.isCancelled ? nil : loaded
+        }
     }
 }
 

@@ -1,23 +1,24 @@
 import Foundation
 
-/// App-wide in-flight budget for full reader-page decodes, not a cache limit.
+/// One admission policy for synchronous bitmap work. Reader and thumbnail pools
+/// have independent budgets, so a grid cannot queue ahead of the open page.
 /// Queued requests don't allocate pixels. An already-started decode keeps its
-/// permit until ImageIO returns, even after its reader no longer wants the result.
+/// permit until ImageIO returns, even after its consumer no longer wants the result.
 @MainActor
-final class ReaderDecodeAdmission {
+final class BitmapDecodeAdmission<Output: Sendable> {
     private struct Request {
         let id: UUID
-        let reader: UUID
-        let page: Int
-        var visible: Bool
+        let owner: UUID?
+        let item: Int
+        var preferred: Bool
         let cancellation: Cancellation
-        let operation: @Sendable () -> PlatformImage?
-        let result: CheckedContinuation<PlatformImage?, Never>
+        let operation: @Sendable () -> Output?
+        let result: CheckedContinuation<Output?, Never>
     }
 
     private struct Running {
         let speculative: Bool
-        let worker: Task<PlatformImage?, Never>
+        let worker: Task<Output?, Never>
     }
 
     private nonisolated final class Cancellation: @unchecked Sendable {
@@ -37,22 +38,23 @@ final class ReaderDecodeAdmission {
         self.speculativeLimit = max(1, capacity - 1)
     }
 
-    func updateVisiblePages(_ pages: Set<Int>, reader: UUID) {
-        for i in waiting.indices where waiting[i].reader == reader {
-            waiting[i].visible = pages.contains(waiting[i].page)
+    func prioritize(_ items: Set<Int>, owner: UUID) {
+        for i in waiting.indices where waiting[i].owner == owner {
+            waiting[i].preferred = items.contains(waiting[i].item)
         }
         drain()
     }
 
     func decode(
-        reader: UUID, page: Int, visible: Bool, operation: @escaping @Sendable () -> PlatformImage?
-    ) async -> PlatformImage? {
+        owner: UUID? = nil, item: Int = 0, preferred: Bool = true,
+        operation: @escaping @Sendable () -> Output?
+    ) async -> Output? {
         guard !Task.isCancelled else { return nil }
         let id = UUID()
         let cancellation = Cancellation()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { result in
-                waiting.append(Request(id: id, reader: reader, page: page, visible: visible,
+                waiting.append(Request(id: id, owner: owner, item: item, preferred: preferred,
                                        cancellation: cancellation, operation: operation, result: result))
                 drain()
             }
@@ -81,14 +83,14 @@ final class ReaderDecodeAdmission {
 
         while running.count < capacity {
             let speculation = running.values.count(where: \.speculative)
-            guard let index = waiting.firstIndex(where: \.visible)
+            guard let index = waiting.firstIndex(where: \.preferred)
                 ?? (speculation < speculativeLimit ? waiting.indices.first : nil) else { return }
             let request = waiting.remove(at: index)
             let worker = Task.detached(priority: .userInitiated) {
-                guard !Task.isCancelled, !request.cancellation.isCancelled else { return nil as PlatformImage? }
+                guard !Task.isCancelled, !request.cancellation.isCancelled else { return nil as Output? }
                 return request.operation()
             }
-            running[request.id] = Running(speculative: !request.visible, worker: worker)
+            running[request.id] = Running(speculative: !request.preferred, worker: worker)
             Task { @MainActor in
                 let result = await worker.value
                 running.removeValue(forKey: request.id)
@@ -98,8 +100,9 @@ final class ReaderDecodeAdmission {
         }
     }
 
-    func pendingPages(for reader: UUID) -> [Int] {
-        waiting.filter { $0.reader == reader }.map(\.page)
+    func pendingItems(for owner: UUID) -> [Int] {
+        waiting.filter { $0.owner == owner }.map(\.item)
     }
     var inFlightCount: Int { running.count }
+    var pendingCount: Int { waiting.count }
 }
