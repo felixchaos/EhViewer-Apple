@@ -148,6 +148,11 @@ enum EhOfflineUIFixture {
     static let largeReaderPages = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
+    static let diskReaderMode: String? = {
+        guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_DISK_READER"],
+              ["seed", "reuse"].contains(mode) else { return nil }
+        return mode
+    }()
     static let readerLoadingMode: String? = {
         guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_LOADING"],
               ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "vertical", "horizontal"].contains(mode) else { return nil }
@@ -155,7 +160,7 @@ enum EhOfflineUIFixture {
     }()
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
@@ -1088,6 +1093,36 @@ enum EhOfflineUIFixture {
     ])
 
     static func seedReaderFiles() async -> Bool {
+        if let mode = diskReaderMode {
+            UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
+            // Resolve synthetic non-local URLs without entering the real API.
+            // The offline URL protocol fails any actual image request.
+            for page in 0..<synthetic.pages {
+                GalleryCache.shared.putImageURL("https://eh-offline-fixture.invalid/disk-page-\(page).png",
+                                                gid: synthetic.gid, page: page)
+            }
+            if mode == "reuse" {
+                SpiderDen.initialize()
+                return true // No reseeding on cold reopen.
+            }
+            UserDefaults.standard.removeObject(forKey: "reading_progress_\(synthetic.gid)")
+            // Remove only the known obstruction left by the failure fixture.
+            let cacheRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("spider_image")
+            if (try? Data(contentsOf: cacheRoot)) == blockedCacheMarker {
+                try? FileManager.default.removeItem(at: cacheRoot)
+            }
+            SpiderDen.initialize()
+            for page in 0..<synthetic.pages {
+                let size = CGSize(width: 120, height: 180)
+                let png = UIGraphicsImageRenderer(size: size).pngData { context in
+                    [UIColor.systemBlue, .systemGreen, .systemPurple][page].setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
+                }
+                guard await SpiderDen.cacheReaderImageData(png, gid: synthetic.gid, page: page) else { return false }
+            }
+            return true
+        }
         if downloadSearchIDs != nil {
             if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SEARCH_REOPEN"] == "1" { return true }
             return await seedDownloadSearch()

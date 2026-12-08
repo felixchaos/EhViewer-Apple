@@ -28,6 +28,51 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 5), .completed)
     }
 
+    @MainActor func testDiskCachedPagesStillRenderAfterRelaunchAndBacktracking() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        app.launchArguments += ["-reading_direction", "0"]
+
+        func open(_ mode: String) {
+            app.launchEnvironment["EH_FIXTURE_DISK_READER"] = mode
+            app.launch()
+            let row = app.staticTexts["Synthetic Gallery"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            row.tap()
+            let read = app.buttons["gallery-detail-read"].firstMatch
+            XCTAssertTrue(read.waitForExistence(timeout: 5))
+            read.tap()
+        }
+
+        func visible(_ page: Int) {
+            let rendered = app.staticTexts["reader-zoom-page-\(page)"].firstMatch
+            let shown = NSPredicate { _, _ in rendered.exists && rendered.isHittable }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)],
+                                          timeout: 8), .completed, "Page \(page) must render from encoded cache bytes.")
+        }
+
+        open("seed")
+        visible(1)
+        let forward = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50))
+        let backward = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.50))
+        forward.tap()
+        visible(2)
+
+        // A clean process has no decoded page in memory and the fixture will
+        // not seed again, provide a local download or serve an image request.
+        app.terminate()
+        open("reuse")
+        visible(2)
+        backward.tap()
+        visible(1)
+        forward.tap()
+        visible(2)
+    }
+
     @MainActor private func openCacheSettings(failure: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -327,6 +327,153 @@ import os
         #expect(await cache.getDataAsync(forKey: "new") == Data([1]))
     }
 
+    @Test func writesUnderCapacityDoNotRescanThousandsOfEntriesOrChangePageBytes() async throws {
+        let directory = try makeCacheDirectory()
+        let queue = DispatchQueue(label: "ehviewer.test.cache-burst")
+        let files = CountingFileManager()
+        defer {
+            queue.sync {}
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let seed = Data(repeating: 0x21, count: 8_192)
+        for index in 0..<4_000 {
+            let name = Data("seed-\(index)".utf8).base64EncodedString()
+            try seed.write(to: directory.appendingPathComponent(name))
+        }
+        let cache = SimpleDiskCache(directory: directory, maxSize: 40 * 1024 * 1024,
+                                    queue: queue, fileManager: files)
+        queue.sync {}
+        #expect(files.scans == 1)
+
+        for index in 0..<120 {
+            let data = Data(repeating: UInt8(index), count: 65_536)
+            let key = "new-\(index)"
+            if index.isMultiple(of: 2) {
+                #expect(cache.set(data, forKey: key))
+            } else {
+                #expect(await cache.setAsync(data, forKey: key))
+            }
+        }
+        queue.sync {}
+        #expect(files.scans == 1, "No automatic traversal after warmup while the cache is under quota.")
+        for index in (0..<120).reversed() {
+            #expect(await cache.getDataAsync(forKey: "new-\(index)") == Data(repeating: UInt8(index), count: 65_536))
+        }
+        #expect(await cache.getDataAsync(forKey: "seed-27") == seed)
+        #expect(files.scans == 1, "Reading recently cached pages doesn't enumerate the directory.")
+        #expect(await cache.measureUsage() == 4_000 * 8_192 + 120 * 65_536)
+        #expect(files.scans == 2, "Settings must still measure actual files.")
+    }
+
+    @Test func overwriteDeltaAndLiveCapacityOnlyScanOnOverflowAndKeepRecentlyReadBytes() async throws {
+        let directory = try makeCacheDirectory()
+        let queue = DispatchQueue(label: "ehviewer.test.cache-overwrite")
+        let files = CountingFileManager()
+        let capacity = OSAllocatedUnfairLock(initialState: 12)
+        let cache = SimpleDiskCache(directory: directory, capacity: { capacity.withLock { $0 } },
+                                    queue: queue, fileManager: files)
+        defer {
+            queue.sync {}
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let oldest = Data(repeating: 0x11, count: 5)
+        #expect(await cache.setAsync(oldest, forKey: "old"))
+        let oldURL = directory.appendingPathComponent(Data("old".utf8).base64EncodedString())
+        #expect(await cache.setAsync(Data(repeating: 0x22, count: 6), forKey: "replacement"))
+        let replacement = Data(repeating: 0x33, count: 2)
+        #expect(await cache.setAsync(replacement, forKey: "replacement"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: oldURL.path)
+        #expect(files.scans == 1, "Replacing six bytes with two must not increase the eviction total.")
+        #expect(await cache.getDataAsync(forKey: "replacement") == replacement)
+        capacity.withLock { $0 = 8 }
+        let new = Data(repeating: 0x44, count: 4)
+        #expect(await cache.setAsync(new, forKey: "new"))
+        queue.sync {}
+        #expect(files.scans == 2, "The new live limit triggers one traversal, not a shadow eviction policy.")
+        #expect(await cache.getDataAsync(forKey: "old") == nil)
+        #expect(await cache.getDataAsync(forKey: "replacement") == replacement)
+        #expect(await cache.getDataAsync(forKey: "new") == new)
+        #expect(await cache.measureUsage() == 6)
+    }
+
+    @Test func abandonedOrRedirectedRootsDoNotReuseOldUsageOrChangeOutsideBytes() async throws {
+        let root = try makeCacheDirectory()
+        let directory = root.appendingPathComponent("cache", isDirectory: true)
+        let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+        let outsidePage = elsewhere.appendingPathComponent(Data("page".utf8).base64EncodedString())
+        let outsideBytes = Data([9, 8, 7])
+        try outsideBytes.write(to: outsidePage)
+        let cache = SimpleDiskCache(directory: directory, maxSize: 8)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(await cache.setAsync(Data(repeating: 0x11, count: 8), forKey: "old"))
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: elsewhere)
+        #expect(!cache.contains(key: "page"))
+        #expect(await cache.getDataAsync(forKey: "page") == nil)
+        #expect(!(await cache.setAsync(Data([0]), forKey: "page")))
+        #expect(try Data(contentsOf: outsidePage) == outsideBytes)
+        try FileManager.default.removeItem(at: directory)
+        let recovered = Data(repeating: 0x22, count: 7)
+        #expect(await cache.setAsync(recovered, forKey: "page"))
+        #expect(await cache.getDataAsync(forKey: "old") == nil)
+        #expect(await cache.getDataAsync(forKey: "page") == recovered)
+        #expect(await cache.measureUsage() == 7)
+    }
+
+    @Test func partialClearInvalidatesTheEstimateBeforeTheNextWrite() async throws {
+        let directory = try makeCacheDirectory()
+        let queue = DispatchQueue(label: "ehviewer.test.partial-clear")
+        let files = CountingFileManager()
+        let cache = SimpleDiskCache(directory: directory, maxSize: 10, queue: queue, fileManager: files)
+        defer {
+            queue.sync {}
+            try? FileManager.default.removeItem(at: directory)
+        }
+        #expect(await cache.setAsync(Data(repeating: 0x11, count: 5), forKey: "first"))
+        #expect(await cache.setAsync(Data(repeating: 0x22, count: 5), forKey: "second"))
+        files.failAfterOneRemoval()
+        await #expect(throws: CocoaError.self) { try await cache.removeAll() }
+
+        let new = Data(repeating: 0x33, count: 6)
+        #expect(await cache.setAsync(new, forKey: "later"))
+        queue.sync {}
+        #expect(files.scans == 3, "Clear reads once; later write reconciles the remaining file and trims.")
+        #expect(await cache.measureUsage() == 6)
+        #expect(await cache.getDataAsync(forKey: "later") == new)
+        #expect(await cache.getDataAsync(forKey: "first") == nil)
+        #expect(await cache.getDataAsync(forKey: "second") == nil)
+    }
+
+    private final class CountingFileManager: FileManager, @unchecked Sendable {
+        private struct State {
+            var scans = 0
+            var untilRemoveFailure: Int?
+        }
+        private let state = OSAllocatedUnfairLock(initialState: State())
+        var scans: Int { state.withLock { $0.scans } }
+
+        func failAfterOneRemoval() { state.withLock { $0.untilRemoveFailure = 1 } }
+
+        override func contentsOfDirectory(
+            at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
+            options mask: FileManager.DirectoryEnumerationOptions = []
+        ) throws -> [URL] {
+            state.withLock { $0.scans += 1 }
+            return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+        }
+
+        override func removeItem(at URL: URL) throws {
+            let fail = state.withLock { state -> Bool in
+                guard let until = state.untilRemoveFailure else { return false }
+                state.untilRemoveFailure = until > 0 ? until - 1 : nil
+                return until == 0
+            }
+            if fail { throw CocoaError(.fileWriteNoPermission) }
+            try super.removeItem(at: URL)
+        }
+    }
+
     private func makeCacheDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("EhReaderDiskCache-\(UUID())", isDirectory: true)
