@@ -297,6 +297,47 @@ final class TabletSidebarUITests: XCTestCase {
     }
     #endif
 
+    @MainActor func testClosingWebLoginRejectsLateSnapshotFromPreviousAttempt() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchDrawerStackFixture(launch: false)
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_INLINE_LOGIN_FLOW"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOGIN_STARTUP"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DELAYED_WEB_LOGIN"] = "1"
+        app.launch()
+        let web = app.buttons["account-login-method-web"].firstMatch
+        let hold = app.buttons["fixture-web-login-hold"].firstMatch
+        let deliver = app.buttons["fixture-web-login-release"].firstMatch
+        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+
+        XCTAssertTrue(web.waitForExistence(timeout: 8))
+        web.tap()
+        XCTAssertTrue(hold.waitForExistence(timeout: 6))
+        hold.tap()
+        app.navigationBars["网页登录"].buttons.firstMatch.tap()
+        XCTAssertTrue(web.waitForExistence(timeout: 6))
+        web.tap()
+        XCTAssertTrue(hold.waitForExistence(timeout: 6))
+        hold.tap()
+        deliver.tap()
+        XCTAssertFalse(tabs.waitForExistence(timeout: 2), "Attempt A completed after being closed.")
+        XCTAssertEqual(app.staticTexts["fixture-web-login-account-events"].firstMatch.label, "none / 0",
+                       "A late callback must not update the account or send a session event.")
+        XCTAssertTrue(deliver.isHittable)
+        deliver.tap()
+        XCTAssertTrue(tabs.waitForExistence(timeout: 9))
+        XCTAssertTrue(hold.waitForNonExistence(timeout: 5))
+        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        let name = app.buttons["android-drawer-account-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.label, "Fixture account B")
+        #else
+        throw XCTSkip("Requires iOS login navigation")
+        #endif
+    }
+
     @MainActor func testRestrictedSiteReauthenticationIgnoresRetainedAccountRefresh() throws {
         #if os(iOS)
         continueAfterFailure = false

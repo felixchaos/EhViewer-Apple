@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import UIKit
 @_spi(OfflineFixtures) import EhDownload
+import EhCookie
 import EhDatabase
 import EhModels
 import EhParser
@@ -42,6 +43,30 @@ enum EhOfflineUIFixture {
     static let inlineLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_INLINE_LOGIN_FLOW"] == "1"
     static let reauthenticationFlow = cookieLoginFlow &&
         ProcessInfo.processInfo.environment["EH_FIXTURE_REAUTHENTICATION"] == "1"
+    static let delayedWebLoginFlow = inlineLoginFlow &&
+        ProcessInfo.processInfo.environment["EH_FIXTURE_DELAYED_WEB_LOGIN"] == "1"
+    static var requestWebLoginSnapshot: (() -> Void)?
+    private static var heldWebLoginSnapshots: [([HTTPCookie]) -> Void] = []
+    private static var webLoginSnapshotIndex = 0
+
+    static func captureWebLoginSnapshot() { requestWebLoginSnapshot?() }
+
+    static func holdWebLoginSnapshot(_ receive: @escaping ([HTTPCookie]) -> Void) {
+        heldWebLoginSnapshots.append(receive)
+    }
+
+    static func releaseWebLoginSnapshot() {
+        guard !heldWebLoginSnapshots.isEmpty else { return }
+        webLoginSnapshotIndex += 1
+        let member = webLoginSnapshotIndex == 1 ? "970021" : "970022"
+        let pair = [(EhCookieManager.keyIPBMemberId, member),
+                    (EhCookieManager.keyIPBPassHash, String(repeating: "a", count: 32))]
+        let cookies = pair.compactMap { name, value in
+            HTTPCookie(properties: [.name: name, .value: value, .domain: "forums.e-hentai.org", .path: "/"])
+        }
+        heldWebLoginSnapshots.removeFirst()(cookies)
+    }
+
     static let inlineStartupLogin = inlineLoginFlow && ProcessInfo.processInfo.environment["EH_FIXTURE_LOGIN_STARTUP"] == "1"
     private static let startupSiteID = ProcessInfo.processInfo.environment["EH_FIXTURE_SITE_STARTUP"]
         .flatMap { UUID(uuidString: $0) }

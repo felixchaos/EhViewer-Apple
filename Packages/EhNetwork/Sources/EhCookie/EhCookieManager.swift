@@ -29,6 +29,35 @@ public final class EhCookieManager: @unchecked Sendable {
         }
     }
 
+    /// Cancellation and acceptance race only until the writer claims this attempt.
+    /// Once claimed, a valid write finishes even if presentation is dismissed.
+    public final class ImportAttempt: @unchecked Sendable {
+        private enum State { case pending, cancelled, claimed }
+        private let lock = NSLock()
+        private var state = State.pending
+
+        public init() {}
+
+        public func cancel() {
+            lock.withLock {
+                if state == .pending { state = .cancelled }
+            }
+        }
+
+        func claimCommit() -> Bool {
+            lock.withLock {
+                guard state == .pending else { return false }
+                state = .claimed
+                return true
+            }
+        }
+
+        func commit<T>(_ write: () -> T) -> T? {
+            guard claimCommit() else { return nil }
+            return write()
+        }
+    }
+
     // MARK: - Cookie 名称常量
 
     public static let keyIPBMemberId = "ipb_member_id"
@@ -266,23 +295,30 @@ public final class EhCookieManager: @unchecked Sendable {
         }
     }
 
-    /// Commit an imported pair before exposing the new account to the UI or fetching its name.
-    public func applyImportedLogin(memberId: String, passHash: String, igneous: String?) async {
-        guard !memberId.isEmpty, !passHash.isEmpty else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    /// Commit an imported pair on the writer before publishing its exact revision.
+    @discardableResult
+    public func applyImportedLogin(
+        memberId: String, passHash: String, igneous: String?, attempt: ImportAttempt? = nil
+    ) async -> SessionRevision? {
+        guard !memberId.isEmpty, !passHash.isEmpty else { return nil }
+        let authority = attempt ?? ImportAttempt()
+        let committed = await withCheckedContinuation { (continuation: CheckedContinuation<SessionRevision?, Never>) in
             writeQueue.async { [self] in
-                removePersistedAuthCookies()
-                let credentials = EhCredentials(memberId: memberId, passHash: passHash, igneous: igneous)
-                // Write the supplied values together; do not read a possibly stale cookie jar.
-                if EhCredentialStore.isAvailable {
-                    Self.credentialPersistenceFailed = !EhCredentialStore.save(credentials)
+                let result = authority.commit {
+                    removePersistedAuthCookies()
+                    let credentials = EhCredentials(memberId: memberId, passHash: passHash, igneous: igneous)
+                    // Write the supplied values together; do not read a stale cookie jar.
+                    if EhCredentialStore.isAvailable {
+                        Self.credentialPersistenceFailed = !EhCredentialStore.save(credentials)
+                    }
+                    rewriteAuthCookiesAsSession(credentials)
+                    return advanceSession()
                 }
-                rewriteAuthCookiesAsSession(credentials)
-                advanceSession()
-                continuation.resume()
+                continuation.resume(returning: result)
             }
         }
-        injectNWCookie()
+        if committed != nil { injectNWCookie() }
+        return committed
     }
 
     /// 登录后同步 Cookie 到 ExHentai 域名

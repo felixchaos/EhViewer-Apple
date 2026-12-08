@@ -307,7 +307,9 @@ struct WebViewLoginView: View {
     var onEntry: (LoginView.Entry) -> Void = { _ in }
 
     @State private var isLoading = true
-    @State private var loginDetected = false
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @State private var fixtureProfileEvents = 0
+    #endif
 
     var body: some View {
         if isPushed { page }
@@ -317,7 +319,22 @@ struct WebViewLoginView: View {
     private var page: some View {
         Group {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if EhOfflineUIFixture.inlineLoginFlow {
+            if EhOfflineUIFixture.delayedWebLoginFlow {
+                VStack {
+                    HStack {
+                        Button("暂存测试结果") { EhOfflineUIFixture.captureWebLoginSnapshot() }
+                            .accessibilityIdentifier("fixture-web-login-hold")
+                        Button("交付最早结果") { EhOfflineUIFixture.releaseWebLoginSnapshot() }
+                            .accessibilityIdentifier("fixture-web-login-release")
+                    }
+                    Text("\(AccountProfileStore.shared.memberID ?? "none") / \(fixtureProfileEvents)")
+                        .accessibilityIdentifier("fixture-web-login-account-events")
+                    browser
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
+                    fixtureProfileEvents += 1
+                }
+            } else if EhOfflineUIFixture.inlineLoginFlow {
                 Text("网页验证测试页").accessibilityIdentifier("account-login-local-web")
             } else {
                 browser
@@ -341,178 +358,173 @@ struct WebViewLoginView: View {
 
     private var browser: some View {
         ZStack {
-            WebViewLogin(
-                isLoading: $isLoading,
-                onLoginDetected: {
-                    guard !loginDetected else { return }
-                    loginDetected = true
-                    AccountProfileStore.shared.beginImportedSession()
-                    warnIfCredentialsNotPersisted()
-                    onEntry(.signedIn(EhCookieManager.shared.sessionRevision))
-                    dismiss()
-                }
-            )
+            WebViewLogin(isLoading: $isLoading) { revision in
+                onEntry(.signedIn(revision))
+                dismiss()
+            }
             if isLoading { ProgressView("加载中…") }
         }
     }
 }
 
-#if os(iOS)
-struct WebViewLogin: UIViewRepresentable {
+/// One WebKit login lifetime on both platforms. Representables only mount and detach.
+struct WebViewLogin {
     @Binding var isLoading: Bool
-    var onLoginDetected: () -> Void
+    var onLoginDetected: (EhCookieManager.SessionRevision) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeWebView(coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
-        // An explicit login uses a fresh web session; an old WebKit cookie pair
-        // must not silently restore an account after app sign-out.
         config.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        // 使用 iOS Safari 原生 UA — Cloudflare Turnstile 需要真实浏览器 UA
-
-        // 监听 Cookie 变化 — 登录成功后 Cookie 被设置时立即检测
-        config.websiteDataStore.httpCookieStore.add(context.coordinator)
-
-        // 加载论坛登录页面
+        let view = WKWebView(frame: .zero, configuration: config)
+        coordinator.attach(view)
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.delayedWebLoginFlow { return view }
+        #endif
         if let url = URL(string: EhURL.signInReferer) {
-            webView.load(URLRequest(url: url))
+            view.load(URLRequest(url: url))
         }
-        return webView
+        return view
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-
-    class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
-        let parent: WebViewLogin
-        private var hasDetected = false
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
+        private var presentation: WebViewLogin?
         private weak var webView: WKWebView?
+        private let attempt = EhCookieManager.ImportAttempt()
+        private var scheduledRead: Task<Void, Never>?
+        private var cookieReadPending = false
+        private var readAgain = false
+        private var submitting = false
 
-        init(_ parent: WebViewLogin) { self.parent = parent }
+        init(_ presentation: WebViewLogin) { self.presentation = presentation }
+
+        func attach(_ view: WKWebView) {
+            webView = view
+            view.navigationDelegate = self
+            view.configuration.websiteDataStore.httpCookieStore.add(self)
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.delayedWebLoginFlow {
+                EhOfflineUIFixture.requestWebLoginSnapshot = { [weak self] in self?.readCookies() }
+            }
+            #endif
+        }
+
+        func detach(_ view: WKWebView) {
+            attempt.cancel()
+            scheduledRead?.cancel()
+            scheduledRead = nil
+            presentation = nil
+            webView = nil
+            view.navigationDelegate = nil
+            view.configuration.websiteDataStore.httpCookieStore.remove(self)
+            view.stopLoading()
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            self.webView = webView
-            parent.isLoading = false
-            checkForLoginCookies(webView: webView)
+            presentation?.isLoading = false
+            readCookies()
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            self.webView = webView
-            parent.isLoading = true
+            presentation?.isLoading = true
         }
 
-        // WKHTTPCookieStoreObserver — Cookie 变化时自动触发
-        // WKWebView 的 cookie store 在 cookiesDidChange 通知时可能尚未完全提交，
-        // 直接调用 getAllCookies 可能获取不到最新值，添加延迟确保 cookie 已写入
         func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-            guard !hasDetected, let webView = self.webView else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self, !self.hasDetected else { return }
-                self.checkForLoginCookies(webView: webView)
+            guard presentation != nil, !submitting, scheduledRead == nil else { return }
+            // Give the WebKit store time to settle; navigation completion can read immediately.
+            scheduledRead = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(500)) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                scheduledRead = nil
+                readCookies()
             }
         }
 
-        private func checkForLoginCookies(webView: WKWebView) {
-            guard !hasDetected else { return }
+        private func readCookies() {
+            guard let view = webView, presentation != nil, !submitting else { return }
+            guard !cookieReadPending else {
+                readAgain = true
+                return
+            }
+            cookieReadPending = true
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.delayedWebLoginFlow {
+                // Hold this exact receiver even across teardown, as WebKit can with an outstanding callback.
+                EhOfflineUIFixture.holdWebLoginSnapshot(receiveCookies)
+                return
+            }
+            #endif
+            view.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+                self?.receiveCookies(cookies)
+            }
+        }
 
-            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                let forumCookies = cookies.filter {
-                    let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                    return domain == "forums.e-hentai.org" || domain == "e-hentai.org"
+        private func receiveCookies(_ cookies: [HTTPCookie]) {
+            cookieReadPending = false
+            guard presentation != nil, !submitting else { return }
+            let forumCookies = cookies.filter {
+                let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                return domain == "forums.e-hentai.org" || domain == "e-hentai.org"
+            }
+            guard let member = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBMemberId })?.value,
+                  let hash = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBPassHash })?.value,
+                  !member.isEmpty, !hash.isEmpty else {
+                if readAgain {
+                    readAgain = false
+                    readCookies()
                 }
-                guard let member = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBMemberId })?.value,
-                      let hash = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBPassHash })?.value,
-                      !member.isEmpty, !hash.isEmpty
-                else { return }
-                Task { @MainActor in
-                    guard !self.hasDetected else { return }
-                    self.hasDetected = true
-                    await EhCookieManager.shared.applyImportedLogin(memberId: member, passHash: hash, igneous: nil)
-                    self.parent.onLoginDetected()
+                return
+            }
+
+            submitting = true
+            Task { @MainActor in
+                let manager = EhCookieManager.shared
+                let revision: EhCookieManager.SessionRevision?
+                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                if EhOfflineUIFixture.delayedWebLoginFlow {
+                    // No simulator Cookie or Keychain writes. Queue acceptance itself is package-tested.
+                    EhOfflineUIFixture.drawerMember = member
+                    revision = manager.sessionRevision
+                } else {
+                    revision = await manager.applyImportedLogin(
+                        memberId: member, passHash: hash, igneous: nil, attempt: attempt
+                    )
                 }
+                #else
+                revision = await manager.applyImportedLogin(
+                    memberId: member, passHash: hash, igneous: nil, attempt: attempt
+                )
+                #endif
+                guard let revision, revision == manager.sessionRevision else { return }
+                // Publish any still-current committed identity, even after teardown.
+                AccountProfileStore.shared.beginImportedSession()
+                warnIfCredentialsNotPersisted()
+                guard revision == manager.sessionRevision else { return }
+                presentation?.onLoginDetected(revision)
             }
         }
     }
 }
-#else
-// macOS 使用 NSViewRepresentable
-struct WebViewLogin: NSViewRepresentable {
-    @Binding var isLoading: Bool
-    var onLoginDetected: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+#if os(iOS)
+extension WebViewLogin: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView { makeWebView(coordinator: context.coordinator) }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 
-    func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        // An explicit login uses a fresh web session; an old WebKit cookie pair
-        // must not silently restore an account after app sign-out.
-        config.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        // 使用 macOS Safari 原生 UA — Cloudflare Turnstile 需要真实浏览器 UA
-
-        // 监听 Cookie 变化
-        config.websiteDataStore.httpCookieStore.add(context.coordinator)
-
-        if let url = URL(string: EhURL.signInReferer) {
-            webView.load(URLRequest(url: url))
-        }
-        return webView
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.detach(view)
     }
-
+}
+#else
+extension WebViewLogin: NSViewRepresentable {
+    func makeNSView(context: Context) -> WKWebView { makeWebView(coordinator: context.coordinator) }
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 
-    class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
-        let parent: WebViewLogin
-        private var hasDetected = false
-        private weak var webView: WKWebView?
-
-        init(_ parent: WebViewLogin) { self.parent = parent }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            self.webView = webView
-            parent.isLoading = false
-            checkForLoginCookies(webView: webView)
-        }
-
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            self.webView = webView
-            parent.isLoading = true
-        }
-
-        // WKHTTPCookieStoreObserver — Cookie 变化时自动触发
-        // WKWebView 的 cookie store 在 cookiesDidChange 通知时可能尚未完全提交，
-        // 添加延迟确保 cookie 已写入
-        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-            guard !hasDetected, let webView = self.webView else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self, !self.hasDetected else { return }
-                self.checkForLoginCookies(webView: webView)
-            }
-        }
-
-        private func checkForLoginCookies(webView: WKWebView) {
-            guard !hasDetected else { return }
-
-            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                let forumCookies = cookies.filter {
-                    let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                    return domain == "forums.e-hentai.org" || domain == "e-hentai.org"
-                }
-                guard let member = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBMemberId })?.value,
-                      let hash = forumCookies.first(where: { $0.name == EhCookieManager.keyIPBPassHash })?.value,
-                      !member.isEmpty, !hash.isEmpty
-                else { return }
-                Task { @MainActor in
-                    guard !self.hasDetected else { return }
-                    self.hasDetected = true
-                    await EhCookieManager.shared.applyImportedLogin(memberId: member, passHash: hash, igneous: nil)
-                    self.parent.onLoginDetected()
-                }
-            }
-        }
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.detach(view)
     }
 }
 #endif
@@ -737,11 +749,13 @@ struct CookieLoginView: View {
             return
         }
         #endif
-        await EhCookieManager.shared.applyImportedLogin(memberId: memberId, passHash: passHash,
-                                                        igneous: cookies.igneous)
+        let manager = EhCookieManager.shared
+        guard let revision = await manager.applyImportedLogin(
+            memberId: memberId, passHash: passHash, igneous: cookies.igneous
+        ), revision == manager.sessionRevision else { return }
         AccountProfileStore.shared.beginImportedSession()
         warnIfCredentialsNotPersisted()
-        onEntry(.signedIn(EhCookieManager.shared.sessionRevision))
+        onEntry(.signedIn(revision))
         dismiss()
     }
 }
