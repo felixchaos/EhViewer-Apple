@@ -16,7 +16,6 @@ import EhSettings
 import EhDownload
 
 struct ProfileHomeView: View {
-    @Environment(AppState.self) private var appState
     #if os(iOS)
     @Environment(\.ehFloatingTabBarClearance) private var floatingTabBarClearance
     #else
@@ -75,7 +74,6 @@ struct ProfileHomeView: View {
             }
             .sheet(isPresented: $showLogin) {
                 LoginView()
-                    .environment(appState)
             }
             .task(id: profile.memberID) {
                 await profile.refreshName()

@@ -1004,5 +1004,4 @@ extension MainTab {
 
 #Preview {
     MainTabView()
-        .environment(AppState())
 }

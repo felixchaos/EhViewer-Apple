@@ -40,4 +40,36 @@ struct StartupGateTests {
         gate.requireAuthentication()
         #expect(gate.nextStep(showWarning: false, lockEnabled: true, hasSelectedSite: true) { true } == .security)
     }
+    @Test func reauthenticationSurvivesAppLockAndRequiresCurrentLoginAttempt() throws {
+        var gate = StartupGate()
+        gate.didAuthenticate()
+        gate.beginLogin(requiresExplicitLogin: true)
+        let old = try #require(gate.loginAttempt)
+        let retainedAccount = { true }
+        func route(_ gate: StartupGate, warning: Bool = false, site: Bool = true) -> StartupGate.Step {
+            gate.nextStep(showWarning: warning, lockEnabled: true, hasSelectedSite: site,
+                          canEnterApp: retainedAccount)
+        }
+        #expect(route(gate) == .login)
+        #expect(route(gate, warning: true) == .warning)
+        #expect(route(gate, site: false) == .selectSite)
+        gate.requireAuthentication()
+        #expect(route(gate) == .security)
+        var accepted = gate.acceptLogin(attempt: old, canEnterApp: true)
+        #expect(!accepted)
+        gate.didAuthenticate()
+        #expect(route(gate) == .login)
+        gate.beginLogin()
+        let current = try #require(gate.loginAttempt)
+        accepted = gate.acceptLogin(attempt: old, canEnterApp: true)
+        #expect(!accepted)
+        accepted = gate.acceptLogin(attempt: current, canEnterApp: false)
+        #expect(!accepted)
+        #expect(route(gate) == .login)
+        accepted = gate.acceptLogin(attempt: current, canEnterApp: true)
+        #expect(accepted)
+        accepted = gate.acceptLogin(attempt: current, canEnterApp: true)
+        #expect(!accepted)
+        #expect(route(gate) == .main)
+    }
 }

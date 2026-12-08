@@ -139,8 +139,6 @@ struct SettingsView: View {
     @State private var settingsBackupImportMessage: String?
     @State private var settingsBackupExportFailed = false
     @Environment(\.openURL) private var openURL
-    @Environment(AppState.self) private var inheritedAppState: AppState?
-    @State private var standaloneAppState = AppState()
     private var profile: AccountProfileStore { .shared }
     private var updateChecker: AppUpdateChecker { .shared }
     @AppStorage(AppUpdateChecker.automaticCheckKey) private var automaticallyChecksForUpdates = true
@@ -421,7 +419,6 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $vm.showLogin) {
             LoginView()
-                .environment(inheritedAppState ?? standaloneAppState)
         }
         .onChange(of: profile.memberID) { _, memberID in
             if memberID != nil { vm.showLogin = false }

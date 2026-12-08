@@ -32,9 +32,6 @@ enum EhUnitTestHost {
 
 @main
 struct EhViewerApp: App {
-    // ⚠️ 不在 App 层创建 AppState — 由 RootView 独占管理
-    // 避免多个 @Observable 实例触发 App 重渲染
-
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     #endif
@@ -124,7 +121,7 @@ struct EhViewerApp: App {
                 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                 if EhOfflineUIFixture.enabled {
                     Group {
-                        if EhOfflineUIFixture.inlineStartupLogin || EhOfflineUIFixture.startupSiteFlow {
+                        if EhOfflineUIFixture.inlineStartupLogin || EhOfflineUIFixture.startupSiteFlow || EhOfflineUIFixture.reauthenticationFlow {
                             RootView()
                         } else if EhOfflineUIFixture.readerEnabled {
                             EhOfflineReaderFixtureHost()
@@ -132,7 +129,7 @@ struct EhViewerApp: App {
                             let paneWidth = ProcessInfo.processInfo.environment["EH_FIXTURE_PANE_WIDTH"]
                                 .flatMap(Int.init)
                                 .flatMap { (320...1200).contains($0) ? CGFloat($0) : nil }
-                            let workspace = MainTabView().environment(AppState()).ehToastHost()
+                            let workspace = MainTabView().ehToastHost()
                             if let paneWidth {
                                 // Exercise the production width breakpoints on a
                                 // native tablet without changing the system window.

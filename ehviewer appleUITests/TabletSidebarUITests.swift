@@ -297,6 +297,49 @@ final class TabletSidebarUITests: XCTestCase {
     }
     #endif
 
+    @MainActor func testRestrictedSiteReauthenticationIgnoresRetainedAccountRefresh() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchDrawerStackFixture(launch: false)
+        app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_INLINE_LOGIN_FLOW"] = "1"
+        app.launchEnvironment["EH_FIXTURE_COOKIE_LOGIN_FLOW"] = "1"
+        app.launchEnvironment["EH_FIXTURE_REAUTHENTICATION"] = "1"
+        app.launch()
+
+        let mainTabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let reject = app.buttons["fixture-reject-current-site"].firstMatch
+        let site = app.staticTexts["startup-fixture-committed-site"].firstMatch
+        XCTAssertTrue(mainTabs.waitForExistence(timeout: 9))
+        XCTAssertEqual(site.label, "ExHentai")
+        reject.tap()
+        let alert = app.alerts["ExHentai 访问失效"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["重新登录"].tap()
+
+        let username = app.textFields["account-login-username"].firstMatch
+        XCTAssertTrue(username.waitForExistence(timeout: 7))
+        XCTAssertEqual(site.label, "E-Hentai")
+        app.buttons["fixture-refresh-retained-account"].firstMatch.tap()
+        XCTAssertFalse(mainTabs.waitForExistence(timeout: 2), "Retained public identity is not a completed re-login.")
+        XCTAssertTrue(username.exists)
+
+        app.buttons["account-login-method-cookie"].firstMatch.tap()
+        let member = app.textFields["cookie-login-member"].firstMatch
+        XCTAssertTrue(member.waitForExistence(timeout: 6))
+        try fillCookieEditor(in: app, with: #"[{"name":"igneous","value":"neutral-fixture"},{"name":"ipb_member_id","value":"970021"},{"name":"ipb_pass_hash","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]"#)
+        XCTAssertTrue(app.staticTexts["cookie-login-import-status"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(mainTabs.exists)
+        app.buttons["cookie-login-confirm"].firstMatch.tap()
+        XCTAssertTrue(mainTabs.waitForExistence(timeout: 8))
+        XCTAssertTrue(member.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(site.label, "E-Hentai")
+        #else
+        throw XCTSkip("Requires iOS startup")
+        #endif
+    }
+
     @MainActor func testStartupLoginKeepsGateUntilGuestIsExplicit() throws {
         #if os(iOS)
         continueAfterFailure = false

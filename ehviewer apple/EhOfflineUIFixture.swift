@@ -40,6 +40,8 @@ enum EhOfflineUIFixture {
     static let drawerAccounts = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_ACCOUNTS"] == "1"
     static let cookieLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_COOKIE_LOGIN_FLOW"] == "1"
     static let inlineLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_INLINE_LOGIN_FLOW"] == "1"
+    static let reauthenticationFlow = cookieLoginFlow &&
+        ProcessInfo.processInfo.environment["EH_FIXTURE_REAUTHENTICATION"] == "1"
     static let inlineStartupLogin = inlineLoginFlow && ProcessInfo.processInfo.environment["EH_FIXTURE_LOGIN_STARTUP"] == "1"
     private static let startupSiteID = ProcessInfo.processInfo.environment["EH_FIXTURE_SITE_STARTUP"]
         .flatMap { UUID(uuidString: $0) }
@@ -579,6 +581,14 @@ enum EhOfflineUIFixture {
         // assertion cannot leave the next test stuck in the previous lock.
         UserDefaults.standard.set(0, forKey: "screen_rotation")
         seedStartupSite()
+        if reauthenticationFlow {
+            AppSettings.shared.showWarning = false
+            AppSettings.shared.enableSecurity = false
+            AppSettings.shared.skipSignIn = false
+            AppSettings.shared.hasSelectedSite = true
+            AppSettings.shared.gallerySite = .exHentai
+            drawerMember = "970021"
+        }
         seedDrawerBackdropSample()
         if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] != "1" {
             UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.storageKey)
@@ -1559,7 +1569,7 @@ struct EhOfflineReaderFixtureHost: View {
     var body: some View {
         Group {
             switch ready {
-            case .some(true): MainTabView().environment(AppState())
+            case .some(true): MainTabView()
             case .some(false): Text("Unable to seed offline reader fixture")
             case nil: ProgressView()
             }

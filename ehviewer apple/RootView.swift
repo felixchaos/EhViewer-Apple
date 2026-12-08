@@ -24,9 +24,15 @@ import AppKit
 /// 根视图: 引导流程控制器
 /// 流程: 18+警告 → 安全认证 → 站点选择 → 登录检查 → 主界面
 struct RootView: View {
-    @State private var appState: AppState   // 仅在 init() 中初始化，避免创建多余实例
     @State private var flowStep: StartupGate.Step
-    @State private var startupGate = StartupGate()
+    @State private var startupGate: StartupGate
+    @State private var accountFollowUp: AccountFollowUp?
+    @State private var completedAccountFollowUp: AccountFollowUp?
+
+    private struct AccountFollowUp: Equatable {
+        let memberID: String
+        let revision: EhCookieManager.SessionRevision
+    }
     
     /// 后台进入时间戳，用于判断是否需要重新认证
     @State private var backgroundTime: Date?
@@ -51,36 +57,42 @@ struct RootView: View {
 
     // MARK: - 同步计算初始页面 (消除白屏)
     init() {
+        var gate = StartupGate()
+        let step: StartupGate.Step
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.inlineStartupLogin {
-            _flowStep = State(initialValue: .login)
-            _appState = State(initialValue: AppState())
-            return
+            step = .login
+        } else {
+            step = Self.initialStep(gate)
         }
+        #else
+        step = Self.initialStep(gate)
         #endif
+        if step == .login { gate.beginLogin() }
+        _startupGate = State(initialValue: gate)
+        _flowStep = State(initialValue: step)
+        _accountFollowUp = State(initialValue: step == .main ? Self.synchronizeAccount() : nil)
+    }
+
+    private static func initialStep(_ gate: StartupGate) -> StartupGate.Step {
         let settings = AppSettings.shared
-        let step = StartupGate().nextStep(
+        return gate.nextStep(
             showWarning: settings.showWarning,
             lockEnabled: settings.enableSecurity,
             hasSelectedSite: settings.hasSelectedSite
         ) {
-            if settings.skipSignIn { return true }
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if EhOfflineUIFixture.startupSiteFlow { return false }
-            #endif
-
-            // Restore session cookies before deciding whether this cold launch can sign in.
+            if EhOfflineUIFixture.startupSiteFlow { return settings.skipSignIn }
+            if !EhOfflineUIFixture.enabled {
+                EhCookieManager.shared.ensureCredentialsRestored()
+            }
+            #else
             EhCookieManager.shared.ensureCredentialsRestored()
-            return EhCookieManager.shared.isSignedIn
+            #endif
+            let account = AccountProfileStore.shared
+            account.synchronize()
+            return settings.skipSignIn || account.isSignedIn
         }
-        _flowStep = State(initialValue: step)
-        // 同步初始化 appState 登录状态，避免首帧后异步 mutation 导致重渲染
-        let initState = AppState()
-        if step == .main {
-            initState.checkLoginStatus()
-            // 访客不再冒充已登录，门禁由 canEnterApp 判断
-        }
-        _appState = State(initialValue: initState)
     }
 
     var body: some View {
@@ -92,21 +104,37 @@ struct RootView: View {
         let _ = Self._printChanges()  // ★ 诊断: 精确显示哪个属性触发了 body 重新求值
         #endif
         let _ = NSLog("[RENDER] RootView body, flowStep=%@", String(describing: flowStep))
+        let followUp = flowStep == .main ? accountFollowUp : nil
         Group {
             if flowStep == .main {
                 MainTabView(clipboardInbox: clipboardInbox)
-                    .environment(appState)
             } else {
                 onboardingOverlay
             }
         }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         .overlay(alignment: .topTrailing) {
-            if EhOfflineUIFixture.startupSiteFlow {
+            if EhOfflineUIFixture.startupSiteFlow || EhOfflineUIFixture.reauthenticationFlow {
                 Text(AppSettings.shared.gallerySite == .exHentai ? "ExHentai" : "E-Hentai")
                     .font(.caption2)
                     .accessibilityIdentifier("startup-fixture-committed-site")
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if EhOfflineUIFixture.reauthenticationFlow {
+                if flowStep == .main {
+                    Button("测试站点拒绝") {
+                        NotificationCenter.default.post(name: .ehSadPandaDetected,
+                                                        object: EhCookieManager.shared.sessionRevision)
+                    }
+                    .accessibilityIdentifier("fixture-reject-current-site")
+                } else if flowStep == .login {
+                    Button("测试会话刷新") {
+                        EhOfflineUIFixture.switchDrawerMember("970021")
+                    }
+                    .accessibilityIdentifier("fixture-refresh-retained-account")
+                }
             }
         }
         #endif
@@ -139,32 +167,20 @@ struct RootView: View {
         // 收藏/下载的轻提示层挂在根上，全 App 共用一个
         .ehToastHost()
         .withGlobalErrorBoundary()
-        // 已登录用户: 启动时异步获取资料 + ExH 检测 (不 mutate isSignedIn，不触发重渲染)
-        .task {
-            if appState.isSignedIn && !AppSettings.shared.skipSignIn {
-                await postLoginActions()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .ehGuestModeEntered)) { _ in
-            // An entry event from the login screen cannot dismiss a gate mounted since it fired.
-            guard flowStep == .login else { return }
-            flowStep = .main
+        .task(id: followUp) {
+            guard let request = followUp, request == accountFollowUp,
+                  flowStep == .main, request != completedAccountFollowUp else { return }
+            await postLoginActions(for: request)
+            guard !Task.isCancelled, accountFollowUp == request else { return }
+            completedAccountFollowUp = request
         }
         .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
             let current = EhCookieManager.shared.sessionRevision
             if offeredSiteRevision != current { showExHAlert = false }
             if rejectedSiteRevision != current { showSadPandaAlert = false }
-            let awaitingLogin = flowStep == .login || flowStep == .selectSite
-            appState.checkLoginStatus(preserveRequestedSite: awaitingLogin && !AppSettings.shared.skipSignIn)
-        }
-        .onChange(of: appState.isSignedIn) { _, isSignedIn in
-            if isSignedIn {
-                if flowStep == .login { flowStep = .main }
-                // 登录后异步任务：获取资料 + ExH 检测。锁屏时不在这里推进引导。
-                if flowStep == .main && !AppSettings.shared.skipSignIn {
-                    Task { await postLoginActions() }
-                }
-            }
+            // An identity refresh updates the current session, never the admission gate.
+            guard flowStep == .main else { return }
+            refreshAccountFollowUp()
         }
         .alert("ExHentai 可用", isPresented: $showExHAlert) {
             Button("切换到 ExHentai") {
@@ -177,7 +193,7 @@ struct RootView: View {
         }
         // Sad Panda / igneous 失效警告 (V-15)
         .onReceive(NotificationCenter.default.publisher(for: .ehSadPandaDetected).receive(on: DispatchQueue.main)) { note in
-            guard let revision = note.object as? EhCookieManager.SessionRevision,
+            guard flowStep == .main, let revision = note.object as? EhCookieManager.SessionRevision,
                   revision == EhCookieManager.shared.sessionRevision else { return }
             rejectedSiteRevision = revision
             showSadPandaAlert = true
@@ -195,7 +211,7 @@ struct RootView: View {
             Button("重新登录") {
                 guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
                 GallerySiteSession.selectInApp(.eHentai)
-                appState.isSignedIn = false
+                startupGate.beginLogin(requiresExplicitLogin: true)
                 flowStep = .login
             }
             Button("切换到 E-Hentai", role: .cancel) {
@@ -305,8 +321,10 @@ struct RootView: View {
             })
 
         case .login:
-            LoginView()
-                .environment(appState)
+            if let attempt = startupGate.loginAttempt {
+                LoginView(onEntry: { entry in finishLogin(entry, attempt: attempt) })
+                    .id(attempt)
+            }
 
         case .main:
             EmptyView()
@@ -316,12 +334,16 @@ struct RootView: View {
     // MARK: - 流程控制
 
     /// 登录后异步操作：获取用户资料 + ExH 检测
-    private func postLoginActions() async {
+    private func postLoginActions(for request: AccountFollowUp) async {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled { return }
+        #endif
         let account = AccountProfileStore.shared
-        guard account.memberID != nil else { return }
-        let revision = EhCookieManager.shared.sessionRevision
+        let revision = request.revision
+        guard !Task.isCancelled, account.memberID == request.memberID,
+              revision == EhCookieManager.shared.sessionRevision else { return }
         await account.refreshName()
-        guard revision == EhCookieManager.shared.sessionRevision else { return }
+        guard !Task.isCancelled, revision == EhCookieManager.shared.sessionRevision else { return }
 
         // ExH 可达性检测
         do {
@@ -352,16 +374,48 @@ struct RootView: View {
 
     private func determineNextStep() {
         let settings = AppSettings.shared
-        flowStep = startupGate.nextStep(
+        let next = startupGate.nextStep(
             showWarning: settings.showWarning,
             lockEnabled: settings.enableSecurity,
             hasSelectedSite: settings.hasSelectedSite
         ) {
-            // A private-site selection is a preference, not permission to
-            // enter. Keep it while the sign-in gate is still unresolved.
-            appState.checkLoginStatus(preserveRequestedSite: !settings.skipSignIn)
-            return appState.canEnterApp
+            let account = AccountProfileStore.shared
+            account.synchronize()
+            return account.isSignedIn || settings.skipSignIn
         }
+        if next == .login { startupGate.beginLogin() }
+        flowStep = next
+        if next == .main { refreshAccountFollowUp() }
+    }
+
+    private func finishLogin(_ entry: LoginView.Entry, attempt: UUID) {
+        guard flowStep == .login, startupGate.loginAttempt == attempt else { return }
+        let account = AccountProfileStore.shared
+        account.synchronize()
+        let canEnter: Bool
+        switch entry {
+        case .guest:
+            canEnter = AppSettings.shared.skipSignIn
+        case .signedIn(let revision):
+            canEnter = account.isSignedIn && revision == EhCookieManager.shared.sessionRevision
+        }
+        guard startupGate.acceptLogin(attempt: attempt, canEnterApp: canEnter) else { return }
+        flowStep = .main
+        refreshAccountFollowUp()
+    }
+
+    private func refreshAccountFollowUp() {
+        let next = Self.synchronizeAccount()
+        if next != accountFollowUp { accountFollowUp = next }
+        if next == nil { completedAccountFollowUp = nil }
+    }
+
+    private static func synchronizeAccount() -> AccountFollowUp? {
+        let account = AccountProfileStore.shared
+        account.synchronize()
+        GallerySiteSession.reconcileAccount(signedIn: account.isSignedIn)
+        guard !AppSettings.shared.skipSignIn, let memberID = account.memberID else { return nil }
+        return AccountFollowUp(memberID: memberID, revision: EhCookieManager.shared.sessionRevision)
     }
 
     private func checkSecurityOnResume() {
@@ -430,41 +484,6 @@ struct RootView: View {
         guard let gallery = ClipboardGalleryLink.parse(in: content) else { return }
         clipboardGallery = gallery
         showClipboardAlert = true
-    }
-}
-
-extension Notification.Name {
-    /// 用户选择了访客模式。此前靠把 isSignedIn 写成 true 来驱动流程推进，
-    /// 那会让「我的」页误显示为已登录；改用显式通知。
-    static let ehGuestModeEntered = Notification.Name("EhGuestModeEntered")
-}
-
-// MARK: - 全局应用状态
-
-@MainActor
-@Observable
-final class AppState {
-    /// 是否持有有效的登录 Cookie。
-    ///
-    /// 访客模式**不**置这个标志——此前访客会把它设成 true 以通过引导门禁，
-    /// 结果「我的」页显示「已登录」、点账号也没有登录入口。
-    /// 引导门禁改用 `canEnterApp` 判断。
-    var isSignedIn = false
-
-    /// 访客模式（跳过登录）。与 isSignedIn 互斥语义：一个是「登录了」，
-    /// 一个是「明确选择不登录」。
-    var isGuest: Bool { AppSettings.shared.skipSignIn && !isSignedIn }
-
-    /// 能否进入主界面：登录了，或明确选择了访客
-    var canEnterApp: Bool { isSignedIn || AppSettings.shared.skipSignIn }
-    func checkLoginStatus(preserveRequestedSite: Bool = false) {
-        AccountProfileStore.shared.synchronize()
-        let newValue = AccountProfileStore.shared.isSignedIn
-        if newValue != isSignedIn {
-            isSignedIn = newValue  // ★ 仅在值变化时写入，避免 withMutation 触发无效重渲染
-        }
-
-        GallerySiteSession.reconcileAccount(signedIn: isSignedIn, preservingStartupChoice: preserveRequestedSite)
     }
 }
 

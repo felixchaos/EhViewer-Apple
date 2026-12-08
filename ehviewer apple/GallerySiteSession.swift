@@ -38,8 +38,7 @@ enum GallerySiteSession {
         commit(.eHentai)
     }
 
-    static func reconcileAccount(signedIn: Bool, preservingStartupChoice: Bool) {
-        guard !preservingStartupChoice else { return }
+    static func reconcileAccount(signedIn: Bool) {
         commit(allowedSite(requestedSite, signedIn: signedIn))
     }
 

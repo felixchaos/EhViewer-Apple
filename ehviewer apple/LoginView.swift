@@ -32,9 +32,14 @@ private func warnIfCredentialsNotPersisted() {
 }
 
 struct LoginView: View {
-    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     var allowsDismiss = false
+    var onEntry: (Entry) -> Void = { _ in }
+
+    enum Entry {
+        case guest
+        case signedIn(EhCookieManager.SessionRevision)
+    }
 
     private enum Field: Hashable { case username, password }
 
@@ -207,9 +212,9 @@ struct LoginView: View {
     private func alternate(_ method: LoginMethod, pushed: Bool) -> some View {
         switch method {
         case .web:
-            WebViewLoginView(isPushed: pushed).environment(appState)
+            WebViewLoginView(isPushed: pushed, onEntry: onEntry)
         case .cookie:
-            CookieLoginView(isPushed: pushed).environment(appState)
+            CookieLoginView(isPushed: pushed, onEntry: onEntry)
         }
     }
 
@@ -222,8 +227,7 @@ struct LoginView: View {
         #else
         EhCookieManager.shared.injectNWCookie()
         #endif
-        appState.checkLoginStatus()
-        NotificationCenter.default.post(name: .ehGuestModeEntered, object: nil)
+        onEntry(.guest)
         if allowsDismiss { dismiss() }
     }
 
@@ -275,7 +279,7 @@ struct LoginView: View {
             profile.broadcastSessionChange()
             warnIfCredentialsNotPersisted()
             self.password = ""
-            appState.checkLoginStatus()
+            onEntry(.signedIn(cookies.sessionRevision))
             if allowsDismiss { dismiss() }
         } catch let error as EhParseError {
             switch error {
@@ -298,9 +302,9 @@ struct LoginView: View {
 // MARK: - WebView 登录 (对齐 Android WebView 登录方式)
 
 struct WebViewLoginView: View {
-    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     var isPushed = false
+    var onEntry: (LoginView.Entry) -> Void = { _ in }
 
     @State private var isLoading = true
     @State private var loginDetected = false
@@ -344,7 +348,7 @@ struct WebViewLoginView: View {
                     loginDetected = true
                     AccountProfileStore.shared.beginImportedSession()
                     warnIfCredentialsNotPersisted()
-                    appState.checkLoginStatus()
+                    onEntry(.signedIn(EhCookieManager.shared.sessionRevision))
                     dismiss()
                 }
             )
@@ -516,9 +520,9 @@ struct WebViewLogin: NSViewRepresentable {
 // MARK: - Cookie 登录
 
 struct CookieLoginView: View {
-    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     var isPushed = false
+    var onEntry: (LoginView.Entry) -> Void = { _ in }
 
     @State private var member = ""
     @State private var passHash = ""
@@ -728,6 +732,7 @@ struct CookieLoginView: View {
             guard memberId == "970021", passHash == String(repeating: "a", count: 32),
                   cookies.igneous == "neutral-fixture" else { return }
             EhOfflineUIFixture.switchDrawerMember("970021")
+            onEntry(.signedIn(EhCookieManager.shared.sessionRevision))
             dismiss()
             return
         }
@@ -736,12 +741,11 @@ struct CookieLoginView: View {
                                                         igneous: cookies.igneous)
         AccountProfileStore.shared.beginImportedSession()
         warnIfCredentialsNotPersisted()
-        appState.checkLoginStatus()
+        onEntry(.signedIn(EhCookieManager.shared.sessionRevision))
         dismiss()
     }
 }
 
 #Preview {
     LoginView()
-        .environment(AppState())
 }
