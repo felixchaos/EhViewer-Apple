@@ -7,9 +7,9 @@
 
 import SwiftUI
 import EhSettings
+import EhSpider
 import EhDownload
 import EhDatabase
-import EhSpider
 import EhAPI
 import EhCookie
 import UniformTypeIdentifiers
@@ -141,6 +141,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     private var profile: AccountProfileStore { .shared }
     private var updateChecker: AppUpdateChecker { .shared }
+    private var readerCache: ReaderCacheMaintenance { .shared }
     @AppStorage(AppUpdateChecker.automaticCheckKey) private var automaticallyChecksForUpdates = true
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     #if os(iOS)
@@ -1141,7 +1142,7 @@ struct SettingsView: View {
                 set: {
                     guard $0 != AppSettings.shared.readCacheSize else { return }
                     AppSettings.shared.readCacheSize = $0
-                    Task { await vm.applyReaderCacheLimit() }
+                    readerCache.capacityDidChange()
                 }
             )) {
                 Text("40 MB").tag(40)
@@ -1163,18 +1164,19 @@ struct SettingsView: View {
             HStack {
                 Text("阅读缓存已用")
                 Spacer()
-                Text(vm.readCacheUsage)
+                Text(readerCacheUsageLabel)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("settings-reader-cache-usage")
             }
-            .task { await vm.refreshCacheUsage() }
-
-            Button("清空阅读缓存") {
-                Task { await vm.clearReaderCache() }
+            .task {
+                vm.refreshURLCacheUsage()
+                readerCache.requestMeasurement()
             }
-            .disabled(vm.isClearingReaderCache)
 
-            if vm.readerCacheClearFailed {
+            Button("清空阅读缓存", action: readerCache.requestClear)
+                .disabled(readerCache.clearStatus == .clearing)
+
+            if readerCache.clearStatus == .failed {
                 Text("无法清空阅读缓存。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -1195,6 +1197,14 @@ struct SettingsView: View {
             Button("清除磁盘缓存") {
                 vm.clearCache()
             }
+        }
+    }
+
+    private var readerCacheUsageLabel: String {
+        switch readerCache.usage {
+        case .loading: "计算中…"
+        case .unavailable: "无法读取"
+        case .bytes(let count): SettingsViewModel.formattedCacheSize(count)
         }
     }
 
@@ -1324,7 +1334,7 @@ struct SettingsView: View {
             if report.appliedCount > 0 {
                 GallerySiteSession.reconcileRestoredSettings(previousSite: previousSite)
                 if previousReadCacheSize != AppSettings.shared.readCacheSize {
-                    Task { await vm.applyReaderCacheLimit() }
+                    readerCache.capacityDidChange()
                 }
                 message = "已导入 \(report.appliedCount) 项设置。"
             } else {
@@ -1928,63 +1938,16 @@ class SettingsViewModel {
     var diagnosisSuccess = false
 
     private(set) var diskCacheSize = "计算中…"
-    private(set) var readCacheUsage = "计算中…"
-    private(set) var isClearingReaderCache = false
-    private(set) var readerCacheClearFailed = false
-    @ObservationIgnored private var cacheOperation = UUID()
-    @ObservationIgnored private var cacheMeasurement = UUID()
-    @ObservationIgnored private var isTrimmingReaderCache = false
 
-    private func formattedCacheSize(_ bytes: Int64) -> String {
+    fileprivate static func formattedCacheSize(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useMB, .useGB]
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
     }
 
-    func refreshCacheUsage() async {
-        refreshURLCacheUsage()
-        guard !isClearingReaderCache, !isTrimmingReaderCache else { return }
-        let operation = cacheOperation
-        let measurement = UUID()
-        cacheMeasurement = measurement
-        let bytes = await SpiderDen.readCacheUsage()
-        guard !Task.isCancelled, operation == cacheOperation, measurement == cacheMeasurement else { return }
-        readCacheUsage = bytes.map(formattedCacheSize) ?? "无法读取"
-    }
-
-    private func refreshURLCacheUsage() {
-        diskCacheSize = formattedCacheSize(Int64(URLCache.shared.currentDiskUsage))
-    }
-
-    func applyReaderCacheLimit() async {
-        let operation = UUID()
-        if !isClearingReaderCache {
-            isTrimmingReaderCache = true
-            cacheOperation = operation
-        }
-        let bytes = await SpiderDen.applyReadCacheLimit()
-        guard operation == cacheOperation else { return }
-        isTrimmingReaderCache = false
-        readCacheUsage = bytes.map(formattedCacheSize) ?? "无法读取"
-    }
-
-    func clearReaderCache() async {
-        guard !isClearingReaderCache else { return }
-        isClearingReaderCache = true
-        isTrimmingReaderCache = false
-        readerCacheClearFailed = false
-        cacheOperation = UUID()
-        defer { isClearingReaderCache = false }
-        do {
-            try await SpiderDen.clearReadCache()
-            readCacheUsage = formattedCacheSize(0)
-            EhToast.success("已清空阅读缓存")
-        } catch {
-            let bytes = await SpiderDen.readCacheUsage()
-            readCacheUsage = bytes.map(formattedCacheSize) ?? "无法读取"
-            readerCacheClearFailed = true
-        }
+    func refreshURLCacheUsage() {
+        diskCacheSize = Self.formattedCacheSize(Int64(URLCache.shared.currentDiskUsage))
     }
 
     func clearCache() {

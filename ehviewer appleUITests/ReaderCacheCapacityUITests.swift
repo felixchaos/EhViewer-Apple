@@ -7,6 +7,18 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["无法清空阅读缓存。"].firstMatch.waitForExistence(timeout: 5),
                       "A cache-path failure must not report success.")
         XCTAssertEqual(app.staticTexts["settings-reader-cache-usage"].firstMatch.label, "无法读取")
+
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        let alternateEntry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<5 where !alternateEntry.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(alternateEntry.isHittable)
+        alternateEntry.tap()
+        let clear = app.buttons["清空阅读缓存"].firstMatch
+        for _ in 0..<7 where !clear.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(clear.isHittable)
+        XCTAssertTrue(app.staticTexts["无法清空阅读缓存。"].firstMatch.waitForExistence(timeout: 5),
+                      "Opening another Settings presentation must not erase the failed result.")
+        XCTAssertTrue(clear.isEnabled, "A completed failure must still allow retry.")
     }
 
     @MainActor func testClearReadingCacheRemovesSeededBytesWithoutRestart() {
@@ -79,6 +91,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment[failure ? "EH_FIXTURE_READ_CACHE_CLEAR_FAILURE" : "EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
+        XCUIDevice.shared.orientation = .portrait
         let profile = app.buttons["我的"].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 8))
         profile.tap()
@@ -98,6 +111,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
+        XCUIDevice.shared.orientation = .portrait
         let profile = app.buttons["我的"].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 8))
         profile.tap()

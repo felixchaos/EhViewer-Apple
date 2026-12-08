@@ -769,7 +769,7 @@ enum EhOfflineUIFixture {
             AppSettings.shared.downloadPageSize = 50
             removeOldImageFixtures(in: documents, prefix: "settings-fixture-", extension: "json")
             let file = documents.appendingPathComponent("settings-fixture-" + id + ".json")
-            try? Data(#"{"download_list_pagination":true,"download_page_size":100}"#.utf8)
+            try? Data(#"{"download_list_pagination":true,"download_page_size":100,"read_cache_size":40}"#.utf8)
                 .write(to: file, options: .atomic)
         }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_READ_CACHE_CLEAR_FAILURE"] == "1" {

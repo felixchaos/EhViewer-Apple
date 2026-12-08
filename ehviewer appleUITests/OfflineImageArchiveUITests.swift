@@ -12,6 +12,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SETTINGS_FILE"] = id
+        app.launchEnvironment["EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
         let mainMenu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
         XCTAssertTrue(mainMenu.waitForExistence(timeout: 8))
@@ -51,7 +52,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         tapVisibleFile(file, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["Browse View (Picker)"].firstMatch.waitForNonExistence(timeout: 8))
         XCUIDevice.shared.orientation = .landscapeLeft
-        reveal(app.staticTexts["已导入 2 项设置。"].firstMatch)
+        reveal(app.staticTexts["已导入 3 项设置。"].firstMatch)
         app.navigationBars["高级"].buttons.firstMatch.tap()
         let downloads = app.buttons["drawer-settings-downloads"].firstMatch
         XCTAssertTrue(downloads.waitForExistence(timeout: 5))
@@ -59,6 +60,17 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let pagination = app.switches["settings-download-pagination"].firstMatch
         reveal(pagination)
         XCTAssertEqual(pagination.value as? String, "1", app.debugDescription)
+
+        let capacity = app.descendants(matching: .any)["settings-reader-cache-capacity"].firstMatch
+        reveal(capacity)
+        XCTAssertTrue((capacity.value as? String)?.contains("40 MB") == true ||
+                      capacity.label.contains("40 MB") || capacity.staticTexts["40 MB"].exists)
+        let usage = app.staticTexts["settings-reader-cache-usage"].firstMatch
+        reveal(usage)
+        let trimmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"),
+                                                object: usage)
+        XCTAssertEqual(XCTWaiter.wait(for: [trimmed], timeout: 8), .completed,
+                       "Import must apply the new capacity to disk without restarting; observed: \(usage.label)")
     }
 
     @MainActor func testNativeCBZPickerRevealsAndMeasuresImportThenHistoryResumes() throws {
