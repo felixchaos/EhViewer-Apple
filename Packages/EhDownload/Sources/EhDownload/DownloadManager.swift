@@ -145,6 +145,11 @@ public actor DownloadManager {
     private var runner: (attempt: Attempt, task: Task<Void, Never>)?
     private var startQueueAfterDrain = false
     private var recoverForegroundAfterDrain = false
+    private struct BackgroundRun {
+        let didDrain: AsyncStream<Void>.Continuation
+        var transferFailed = false
+    }
+    private var backgroundRun: BackgroundRun?
     private var pendingFileDeletion: FileDeletion?
     private let database: EhDatabase
     private nonisolated let directoryOverride: URL?
@@ -748,9 +753,49 @@ public actor DownloadManager {
         processQueue(foregroundOnly: true)
     }
 
-    /// 恢复队列处理 (用于 BGProcessingTask 唤醒时)
+    /// Kick the queue without waiting for its terminal state.
     public func resumeAllWaiting() {
         processQueue()
+    }
+
+    /// Run the existing queue for one OS background execution grant. The
+    /// caller's cancellation is expiration, not a user pause: keep eligible
+    /// waiting work and already persisted files for foreground recovery.
+    public func runPendingBackgroundDownloads() async -> Bool {
+        guard !Task.isCancelled, backgroundRun == nil else { return false }
+        let (drains, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        backgroundRun = BackgroundRun(didDrain: signal)
+        defer {
+            backgroundRun = nil
+            signal.finish()
+        }
+        var iterator = drains.makeAsyncIterator()
+        while !Task.isCancelled {
+            if runner == nil {
+                if suspendedAfterDiskFull { return false }
+                processQueue()
+                // No runner means no eligible waiting work; paused records
+                // stay paused. A settled transfer's cleanup has drained.
+                if runner == nil { return backgroundRun?.transferFailed == false }
+            }
+            guard await iterator.next() != nil else { break }
+        }
+
+        // Capture the attempt before checking foreground state. A user
+        // action during that actor hop can retire or replace it.
+        let expiringAttempt = activeAttempt
+        let drainingAttempt = runner?.attempt
+        let isForeground = await isApplicationActive()
+        // Settlement may already have cleared activeAttempt, yet its
+        // listener and cleanup can still be holding the transfer slot.
+        // That slot cannot start more background work after expiration.
+        if runner?.attempt == drainingAttempt { startQueueAfterDrain = false }
+        if isForeground {
+            processQueue(foregroundOnly: true)
+        } else if let expiringAttempt {
+            await pauseForExpiration(of: expiringAttempt)
+        }
+        return false
     }
 
     // MARK: - 队列处理
@@ -823,7 +868,8 @@ public actor DownloadManager {
 
     private func beginBackgroundTask(for attempt: Attempt) async -> Int {
         #if canImport(UIKit)
-        guard activeAttempt == attempt, !Task.isCancelled else {
+        // A run started under BGProcessingTask already has an OS grant.
+        guard activeAttempt == attempt, backgroundRun == nil, !Task.isCancelled else {
             return UIBackgroundTaskIdentifier.invalid.rawValue
         }
         let identifier: UIBackgroundTaskIdentifier = await MainActor.run {
@@ -862,8 +908,15 @@ public actor DownloadManager {
         // This is also the last possible write from a completed or paused
         // transfer. Do not trigger recursive scans on each loaded page.
         invalidateStorageSnapshot()
-        if shouldContinue { processQueue() }
-        else if shouldRecoverForeground { await recoverForegroundQueue() }
+        if let backgroundRun {
+            // Only the unexpired grant may start the next background transfer.
+            // Cancellation, not a stale start-after-drain flag, wins expiry.
+            backgroundRun.didDrain.yield(())
+        } else if shouldContinue {
+            processQueue()
+        } else if shouldRecoverForeground {
+            await recoverForegroundQueue()
+        }
     }
 
     private func executeDownload(_ attempt: Attempt) async {
@@ -965,6 +1018,7 @@ public actor DownloadManager {
         activeAttempt = nil
         startQueueAfterDrain = true
         let batchFinished = closeNotificationBatchIfIdle()
+        if !committed || !completed { backgroundRun?.transferFailed = true }
         await listener?.onDownloadFinish(gid: attempt.gid, title: title,
                                          success: committed && completed, batchID: attempt.batchID,
                                          isBatchFinished: batchFinished)
@@ -990,6 +1044,7 @@ public actor DownloadManager {
 
     fileprivate func reportDiskFull(for attempt: Attempt) async {
         guard activeAttempt == attempt else { return }
+        backgroundRun?.transferFailed = true
         if pauseAllDownloads() == .failed {
             // A full disk can also reject SQLite writes. Stop I/O anyway,
             // leave persisted waiting states intact and require explicit retry.

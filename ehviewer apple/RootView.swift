@@ -239,10 +239,6 @@ struct RootView: View {
             checkSecurityOnResume()
             // 检查剪贴板中的画廊链接 (对齐 Android MainActivity.onResume)
             checkClipboardForGalleryUrl()
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            guard !EhOfflineUIFixture.enabled else { return }
-            #endif
-            Task { await AppDownloadRuntime.manager.recoverForegroundQueue() }
         }
         #elseif os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in

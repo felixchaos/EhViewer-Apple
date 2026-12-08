@@ -909,3 +909,75 @@ struct WorkspaceQueryEditorTests {
         #expect(parent.applied == "character:ICE crown  language:english")
     }
 }
+
+
+struct DownloadBackgroundExecutionTests {
+    @Test func expirationBeforeStartCompletesWithoutDispatch() {
+        let completions = BackgroundCompletionLog()
+        let execution = DownloadBackgroundExecution { completions.append($0) }
+        execution.expire()
+        #expect(execution.start { true } == nil)
+        execution.expire()
+        #expect(completions.values == [.expired])
+    }
+
+    @Test func completionBeforeExpirationIsDeliveredOnce() async throws {
+        let completions = BackgroundCompletionLog()
+        let execution = DownloadBackgroundExecution { completions.append($0) }
+        let task = try #require(execution.start { true })
+        #expect(execution.start { false } == nil)
+        await task.value
+        execution.expire()
+        #expect(completions.values == [.completed(true)])
+    }
+
+    @Test func expirationCancelsInFlightWorkAndIgnoresLateSuccess() async throws {
+        let completions = BackgroundCompletionLog()
+        let execution = DownloadBackgroundExecution { completions.append($0) }
+        let (started, startSignal) = AsyncStream<Void>.makeStream()
+        let gate = BackgroundCompletionGate(onStarted: { startSignal.yield(()) })
+        let task = try #require(execution.start { await gate.run() })
+        var starts = started.makeAsyncIterator()
+        _ = await starts.next()
+        execution.expire()
+        #expect(completions.values == [.expired])
+        await gate.release()
+        await task.value
+        #expect(await gate.sawCancellation)
+        #expect(completions.values == [.expired])
+        startSignal.finish()
+    }
+}
+
+private final class BackgroundCompletionLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [DownloadBackgroundExecution.Outcome] = []
+
+    var values: [DownloadBackgroundExecution.Outcome] { lock.withLock { entries } }
+
+    func append(_ outcome: DownloadBackgroundExecution.Outcome) {
+        lock.withLock { entries.append(outcome) }
+    }
+}
+
+private actor BackgroundCompletionGate {
+    private let onStarted: @Sendable () -> Void
+    private var finish: CheckedContinuation<Void, Never>?
+    private(set) var sawCancellation = false
+
+    init(onStarted: @escaping @Sendable () -> Void) { self.onStarted = onStarted }
+
+    func run() async -> Bool {
+        await withCheckedContinuation {
+            finish = $0
+            onStarted()
+        }
+        sawCancellation = Task.isCancelled
+        return true
+    }
+
+    func release() {
+        finish?.resume()
+        finish = nil
+    }
+}

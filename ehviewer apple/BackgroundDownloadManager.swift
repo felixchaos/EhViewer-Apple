@@ -2,46 +2,29 @@
 //  BackgroundDownloadManager.swift
 //  ehviewer apple
 //
-//  后台下载管理器 — 使用 URLSession background configuration
+//  后台下载系统调度，队列与传输仍由 DownloadManager 管理
 //
 
 import Foundation
 import BackgroundTasks
 import EhDownload
 
-/// 后台下载管理器
-/// 负责在 App 进入后台或被挂起时继续下载
-final class BackgroundDownloadManager: NSObject, @unchecked Sendable {
+/// Connect BGTaskScheduler to the existing download queue.
+final class BackgroundDownloadManager: @unchecked Sendable {
     static let shared = BackgroundDownloadManager()
 
     private let downloadTaskIdentifier = "Stellatrix.ehviewer-apple.download"
     private let refreshTaskIdentifier = "Stellatrix.ehviewer-apple.refresh"
 
-    private lazy var backgroundSession: URLSession = {
-        let config = URLSessionConfiguration.background(withIdentifier: "com.stellatrix.ehviewer.background")
-        config.isDiscretionary = false
-        config.sessionSendsLaunchEvents = true
-        config.allowsCellularAccess = true
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    }()
-
-    /// 存储下载完成回调
-    var backgroundCompletionHandler: (() -> Void)?
-
-    /// 存储当前下载任务
-    private var activeTasks: [Int: DownloadTaskInfo] = [:]
-    private let tasksLock = NSLock()
-
     /// 防止重复注册后台任务
-    private var isRegistered = false
+    @MainActor private var isRegistered = false
 
-    private override init() {
-        super.init()
-    }
+    private init() {}
 
     // MARK: - Background Task Registration
 
     /// 注册后台任务 (在 App 启动时调用, 仅注册一次)
+    @MainActor
     func registerBackgroundTasks() {
         guard !isRegistered else { return }
         isRegistered = true
@@ -49,17 +32,21 @@ final class BackgroundDownloadManager: NSObject, @unchecked Sendable {
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: downloadTaskIdentifier,
             using: nil
-        ) { [weak self] task in
-            guard let processingTask = task as? BGProcessingTask else { return }
-            self?.handleBackgroundDownload(task: processingTask)
+        ) { @Sendable [weak self] task in
+            guard let self, let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.handleBackgroundDownload(task: processingTask)
         }
 
+        // This identifier was previously registered but did not refresh any
+        // data. Finish any legacy delivery without scheduling another no-op.
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: refreshTaskIdentifier,
             using: nil
-        ) { [weak self] task in
-            guard let refreshTask = task as? BGAppRefreshTask else { return }
-            self?.handleBackgroundRefresh(task: refreshTask)
+        ) { @Sendable task in
+            task.setTaskCompleted(success: task is BGAppRefreshTask)
         }
         #endif
     }
@@ -80,143 +67,67 @@ final class BackgroundDownloadManager: NSObject, @unchecked Sendable {
         #endif
     }
 
-    /// 调度后台刷新任务
-    func scheduleBackgroundRefresh() {
-        #if os(iOS) && !targetEnvironment(simulator)
-        let request = BGAppRefreshTaskRequest(identifier: refreshTaskIdentifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60) // 15分钟后
-
-        do {
-            try BGTaskScheduler.shared.submit(request)
-        } catch {
-            debugLog("Failed to schedule background refresh: \(error)")
-        }
-        #endif
-    }
-
     // MARK: - Task Handlers
 
     #if os(iOS) && !targetEnvironment(simulator)
     private func handleBackgroundDownload(task: BGProcessingTask) {
-        scheduleBackgroundDownload() // 重新调度下次
-
-        task.expirationHandler = {
-            // BGProcessingTask 过期时, 暂停活跃下载 (保留 stateWait 以便恢复)
-            Task {
-                await AppDownloadRuntime.manager.pauseActiveIfNeeded()
+        let run = DownloadBackgroundExecution { outcome in
+            switch outcome {
+            case .completed(let success):
+                task.setTaskCompleted(success: success)
+            case .expired:
+                // Do not self-reschedule a drained/empty queue indefinitely.
+                self.scheduleBackgroundDownload()
+                task.setTaskCompleted(success: false)
             }
-            task.setTaskCompleted(success: false)
         }
-
-        // 恢复下载队列中等待的任务
-        Task {
-            await AppDownloadRuntime.manager.resumeAllWaiting()
-            // 等待当前任务完成或被系统打断
-            // BGProcessingTask 最多有几分钟的执行时间
-            try? await Task.sleep(for: .seconds(2))
-            task.setTaskCompleted(success: true)
-        }
-    }
-
-    private func handleBackgroundRefresh(task: BGAppRefreshTask) {
-        scheduleBackgroundRefresh() // 重新调度
-
-        task.expirationHandler = {
-            task.setTaskCompleted(success: false)
-        }
-
-        // 检查下载状态
-        Task {
-            task.setTaskCompleted(success: true)
-        }
+        task.expirationHandler = { run.expire() }
+        run.start { await AppDownloadRuntime.manager.runPendingBackgroundDownloads() }
     }
     #endif
-
-    private func pauseAllDownloads() {
-        backgroundSession.getAllTasks { tasks in
-            tasks.forEach { $0.suspend() }
-        }
-    }
-
-    // MARK: - Download Methods
-
-    /// 开始下载图片 (后台兼容)
-    func downloadImage(url: URL, to destination: URL, completion: @escaping (Result<URL, Error>) -> Void) {
-        let task = backgroundSession.downloadTask(with: url)
-        let taskInfo = DownloadTaskInfo(destinationURL: destination, completion: completion)
-        tasksLock.lock()
-        activeTasks[task.taskIdentifier] = taskInfo
-        tasksLock.unlock()
-        task.resume()
-    }
 }
 
-// MARK: - URLSessionDownloadDelegate
+// The OS expiration callback can arrive off the main queue. Consume
+// completion under one lock, without invoking any callbacks while locked.
+final class DownloadBackgroundExecution: @unchecked Sendable {
+    enum Outcome: Equatable {
+        case completed(Bool)
+        case expired
+    }
 
-extension BackgroundDownloadManager: URLSessionDownloadDelegate {
+    private let lock = NSLock()
+    private var complete: ((Outcome) -> Void)?
+    private var worker: Task<Void, Never>?
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        tasksLock.lock()
-        let taskInfo = activeTasks[downloadTask.taskIdentifier]
-        tasksLock.unlock()
-        guard let taskInfo else { return }
+    init(complete: @escaping (Outcome) -> Void) {
+        self.complete = complete
+    }
 
-        do {
-            // 如果目标文件已存在，先删除
-            if FileManager.default.fileExists(atPath: taskInfo.destinationURL.path) {
-                try FileManager.default.removeItem(at: taskInfo.destinationURL)
+    @discardableResult
+    func start(_ work: @escaping @Sendable () async -> Bool) -> Task<Void, Never>? {
+        lock.withLock {
+            guard complete != nil, worker == nil else { return nil }
+            let task = Task {
+                let success = if Task.isCancelled { false } else { await work() }
+                self.finish(.completed(success))
             }
-
-            // 确保目录存在
-            let dir = taskInfo.destinationURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-            // 移动文件
-            try FileManager.default.moveItem(at: location, to: taskInfo.destinationURL)
-            taskInfo.completion(.success(taskInfo.destinationURL))
-        } catch {
-            taskInfo.completion(.failure(error))
-        }
-
-        tasksLock.lock()
-        activeTasks.removeValue(forKey: downloadTask.taskIdentifier)
-        tasksLock.unlock()
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        tasksLock.lock()
-        let taskInfo = activeTasks[task.taskIdentifier]
-        tasksLock.unlock()
-        guard let error = error,
-              let taskInfo else { return }
-
-        // 保存 resume data 以支持断点续传
-        if let nsError = error as NSError?,
-           let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
-            // 存储 resume data，下次可以恢复下载
-            let key = "resumeData_\(task.taskIdentifier)"
-            UserDefaults.standard.set(resumeData, forKey: key)
-            debugLog("[BackgroundDownload] 已保存 resume data (\(resumeData.count) bytes)，可断点续传")
-        }
-
-        taskInfo.completion(.failure(error))
-        tasksLock.lock()
-        activeTasks.removeValue(forKey: task.taskIdentifier)
-        tasksLock.unlock()
-    }
-
-    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        // 后台下载完成，通知系统
-        DispatchQueue.main.async { [weak self] in
-            self?.backgroundCompletionHandler?()
-            self?.backgroundCompletionHandler = nil
+            worker = task
+            return task
         }
     }
-}
 
-// MARK: - Download Task Info
+    func expire() {
+        finish(.expired)
+    }
 
-private struct DownloadTaskInfo {
-    let destinationURL: URL
-    let completion: (Result<URL, Error>) -> Void
+    private func finish(_ outcome: Outcome) {
+        let terminal = lock.withLock {
+            let terminal = (completion: complete, worker: worker)
+            complete = nil
+            worker = nil
+            return terminal
+        }
+        if outcome == .expired { terminal.worker?.cancel() }
+        terminal.completion?(outcome)
+    }
 }

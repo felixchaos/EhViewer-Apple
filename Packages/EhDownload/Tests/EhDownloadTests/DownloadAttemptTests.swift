@@ -1160,6 +1160,150 @@ import EhSpider
         #expect(try store.getDownload(gid: gallery.gid) != nil)
     }
 
+    @Test func backgroundGrantWaitsForEveryTransferAndLeavesUserPauseAlone() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let first = fixture(961), second = fixture(962), paused = fixture(963)
+        for (index, gallery) in [first, second, paused].enumerated() {
+            try store.insertDownload(DownloadTaskPersistence.record(for: .init(
+                gallery: gallery, state: gallery.gid == paused.gid ? DownloadManager.stateNone : DownloadManager.stateWait
+            ), date: Date(timeIntervalSince1970: 100 - Double(index))))
+        }
+        let a = HeldTransfer(gid: first.gid), b = HeldTransfer(gid: second.gid)
+        let factory = TransferSequence([a, b])
+        let listener = RecordingListener()
+        let manager = DownloadManager(database: store, directory: root, listener: listener,
+                                      isApplicationActive: { false }, makeTransfer: { _, _, _ in factory.take() })
+        let grant = Task { await manager.runPendingBackgroundDownloads() }
+        await a.waitUntilStarted()
+        #expect(await !manager.runPendingBackgroundDownloads())
+        await a.allowReturn()
+        await b.waitUntilStarted()
+        #expect(await !manager.runPendingBackgroundDownloads())
+        #expect(try store.getDownload(gid: first.gid)?.state == DownloadManager.stateFinish)
+        await b.allowReturn()
+        #expect(await grant.value)
+        #expect(try store.getDownload(gid: second.gid)?.state == DownloadManager.stateFinish)
+        #expect(await manager.getTaskState(gid: paused.gid) == DownloadManager.stateNone)
+        #expect(await listener.started == [first.gid, second.gid])
+    }
+
+    @Test func cancelledBackgroundGrantNeverStartsWaitingWork() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(964)
+        try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: gallery)))
+        let held = HeldTransfer(gid: gallery.gid)
+        await held.allowReturn()
+        let manager = DownloadManager(database: store, directory: root, isApplicationActive: { false },
+                                      makeTransfer: { _, _, _ in held })
+        let success = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await manager.runPendingBackgroundDownloads()
+        }.value
+        #expect(!success)
+        #expect(await !held.hasStarted)
+        #expect(await manager.getTaskState(gid: gallery.gid) == DownloadManager.stateWait)
+    }
+
+    @Test(arguments: [false, true])
+    func expiringBackgroundGrantLeavesFilesAndDoesNotCancelForeground(foreground: Bool) async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(965)
+        try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: gallery)))
+        let initial = HeldTransfer(gid: gallery.gid), resumed = HeldTransfer(gid: gallery.gid)
+        let factory = TransferSequence([initial, resumed])
+        let activation = await SimulatedActivation()
+        let listener = RecordingListener()
+        let manager = DownloadManager(database: store, directory: root, listener: listener,
+                                      isApplicationActive: { activation.isActive },
+                                      makeTransfer: { _, _, _ in factory.take() })
+        let grant = Task { await manager.runPendingBackgroundDownloads() }
+        await initial.waitUntilStarted()
+        let page = manager.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle).appendingPathComponent("00000001.png")
+        let bytes = Data([7, 11, 23])
+        try bytes.write(to: page)
+
+        if foreground { await MainActor.run { activation.isActive = true } }
+        grant.cancel()
+        #expect(await !grant.value)
+        #expect(await manager.getTaskState(gid: gallery.gid) ==
+                (foreground ? DownloadManager.stateDownload : DownloadManager.stateWait))
+        if !foreground {
+            #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateWait)
+            await MainActor.run { activation.isActive = true }
+            await manager.recoverForegroundQueue()
+        }
+        await initial.allowReturn()
+        if !foreground {
+            await resumed.waitUntilStarted()
+            await resumed.allowReturn()
+        }
+        await listener.waitUntilFinished()
+        #expect(await initial.observedCancellation == !foreground)
+        #expect(await listener.started == (foreground ? [gallery.gid] : [gallery.gid, gallery.gid]))
+        #expect(try Data(contentsOf: page) == bytes)
+        #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateFinish)
+    }
+
+    @Test func expirationDuringSettlementDoesNotStartNextBackgroundTransfer() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let first = fixture(966), next = fixture(967)
+        for (index, gallery) in [first, next].enumerated() {
+            try store.insertDownload(DownloadTaskPersistence.record(
+                for: .init(gallery: gallery), date: Date(timeIntervalSince1970: 100 - Double(index))
+            ))
+        }
+        let initial = HeldTransfer(gid: first.gid), queued = HeldTransfer(gid: next.gid)
+        let settlement = HeldTransfer(gid: 0)
+        let factory = TransferSequence([initial, queued])
+        let listener = RecordingListener(beforeFinish: { await settlement.startDownload() })
+        let activation = await SimulatedActivation()
+        let manager = DownloadManager(database: store, directory: root, listener: listener,
+                                      isApplicationActive: { activation.isActive },
+                                      makeTransfer: { _, _, _ in factory.take() })
+        var storage = await manager.observeStorageChanges().makeAsyncIterator()
+        _ = await storage.next()
+        let grant = Task { await manager.runPendingBackgroundDownloads() }
+        await initial.waitUntilStarted()
+        await initial.allowReturn()
+        await settlement.waitUntilStarted()
+        #expect(try store.getDownload(gid: first.gid)?.state == DownloadManager.stateFinish)
+        grant.cancel()
+        #expect(await !grant.value)
+        await settlement.allowReturn()
+        _ = await storage.next()
+        #expect(await manager.getTaskState(gid: next.gid) == DownloadManager.stateWait)
+        #expect(await !queued.hasStarted)
+        await MainActor.run { activation.isActive = true }
+        await manager.recoverForegroundQueue()
+        await queued.waitUntilStarted()
+        await queued.allowReturn()
+        await listener.waitUntilFinished(count: 2)
+        #expect(await listener.successes == [true, true])
+    }
+
+    @Test func backgroundGrantReportsACommittedTransferFailure() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(inMemory: true)
+        let gallery = fixture(968)
+        try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: gallery)))
+        let transfer = HeldTransfer(gid: gallery.gid, pageState: SpiderQueen.stateFailed)
+        await transfer.allowReturn()
+        let manager = DownloadManager(database: store, directory: root, isApplicationActive: { false },
+                                      makeTransfer: { _, _, _ in transfer })
+        #expect(await !manager.runPendingBackgroundDownloads())
+        #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateFailed)
+        #expect(await manager.runPendingBackgroundDownloads()) // Failed rows aren't retried without user input.
+    }
+
     private func fixture(_ gid: Int64) -> GalleryInfo {
         GalleryInfo(gid: gid, token: "neutral", title: "Download fixture \(gid)", pages: 1)
     }
@@ -1192,6 +1336,7 @@ private final class TransferSequence: @unchecked Sendable {
 private actor HeldTransfer: DownloadTransfer {
     private let gid: Int64
     private let lateWriteDirectory: URL?
+    private let pageState: Int
     private weak var delegate: SpiderDelegate?
     private var startedWaiter: CheckedContinuation<Void, Never>?
     private var returnWaiter: CheckedContinuation<Void, Never>?
@@ -1200,9 +1345,10 @@ private actor HeldTransfer: DownloadTransfer {
     private(set) var observedCancellation = false
     private(set) var didWriteLateFile = false
 
-    init(gid: Int64, lateWriteDirectory: URL? = nil) {
+    init(gid: Int64, lateWriteDirectory: URL? = nil, pageState: Int = SpiderQueen.stateFinish) {
         self.gid = gid
         self.lateWriteDirectory = lateWriteDirectory
+        self.pageState = pageState
     }
 
     func setDelegate(_ delegate: SpiderDelegate?) { self.delegate = delegate }
@@ -1252,7 +1398,7 @@ private actor HeldTransfer: DownloadTransfer {
         return info
     }
 
-    func getPageState(_ index: Int) -> Int { SpiderQueen.stateFinish }
+    func getPageState(_ index: Int) -> Int { pageState }
 }
 
 private actor RecordingListener: DownloadListener {

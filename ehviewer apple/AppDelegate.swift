@@ -2,24 +2,15 @@
 //  AppDelegate.swift
 //  ehviewer apple
 //
-//  iOS App Delegate — 处理后台下载回调
+//  iOS App Delegate — 注册后台任务和窗口生命周期
 //
 
 #if os(iOS)
 import UIKit
+import EhDownload
 import EhSettings
 
 class AppDelegate: NSObject, UIApplicationDelegate {
-
-    /// 后台下载完成回调
-    func application(
-        _ application: UIApplication,
-        handleEventsForBackgroundURLSession identifier: String,
-        completionHandler: @escaping () -> Void
-    ) {
-        // 存储完成回调，在 URLSession delegate 中调用
-        BackgroundDownloadManager.shared.backgroundCompletionHandler = completionHandler
-    }
 
     func application(
         _ application: UIApplication,
@@ -29,8 +20,14 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         if EhOfflineUIFixture.enabled { return true }
         #endif
         guard !EhUnitTestHost.isOffline else { return true }
-        // 注册后台任务
         BackgroundDownloadManager.shared.registerBackgroundTasks()
+        // The queue belongs to the application, not any individual scene.
+        // UIApplication posts these even with SwiftUI's scene lifecycle.
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(recoverForegroundDownloads),
+                           name: UIApplication.didBecomeActiveNotification, object: application)
+        center.addObserver(self, selector: #selector(scheduleBackgroundDownloads),
+                           name: UIApplication.didEnterBackgroundNotification, object: application)
         return true
     }
 
@@ -38,12 +35,11 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         DownloadNotificationInbox.shared.discard(sceneIDs: Set(sceneSessions.map(\.persistentIdentifier)))
     }
 
-    func applicationDidEnterBackground(_ application: UIApplication) {
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.enabled { return }
-        #endif
-        guard !EhUnitTestHost.isOffline else { return }
-        // 调度后台下载任务
+    @objc private func recoverForegroundDownloads(_ notification: Notification) {
+        Task { await AppDownloadRuntime.manager.recoverForegroundQueue() }
+    }
+
+    @objc private func scheduleBackgroundDownloads(_ notification: Notification) {
         BackgroundDownloadManager.shared.scheduleBackgroundDownload()
     }
 
