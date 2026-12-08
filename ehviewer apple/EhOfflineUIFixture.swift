@@ -3,6 +3,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import ImageIO
 @_spi(OfflineFixtures) import EhDownload
 import EhCookie
 import EhDatabase
@@ -187,7 +188,8 @@ enum EhOfflineUIFixture {
 
     private static var coverSearchFixtureURL: URL? {
         guard let galleryInfoMode, galleryInfoMode.hasPrefix("cover-search-") else { return nil }
-        return URL(string: "https://eh-offline-fixture.invalid/\(galleryInfoMode).png")
+        let host = galleryInfoMode == "cover-search-fallback" ? "ehgt.org" : "eh-offline-fixture.invalid"
+        return URL(string: "https://\(host)/\(galleryInfoMode).png")
     }
     private static let firstCoverMatch = GalleryInfo(
         gid: 900010019003, token: "eeff112233", title: "First botanical match", pages: 7
@@ -214,6 +216,16 @@ enum EhOfflineUIFixture {
         guard enabled else { return nil }
         guard coverSearchFixtureURL != nil, galleryInfoMode != "cover-search-missing",
               image.starts(with: [0xff, 0xd8, 0xff]) else { throw CoverSearchFixtureError.rejected }
+        if galleryInfoMode == "cover-search-fallback" {
+            // The original fallback is 120px. The preferred cache entry added
+            // after display is 72px; reject it if the search selects it instead.
+            guard let url = coverSearchFixtureURL,
+                  let preferred = URLCache.shared.cachedResponse(for:
+                      ThumbnailImageLoader.request(for: url, site: GallerySiteSession.effectiveSite)),
+                  imageWidth(preferred.data) == 72, imageWidth(image) == 120 else {
+                throw CoverSearchFixtureError.rejected
+            }
+        }
         coverSearchAttempts += 1
         let attempt = coverSearchAttempts
         try await Task.sleep(for: .milliseconds(350))
@@ -244,17 +256,33 @@ enum EhOfflineUIFixture {
     }
 
     private static func seedCoverSearch() {
-        guard let url = coverSearchFixtureURL, let data = coverImageData(for: url),
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                                             headerFields: ["Content-Type": "image/png"]) else { return }
-        var request = URLRequest(url: url)
-        request.setValue(EhURL.host(for: AppSettings.shared.gallerySite), forHTTPHeaderField: "Referer")
-        URLCache.shared.removeCachedResponse(for: request)
-        if galleryInfoMode != "cover-search-missing" {
-            URLCache.shared.storeCachedResponse(.init(response: response, data: data), for: request)
+        guard let url = coverSearchFixtureURL else { return }
+        let site = GallerySiteSession.effectiveSite
+        let preferred = ThumbnailImageLoader.request(for: url, site: site)
+        URLCache.shared.removeCachedResponse(for: preferred)
+        if galleryInfoMode == "cover-search-fallback",
+           let fallback = URL(string: "https://gt1.ehgt.org/cover-search-fallback.png") {
+            storeFixtureCover(coverSearchPNG(width: 120), url: fallback)
+        } else if galleryInfoMode != "cover-search-missing" {
+            storeFixtureCover(coverSearchPNG(width: 120), url: url)
         }
         GalleryCache.shared.putDetail(.init(info: firstCoverMatch))
         GalleryCache.shared.putDetail(.init(info: secondCoverMatch))
+    }
+
+    static func isCoverSearchFixture(_ url: URL) -> Bool { url == coverSearchFixtureURL }
+
+    static func seedPreferredCoverAfterFallbackDisplay(_ receipt: ThumbnailReceipt) {
+        guard galleryInfoMode == "cover-search-fallback",
+              receipt.request.url?.host == "gt1.ehgt.org", let url = coverSearchFixtureURL else { return }
+        storeFixtureCover(coverSearchPNG(width: 72), url: url)
+    }
+
+    private static func storeFixtureCover(_ data: Data, url: URL) {
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                             headerFields: ["Content-Type": "image/png"]) else { return }
+        let request = ThumbnailImageLoader.request(for: url, site: GallerySiteSession.effectiveSite)
+        URLCache.shared.storeCachedResponse(.init(response: response, data: data), for: request)
     }
 
     static var usesRegularDetailToolbar: Bool { galleryInfoMode == "refresh-wide" }
@@ -990,14 +1018,24 @@ enum EhOfflineUIFixture {
                 ])
             }
         }
-        guard enabled, url == coverSearchFixtureURL
+        guard enabled, (galleryInfoMode == "cover-search-missing" && url == coverSearchFixtureURL)
                 || (ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1"
                     && url == coverPreviewFixtureURL) else { return nil }
+        return coverSearchPNG(width: 120)
+    }
+
+    private static func imageWidth(_ data: Data) -> Int? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        return properties[kCGImagePropertyPixelWidth] as? Int
+    }
+
+    private static func coverSearchPNG(width: CGFloat) -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        return UIGraphicsImageRenderer(size: CGSize(width: 120, height: 200), format: format).pngData { ctx in
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: 200), format: format).pngData { ctx in
             UIColor.systemBlue.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 200))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: 200))
             UIColor.white.setFill()
             ctx.fill(CGRect(x: 20, y: 25, width: 80, height: 150))
         }

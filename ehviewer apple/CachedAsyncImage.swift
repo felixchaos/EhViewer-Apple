@@ -8,6 +8,7 @@
 
 import SwiftUI
 import ImageIO
+import CryptoKit
 import EhAPI
 import EhModels
 import EhSettings
@@ -20,16 +21,64 @@ import UIKit
 /// 内存图片缓存 — 避免重复解码已下载的图片
 private final class ThumbnailMemoryCache: @unchecked Sendable {
     static let shared = ThumbnailMemoryCache()
-    private let cache = NSCache<NSURL, PlatformImage>()
+    private final class Box: NSObject {
+        let value: LoadedThumbnail
+        init(_ value: LoadedThumbnail) { self.value = value }
+    }
+    private nonisolated final class Key: NSObject {
+        let request: URLRequest
+        let context: CloudFavoriteContext?
+
+        init(_ request: URLRequest, context: CloudFavoriteContext?) {
+            self.request = request
+            self.context = context
+        }
+
+        override var hash: Int {
+            var hash = Hasher()
+            hash.combine(request.url)
+            hash.combine(request.value(forHTTPHeaderField: "Referer"))
+            hash.combine(context)
+            return hash.finalize()
+        }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? Key else { return false }
+            return request.url == other.request.url
+                && request.value(forHTTPHeaderField: "Referer") == other.request.value(forHTTPHeaderField: "Referer")
+                && context == other.context
+        }
+    }
+
+    private let cache = NSCache<Key, Box>()
     private init() {
         cache.countLimit = 200
         cache.totalCostLimit = 50 * 1024 * 1024  // 50MB
     }
-    func get(_ url: URL) -> PlatformImage? { cache.object(forKey: url as NSURL) }
-    func set(_ image: PlatformImage, for url: URL) {
-        let cost = image.size.width * image.size.height * 4
-        cache.setObject(image, forKey: url as NSURL, cost: Int(cost))
+    func get(_ request: URLRequest, context: CloudFavoriteContext?) -> LoadedThumbnail? {
+        cache.object(forKey: Key(request, context: context))?.value
     }
+
+    func set(_ loaded: LoadedThumbnail, for request: URLRequest, context: CloudFavoriteContext?) {
+        let size = loaded.image.size
+        cache.setObject(Box(loaded), forKey: Key(request, context: context), cost: Int(size.width * size.height * 4))
+    }
+}
+
+/// A small receipt for the exact encoded image that produced a displayed bitmap.
+nonisolated struct ThumbnailReceipt: Hashable, Sendable {
+    let request: URLRequest
+    let digest: Data
+
+    init(request: URLRequest, encoded: Data) {
+        self.request = request
+        self.digest = Data(SHA256.hash(data: encoded))
+    }
+}
+
+nonisolated struct LoadedThumbnail {
+    let image: PlatformImage
+    let receipt: ThumbnailReceipt
 }
 
 /// 离主线程的降采样解码
@@ -44,8 +93,9 @@ enum ThumbnailDecoder {
     /// 取一个宽松值保证清晰度，同时避免把 4000px 原图整张解进内存。
     static let defaultMaxPixel: CGFloat = 1200
 
-    static func decode(_ data: Data, maxPixel: CGFloat = defaultMaxPixel) async -> PlatformImage? {
-        await Task.detached(priority: .userInitiated) {
+    static func decode(_ data: Data, for request: URLRequest, maxPixel: CGFloat = defaultMaxPixel) async -> LoadedThumbnail? {
+        guard !Task.isCancelled else { return nil }
+        let loaded = await Task.detached(priority: .userInitiated) { () -> LoadedThumbnail? in
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
                 return nil
             }
@@ -59,15 +109,19 @@ enum ThumbnailDecoder {
                 source, 0, options as CFDictionary
             ) else {
                 // GIF 等 ImageIO 缩略图失败的格式回退到整图解码
-                return PlatformImage(data: data)
+                return PlatformImage(data: data).map {
+                    LoadedThumbnail(image: $0, receipt: ThumbnailReceipt(request: request, encoded: data))
+                }
             }
             #if os(macOS)
-            return NSImage(cgImage: cgImage,
+            let image = NSImage(cgImage: cgImage,
                            size: NSSize(width: cgImage.width, height: cgImage.height))
             #else
-            return UIImage(cgImage: cgImage)
+            let image = UIImage(cgImage: cgImage)
             #endif
+            return LoadedThumbnail(image: image, receipt: ThumbnailReceipt(request: request, encoded: data))
         }.value
+        return Task.isCancelled ? nil : loaded
     }
 }
 
@@ -81,6 +135,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let animatedContentMode: ContentMode
     let intrinsicContentMode: ((CGSize) -> ContentMode)?
     let failureMessage: String?
+    let onAccepted: ((ThumbnailReceipt) -> Void)?
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
@@ -91,6 +146,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         animatedContentMode: ContentMode = .fill,
         intrinsicContentMode: ((CGSize) -> ContentMode)? = nil,
         failureMessage: String? = nil,
+        onAccepted: ((ThumbnailReceipt) -> Void)? = nil,
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
     ) {
@@ -100,28 +156,31 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         self.animatedContentMode = animatedContentMode
         self.intrinsicContentMode = intrinsicContentMode
         self.failureMessage = failureMessage
+        self.onAccepted = onAccepted
         self.content = content
         self.placeholder = placeholder
     }
 
     var body: some View {
-        let site = AppSettings.shared.gallerySite
-        imageContent(site: site)
-            .id(ImageRequestIdentity(url: url, site: site, fixCoverLink: fixCoverLink))
+        let site = GallerySiteSession.effectiveSite
+        let context = GalleryActionService.shared.cloudFavoriteContext
+        imageContent(site: site, context: context)
+            .id(ImageRequestIdentity(url: url, site: site, fixCoverLink: fixCoverLink, context: context))
     }
 
     private struct ImageRequestIdentity: Hashable {
         let url: URL?
         let site: EhSite
         let fixCoverLink: Bool
+        let context: CloudFavoriteContext
     }
 
     // Reset the image/retry state itself when the request changes, not just the placeholder task.
-    private func imageContent(site: EhSite) -> some View {
+    private func imageContent(site: EhSite, context: CloudFavoriteContext) -> some View {
         ThumbnailImageContent(
-            url: url, site: site, fixCoverLink: fixCoverLink, showProgress: showProgress,
+            url: url, site: site, context: context, fixCoverLink: fixCoverLink, showProgress: showProgress,
             animatedContentMode: animatedContentMode, intrinsicContentMode: intrinsicContentMode,
-            failureMessage: failureMessage,
+            failureMessage: failureMessage, onAccepted: onAccepted,
             content: content, placeholder: placeholder
         )
     }
@@ -130,11 +189,13 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
 private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
     let url: URL?
     let site: EhSite
+    let context: CloudFavoriteContext
     let fixCoverLink: Bool
     let showProgress: Bool
     let animatedContentMode: ContentMode
     let intrinsicContentMode: ((CGSize) -> ContentMode)?
     let failureMessage: String?
+    let onAccepted: ((ThumbnailReceipt) -> Void)?
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var image: PlatformImage?
@@ -203,10 +264,14 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if let fixture = EhOfflineUIFixture.coverImageData(for: url) {
-            let loaded = await ThumbnailDecoder.decode(fixture)
-            guard !Task.isCancelled else { return }
-            image = loaded
-            hasFailed = loaded == nil
+            let request = ThumbnailImageLoader.request(for: url, site: site)
+            accept(await ThumbnailDecoder.decode(fixture, for: request))
+            return
+        }
+        if EhOfflineUIFixture.isCoverSearchFixture(url) {
+            accept(await ThumbnailImageLoader.load(url: url, site: site, fixCoverLink: fixCoverLink, context: context) { _ in
+                throw CancellationError()
+            })
             return
         }
         if EhOfflineUIFixture.interceptPreview(url) {
@@ -215,10 +280,14 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
         }
         #endif
 
-        let loaded = await ThumbnailImageLoader.load(url: url, site: site, fixCoverLink: fixCoverLink)
-        guard !Task.isCancelled else { return }
-        image = loaded
+        accept(await ThumbnailImageLoader.load(url: url, site: site, fixCoverLink: fixCoverLink, context: context))
+    }
+
+    private func accept(_ loaded: LoadedThumbnail?) {
+        guard !Task.isCancelled, context == GalleryActionService.shared.cloudFavoriteContext else { return }
+        image = loaded?.image
         hasFailed = loaded == nil
+        if let receipt = loaded?.receipt { onAccepted?(receipt) }
     }
 }
 
@@ -230,56 +299,57 @@ enum ThumbnailImageLoader {
         url: URL,
         site: EhSite,
         fixCoverLink: Bool,
+        context: CloudFavoriteContext? = nil,
         fetch: Fetch = { try await EhAPI.shared.thumbnailData(for: $0) }
-    ) async -> PlatformImage? {
-        let requests = thumbnailRequests(url: url, site: site, fixCoverLink: fixCoverLink)
+    ) async -> LoadedThumbnail? {
+        let requests = ThumbnailRequestPolicy.candidates(for: url, site: site, fixLink: fixCoverLink)
+            .map { request(for: $0, site: site) }
 
-        for (target, request) in requests {
+        for request in requests {
             guard !Task.isCancelled else { return nil }
-            if let cached = ThumbnailMemoryCache.shared.get(target) { return cached }
-            if let cached = URLCache.shared.cachedResponse(for: request),
-               let decoded = await ThumbnailDecoder.decode(cached.data) {
+            if let cached = ThumbnailMemoryCache.shared.get(request, context: context) { return cached }
+            if let data = cachedData(for: request),
+               let loaded = await ThumbnailDecoder.decode(data, for: request) {
                 guard !Task.isCancelled else { return nil }
-                ThumbnailMemoryCache.shared.set(decoded, for: target)
-                return decoded
+                ThumbnailMemoryCache.shared.set(loaded, for: request, context: context)
+                return loaded
             }
         }
 
-        for (target, request) in requests {
+        for request in requests {
             guard !Task.isCancelled else { return nil }
-            if let decoded = await downloadImage(request: request, fetch: fetch) {
+            if let loaded = await downloadImage(request: request, fetch: fetch) {
                 guard !Task.isCancelled else { return nil }
-                ThumbnailMemoryCache.shared.set(decoded, for: target)
-                return decoded
+                ThumbnailMemoryCache.shared.set(loaded, for: request, context: context)
+                return loaded
             }
         }
         return nil
     }
 
-    /// Look up the same cached request used by the displayed cover; never fetch another image here.
-    static func cachedCoverData(url: URL, site: EhSite, fixCoverLink: Bool) -> Data? {
-        for (_, request) in thumbnailRequests(url: url, site: site, fixCoverLink: fixCoverLink) {
-            if let response = URLCache.shared.cachedResponse(for: request),
-               let http = response.response as? HTTPURLResponse,
-               (200...299).contains(http.statusCode), !response.data.isEmpty {
-                return response.data
-            }
-        }
-        return nil
+    /// The selected entry can be evicted or replaced while a decoded bitmap
+    /// remains mounted. Neither case authorizes using another image.
+    nonisolated static func cachedCoverData(for receipt: ThumbnailReceipt) -> Data? {
+        guard let bytes = cachedData(for: receipt.request), bytes.count <= 12 * 1024 * 1024,
+              Data(SHA256.hash(data: bytes)) == receipt.digest else { return nil }
+        return bytes
     }
 
-    private static func thumbnailRequests(url: URL, site: EhSite, fixCoverLink: Bool) -> [(URL, URLRequest)] {
-        let candidates = ThumbnailRequestPolicy.candidates(for: url, site: site, fixLink: fixCoverLink)
-        let referer = EhURL.host(for: site)
-        return candidates.map { target in
-            var request = URLRequest(url: target, cachePolicy: .useProtocolCachePolicy)
-            request.setValue(referer, forHTTPHeaderField: "Referer")
-            return (target, request)
-        }
+    private nonisolated static func cachedData(for request: URLRequest) -> Data? {
+        guard let response = URLCache.shared.cachedResponse(for: request),
+              let http = response.response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode), !response.data.isEmpty else { return nil }
+        return response.data
+    }
+
+    static func request(for target: URL, site: EhSite) -> URLRequest {
+        var request = URLRequest(url: target, cachePolicy: .useProtocolCachePolicy)
+        request.setValue(EhURL.host(for: site), forHTTPHeaderField: "Referer")
+        return request
     }
 
     /// 网络下载单个 URL — 带重试
-    private static func downloadImage(request: URLRequest, fetch: Fetch) async -> PlatformImage? {
+    private static func downloadImage(request: URLRequest, fetch: Fetch) async -> LoadedThumbnail? {
         let maxRetries = 3
         for attempt in 0..<maxRetries {
             guard !Task.isCancelled else { return nil }
@@ -293,7 +363,7 @@ enum ThumbnailImageLoader {
                     return nil
                 }
 
-                guard let img = await ThumbnailDecoder.decode(data), !Task.isCancelled else { return nil }
+                guard let img = await ThumbnailDecoder.decode(data, for: request), !Task.isCancelled else { return nil }
                 URLCache.shared.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
                 return img
             } catch is CancellationError {

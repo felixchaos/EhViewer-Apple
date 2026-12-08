@@ -751,6 +751,22 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    @MainActor func testCoverSearchUsesTheDisplayedFallbackAfterPreferredCacheArrives() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("cover-search-fallback")
+        let entry = try openCoverSearchDetail(app)
+        entry.tap()
+        let match = app.buttons["cover-search-result-900010019003"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 8), app.debugDescription)
+        app.navigationBars["封面搜索"].buttons.firstMatch.tap()
+        XCTAssertTrue(entry.isHittable)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor func testCoverSearchRetiresPendingPaginationOnAccountSwitch() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -774,6 +790,7 @@ final class DetailTagLayoutUITests: XCTestCase {
 
         app.navigationBars["封面搜索"].buttons.firstMatch.tap()
         XCTAssertTrue(entry.isHittable)
+        waitForCoverSearchEnablement(entry)
         entry.tap()
         XCTAssertTrue(fresh.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(original.exists)
@@ -822,7 +839,13 @@ final class DetailTagLayoutUITests: XCTestCase {
         let scroll = app.scrollViews.firstMatch
         for _ in 0..<6 where !entry.isHittable { scroll.swipeUp() }
         XCTAssertTrue(entry.isHittable, app.debugDescription)
+        waitForCoverSearchEnablement(entry)
         return entry
+    }
+
+    @MainActor private func waitForCoverSearchEnablement(_ entry: XCUIElement) {
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: entry)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 8), .completed)
     }
 
     @MainActor func testGalleryVersionSheetCancelAndOpenPreserveOriginal() throws {

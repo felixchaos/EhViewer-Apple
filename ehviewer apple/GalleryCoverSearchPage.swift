@@ -6,17 +6,9 @@ import EhAPI
 import EhSettings
 
 struct GalleryCoverSearchRoute: Hashable {
-    let url: URL
+    let receipt: ThumbnailReceipt
     let site: EhSite
-    let fixCoverLink: Bool
     let context: CloudFavoriteContext
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(url)
-        hasher.combine(site)
-        hasher.combine(fixCoverLink)
-        hasher.combine(context.generation)
-    }
 }
 
 private enum GalleryCoverSearchImage {
@@ -169,11 +161,10 @@ struct GalleryCoverSearchPage: View {
     }
 
     private func loadFirstPage() async throws -> GalleryListResult {
-        guard let cached = ThumbnailImageLoader.cachedCoverData(
-            url: route.url, site: route.site, fixCoverLink: route.fixCoverLink),
-            let image = await Task.detached(priority: .userInitiated, operation: {
-                GalleryCoverSearchImage.jpeg(from: cached)
-            }).value else { throw GalleryCoverSearchSession.Failure.missingCover }
+        let receipt = route.receipt
+        guard let image = await Task.detached(priority: .userInitiated, operation: {
+                  ThumbnailImageLoader.cachedCoverData(for: receipt).flatMap(GalleryCoverSearchImage.jpeg(from:))
+              }).value else { throw GalleryCoverSearchSession.Failure.missingCover }
         // JPEG preparation suspends; never start an upload for a retired route.
         guard !Task.isCancelled, sessionIsCurrent else { throw CancellationError() }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)

@@ -153,6 +153,14 @@ struct GalleryDetailView: View {
     }
     @State private var navigation = GalleryDetailNavigation()
     @State private var readerLaunch: ReaderLaunch?
+    private struct DisplayedCover {
+        let source: URL
+        let context: CloudFavoriteContext
+        let fixCoverLink: Bool
+        let receipt: ThumbnailReceipt
+    }
+
+    @State private var displayedCover: DisplayedCover?
     @State private var coverPreview: CoverPreview?
     @State private var showAllTags = false
     @State private var ratingRoute: GalleryRatingRoute?
@@ -264,11 +272,12 @@ struct GalleryDetailView: View {
                     Divider()
                     HStack(spacing: 0) {
                         similarityAction(GallerySimilarity.resolve(detail))
-                        if detail.info.gid > 0, let url = detailCoverURL {
+                        if detail.info.gid > 0, detailCoverURL != nil {
                             Button {
-                                openDetailChild(.coverSearch(.init(url: url, site: GallerySiteSession.effectiveSite,
-                                    fixCoverLink: AppSettings.shared.fixThumbUrl,
-                                    context: GalleryActionService.shared.cloudFavoriteContext)))
+                                guard let currentCover = currentDisplayedCover else { return }
+                                openDetailChild(.coverSearch(.init(
+                                    receipt: currentCover.receipt, site: GallerySiteSession.effectiveSite,
+                                    context: currentCover.context)))
                             } label: {
                                 Label("封面搜索", systemImage: "photo.badge.magnifyingglass")
                                     .font(EhFont.body)
@@ -278,6 +287,7 @@ struct GalleryDetailView: View {
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(EhColor.accent)
+                            .disabled(currentDisplayedCover == nil)
                             .accessibilityIdentifier("gallery-detail-cover-search")
                         }
                     }
@@ -306,6 +316,12 @@ struct GalleryDetailView: View {
                     }
                 }
             }
+        }
+        .onChange(of: detailCoverURL) { _, url in
+            if displayedCover?.source != url { displayedCover = nil }
+        }
+        .onChange(of: AppSettings.shared.fixThumbUrl) { _, fix in
+            if displayedCover?.fixCoverLink != fix { displayedCover = nil }
         }
         #if os(iOS)
         .fullScreenCover(item: $coverPreview) { cover in
@@ -483,6 +499,13 @@ struct GalleryDetailView: View {
         }.first
     }
 
+    private var currentDisplayedCover: DisplayedCover? {
+        guard let cover = displayedCover, cover.source == detailCoverURL,
+              cover.context == GalleryActionService.shared.cloudFavoriteContext,
+              cover.fixCoverLink == AppSettings.shared.fixThumbUrl else { return nil }
+        return cover
+    }
+
     private var headerGallery: GalleryInfo {
         guard var info = vm.detail?.info else { return gallery }
         if info.title?.isEmpty != false { info.title = gallery.title }
@@ -498,7 +521,18 @@ struct GalleryDetailView: View {
                 Button {
                     coverPreview = CoverPreview(url: url)
                 } label: {
-                    EhCoverThumbnail(url: url.absoluteString, size: coverSize, cornerRadius: 8)
+                    let context = GalleryActionService.shared.cloudFavoriteContext
+                    let fixCoverLink = AppSettings.shared.fixThumbUrl
+                    EhCoverThumbnail(url: url.absoluteString, size: coverSize, cornerRadius: 8) { receipt in
+                        guard context == GalleryActionService.shared.cloudFavoriteContext,
+                              fixCoverLink == AppSettings.shared.fixThumbUrl,
+                              url == detailCoverURL else { return }
+                        displayedCover = DisplayedCover(source: url, context: context,
+                                                       fixCoverLink: fixCoverLink, receipt: receipt)
+                        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                        EhOfflineUIFixture.seedPreferredCoverAfterFallbackDisplay(receipt)
+                        #endif
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("查看封面")

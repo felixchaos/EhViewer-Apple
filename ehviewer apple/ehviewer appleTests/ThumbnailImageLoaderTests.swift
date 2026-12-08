@@ -22,7 +22,7 @@ struct ThumbnailImageLoaderTests {
         }
         defer { recorded.forEach { URLCache.shared.removeCachedResponse(for: $0) } }
 
-        #expect(image?.size.width == 1)
+        #expect(image?.image.size.width == 1)
         #expect(recorded.compactMap { $0.url?.host } == ["ehgt.org", "gt1.ehgt.org"])
         #expect(recorded.allSatisfy { $0.value(forHTTPHeaderField: "Referer") == "https://e-hentai.org/" })
         #expect(recorded.first.flatMap { URLCache.shared.cachedResponse(for: $0) } == nil)
@@ -41,6 +41,31 @@ struct ThumbnailImageLoaderTests {
         #expect(image == nil)
         #expect(recorded.compactMap(\.url) == [url])
         #expect(recorded.first.flatMap { URLCache.shared.cachedResponse(for: $0) } == nil)
+    }
+
+    @Test func coverSearchUsesOnlyTheBytesOfTheAcceptedFallback() async throws {
+        let url = try #require(URL(string: "https://ehgt.org/w/\(UUID().uuidString).png"))
+        let preferred = ThumbnailImageLoader.request(for: url, site: .eHentai)
+        let loaded = await ThumbnailImageLoader.load(url: url, site: .eHentai, fixCoverLink: false) { req in
+            let fallback = req.url?.host == "gt1.ehgt.org"
+            return (fallback ? png : Data(), try response(req, status: fallback ? 200 : 404))
+        }
+        let receipt = try #require(loaded?.receipt)
+        #expect(receipt.request.url?.host == "gt1.ehgt.org")
+        let changed = png + Data([0x00])
+        defer {
+            URLCache.shared.removeCachedResponse(for: preferred)
+            URLCache.shared.removeCachedResponse(for: receipt.request)
+        }
+
+        URLCache.shared.storeCachedResponse(.init(response: try response(preferred, status: 200), data: changed), for: preferred)
+        #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == png)
+
+        URLCache.shared.storeCachedResponse(.init(response: try response(receipt.request, status: 200), data: changed),
+                                           for: receipt.request)
+        #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == nil)
+        URLCache.shared.removeCachedResponse(for: receipt.request)
+        #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == nil)
     }
 
     private func response(_ req: URLRequest, status: Int) throws -> HTTPURLResponse {
