@@ -199,7 +199,7 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var image: PlatformImage?
-    @State private var isLoading = false
+    @State private var activeLoad: UUID?
     @State private var hasFailed = false
     @State private var retry = 0
 
@@ -245,7 +245,7 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
             } else {
                 ZStack {
                     placeholder()
-                    if isLoading && showProgress {
+                    if activeLoad != nil && showProgress {
                         ProgressView()
                             .frame(width: 24, height: 24)
                     }
@@ -257,21 +257,22 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
 
     private func load() async {
         guard let url else { return }
-        // 如果已经有图片或正在加载，跳过
-        guard image == nil, !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+        guard image == nil, !Task.isCancelled else { return }
+        // SwiftUI can remount before a canceled load returns. The new task
+        // must subscribe, and only its own completion may update the cell.
+        let id = UUID()
+        activeLoad = id
+        defer { if activeLoad == id { activeLoad = nil } }
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if let fixture = EhOfflineUIFixture.coverImageData(for: url) {
             let request = ThumbnailImageLoader.request(for: url, site: site)
-            accept(await ThumbnailDecoder.decode(fixture, for: request))
+            accept(await ThumbnailDecoder.decode(fixture, for: request), id: id)
             return
         }
         if EhOfflineUIFixture.isCoverSearchFixture(url) {
-            accept(await ThumbnailImageLoader.load(url: url, site: site, fixCoverLink: fixCoverLink, context: context) { _ in
-                throw CancellationError()
-            })
+            accept(await ThumbnailImageLoader.offline.load(
+                url: url, site: site, fixCoverLink: fixCoverLink, context: context), id: id)
             return
         }
         if EhOfflineUIFixture.interceptPreview(url) {
@@ -280,11 +281,11 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
         }
         #endif
 
-        accept(await ThumbnailImageLoader.load(url: url, site: site, fixCoverLink: fixCoverLink, context: context))
+        accept(await ThumbnailImageLoader.shared.load(url: url, site: site, fixCoverLink: fixCoverLink, context: context), id: id)
     }
 
-    private func accept(_ loaded: LoadedThumbnail?) {
-        guard !Task.isCancelled, context == GalleryActionService.shared.cloudFavoriteContext else { return }
+    private func accept(_ loaded: LoadedThumbnail?, id: UUID) {
+        guard !Task.isCancelled, activeLoad == id, context == GalleryActionService.shared.cloudFavoriteContext else { return }
         image = loaded?.image
         hasFailed = loaded == nil
         if let receipt = loaded?.receipt { onAccepted?(receipt) }
@@ -292,23 +293,83 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
 }
 
 @MainActor
-enum ThumbnailImageLoader {
+final class ThumbnailImageLoader {
     typealias Fetch = (URLRequest) async throws -> (Data, URLResponse)
 
-    static func load(
-        url: URL,
-        site: EhSite,
-        fixCoverLink: Bool,
-        context: CloudFavoriteContext? = nil,
-        fetch: Fetch = { try await EhAPI.shared.thumbnailData(for: $0) }
+    static let shared = ThumbnailImageLoader { try await EhAPI.shared.thumbnailData(for: $0) }
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    static let offline = ThumbnailImageLoader { _ in throw CancellationError() }
+    #endif
+
+    private nonisolated struct Key: Hashable, Sendable {
+        // Share only an equivalent ordered request plan and current account/site.
+        let requests: [URLRequest]
+        let site: EhSite
+        let context: CloudFavoriteContext?
+    }
+
+    private struct Flight {
+        let id: UUID
+        let work: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<LoadedThumbnail?, Never>]
+    }
+
+    private let fetch: Fetch
+    private var flights: [Key: Flight] = [:]
+
+    init(fetch: @escaping Fetch) { self.fetch = fetch }
+
+    func load(
+        url: URL, site: EhSite, fixCoverLink: Bool, context: CloudFavoriteContext? = nil
     ) async -> LoadedThumbnail? {
         let requests = ThumbnailRequestPolicy.candidates(for: url, site: site, fixLink: fixCoverLink)
-            .map { request(for: $0, site: site) }
+            .map { Self.request(for: $0, site: site) }
+        let key = Key(requests: requests, site: site, context: context)
+        let consumer = UUID()
+        let loaded: LoadedThumbnail? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                if flights[key] != nil {
+                    flights[key]?.waiters[consumer] = continuation
+                    return
+                }
+                let flightID = UUID()
+                let work = Task {
+                    let result = await self.resolve(key)
+                    self.finish(key, flightID: flightID, result: result)
+                }
+                flights[key] = Flight(id: flightID, work: work, waiters: [consumer: continuation])
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel(key, consumer: consumer) }
+        }
+        return Task.isCancelled ? nil : loaded
+    }
 
+    private func finish(_ key: Key, flightID: UUID, result: LoadedThumbnail?) {
+        guard let flight = flights[key], flight.id == flightID else { return }
+        flights.removeValue(forKey: key)
+        for waiter in flight.waiters.values { waiter.resume(returning: result) }
+    }
+
+    private func cancel(_ key: Key, consumer: UUID) {
+        guard let waiter = flights[key]?.waiters.removeValue(forKey: consumer) else { return }
+        if flights[key]?.waiters.isEmpty == true {
+            let abandoned = flights.removeValue(forKey: key)
+            abandoned?.work.cancel()
+        }
+        waiter.resume(returning: nil)
+    }
+
+    var activeConsumers: Int { flights.values.reduce(0) { $0 + $1.waiters.count } }
+
+    private func resolve(_ key: Key) async -> LoadedThumbnail? {
+        let requests = key.requests
+        let context = key.context
         for request in requests {
             guard !Task.isCancelled else { return nil }
             if let cached = ThumbnailMemoryCache.shared.get(request, context: context) { return cached }
-            if let data = cachedData(for: request),
+            if let data = Self.cachedData(for: request),
                let loaded = await ThumbnailDecoder.decode(data, for: request) {
                 guard !Task.isCancelled else { return nil }
                 ThumbnailMemoryCache.shared.set(loaded, for: request, context: context)
@@ -318,7 +379,7 @@ enum ThumbnailImageLoader {
 
         for request in requests {
             guard !Task.isCancelled else { return nil }
-            if let loaded = await downloadImage(request: request, fetch: fetch) {
+            if let loaded = await downloadImage(request: request) {
                 guard !Task.isCancelled else { return nil }
                 ThumbnailMemoryCache.shared.set(loaded, for: request, context: context)
                 return loaded
@@ -349,7 +410,7 @@ enum ThumbnailImageLoader {
     }
 
     /// 网络下载单个 URL — 带重试
-    private static func downloadImage(request: URLRequest, fetch: Fetch) async -> LoadedThumbnail? {
+    private func downloadImage(request: URLRequest) async -> LoadedThumbnail? {
         let maxRetries = 3
         for attempt in 0..<maxRetries {
             guard !Task.isCancelled else { return nil }

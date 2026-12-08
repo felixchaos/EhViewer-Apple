@@ -15,11 +15,12 @@ struct ThumbnailImageLoaderTests {
     @Test func publicCoverFallsBackAndDecodesAfterBaseReturns404() async throws {
         let url = try #require(URL(string: "https://ehgt.org/w/\(UUID().uuidString).png"))
         var recorded = [URLRequest]()
-        let image = await ThumbnailImageLoader.load(url: url, site: .eHentai, fixCoverLink: false) { req in
+        let loader = ThumbnailImageLoader { req in
             recorded.append(req)
             let isFallback = req.url?.host == "gt1.ehgt.org"
             return (isFallback ? png : Data(), try response(req, status: isFallback ? 200 : 404))
         }
+        let image = await loader.load(url: url, site: .eHentai, fixCoverLink: false)
         defer { recorded.forEach { URLCache.shared.removeCachedResponse(for: $0) } }
 
         #expect(image?.image.size.width == 1)
@@ -31,11 +32,12 @@ struct ThumbnailImageLoaderTests {
     @Test func existingNumberedCoverNeverRetriesAnotherHostWhenFixIsOff() async throws {
         let url = try #require(URL(string: "https://gt2.ehgt.org/w/\(UUID().uuidString).png"))
         var recorded = [URLRequest]()
-        let image = await ThumbnailImageLoader.load(url: url, site: .eHentai, fixCoverLink: false) { req in
+        let loader = ThumbnailImageLoader { req in
             recorded.append(req)
             // Even a valid bitmap in a 404 should neither display nor cache.
             return (png, try response(req, status: 404))
         }
+        let image = await loader.load(url: url, site: .eHentai, fixCoverLink: false)
         defer { recorded.forEach { URLCache.shared.removeCachedResponse(for: $0) } }
 
         #expect(image == nil)
@@ -46,10 +48,11 @@ struct ThumbnailImageLoaderTests {
     @Test func coverSearchUsesOnlyTheBytesOfTheAcceptedFallback() async throws {
         let url = try #require(URL(string: "https://ehgt.org/w/\(UUID().uuidString).png"))
         let preferred = ThumbnailImageLoader.request(for: url, site: .eHentai)
-        let loaded = await ThumbnailImageLoader.load(url: url, site: .eHentai, fixCoverLink: false) { req in
+        let loader = ThumbnailImageLoader { req in
             let fallback = req.url?.host == "gt1.ehgt.org"
             return (fallback ? png : Data(), try response(req, status: fallback ? 200 : 404))
         }
+        let loaded = await loader.load(url: url, site: .eHentai, fixCoverLink: false)
         let receipt = try #require(loaded?.receipt)
         #expect(receipt.request.url?.host == "gt1.ehgt.org")
         let changed = png + Data([0x00])
@@ -66,6 +69,110 @@ struct ThumbnailImageLoaderTests {
         #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == nil)
         URLCache.shared.removeCachedResponse(for: receipt.request)
         #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == nil)
+    }
+
+    @Test func equivalentConsumersShareARequestAndOneCanLeave() async throws {
+        let url = try fixtureURL()
+        let source = HeldSource()
+        let loader = ThumbnailImageLoader(fetch: source.fetch)
+        let a = Task { await loader.load(url: url, site: .eHentai, fixCoverLink: false) }
+        let b = Task { await loader.load(url: url, site: .eHentai, fixCoverLink: false) }
+        defer { a.cancel(); b.cancel(); source.finishAll() }
+
+        try await requireState { source.entries.count == 1 && loader.activeConsumers == 2 }
+        a.cancel()
+        try await requireState { loader.activeConsumers == 1 }
+        #expect(await a.value == nil)
+        source.finish(0, bytes: png)
+        let result = await b.value
+        #expect(result?.receipt.request.url == url)
+        #expect(source.entries.count == 1)
+    }
+
+    @Test func lastConsumerLetsAReplacementFinishBeforeOldTransportReturns() async throws {
+        let url = try fixtureURL()
+        let source = HeldSource()
+        let loader = ThumbnailImageLoader(fetch: source.fetch)
+        let abandoned = Task { await loader.load(url: url, site: .eHentai, fixCoverLink: false) }
+        defer { abandoned.cancel(); source.finishAll() }
+        try await requireState { source.entries.count == 1 }
+        abandoned.cancel()
+        try await requireState { loader.activeConsumers == 0 }
+        #expect(await abandoned.value == nil)
+
+        let replacement = Task { await loader.load(url: url, site: .eHentai, fixCoverLink: false) }
+        defer { replacement.cancel() }
+        try await requireState { source.entries.count == 2 && loader.activeConsumers == 1 }
+        source.finish(1, bytes: png)
+        let result = await replacement.value
+        let receipt = try #require(result?.receipt)
+        #expect(source.entries[0].continuation != nil)
+        source.finish(0, bytes: png + Data([0]))
+        try await requireState { source.returned.count == 2 }
+        #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == png)
+    }
+
+    @Test func separateAccountGenerationsNeverJoinAFlight() async throws {
+        let url = try fixtureURL()
+        let source = HeldSource()
+        let loader = ThumbnailImageLoader(fetch: source.fetch)
+        let a = CloudFavoriteContext(generation: UUID(), siteID: EhSite.eHentai.rawValue)
+        let b = CloudFavoriteContext(generation: UUID(), siteID: EhSite.eHentai.rawValue)
+        let one = Task { await loader.load(url: url, site: .eHentai, fixCoverLink: false, context: a) }
+        let two = Task { await loader.load(url: url, site: .eHentai, fixCoverLink: false, context: b) }
+        defer { one.cancel(); two.cancel(); source.finishAll() }
+        try await requireState { source.entries.count == 2 && loader.activeConsumers == 2 }
+        source.finish(0, bytes: png)
+        source.finish(1, bytes: png)
+        #expect(await one.value != nil)
+        #expect(await two.value != nil)
+    }
+
+    private func fixtureURL() throws -> URL {
+        try #require(URL(string: "https://thumbnail-test.invalid/\(UUID().uuidString).png"))
+    }
+
+    private func requireState(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(condition(), "Timed out waiting for thumbnail request ownership")
+    }
+
+    @MainActor private final class HeldSource {
+        struct Entry {
+            var continuation: CheckedContinuation<(Data, URLResponse), any Error>?
+            let request: URLRequest
+        }
+        private(set) var entries: [Entry] = []
+        private(set) var returned: Set<Int> = []
+
+        func fetch(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            let index = entries.count
+            defer { returned.insert(index) }
+            return try await withCheckedThrowingContinuation {
+                entries.append(.init(continuation: $0, request: request))
+            }
+        }
+
+        func finish(_ index: Int, bytes: Data) {
+            guard let continuation = entries[index].continuation,
+                  let url = entries[index].request.url,
+                  let response = HTTPURLResponse(url: url, statusCode: 200,
+                                                 httpVersion: nil, headerFields: ["Content-Type": "image/png"]) else { return }
+            entries[index].continuation = nil
+            continuation.resume(returning: (bytes, response))
+        }
+
+        func finishAll() {
+            for index in entries.indices {
+                let entry = entries[index]
+                entries[index].continuation = nil
+                entry.continuation?.resume(throwing: CancellationError())
+                URLCache.shared.removeCachedResponse(for: entry.request)
+            }
+        }
     }
 
     private func response(_ req: URLRequest, status: Int) throws -> HTTPURLResponse {
