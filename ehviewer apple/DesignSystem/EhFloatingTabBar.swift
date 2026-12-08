@@ -16,6 +16,7 @@
 #if os(iOS)
 
 import SwiftUI
+import UIKit
 
 /// 让被推入的页面声明「这一屏不要底部导航条」。
 ///
@@ -240,90 +241,211 @@ private struct EhWorkspaceChromeClipShape: Shape {
     }
 }
 
+private struct WorkspaceChromeScrollSample: Equatable {
+    let offset: CGFloat
+    let viewport: CGSize
+    let insets: UIEdgeInsets
+
+    init(rawOffset: CGFloat, viewport: CGSize, contentHeight: CGFloat, insets: UIEdgeInsets) {
+        self.viewport = viewport
+        self.insets = insets
+        let limit = max(0, contentHeight + insets.top + insets.bottom - viewport.height)
+        // Releasing overscroll is not a reverse drag.
+        offset = min(max(0, rawOffset + insets.top), limit)
+    }
+
+    func sameLayout(as other: Self) -> Bool {
+        abs(viewport.height - other.viewport.height) < 1 &&
+            abs(viewport.width - other.viewport.width) < 1 &&
+            abs(insets.top - other.insets.top) < 1 && abs(insets.bottom - other.insets.bottom) < 1
+    }
+}
+
 private struct EhTabBarAutoHideModifier: ViewModifier {
     let enabled: Bool
     let fillsWindow: Bool
     @Environment(\.ehTabBarDriverActive) private var driverIsActive
     @Environment(\.ehTabBarScrollVisibility) private var visibility
+    @Environment(\.ehFloatingTabBarClearance) private var tabBarClearance
     @State private var owner = UUID()
-    @State private var lastOffset: CGFloat?
-    @State private var isUserScrolling = false
+    // Per-input bookkeeping is not view state. Only a changed visibility
+    // decision should invalidate the surrounding SwiftUI chrome.
+    private final class Movement {
+        var lastOffset: CGFloat?
+        var isUserScrolling = false
+    }
+    @State private var movement = Movement()
 
-    private struct ScrollSample: Equatable {
-        let offset: CGFloat
-        let viewportHeight: CGFloat
-        let topInset: CGFloat
-        let bottomInset: CGFloat
-
-        func sameLayout(as other: Self) -> Bool {
-            abs(viewportHeight - other.viewportHeight) < 1 &&
-                abs(topInset - other.topInset) < 1 && abs(bottomInset - other.bottomInset) < 1
-        }
+    private var active: Bool {
+        enabled && driverIsActive && visibility != nil && (fillsWindow || tabBarClearance > 0)
     }
 
-    private var active: Bool { enabled && driverIsActive && visibility != nil }
+    private var usesNativeScrollGeometry: Bool {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled,
+           ProcessInfo.processInfo.environment["EH_FIXTURE_LEGACY_CHROME_SCROLL"] == "1" { return false }
+        #endif
+        if #available(iOS 18, *) { return true }
+        return false
+    }
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content.onScrollGeometryChange(for: ScrollSample.self) { geometry in
-                // Bound overscroll; releasing a bounce must not count as
-                // scrolling in the opposite direction.
-                let maxOffset = max(0, geometry.contentSize.height + geometry.contentInsets.top
-                                    + geometry.contentInsets.bottom - geometry.containerSize.height)
-                return ScrollSample(offset: min(max(0, geometry.contentOffset.y + geometry.contentInsets.top), maxOffset),
-                                    viewportHeight: geometry.containerSize.height, topInset: geometry.contentInsets.top,
-                                    bottomInset: geometry.contentInsets.bottom)
-            } action: { old, next in
-                recordOffset(next.offset, previous: old.offset, viewportChanged: !next.sameLayout(as: old))
-            }
-            .onScrollPhaseChange { _, phase in
-                isUserScrolling = phase == .interacting || phase == .decelerating
-                if !isUserScrolling { lastOffset = nil }
-            }
+        scrollingContent(content)
             .onChange(of: active) { _, _ in clear() }
             .onDisappear {
-                // A pushed detail still leaves the Browse source mounted.
-                // Blowing away its chrome decision resizes the list before
-                // the interactive pop can reveal the original viewport.
-                if fillsWindow && active {
-                    lastOffset = nil
-                    isUserScrolling = false
-                } else {
-                    clear()
-                }
+                // Preserve the retained viewport behind detail during a pop.
+                if fillsWindow && active { resetMovement() }
+                else { clear() }
+            }
+    }
+
+    @ViewBuilder
+    private func scrollingContent(_ content: Content) -> some View {
+        if #available(iOS 18, *), usesNativeScrollGeometry {
+            content.onScrollGeometryChange(for: WorkspaceChromeScrollSample.self) { geometry in
+                WorkspaceChromeScrollSample(rawOffset: geometry.contentOffset.y, viewport: geometry.containerSize,
+                                            contentHeight: geometry.contentSize.height,
+                                            insets: UIEdgeInsets(top: geometry.contentInsets.top, left: 0,
+                                                                 bottom: geometry.contentInsets.bottom, right: 0))
+            } action: { old, next in
+                recordSample(from: old, to: next, userInitiated: movement.isUserScrolling)
+            }
+            .onScrollPhaseChange { _, phase in
+                movement.isUserScrolling = phase == .interacting || phase == .decelerating
+                if !movement.isUserScrolling { movement.lastOffset = nil }
             }
         } else {
-            content
+            content.overlay {
+                if active {
+                    WorkspaceLegacyChromeScroll { old, next, userInitiated in
+                        recordSample(from: old, to: next, userInitiated: userInitiated)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
         }
     }
 
-    private func recordOffset(_ offset: CGFloat, previous: CGFloat, viewportChanged: Bool) {
+    private func recordSample(from old: WorkspaceChromeScrollSample, to next: WorkspaceChromeScrollSample,
+                              userInitiated: Bool) {
+        let offset = next.offset
+        let previous = old.offset
+        let viewportChanged = !next.sameLayout(as: old)
         guard active else { return }
         if offset < 40, !viewportChanged {
-            lastOffset = offset
+            movement.lastOffset = offset
             visibility?.setHidden(false, owner: owner)
             return
         }
         // Ignore programmatic reselect/restore and layout shifts caused by
         // collapsing the header or changing the container's insets.
-        guard isUserScrolling && !viewportChanged else {
-            lastOffset = offset
+        guard userInitiated && !viewportChanged else {
+            movement.lastOffset = offset
             return
         }
         // Seed a movement anchor before gating on distance. A short, slow
         // reverse drag may update by only a few points per frame; comparing
         // each sample to the prior frame would never reach the threshold.
-        if lastOffset == nil { lastOffset = previous }
-        let delta = offset - (lastOffset ?? previous)
+        if movement.lastOffset == nil { movement.lastOffset = previous }
+        let delta = offset - (movement.lastOffset ?? previous)
         guard abs(delta) > 12 else { return }
-        lastOffset = offset
+        movement.lastOffset = offset
         visibility?.setHidden(delta > 0, owner: owner, fillsWindow: fillsWindow)
     }
 
+    private func resetMovement() {
+        movement.lastOffset = nil
+        movement.isUserScrolling = false
+    }
+
     private func clear() {
-        lastOffset = nil
+        resetMovement()
         visibility?.setHidden(false, owner: owner)
+    }
+}
+
+/// iOS 17 has no SwiftUI scroll phase API. Observe the existing UIKit
+/// viewport instead; do not add a recognizer or change its delegate.
+private struct WorkspaceLegacyChromeScroll: UIViewRepresentable {
+    let report: (WorkspaceChromeScrollSample, WorkspaceChromeScrollSample, Bool) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.report = report
+        probe.scheduleBinding()
+    }
+
+    static func dismantleUIView(_ probe: Probe, coordinator: ()) {
+        probe.report = nil
+        probe.disconnect()
+    }
+
+    final class Probe: UIView {
+        var report: ((WorkspaceChromeScrollSample, WorkspaceChromeScrollSample, Bool) -> Void)?
+        private weak var scroll: UIScrollView?
+        private var observation: NSKeyValueObservation?
+        private var previous: WorkspaceChromeScrollSample?
+        private var bindingScheduled = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { scheduleBinding() }
+            else { disconnect() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if scroll == nil { scheduleBinding() }
+        }
+
+        func scheduleBinding() {
+            guard window != nil, !bindingScheduled, report != nil else { return }
+            bindingScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                bindingScheduled = false
+                bind()
+            }
+        }
+
+        private func bind() {
+            guard report != nil, let candidate = WorkspaceNativeScrollViewport.resolve(from: self) else {
+                disconnect()
+                return
+            }
+            guard scroll !== candidate else { return }
+            disconnect()
+            scroll = candidate
+            previous = sample(candidate)
+            observation = candidate.observe(\.contentOffset, options: [.new]) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.scrollDidMove(view) }
+            }
+        }
+
+        func disconnect() {
+            observation = nil
+            previous = nil
+            scroll = nil
+        }
+
+        private func sample(_ view: UIScrollView) -> WorkspaceChromeScrollSample {
+            WorkspaceChromeScrollSample(rawOffset: view.contentOffset.y, viewport: view.bounds.size,
+                                        contentHeight: view.contentSize.height, insets: view.adjustedContentInset)
+        }
+
+        private func scrollDidMove(_ view: UIScrollView) {
+            guard view === scroll, view.window === window, let old = previous else { return }
+            let next = sample(view)
+            previous = next
+            guard old != next else { return }
+            report?(old, next, view.isDragging || view.isDecelerating)
+        }
     }
 }
 
@@ -371,7 +493,9 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
     @State private var isHiddenByDestination = false
     @State private var scrollVisibility = EhTabBarScrollVisibility()
 
-    private var enablesScrollChrome: Bool { isEnabled && !voiceOverEnabled }
+    // The wide shell has no floating tabs, but Browse still uses this
+    // visibility owner for its search row and category controls.
+    private var enablesScrollChrome: Bool { !voiceOverEnabled }
     private var shouldHide: Bool {
         !isEnabled || isHiddenByDestination || (enablesScrollChrome && scrollVisibility.hiddenOwner != nil)
     }

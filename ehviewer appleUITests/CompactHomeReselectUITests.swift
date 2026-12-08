@@ -2,7 +2,18 @@ import XCTest
 
 final class CompactHomeReselectUITests: XCTestCase {
     @MainActor func testRetappingHomeScrollsTheCurrentSearchWithoutReloading() throws {
+        try checkRetappingHomeScrollsTheCurrentSearchWithoutReloading(legacy: false)
+    }
+
+    @MainActor func testLegacyChromeRetappingHomeScrollsTheCurrentSearchWithoutReloading() throws {
+        try checkRetappingHomeScrollsTheCurrentSearchWithoutReloading(legacy: true)
+    }
+
+    @MainActor private func checkRetappingHomeScrollsTheCurrentSearchWithoutReloading(legacy: Bool) throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_CHROME_SCROLL"] = "1" }
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_HOME_RESELECT"] = "1"
         app.launch()
@@ -73,8 +84,18 @@ final class CompactHomeReselectUITests: XCTestCase {
     }
 
     @MainActor func testShortBrowseListAndSearchEditorKeepChromeReachable() throws {
+        try checkShortBrowseListAndSearchEditorKeepChromeReachable(legacy: false)
+    }
+
+    @MainActor func testLegacyChromeShortListAndSearchEditorRemainReachable() throws {
+        try checkShortBrowseListAndSearchEditorKeepChromeReachable(legacy: true)
+    }
+
+    @MainActor private func checkShortBrowseListAndSearchEditorKeepChromeReachable(legacy: Bool) throws {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_CHROME_SCROLL"] = "1" }
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
@@ -101,6 +122,58 @@ final class CompactHomeReselectUITests: XCTestCase {
         lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
         waitUntil(search, isHittable: true)
         XCTAssertEqual(search.value as? String, "fixture", "Scrolling the active editor must not clear focus or text.")
+    }
+
+    @MainActor func testLegacyWideBrowseRevealsSearchAndMenuWithoutAddingTabs() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HOME_RESELECT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LEGACY_CHROME_SCROLL"] = "1"
+        app.launch()
+
+        let menu = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let search = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题")).firstMatch
+        let bar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs")
+        let categories = app.buttons.matching(NSPredicate(format: "label == %@", "热门"))
+        waitUntilAny(menu, isHittable: true, description: "Wide navigation menu")
+        XCTAssertFalse(bar.firstMatch.exists)
+        waitUntil(search, isHittable: true)
+        search.tap()
+        search.typeText("offlineretap\n")
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Reselect result 1, request ")).firstMatch
+        let applied = app.textFields.matching(NSPredicate(format: "value == %@", "offlineretap"))
+        waitUntil(first, isHittable: true)
+        func verticalDrag(from: CGFloat, to: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: from))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: to))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        // XCUIApplication.swipeUp() can be interpreted as a horizontal
+        // category gesture by the landscape simulator. Keep both points
+        // inside the gallery viewport and assert scroll content survived.
+        verticalDrag(from: 0.78, to: 0.31)
+        verticalDrag(from: 0.78, to: 0.31)
+        waitUntil(first, isHittable: false)
+        let rows = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Reselect result "))
+        waitUntilAny(rows, isHittable: true, description: "Scrolled results still in the same source")
+        waitUntilAny(menu, isHittable: false, description: "Collapsed wide menu")
+        waitUntilAny(categories, isHittable: false, description: "Collapsed wide categories")
+        waitUntilAny(applied, isHittable: false, description: "Collapsed wide search")
+        verticalDrag(from: 0.43, to: 0.62)
+        waitUntilAny(menu, isHittable: true, description: "Wide menu after a short reverse drag")
+        waitUntilAny(categories, isHittable: true, description: "Wide categories after reverse")
+        waitUntilAny(applied, isHittable: true, description: "Same search after reverse")
+        waitUntil(first, isHittable: false)
+        XCTAssertFalse(bar.firstMatch.exists)
+        menu.allElementsBoundByIndex.first(where: \.isHittable)?.tap()
+        let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        app.buttons["Close Navigation Menu"].firstMatch.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 6))
+        waitUntilAny(applied, isHittable: true, description: "Same search after drawer dismissal")
     }
 
     @MainActor func testDetailAndReaderStillKeepApplicationTabsOutOfTheWay() throws {

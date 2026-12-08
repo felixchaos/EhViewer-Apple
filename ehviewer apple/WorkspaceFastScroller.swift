@@ -167,19 +167,10 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         }
 
         private func bindViewport() {
-            guard let window, bounds.width > 0, bounds.height > hitHeight + 2 * edgeInset else { return }
-            let measured = convert(bounds, to: window)
-            var branch: UIView = self
-            while let parent = branch.superview, parent !== window {
-                // Start at the nearest ancestor, look only in sibling branches,
-                // and require a geometric match. Never bind another retained tab.
-                for sibling in parent.subviews where sibling !== branch {
-                    if let candidate = findViewport(in: sibling, matching: measured, window: window) {
-                        connect(to: candidate)
-                        return
-                    }
-                }
-                branch = parent
+            guard bounds.height > hitHeight + 2 * edgeInset else { return }
+            if let candidate = WorkspaceNativeScrollViewport.resolve(from: self) {
+                connect(to: candidate)
+                return
             }
             disconnect()
         }
@@ -198,29 +189,6 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
                 ]
             }
             layoutThumb()
-        }
-
-        private func matches(_ candidate: UIScrollView, _ measured: CGRect, window: UIWindow) -> Bool {
-            guard candidate.isScrollEnabled else { return false }
-            let frame = candidate.convert(candidate.bounds, to: window)
-            let overlap = measured.intersection(frame)
-            // UIKit can extend under the safe insets while the thumb's SwiftUI
-            // overlay stops before them. Still reject another or nested viewport.
-            let insetAllowance = max(24, window.safeAreaInsets.top + window.safeAreaInsets.bottom + 2)
-            return !overlap.isNull && overlap.width >= measured.width * 0.85
-                && overlap.height >= measured.height * 0.96
-                && frame.height <= measured.height + insetAllowance
-        }
-
-        private func findViewport(in node: UIView, matching measured: CGRect, window: UIWindow) -> UIScrollView? {
-            guard !node.isHidden, node.alpha > 0.01 else { return nil }
-            if let candidate = node as? UIScrollView {
-                return matches(candidate, measured, window: window) ? candidate : nil
-            }
-            for child in node.subviews {
-                if let target = findViewport(in: child, matching: measured, window: window) { return target }
-            }
-            return nil
         }
 
         private var limits: ClosedRange<CGFloat>? {
@@ -304,5 +272,46 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         override func accessibilityIncrement() { adjust?(0.1) }
         override func accessibilityDecrement() { adjust?(-0.1) }
     }
+}
+/// Locate only the measured viewport adjacent to an overlay, not an
+/// underlying retained tab, another window, or a nested scroll control.
+@MainActor
+enum WorkspaceNativeScrollViewport {
+    static func resolve(from anchor: UIView) -> UIScrollView? {
+        guard let window = anchor.window, anchor.bounds.width > 0, anchor.bounds.height > 0 else { return nil }
+        let measured = anchor.convert(anchor.bounds, to: window)
+        var branch = anchor
+        while let parent = branch.superview, parent !== window {
+            for sibling in parent.subviews where sibling !== branch {
+                if let viewport = findViewport(in: sibling, matching: measured, window: window) { return viewport }
+            }
+            branch = parent
+        }
+        return nil
+    }
+
+    private static func matches(_ candidate: UIScrollView, _ measured: CGRect, window: UIWindow) -> Bool {
+        guard candidate.isScrollEnabled else { return false }
+        let frame = candidate.convert(candidate.bounds, to: window)
+        let overlap = measured.intersection(frame)
+        // UIKit can extend under the safe insets while the thumb's SwiftUI
+        // overlay stops before them. Still reject another or nested viewport.
+        let insetAllowance = max(24, window.safeAreaInsets.top + window.safeAreaInsets.bottom + 2)
+        return !overlap.isNull && overlap.width >= measured.width * 0.85
+            && overlap.height >= measured.height * 0.96
+            && frame.height <= measured.height + insetAllowance
+    }
+
+    private static func findViewport(in node: UIView, matching measured: CGRect, window: UIWindow) -> UIScrollView? {
+        guard !node.isHidden, node.alpha > 0.01 else { return nil }
+        if let candidate = node as? UIScrollView {
+            return matches(candidate, measured, window: window) ? candidate : nil
+        }
+        for child in node.subviews {
+            if let target = findViewport(in: child, matching: measured, window: window) { return target }
+        }
+        return nil
+    }
+
 }
 #endif

@@ -78,7 +78,7 @@ struct GalleryListView: View {
     #endif
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     #if os(iOS)
-    @Environment(\.ehTabBarScrollVisibility) private var compactScrollVisibility
+    @Environment(\.ehTabBarScrollVisibility) private var browseChromeVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.galleryViewportSize) private var galleryViewport
     @Environment(\.ehOpenBrowseDrawer) private var openBrowseDrawer
@@ -512,9 +512,9 @@ struct GalleryListView: View {
         }
     }
 
-    private var hidesCompactBrowseHeader: Bool {
+    private var hidesBrowseChrome: Bool {
         #if os(iOS)
-        browseSource != nil && !isSearchFocused && compactScrollVisibility?.fillsWindow == true
+        browseSource != nil && !isSearchFocused && browseChromeVisibility?.fillsWindow == true
         #else
         false
         #endif
@@ -526,7 +526,7 @@ struct GalleryListView: View {
             // 顶部横向切页 — 首页/订阅/热门/排行。
             // 这四者是同一类内容的不同数据源，放在同一层级横向切换；
             // 此前热门与排行要经「更多」标签页二级跳转才能到达。
-            if !hidesCompactBrowseHeader, let browseSource {
+            if !hidesBrowseChrome, let browseSource {
                 EhTopTabs(
                     items: BrowseSource.allCases.map { ($0, $0.title) },
                     selection: browseSource
@@ -535,7 +535,7 @@ struct GalleryListView: View {
 
             // 排行榜的时间范围。挂在切页条下面而不是另起一屏，
             // 是因为它和「首页/订阅/热门」是同一层级的数据源筛选。
-            if !hidesCompactBrowseHeader, let toplistPeriod {
+            if !hidesBrowseChrome, let toplistPeriod {
                 EhFilterPills(
                     items: Self.toplistPeriods.map { ($0.tl, $0.title) },
                     selection: toplistPeriod
@@ -580,7 +580,7 @@ struct GalleryListView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // 搜索栏 (全宽，置于内容顶部)
-                if !hidesOwnSearchBar && !hidesCompactBrowseHeader {
+                if !hidesOwnSearchBar && !hidesBrowseChrome {
                     searchBarView
                 }
 
@@ -593,7 +593,7 @@ struct GalleryListView: View {
                 withSearchFocusPanel { compactListBody }
             }
             #if os(iOS)
-            .animation(reduceBrowseMotion ? nil : .easeInOut(duration: 0.22), value: hidesCompactBrowseHeader)
+            .animation(reduceBrowseMotion ? nil : .easeInOut(duration: 0.22), value: hidesBrowseChrome)
             #endif
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             .navigationDestination(for: StandaloneListFixture.self) { _ in
@@ -911,7 +911,7 @@ struct GalleryListView: View {
             captureListViewport($0, wide: true)
         }
         .accessibilityIdentifier("gallery-responsive-list")
-        .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
+        .ignoresSafeArea(.container, edges: hidesBrowseChrome ? [.top, .bottom] : [])
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
@@ -1062,7 +1062,7 @@ struct GalleryListView: View {
         .listStyle(.plain)
         .ehThemeListBackground(appearance)
         #if os(iOS)
-        .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
+        .ignoresSafeArea(.container, edges: hidesBrowseChrome ? [.top, .bottom] : [])
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
@@ -1129,7 +1129,7 @@ struct GalleryListView: View {
             }
         }
         .accessibilityIdentifier("gallery-waterfall-scroll")
-        .ignoresSafeArea(.container, edges: hidesCompactBrowseHeader ? [.top, .bottom] : [])
+        .ignoresSafeArea(.container, edges: hidesBrowseChrome ? [.top, .bottom] : [])
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
