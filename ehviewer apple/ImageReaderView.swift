@@ -1359,11 +1359,9 @@ struct ImageReaderView: View {
     }
 
     private func exportPage(_ index: Int, to destination: ReaderPageExportSession.Destination) {
-        pageExports.begin(page: index, destination: destination, load: { [vm] page in
+        pageExports.begin(page: index, destination: destination) { [vm] page in
             await vm.pageExport(page)
-        }, unavailable: {
-            EhToast.failure("未找到原图。刷新本页后重试。")
-        })
+        }
     }
 
     #if os(iOS)

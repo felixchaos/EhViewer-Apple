@@ -30,7 +30,7 @@ final class EhToastCenter {
     private var seq = 0
     private var dismissTask: Task<Void, Never>?
 
-    private init() {}
+    init() {}
 
     func show(_ text: String, kind: Toast.Kind = .info) {
         seq += 1
@@ -52,14 +52,14 @@ final class EhToastCenter {
 
 /// 便捷入口：`EhToast.success("已添加至收藏")`
 enum EhToast {
-    @MainActor static func success(_ text: String) {
+    @MainActor static func success(_ text: String, in center: EhToastCenter = .shared) {
         Haptics.success()
-        EhToastCenter.shared.show(text, kind: .success)
+        center.show(text, kind: .success)
     }
 
-    @MainActor static func failure(_ text: String) {
+    @MainActor static func failure(_ text: String, in center: EhToastCenter = .shared) {
         Haptics.error()
-        EhToastCenter.shared.show(text, kind: .failure)
+        center.show(text, kind: .failure)
     }
 
     @MainActor static func info(_ text: String) {
@@ -68,7 +68,8 @@ enum EhToast {
 }
 
 private struct EhToastHost: ViewModifier {
-    @State private var center = EhToastCenter.shared
+    let center: EhToastCenter
+    let dismissOnTap: Bool
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
@@ -91,7 +92,7 @@ private struct EhToastHost: ViewModifier {
                 .padding(.bottom, EhSize.tabBarHeight + EhSize.tabBarBottomInset + 14)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .onTapGesture { center.dismiss() }
-                .allowsHitTesting(true)
+                .allowsHitTesting(dismissOnTap)
             }
         }
         // 提示是纯反馈，不该拦住下面的列表
@@ -116,8 +117,12 @@ private struct EhToastHost: ViewModifier {
 }
 
 extension View {
-    /// 挂在根视图上，全 App 共用一个提示层
-    func ehToastHost() -> some View {
-        modifier(EhToastHost())
+    /// Use the same feedback rendering for the root or a presentation that
+    /// owns feedback independently of the covered workspace.
+    @MainActor func ehToastHost(
+        center: EhToastCenter = .shared,
+        dismissOnTap: Bool = true
+    ) -> some View {
+        modifier(EhToastHost(center: center, dismissOnTap: dismissOnTap))
     }
 }

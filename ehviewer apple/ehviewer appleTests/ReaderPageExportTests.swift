@@ -88,20 +88,20 @@ struct ReaderPageExportTests {
         let firstLoad = try #require(session.begin(page: 2, destination: .file, load: {
             #expect($0 == 2)
             return source
-        }, unavailable: { Issue.record("Expected a source page.") }))
-        #expect(session.begin(page: 1, destination: .file, load: { _ in nil }, unavailable: {}) == nil)
+        }))
+        #expect(session.begin(page: 1, destination: .file, load: { _ in nil }) == nil)
         await firstLoad.value
         let first = try #require(session.file)
         #expect(first.source.filename == "43-3.gif")
         session.dismissFilePresentation(first.id)
         #expect(session.file?.isPresented == false)
         #expect(session.file?.source.bytes == Self.gif)
-        #expect(session.begin(page: 1, destination: .file, load: { _ in nil }, unavailable: {}) == nil)
+        #expect(session.begin(page: 1, destination: .file, load: { _ in nil }) == nil)
         #expect(session.finishFile(first.id))
 
         let secondLoad = try #require(session.begin(page: 1, destination: .file, load: { page in
             ReaderPageExport(bytes: Self.gif, gid: 43, page: page)
-        }, unavailable: { Issue.record("Expected a source page.") }))
+        }))
         await secondLoad.value
         let second = try #require(session.file)
         session.dismissFilePresentation(first.id)
@@ -124,14 +124,14 @@ struct ReaderPageExportTests {
                 entered.continuation.yield(())
             }
             return source
-        }, unavailable: { Issue.record("Retired work published a failure.") }))
+        }))
         var startup = entered.stream.makeAsyncIterator()
         _ = await startup.next()
         first.retire()
         let reopened = try #require(first.begin(page: 1, destination: .file, load: { page in
             ReaderPageExport(bytes: Self.gif, gid: 43, page: page)
-        }, unavailable: {}))
-        let otherWork = try #require(other.begin(page: 2, destination: .file, load: { _ in source }, unavailable: {}))
+        }))
+        let otherWork = try #require(other.begin(page: 2, destination: .file, load: { _ in source }))
         release?.resume()
         await old.value
         await reopened.value
@@ -143,23 +143,45 @@ struct ReaderPageExportTests {
         #expect(other.file?.isPresented == true)
     }
 
+    @Test func feedbackBelongsToTheReaderAndClearsWhenTheReaderCloses() async throws {
+        let owner = ReaderPageExportSession()
+        let other = ReaderPageExportSession()
+        let missing = try #require(owner.begin(page: 0, destination: .file, load: { _ in nil }))
+        await missing.value
+        #expect(owner.feedback.current?.text == "未找到原图。刷新本页后重试。")
+        #expect(other.feedback.current == nil)
+        owner.retire()
+        #expect(owner.feedback.current == nil)
+
+        let secondAttempt = try #require(owner.begin(page: 0, destination: .file, load: { _ in nil }))
+        await secondAttempt.value
+        #expect(owner.feedback.current?.kind == .failure)
+        let page = try #require(ReaderPageExport(bytes: Self.gif, gid: 43, page: 0))
+        let ready = try #require(owner.begin(page: 0, destination: .file, load: { _ in page }))
+        #expect(owner.feedback.current == nil)
+        await ready.value
+        let id = try #require(owner.file?.id)
+        #expect(!owner.finishFile(UUID()))
+        #expect(owner.file?.id == id)
+        owner.retire()
+        #expect(owner.feedback.current == nil)
+    }
+
     #if os(iOS)
     @Test func shareAndFilesCannotPresentAtTheSameTime() async throws {
         let session = ReaderPageExportSession()
         let source = try #require(ReaderPageExport(bytes: Self.gif, gid: 43, page: 2))
-        let task = try #require(session.begin(page: 2, destination: .share, load: { _ in source }, unavailable: {}))
+        let task = try #require(session.begin(page: 2, destination: .share, load: { _ in source }))
         await task.value
         #expect(session.share?.id == source.id)
-        #expect(session.begin(page: 1, destination: .file, load: { _ in nil }, unavailable: {}) == nil)
+        #expect(session.begin(page: 1, destination: .file, load: { _ in nil }) == nil)
         session.finishShare(UUID())
         #expect(session.share?.id == source.id)
         session.finishShare(source.id)
         #expect(session.share == nil)
-        var reportedUnavailable = false
-        let missing = try #require(session.begin(page: 1, destination: .file, load: { _ in nil },
-                                                 unavailable: { reportedUnavailable = true }))
+        let missing = try #require(session.begin(page: 1, destination: .file, load: { _ in nil }))
         await missing.value
-        #expect(reportedUnavailable)
+        #expect(session.feedback.current?.kind == .failure)
         #expect(session.file == nil)
     }
     #endif

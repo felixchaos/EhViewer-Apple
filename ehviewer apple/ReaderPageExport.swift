@@ -111,6 +111,9 @@ final class ReaderPageExportSession {
     }
 
     private var state = State.idle
+    // The reader is a separate presentation on iOS. Export feedback belongs
+    // to this session, not to the root toast layer behind it.
+    let feedback = EhToastCenter()
     @ObservationIgnored private var work: Task<Void, Never>?
 
     var file: FileRequest? {
@@ -127,9 +130,9 @@ final class ReaderPageExportSession {
 
     @discardableResult
     func begin(page: Int, destination: Destination,
-               load: @escaping @MainActor (Int) async -> ReaderPageExport?,
-               unavailable: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+               load: @escaping @MainActor (Int) async -> ReaderPageExport?) -> Task<Void, Never>? {
         guard case .idle = state else { return nil }
+        feedback.dismiss()
         let id = UUID()
         state = .working(id)
         let task = Task { [weak self] in
@@ -139,7 +142,7 @@ final class ReaderPageExportSession {
             guard let source else {
                 state = .idle
                 work = nil
-                unavailable()
+                EhToast.failure("未找到原图。刷新本页后重试。", in: feedback)
                 return
             }
             switch destination {
@@ -149,9 +152,15 @@ final class ReaderPageExportSession {
             case .share:
                 state = .share(source)
             case .photos:
-                await ReaderPagePhotos.save(source)
-                guard isWorking(id) else { return }
+                let result = await ReaderPagePhotos.save(source)
+                guard !Task.isCancelled, isWorking(id) else { return }
                 state = .idle
+                switch result {
+                case .saved: EhToast.success("已保存到相册", in: feedback)
+                case .denied: EhToast.failure("无相册添加权限。可存储到文件。", in: feedback)
+                case .failed: EhToast.failure("保存到相册失败。可存储到文件。", in: feedback)
+                case nil: break
+                }
             #endif
             }
             work = nil
@@ -189,6 +198,7 @@ final class ReaderPageExportSession {
         work?.cancel()
         work = nil
         state = .idle
+        feedback.dismiss()
     }
 }
 
@@ -205,11 +215,13 @@ struct ReaderPageExportPresentation: ViewModifier {
             set: { if !$0, let id = file?.id { session.dismissFilePresentation(id) } }
         )
         let document = file.map { ReaderPageExportDocument($0.source) }
-        let files = content.fileExporter(isPresented: presented, document: document,
+        let files = content
+            .ehToastHost(center: session.feedback, dismissOnTap: false)
+            .fileExporter(isPresented: presented, document: document,
                                          contentTypes: [file?.source.type ?? .image],
                                          defaultFilename: file?.source.basename) { result in
             guard let id = file?.id, session.finishFile(id) else { return }
-            if case .failure = result { EhToast.failure("无法存储图片") }
+            if case .failure = result { EhToast.failure("无法存储图片", in: session.feedback) }
         } onCancellation: {
             guard let id = file?.id, session.finishFile(id) else { return }
             onFileCancellation()
@@ -250,14 +262,17 @@ struct ReaderPageShareSheet: UIViewControllerRepresentable {
 }
 
 @MainActor enum ReaderPagePhotos {
-    static func save(_ export: ReaderPageExport) async {
-        guard !Task.isCancelled else { return }
+    enum Outcome {
+        case saved
+        case denied
+        case failed
+    }
+
+    static func save(_ export: ReaderPageExport) async -> Outcome? {
+        guard !Task.isCancelled else { return nil }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard !Task.isCancelled else { return }
-        guard status == .authorized || status == .limited else {
-            EhToast.failure("无相册访问权限")
-            return
-        }
+        guard !Task.isCancelled else { return nil }
+        guard status == .authorized || status == .limited else { return .denied }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let options = PHAssetResourceCreationOptions()
@@ -265,9 +280,9 @@ struct ReaderPageShareSheet: UIViewControllerRepresentable {
                 options.uniformTypeIdentifier = export.type.identifier
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, data: export.bytes, options: options)
             }
-            if !Task.isCancelled { EhToast.success("已保存到相册") }
+            return .saved
         } catch {
-            if !Task.isCancelled { EhToast.failure("保存到相册失败。可存储到文件。") }
+            return .failed
         }
     }
 }
