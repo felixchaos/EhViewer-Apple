@@ -153,6 +153,7 @@ struct EhViewerApp: App {
             }
             #if os(iOS)
             .modifier(ScreenRotationSceneBridge())
+            .modifier(SwitcherPrivacySceneBridge())
             #endif
         }
         #if os(macOS)

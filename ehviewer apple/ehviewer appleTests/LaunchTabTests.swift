@@ -607,3 +607,48 @@ struct SubscriptionTagStoreTests {
         #expect(!f.store.snapshot.isMutating)
     }
 }
+
+#if os(iOS)
+@MainActor
+struct SwitcherPrivacyTests {
+    @Test func coversOnlyTheBoundWindowAndRemovesTheMaskWithoutTakingFocus() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 620)
+        let presentation = UIView(frame: window.bounds)
+        window.addSubview(presentation)
+        let originalKey = scene.windows.first(where: \.isKeyWindow)
+        let shield = SwitcherPrivacyWindowShield()
+
+        shield.bind(window, enabled: false)
+        shield.transition(nil, inactive: true, enabled: true)
+        #expect(window.subviews.last === presentation)
+        shield.transition(scene, inactive: true, enabled: false)
+        #expect(window.subviews.last === presentation)
+
+        shield.transition(scene, inactive: true, enabled: true)
+        let cover = try #require(window.subviews.last)
+        #expect(cover !== presentation)
+        #expect(cover.frame == window.bounds)
+        #expect(!cover.isUserInteractionEnabled)
+        #expect(cover.accessibilityElementsHidden)
+        #expect(scene.windows.first(where: \.isKeyWindow) === originalKey)
+        shield.transition(scene, inactive: true, enabled: true)
+        #expect(window.subviews.filter { $0 === cover }.count == 1)
+
+        shield.transition(scene, inactive: false, enabled: true)
+        #expect(cover.superview == nil)
+        #expect(window.subviews.last === presentation)
+        shield.transition(scene, inactive: true, enabled: true)
+        shield.refresh(enabled: false)
+        #expect(cover.superview == nil)
+        shield.refresh(enabled: true)
+        #expect(cover.superview === window)
+        shield.bind(nil, enabled: true)
+        #expect(cover.superview == nil)
+        #expect(!shield.owns(scene))
+        shield.transition(scene, inactive: true, enabled: true)
+        #expect(cover.superview == nil)
+    }
+}
+#endif
