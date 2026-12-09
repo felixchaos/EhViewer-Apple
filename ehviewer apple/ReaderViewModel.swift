@@ -13,7 +13,6 @@ import EhSpider
 import EhSettings
 import EhDownload
 import EhAPI
-import EhCookie
 
 #if canImport(UIKit)
 import UIKit
@@ -348,7 +347,12 @@ class ReaderViewModel {
 
     /// Perf: 以下属性仅用于内部状态管理，不被任何 View 读取，
     /// 标记 @ObservationIgnored 避免写入时触发冗余 body 重绘
-    @ObservationIgnored private var pTokens: [Int: String] = [:]
+    private struct PreviewToken {
+        let value: String
+        var gridBatch: Int? = nil // Unverified until its page request resolves.
+    }
+    @ObservationIgnored private var pTokens: [Int: PreviewToken] = [:]
+    @ObservationIgnored private var previewTokenContext: CloudFavoriteContext?
     @ObservationIgnored private var previewLayout: PreviewBatchLayout?
     @ObservationIgnored private var previewRequests = PreviewBatchRequests<PreviewRequest>()
     @ObservationIgnored private var showKeys: [Int: String] = [:]
@@ -940,7 +944,8 @@ class ReaderViewModel {
     /// can start per-page loading as soon as pages become available.
     func openGallery(
         gid: Int64, token: String, pageCount: Int,
-        previewSet: PreviewSet?, initialPage: Int?, galleryHint: GalleryInfo? = nil
+        previewSet: PreviewSet?, previewHandoff: ReaderPreviewHandoff? = nil,
+        initialPage: Int?, galleryHint: GalleryInfo? = nil
     ) async {
         guard canStartImageWork else { return }
         let needsLoad = prepareForGallery(targetGid: gid, targetToken: token)
@@ -954,8 +959,9 @@ class ReaderViewModel {
             if pageCount > 0 {
                 totalPages = pageCount
             }
-            if let previewSet {
-                extractPTokens(from: previewSet)
+            if previewHandoff.map({ $0.scope == currentPreviewScope && $0.selectedPosition == initialPage }) != false {
+                if let previewSet { extractPTokens(from: previewSet) }
+                if let previewHandoff { acceptPreviewHandoff(previewHandoff) }
             }
             if totalPages == 0, !OfflineGallery.isImported(gid: gid, token: token) {
                 await fetchGalleryInfo()
@@ -1066,6 +1072,7 @@ class ReaderViewModel {
 
         // 私有状态
         pTokens.removeAll()
+        previewTokenContext = nil
         previewLayout = nil
         showKeys.removeAll()
         skipHathKeys.removeAll()
@@ -1088,13 +1095,48 @@ class ReaderViewModel {
         downloadDir = dir
     }
 
+    private var currentPreviewContext: CloudFavoriteContext {
+        GalleryActionService.shared.cloudFavoriteContext
+    }
+
+    private var currentPreviewScope: GalleryDetailScope {
+        GalleryDetailScope(gid: gid, token: token, session: currentPreviewContext)
+    }
+
+    @discardableResult
+    private func synchronizePreviewTokens() -> CloudFavoriteContext {
+        let context = currentPreviewContext
+        if let previous = previewTokenContext, previous != context {
+            pTokens.removeAll()
+            previewLayout = nil
+        }
+        previewTokenContext = context
+        return context
+    }
+
+    private func previewTokens(in previews: PreviewSet) -> [Int: String] {
+        let urls = (0..<previews.count).compactMap { previews.pageUrl(at: $0) }
+        return GalleryPageUrlParser.previewTokens(in: urls.joined(separator: " "), gallery: gid, pageCount: totalPages)
+    }
+
     func extractPTokens(from previewSet: PreviewSet) {
-        let urls = (0..<previewSet.count).compactMap { previewSet.pageUrl(at: $0) }
-        let tokens = GalleryPageUrlParser.previewTokens(in: urls.joined(separator: " "), gallery: gid, pageCount: totalPages)
-        pTokens.merge(tokens) { _, incoming in incoming }
+        synchronizePreviewTokens()
+        let tokens = previewTokens(in: previewSet)
+        pTokens.merge(tokens.mapValues { PreviewToken(value: $0) }) { _, incoming in incoming }
         if tokens.count == previewSet.count, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
             previewLayout = layout
         }
+    }
+
+    func acceptPreviewHandoff(_ handoff: ReaderPreviewHandoff) {
+        synchronizePreviewTokens()
+        guard handoff.scope == currentPreviewScope, let batch = handoff.batch else { return }
+        guard batch.index > 0 else { return }
+        let previews = batch.previews
+        let positions = Set((0..<previews.count).compactMap { previews.position(at: $0) })
+        let tokens = previewTokens(in: previews).filter { positions.contains($0.key) }
+        guard tokens[handoff.selectedPosition] != nil else { return }
+        pTokens.merge(tokens.mapValues { PreviewToken(value: $0, gridBatch: batch.index) }) { current, _ in current }
     }
 
     // MARK: - Network: Gallery Info
@@ -1102,6 +1144,7 @@ class ReaderViewModel {
     func fetchGalleryInfo() async {
         guard canStartImageWork else { return }
         let session = readerImageSession
+        let source = synchronizePreviewTokens()
         let site = GalleryActionService.siteBaseURL
         let urlStr = "\(site)g/\(gid)/\(token)/"
         guard let url = URL(string: urlStr) else { return }
@@ -1115,7 +1158,7 @@ class ReaderViewModel {
             let requestedGID = gid
             let requestedToken = token
             let (data, response) = try await Self.session.data(for: request)
-            guard canStartImageWork, readerImageSession == session,
+            guard canStartImageWork, readerImageSession == session, source == currentPreviewContext,
                   gid == requestedGID, token == requestedToken,
                   let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
                   let html = String(data: data, encoding: .utf8) else { return }
@@ -1126,7 +1169,7 @@ class ReaderViewModel {
             totalPages = count
 
             let tokens = GalleryPageUrlParser.previewTokens(in: html, gallery: gid, pageCount: count)
-            pTokens.merge(tokens) { _, incoming in incoming }
+            pTokens.merge(tokens.mapValues { PreviewToken(value: $0) }) { _, incoming in incoming }
             if let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
                 previewLayout = layout
             }
@@ -1790,13 +1833,14 @@ class ReaderViewModel {
         used.insert(key)
         usedSkipHathKeys[index] = used
 
-        guard let pToken = pTokens[index] else { return nil }
+        let source = synchronizePreviewTokens()
+        guard let pToken = pTokens[index]?.value else { return nil }
         let site = GalleryActionService.siteBaseURL
         var pageUrl = "\(site)s/\(pToken)/\(gid)-\(index + 1)"
         pageUrl += pageUrl.contains("?") ? "&nl=\(key)" : "?nl=\(key)"
 
         guard let result = try? await EhAPI.shared.getGalleryPage(url: pageUrl),
-              ownsDownload(index, owner),
+              ownsDownload(index, owner), source == currentPreviewContext,
               !result.imageUrl.isEmpty,
               let newURL = URL(string: result.imageUrl) else { return nil }
 
@@ -1840,7 +1884,7 @@ class ReaderViewModel {
 
     nonisolated private struct PreviewRequest: Hashable, Sendable {
         let url: URL
-        let account: EhCookieManager.SessionRevision?
+        let source: CloudFavoriteContext
         let fixture: UUID?
         let revisions: [Int: Int]
     }
@@ -1952,39 +1996,72 @@ class ReaderViewModel {
         }
 
         do {
+            let source = synchronizePreviewTokens()
             let site = GalleryActionService.siteBaseURL
             if pTokens[index] == nil {
                 let lackedLayout = previewLayout == nil
                 if lackedLayout {
                     try await resolvePreviewBatch(0, for: index, site: site,
-                                                  context: context, owner: owner, resolver: resolver)
+                                                  context: context, source: source, owner: owner, resolver: resolver)
                 }
                 if pTokens[index] == nil, let batch = previewLayout?.batch(containing: index),
                    !lackedLayout || batch != 0 {
                     try await resolvePreviewBatch(batch, for: index, site: site,
-                                                  context: context, owner: owner, resolver: resolver)
+                                                  context: context, source: source, owner: owner, resolver: resolver)
                 }
             }
-            guard let pageToken = pTokens[index] else {
-                throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "pToken not found"])
+            func requireToken() throws -> PreviewToken {
+                guard let candidate = pTokens[index] else {
+                    throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "pToken not found"])
+                }
+                return candidate
+            }
+            func fetchPage(_ candidate: PreviewToken) async throws -> (String, GalleryPageResult) {
+                let address = "\(site)s/\(candidate.value)/\(context.gid)-\(index + 1)"
+                // EhAPI still handles cookies, rate limit, retries and image selection.
+                if let resolver { return (address, try await resolver.page(address)) }
+                return (address, try await EhAPI.shared.getGalleryPage(url: address))
             }
 
-            let pageURL = "\(site)s/\(pageToken)/\(context.gid)-\(index + 1)"
-            // EhAPI still handles cookies, rate limit, retries and direct fallback.
-            let result: GalleryPageResult
-            if let resolver {
-                result = try await resolver.page(pageURL)
-            } else {
-                result = try await EhAPI.shared.getGalleryPage(url: pageURL)
+            var candidate = try requireToken()
+            var reused: (String, GalleryPageResult)? = nil
+            if let batch = candidate.gridBatch {
+                do {
+                    let reply = try await fetchPage(candidate)
+                    if !reply.1.imageUrl.isEmpty { reused = reply }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let error as URLError where error.code == .cancelled {
+                    throw error
+                } catch {
+                    // An older grid may have a stale page link; confirm once from its batch.
+                }
+                guard ownsResolution(index, context), loadingPages[index] == owner,
+                      source == currentPreviewContext else { throw CancellationError() }
+                if reused != nil {
+                    if pTokens[index]?.value == candidate.value { pTokens[index]?.gridBatch = nil }
+                } else if let newer = pTokens[index], newer.gridBatch == nil {
+                    candidate = newer
+                } else {
+                    pTokens.removeValue(forKey: index)
+                    try await resolvePreviewBatch(batch, for: index, site: site,
+                                                  context: context, source: source, owner: owner, resolver: resolver)
+                    candidate = try requireToken()
+                }
             }
-            guard ownsResolution(index, context), loadingPages[index] == owner else { return }
+            let (pageURL, result): (String, GalleryPageResult)
+            if let reused { (pageURL, result) = reused }
+            else { (pageURL, result) = try await fetchPage(candidate) }
+            guard ownsResolution(index, context), loadingPages[index] == owner,
+                  source == currentPreviewContext else { return }
             let imageURL = result.imageUrl
             guard !imageURL.isEmpty else {
                 debugLog("[Reader] Failed to extract image URL from page HTML for page \(index)")
                 let html: String?
                 if let resolver { html = try? await resolver.html(pageURL) }
                 else { html = try? await EhAPI.shared.fetchHTML(url: pageURL) }
-                guard ownsResolution(index, context), loadingPages[index] == owner else { return }
+                guard ownsResolution(index, context), loadingPages[index] == owner,
+                      source == currentPreviewContext else { return }
                 if resolver == nil, let html {
                     LogManager.shared.saveParseErrorBody(html, context: "gallery-page-\(context.gid)-\(index + 1)")
                 }
@@ -2171,16 +2248,14 @@ class ReaderViewModel {
 
     private func resolvePreviewBatch(
         _ batch: Int, for index: Int, site: String,
-        context: PageResolutionContext, owner: UUID, resolver: PageResolver?
+        context: PageResolutionContext, source: CloudFavoriteContext, owner: UUID, resolver: PageResolver?
     ) async throws {
         let galleryToken = token
         let address = "\(site)g/\(context.gid)/\(galleryToken)/\(batch > 0 ? "?p=\(batch)" : "")"
         guard ownsResolution(index, context), loadingPages[index] == owner,
-              site == GalleryActionService.siteBaseURL else { throw CancellationError() }
+              site == GalleryActionService.siteBaseURL, source == currentPreviewContext else { throw CancellationError() }
         guard let url = URL(string: address) else { throw URLError(.badURL) }
-        let account = resolver == nil && url.host == "exhentai.org"
-            ? EhCookieManager.shared.sessionRevision : nil
-        let request = PreviewRequest(url: url, account: account, fixture: resolver?.id,
+        let request = PreviewRequest(url: url, source: source, fixture: resolver?.id,
                                      revisions: retryGeneration)
         let override = resolver?.html
         let total = totalPages
@@ -2193,13 +2268,15 @@ class ReaderViewModel {
         }
         guard ownsResolution(index, context), loadingPages[index] == owner,
               token == galleryToken, site == GalleryActionService.siteBaseURL,
-              account.map({ $0 == EhCookieManager.shared.sessionRevision }) ?? true else { throw CancellationError() }
+              source == currentPreviewContext else { throw CancellationError() }
 
         if batch == 0, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
             previewLayout = layout
         }
         for (page, value) in tokens where request.revisions[page, default: 0] == retryGeneration[page, default: 0] {
-            if pTokens[page] == nil { pTokens[page] = value }
+            if pTokens[page] == nil || pTokens[page]?.gridBatch != nil {
+                pTokens[page] = PreviewToken(value: value)
+            }
         }
     }
 }

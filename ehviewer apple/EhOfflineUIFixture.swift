@@ -25,6 +25,8 @@ enum EhOfflineUIFixture {
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
     static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
     static let previewRouteProbe = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_ROUTE_TEST"] == "1"
+    static let gridReaderHandoffProbe = previewRouteProbe
+        && ProcessInfo.processInfo.environment["EH_FIXTURE_GRID_READER_HANDOFF"] == "1"
     static let deepReaderDirectory = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DEEP_READER_DIRECTORY"] == "1"
     static var drawerBackdropSample: URL? {
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_BACKDROP"] == "1" else { return nil }
@@ -182,6 +184,9 @@ enum EhOfflineUIFixture {
             else { throw URLError(.resourceUnavailable) }
             let batch = url.queryItems?.first(where: { $0.name == "p" })?.value.flatMap(Int.init) ?? 0
             guard (0..<5).contains(batch) else { throw URLError(.resourceUnavailable) }
+            // The full grid served this batch already. The reader cannot
+            // reopen it through a redundant metadata request in this probe.
+            if gridReaderHandoffProbe && batch == 4 { throw URLError(.resourceUnavailable) }
             return (batch * 8..<min(batch * 8 + 8, synthetic.pages)).map {
                 "/s/a1b2c3d4e5/\(synthetic.gid)-\($0 + 1)"
             }.joined(separator: " ")
@@ -202,7 +207,7 @@ enum EhOfflineUIFixture {
     }()
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,

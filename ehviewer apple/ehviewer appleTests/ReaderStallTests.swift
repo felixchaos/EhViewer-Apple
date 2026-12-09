@@ -1478,6 +1478,124 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ReaderPageResolverOwnershipTests {
+    @Test func gridHandoffReusesLoadedNeighborsWithoutChangingFirstBatchWidth() async {
+        let vm = ReaderViewModel()
+        let gid: Int64 = 900010001593
+        let token = "fixture-grid-preview"
+        _ = vm.prepareForGallery(targetGid: gid, targetToken: token)
+        vm.totalPages = 40
+        let checked = [33, 34, 18]
+        for page in checked { GalleryCache.shared.removeImageURL(gid: gid, page: page) }
+        defer { for page in checked { GalleryCache.shared.removeImageURL(gid: gid, page: page) } }
+        let context = GalleryActionService.shared.cloudFavoriteContext
+        vm.extractPTokens(from: .large((0..<8).map {
+            .init(position: $0, pageUrl: "/s/1111/\(gid)-\($0 + 1)")
+        }))
+        vm.acceptPreviewHandoff(.init(
+            scope: .init(gid: gid, token: token, session: context),
+            selectedPosition: 33,
+            batch: .init(index: 4, previews: .large((32..<40).map {
+                .init(position: $0, pageUrl: "/s/2222/\(gid)-\($0 + 1)")
+            }))))
+        var previewRequests: [Int] = []
+        var imagePages: [String] = []
+        let resolver = ReaderViewModel.PageResolver(
+            html: { address in
+                let batch = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "p" })?.value.flatMap(Int.init) ?? 0
+                previewRequests.append(batch)
+                return "/s/3333/\(gid)-19"
+            },
+            page: { address in
+                imagePages.append(URL(string: address)?.path ?? "")
+                return .init(imageUrl: "https://image.invalid/grid-asset.png")
+            },
+            sleep: { _ in throw CancellationError() }
+        )
+        for page in checked { await vm.loadPage(page, resolver: resolver) }
+        #expect(previewRequests == [2])
+        #expect(imagePages == ["/s/2222/\(gid)-34", "/s/2222/\(gid)-35", "/s/3333/\(gid)-19"])
+    }
+
+    @Test(arguments: [true, false])
+    func rejectedGridTokenRefreshesTheKnownBatchOnceWithoutLearningItsWidth(throwAtPage: Bool) async {
+        let gid: Int64 = throwAtPage ? 900010001721 : 900010001722
+        let token = "fixture-grid-preview"
+        let target = 33
+        let vm = ReaderViewModel()
+        _ = vm.prepareForGallery(targetGid: gid, targetToken: token)
+        vm.totalPages = 40
+        GalleryCache.shared.removeImageURL(gid: gid, page: target)
+        defer { GalleryCache.shared.removeImageURL(gid: gid, page: target) }
+        vm.acceptPreviewHandoff(.init(
+            scope: .init(gid: gid, token: token, session: GalleryActionService.shared.cloudFavoriteContext),
+            selectedPosition: target,
+            batch: .init(index: 4, previews: .large([.init(position: target, pageUrl: "/s/2222/\(gid)-34")]))))
+        var previewRequests: [Int] = []
+        var imagePages: [String] = []
+        let resolver = ReaderViewModel.PageResolver(
+            html: { address in
+                let batch = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "p" })?.value.flatMap(Int.init) ?? 0
+                previewRequests.append(batch)
+                return "/s/3333/\(gid)-34"
+            },
+            page: { address in
+                imagePages.append(URL(string: address)?.path ?? "")
+                if imagePages.count == 1 {
+                    if throwAtPage { throw URLError(.resourceUnavailable) }
+                    return .init(imageUrl: "")
+                }
+                return .init(imageUrl: "https://image.invalid/refreshed-grid-image.png")
+            },
+            sleep: { _ in throw CancellationError() }
+        )
+        await vm.loadPage(target, resolver: resolver)
+        #expect(previewRequests == [4])
+        #expect(imagePages == ["/s/2222/\(gid)-34", "/s/3333/\(gid)-34"])
+        #expect(vm.imageURLs[target] == "https://image.invalid/refreshed-grid-image.png")
+    }
+
+    @Test(arguments: ["retired-context", "wrong-gallery", "wrong-gallery-token", "wrong-page-link"])
+    func mismatchedGridHandoffDoesNotProvideAReaderToken(reason: String) async {
+        let vm = ReaderViewModel()
+        let gid: Int64 = 900010001710
+        let token = "fixture-grid-preview"
+        let target = 33
+        _ = vm.prepareForGallery(targetGid: gid, targetToken: token)
+        vm.totalPages = 40
+        GalleryCache.shared.removeImageURL(gid: gid, page: target)
+        defer { GalleryCache.shared.removeImageURL(gid: gid, page: target) }
+        vm.extractPTokens(from: .large((0..<8).map {
+            .init(position: $0, pageUrl: "/s/1111/\(gid)-\($0 + 1)")
+        }))
+        let current = GalleryActionService.shared.cloudFavoriteContext
+        let scope = GalleryDetailScope(
+            gid: reason == "wrong-gallery" ? gid + 1 : gid,
+            token: reason == "wrong-gallery-token" ? "different-token" : token,
+            session: reason == "retired-context" ?
+                .init(generation: UUID(), siteID: current.siteID, accountRevision: current.accountRevision) : current)
+        let linkPage = reason == "wrong-page-link" ? target + 2 : target + 1
+        vm.acceptPreviewHandoff(.init(scope: scope, selectedPosition: target, batch: .init(index: 4, previews: .large([
+            .init(position: target, pageUrl: "/s/2222/\(gid)-\(linkPage)")
+        ]))))
+        var previewRequests: [Int] = []
+        var imagePages: [String] = []
+        let resolver = ReaderViewModel.PageResolver(
+            html: { address in
+                let batch = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "p" })?.value.flatMap(Int.init) ?? 0
+                previewRequests.append(batch)
+                return "/s/3333/\(gid)-34"
+            },
+            page: { address in
+                imagePages.append(URL(string: address)?.path ?? "")
+                return .init(imageUrl: "https://image.invalid/grid-fallback.png")
+            },
+            sleep: { _ in throw CancellationError() }
+        )
+        await vm.loadPage(target, resolver: resolver)
+        #expect(previewRequests == [4])
+        #expect(imagePages == ["/s/3333/\(gid)-34"])
+    }
+
     @Test(arguments: [8, 40])
     func knownFirstBatchRoutesAnUncachedPageToItsActualBatch(width: Int) async {
         let vm = ReaderViewModel()

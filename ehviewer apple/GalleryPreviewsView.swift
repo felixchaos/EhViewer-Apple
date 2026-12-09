@@ -11,8 +11,12 @@ import EhAPI
 import EhSettings
 
 struct GalleryPreviewsView: View {
-    let gid: Int64
-    let token: String
+    @State private var sourceScope: GalleryDetailScope
+    private var gid: Int64 { sourceScope.gid }
+    private var token: String { sourceScope.token }
+    private var sourceIsCurrent: Bool {
+        sourceScope.session == GalleryActionService.shared.cloudFavoriteContext
+    }
     let totalPages: Int
     let galleryPages: Int
     let initialPreviewSet: PreviewSet
@@ -43,9 +47,8 @@ struct GalleryPreviewsView: View {
     @State private var showJumpSheet = false
     @State private var jumpText = ""
     
-    init(gid: Int64, token: String, totalPages: Int, galleryPages: Int, initialPreviewSet: PreviewSet) {
-        self.gid = gid
-        self.token = token
+    init(scope: GalleryDetailScope, totalPages: Int, galleryPages: Int, initialPreviewSet: PreviewSet) {
+        _sourceScope = State(initialValue: scope)
         self.totalPages = totalPages
         self.galleryPages = galleryPages
         self.initialPreviewSet = initialPreviewSet
@@ -259,6 +262,7 @@ struct GalleryPreviewsView: View {
     }
 
     private func fetchPreview(_ page: Int) async throws -> PreviewSet {
+        guard sourceIsCurrent else { throw CancellationError() }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.deepReaderDirectory {
             return try await EhOfflineUIFixture.fetchFullGridPreviews(batch: page)
@@ -266,6 +270,7 @@ struct GalleryPreviewsView: View {
         #endif
         let site = GalleryActionService.siteBaseURL
         let (previews, _) = try await EhAPI.shared.getPreviewSet(url: "\(site)g/\(gid)/\(token)/?p=\(page)")
+        guard sourceIsCurrent else { throw CancellationError() }
         return previews
     }
 
@@ -285,9 +290,12 @@ struct GalleryPreviewsView: View {
     private func previewItem(preview: PreviewItem) -> some View {
         Button {
             // 对齐 Android: 预览点击直接进入阅读器并定位页面
-            guard readerLaunch == nil else { return }
+            guard readerLaunch == nil, sourceIsCurrent else { return }
+            let handoff = ReaderPreviewHandoff(scope: sourceScope, selectedPosition: preview.position,
+                                               batch: vm.loadedLaterBatch(containing: preview.position))
             readerLaunch = ReaderLaunch(gid: gid, token: token, pages: galleryPages,
-                                        previewSet: initialPreviewSet, position: .page(preview.position))
+                                        previewSet: initialPreviewSet, previewHandoff: handoff,
+                                        position: .page(preview.position))
         } label: {
             VStack(spacing: 6) {
                 GalleryPreviewArtwork(type: preview.type)
@@ -429,6 +437,11 @@ final class GalleryPreviewsViewModel {
 
     func batchForPosition(_ position: Int?) -> Int {
         position.flatMap { batchByPosition[$0] } ?? firstPage
+    }
+
+    func loadedLaterBatch(containing position: Int) -> ReaderPreviewHandoff.Batch? {
+        guard let index = batchByPosition[position], index > 0, let previews = batches[index] else { return nil }
+        return .init(index: index, previews: previews)
     }
 
     // The grid sentinel and exact-image jump share the same incremental request.

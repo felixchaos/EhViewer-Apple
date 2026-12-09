@@ -136,6 +136,7 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
         app.launchEnvironment["EH_FIXTURE_PREVIEW_ROUTE_TEST"] = "1"
         app.launchEnvironment["EH_FIXTURE_GRID_DIRECT_JUMP"] = "1"
+        app.launchEnvironment["EH_FIXTURE_GRID_READER_HANDOFF"] = "1"
         app.launchArguments += ["-reading_direction", "0"]
         app.launch()
 

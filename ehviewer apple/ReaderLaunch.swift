@@ -1,6 +1,18 @@
 import EhModels
 import SwiftUI
 
+/// A selected grid batch is immutable launch data, not first-batch geometry.
+struct ReaderPreviewHandoff {
+    struct Batch {
+        let index: Int
+        let previews: PreviewSet
+    }
+
+    let scope: GalleryDetailScope
+    let selectedPosition: Int
+    let batch: Batch?
+}
+
 /// The entry point chooses resume or an exact preview page. Image source
 /// resolution, clamping and persisted progress remain owned by the reader.
 nonisolated struct ReaderLaunch: Identifiable {
@@ -21,14 +33,17 @@ nonisolated struct ReaderLaunch: Identifiable {
     let token: String
     let pages: Int
     let previewSet: PreviewSet?
+    let previewHandoff: ReaderPreviewHandoff?
     let position: Position
     var galleryHint: GalleryInfo? = nil
 
-    init(gid: Int64, token: String, pages: Int, previewSet: PreviewSet? = nil, position: Position = .resume) {
+    init(gid: Int64, token: String, pages: Int, previewSet: PreviewSet? = nil,
+         previewHandoff: ReaderPreviewHandoff? = nil, position: Position = .resume) {
         self.gid = gid
         self.token = token
         self.pages = pages
         self.previewSet = previewSet
+        self.previewHandoff = previewHandoff
         self.position = position
     }
 
@@ -39,6 +54,7 @@ nonisolated struct ReaderLaunch: Identifiable {
 
     @MainActor func reader(onRequestClose: (() -> Void)? = nil) -> some View {
         ImageReaderView(gid: gid, token: token, pages: pages, previewSet: previewSet,
+                        previewHandoff: previewHandoff,
                         initialPage: position.initialPage, galleryHint: galleryHint,
                         onRequestClose: onRequestClose)
             .id(id)

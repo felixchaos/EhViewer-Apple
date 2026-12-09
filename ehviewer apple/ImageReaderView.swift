@@ -37,6 +37,7 @@ struct ImageReaderView: View {
     let token: String
     let pages: Int
     let previewSet: PreviewSet?
+    let previewHandoff: ReaderPreviewHandoff?
     let galleryHint: GalleryInfo?
     let onRequestClose: (() -> Void)?
     /// 初始页面 (0-based, 对齐 Android GalleryActivityEvent.page)
@@ -178,6 +179,7 @@ struct ImageReaderView: View {
         token: String,
         pages: Int,
         previewSet: PreviewSet? = nil,
+        previewHandoff: ReaderPreviewHandoff? = nil,
         initialPage: Int? = nil,
         galleryHint: GalleryInfo? = nil,
         onRequestClose: (() -> Void)? = nil
@@ -186,6 +188,7 @@ struct ImageReaderView: View {
         self.token = token
         self.pages = pages
         self.previewSet = previewSet
+        self.previewHandoff = previewHandoff
         self.initialPage = initialPage
         self.galleryHint = galleryHint
         self.onRequestClose = onRequestClose
@@ -315,7 +318,8 @@ struct ImageReaderView: View {
         .task(id: openAttempt) {
             await vm.openGallery(
                 gid: gid, token: token, pageCount: pages,
-                previewSet: previewSet, initialPage: initialPage, galleryHint: galleryHint
+                previewSet: previewSet, previewHandoff: previewHandoff,
+                initialPage: initialPage, galleryHint: galleryHint
             )
             guard !Task.isCancelled else { return }
             failedToOpen = vm.totalPages == 0

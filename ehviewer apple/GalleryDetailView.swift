@@ -689,9 +689,8 @@ struct GalleryDetailView: View {
         case .version(let target):
             AnyView(target.view())
         case .previews:
-            if let previewSet = vm.previewSet {
-                GalleryPreviewsView(gid: gallery.gid, token: gallery.token,
-                                    totalPages: vm.previewPages,
+            if let previewSet = vm.previewSet, vm.hasCurrentDetail(detailScope) {
+                GalleryPreviewsView(scope: detailScope, totalPages: vm.previewPages,
                                     galleryPages: vm.detail?.info.pages ?? gallery.pages,
                                     initialPreviewSet: previewSet)
             }
