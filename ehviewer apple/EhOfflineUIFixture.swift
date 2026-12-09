@@ -826,6 +826,7 @@ enum EhOfflineUIFixture {
             seedReadingCacheLimit()
         }
         seedColdReader()
+        if downloadMaintenanceRoot != nil { seedRetainedDownloadFiles(for: maintenanceGallery(later: false)) }
         AppSettings.shared.recentFavCat = -1
         AppSettings.shared.defaultFavSlot = -1
         let fixturePage = ProcessInfo.processInfo.environment["EH_FIXTURE_LAUNCH_PAGE"].flatMap(Int.init) ?? 0
@@ -1043,6 +1044,31 @@ enum EhOfflineUIFixture {
         } catch {
             print("[OfflineFixture] Failed to seed cache limit: \(error)")
         }
+    }
+
+    private nonisolated static let downloadMaintenanceID: UUID? = {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["EH_OFFLINE_UI_FIXTURE"] == "1", let value = environment["EH_FIXTURE_DOWNLOAD_MAINTENANCE"]
+        else { return nil }
+        return UUID(uuidString: value)
+    }()
+
+    nonisolated static let downloadMaintenanceRoot = downloadMaintenanceID.map {
+        URL.temporaryDirectory.appendingPathComponent("download-maintenance-" + $0.uuidString, isDirectory: true)
+    }
+
+    private static func maintenanceGallery(later: Bool) -> GalleryInfo {
+        let suffix = downloadMaintenanceID.map { String($0.uuidString.prefix(8)) } ?? "00000000"
+        let offset = Int64(suffix, radix: 16) ?? 0
+        return GalleryInfo(gid: 930000000000 + offset * 2 + (later ? 1 : 0), token: "fixture",
+                           title: "\(later ? "Later" : "Earlier") maintenance fixture \(suffix)", pages: 1)
+    }
+
+    static func stageDownloadAfterMaintenancePreview() {
+        guard downloadMaintenanceRoot != nil else { return }
+        let gallery = maintenanceGallery(later: true)
+        seedRetainedDownloadFiles(for: gallery)
+        GalleryCache.shared.putDetail(.init(info: gallery))
     }
 
     private static func seedRetainedDownload() {

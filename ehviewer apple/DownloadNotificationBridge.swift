@@ -7,13 +7,24 @@
 //
 
 import Foundation
+#if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+@_spi(OfflineFixtures) import EhDownload
+#else
 import EhDownload
+#endif
 import EhSettings
 
 /// The application owns exactly one queue. Construct it with the bridge
 /// before foreground, background or user commands can reach it.
 enum AppDownloadRuntime {
-    static let manager = DownloadManager(listener: DownloadNotificationBridge.shared)
+    static let manager: DownloadManager = {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if let root = EhOfflineUIFixture.downloadMaintenanceRoot {
+            return DownloadManager(listener: DownloadNotificationBridge.shared, fixtureDirectory: root)
+        }
+        #endif
+        return DownloadManager(listener: DownloadNotificationBridge.shared)
+    }()
 }
 
 /// 桥接 DownloadManager 的监听器到 Live Activity + 通知

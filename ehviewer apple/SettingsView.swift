@@ -1077,7 +1077,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .disabled(vm.isRestoring)
+            .disabled(vm.isRestoring || vm.isCleaning)
 
             if let msg = vm.restoreResultMessage {
                 Text(msg)
@@ -1098,18 +1098,25 @@ struct SettingsView: View {
                     }
                 }
             }
-            .disabled(vm.isCleaning)
+            .disabled(vm.isCleaning || vm.isRestoring)
             .confirmationDialog(
-                "发现 \(vm.cleanOrphanCount) 个冗余目录 (\(vm.cleanOrphanSize))，确认删除？",
+                vm.cleanupConfirmationTitle,
                 isPresented: $vm.showCleanConfirm,
-                titleVisibility: .visible
-            ) {
+                titleVisibility: .visible,
+                presenting: vm.cleanupPreview
+            ) { preview in
                 Button("删除", role: .destructive) {
-                    vm.confirmCleanRedundancy()
+                    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+                    EhOfflineUIFixture.stageDownloadAfterMaintenancePreview()
+                    #endif
+                    vm.confirmCleanRedundancy(preview)
                 }
-                Button("取消", role: .cancel) {
-                    vm.cancelClean()
-                }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("仅删除本次检查列入范围的未登记下载目录，包括此前保留的文件。此操作无法撤销。")
+            }
+            .onChange(of: vm.showCleanConfirm) { _, visible in
+                if !visible { vm.discardCleanupPreview() }
             }
 
             if let msg = vm.cleanResultMessage {
@@ -2066,214 +2073,88 @@ class SettingsViewModel {
         }
     }
 
-    // MARK: - 下载管理 (对齐 Android)
+    // MARK: - 下载目录维护
 
-    // MARK: - 恢复/清理 状态
     var isRestoring = false
     var restoreResultMessage: String?
     var isCleaning = false
     var cleanResultMessage: String?
     var showCleanConfirm = false
-    var cleanOrphanCount = 0
-    var cleanOrphanSize: String = ""
+    private(set) var cleanupPreview: DownloadCleanupPreview?
 
-    /// 恢复下载项目 (对齐 Android: RestoreDownloadPreference)
-    /// 扫描下载目录中的 .ehviewer 文件，将不在数据库中的画廊重新加入下载记录
+    var cleanupConfirmationTitle: String {
+        guard let preview = cleanupPreview else { return "清除下载冗余数据" }
+        let size = ByteCountFormatter.string(fromByteCount: preview.allocatedBytes, countStyle: .file)
+        return "发现 \(preview.count) 个未登记的下载目录（\(size)），确认删除？"
+    }
+
     func restoreDownloadItems() {
-        guard !isRestoring else { return }
+        guard !isRestoring, !isCleaning else { return }
         isRestoring = true
         restoreResultMessage = nil
-
         Task {
-            let downloadDir = AppDownloadRuntime.manager.downloadDirectory
-            var restoredCount = 0
-            var errorCount = 0
-
-            let fm = FileManager.default
-            guard let contents = try? fm.contentsOfDirectory(
-                at: downloadDir, includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else {
-                await MainActor.run {
-                    self.restoreResultMessage = "无法读取下载目录"
-                    self.isRestoring = false
-                }
-                return
-            }
-
-            // 获取数据库中已有的 gid 集合
-            let existingGids: Set<Int64>
+            defer { isRestoring = false }
             do {
-                let records = try EhDatabase.shared.getAllDownloads()
-                existingGids = Set(records.map { $0.gid })
+                let result = try await AppDownloadRuntime.manager.restoreUnregisteredDownloads()
+                var details: [String] = []
+                if result.restored > 0 { details.append("成功恢复 \(result.restored) 个下载项目") }
+                if result.unreadable > 0 { details.append("\(result.unreadable) 个目录的下载信息无法读取") }
+                if result.failed > 0 { details.append("\(result.failed) 个下载项目未能恢复") }
+                restoreResultMessage = details.isEmpty ? "没有需要恢复的下载项目" : details.joined(separator: "；")
             } catch {
-                await MainActor.run {
-                    self.restoreResultMessage = "数据库读取失败: \(error.localizedDescription)"
-                    self.isRestoring = false
-                }
-                return
-            }
-
-            for dir in contents where dir.hasDirectoryPath {
-                let ehviewerFile = dir.appendingPathComponent(".ehviewer")
-                guard fm.fileExists(atPath: ehviewerFile.path) else { continue }
-
-                // 读取 SpiderInfo 以获取 gid/token/pages
-                // 只要头部字段 —— 这里会遍历整个下载目录，逐本解析上万条 pToken 纯属浪费
-                // (对齐上游 2026-08-21「添加读取画廊信息头的功能」)
-                guard let spiderInfo = SpiderInfoFile.readHeader(from: dir) else { continue }
-                // 跳过已在数据库中的
-                if existingGids.contains(spiderInfo.gid) { continue }
-                do {
-                    let manager = AppDownloadRuntime.manager
-                    let restored = if OfflineGallery.isImported(gid: spiderInfo.gid, token: spiderInfo.token) {
-                        try await manager.restoreOfflineGallery(spiderInfo, from: dir)
-                    } else {
-                        try await manager.restoreRetainedDownload(spiderInfo, from: dir)
-                    }
-                    if restored { restoredCount += 1 }
-                } catch {
-                    errorCount += 1
-                }
-            }
-
-            await MainActor.run {
-                if restoredCount > 0 {
-                    self.restoreResultMessage = "成功恢复 \(restoredCount) 个下载项目" + (errorCount > 0 ? " (\(errorCount) 个失败)" : "")
-                } else {
-                    self.restoreResultMessage = "没有需要恢复的下载项目"
-                }
-                self.isRestoring = false
+                restoreResultMessage = Self.maintenanceErrorMessage(error)
             }
         }
     }
 
-    /// 清除冗余数据 (对齐 Android: CleanRedundancyPreference)
-    /// 扫描下载目录，找出不在数据库记录中的孤立文件夹，提示用户确认删除
     func cleanRedundancy() {
-        guard !isCleaning else { return }
+        guard !isCleaning, !isRestoring else { return }
         isCleaning = true
         cleanResultMessage = nil
-
         Task {
-            let downloadDir = AppDownloadRuntime.manager.downloadDirectory
-            let fm = FileManager.default
-
-            guard let contents = try? fm.contentsOfDirectory(
-                at: downloadDir, includingPropertiesForKeys: [.totalFileAllocatedSizeKey],
-                options: [.skipsHiddenFiles]
-            ) else {
-                await MainActor.run {
-                    self.cleanResultMessage = "无法读取下载目录"
-                    self.isCleaning = false
-                }
-                return
-            }
-
-            // 获取数据库中所有 gid
-            let dbGids: Set<Int64>
+            defer { isCleaning = false }
             do {
-                let records = try EhDatabase.shared.getAllDownloads()
-                dbGids = Set(records.map { $0.gid })
+                let preview = try await AppDownloadRuntime.manager.previewUnregisteredDownloadCleanup()
+                guard preview.count > 0 else {
+                    cleanResultMessage = "没有未登记的下载目录"
+                    return
+                }
+                cleanupPreview = preview
+                showCleanConfirm = true
             } catch {
-                await MainActor.run {
-                    self.cleanResultMessage = "数据库读取失败"
-                    self.isCleaning = false
-                }
-                return
-            }
-
-            // 找出孤立目录 (目录名以 gid- 开头，但 gid 不在数据库中)
-            var orphanDirs: [URL] = []
-            var totalSize: Int64 = 0
-            for dir in contents where dir.hasDirectoryPath {
-                let dirName = dir.lastPathComponent
-                // 尝试提取 gid (格式: "gid-title")
-                if let dashRange = dirName.firstIndex(of: "-"),
-                   let gid = Int64(dirName[dirName.startIndex..<dashRange]) {
-                    if !dbGids.contains(gid) {
-                        orphanDirs.append(dir)
-                        // 计算目录大小
-                        if let enumerator = fm.enumerator(at: dir, includingPropertiesForKeys: [.totalFileAllocatedSizeKey]) {
-                            let fileURLs = enumerator.allObjects.compactMap { $0 as? URL }
-                            for fileURL in fileURLs {
-                                let size = (try? fileURL.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0
-                                totalSize += Int64(size)
-                            }
-                        }
-                    }
-                }
-            }
-
-            let formatter = ByteCountFormatter()
-            formatter.allowedUnits = [.useMB, .useGB]
-            formatter.countStyle = .file
-            let sizeStr = formatter.string(fromByteCount: totalSize)
-
-            await MainActor.run {
-                if orphanDirs.isEmpty {
-                    self.cleanResultMessage = "没有冗余数据"
-                    self.isCleaning = false
-                } else {
-                    self.cleanOrphanCount = orphanDirs.count
-                    self.cleanOrphanSize = sizeStr
-                    self.showCleanConfirm = true
-                    // isCleaning 保持 true 直到用户确认或取消
-                }
+                cleanResultMessage = Self.maintenanceErrorMessage(error)
             }
         }
     }
 
-    /// 确认清除冗余数据 — 实际删除孤立目录
-    func confirmCleanRedundancy() {
+    func confirmCleanRedundancy(_ preview: DownloadCleanupPreview) {
+        guard !isCleaning, !isRestoring else { return }
+        isCleaning = true
         Task {
-            let downloadDir = AppDownloadRuntime.manager.downloadDirectory
-            let fm = FileManager.default
-
-            guard let contents = try? fm.contentsOfDirectory(
-                at: downloadDir, includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else {
-                await MainActor.run {
-                    self.cleanResultMessage = "清除失败"
-                    self.isCleaning = false
-                }
-                return
-            }
-
-            let dbGids: Set<Int64>
+            defer { isCleaning = false }
             do {
-                let records = try EhDatabase.shared.getAllDownloads()
-                dbGids = Set(records.map { $0.gid })
+                let result = try await AppDownloadRuntime.manager.cleanUnregisteredDownloads(preview)
+                var details = ["已清除 \(result.deleted) 个冗余目录"]
+                if result.changed > 0 { details.append("\(result.changed) 个目录已变更，未删除") }
+                if result.failed > 0 { details.append("\(result.failed) 个目录未能删除") }
+                cleanResultMessage = details.joined(separator: "；")
             } catch {
-                await MainActor.run {
-                    self.cleanResultMessage = "清除失败"
-                    self.isCleaning = false
-                }
-                return
-            }
-
-            var deletedCount = 0
-            for dir in contents where dir.hasDirectoryPath {
-                let dirName = dir.lastPathComponent
-                if let dashRange = dirName.firstIndex(of: "-"),
-                   let gid = Int64(dirName[dirName.startIndex..<dashRange]),
-                   !dbGids.contains(gid) {
-                    try? fm.removeItem(at: dir)
-                    deletedCount += 1
-                }
-            }
-
-            await MainActor.run {
-                self.cleanResultMessage = "已清除 \(deletedCount) 个冗余目录"
-                self.isCleaning = false
+                cleanResultMessage = Self.maintenanceErrorMessage(error)
             }
         }
     }
 
-    func cancelClean() {
-        isCleaning = false
-        cleanResultMessage = nil
+    func discardCleanupPreview() {
+        cleanupPreview = nil
+    }
+
+    private static func maintenanceErrorMessage(_ error: Error) -> String {
+        switch error as? DownloadMaintenanceError {
+        case .directoryUnavailable: "无法读取下载目录"
+        case .directoryChanged: "下载目录已变更，请重新检查"
+        case .libraryUnavailable: "无法读取下载记录，未修改文件"
+        case nil: "无法完成操作"
+        }
     }
 
     /// 清除内存缓存

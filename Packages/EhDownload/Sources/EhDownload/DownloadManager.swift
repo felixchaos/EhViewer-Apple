@@ -184,6 +184,12 @@ public actor DownloadManager {
         self.init(database: .shared, listener: listener)
     }
 
+    #if targetEnvironment(simulator)
+    @_spi(OfflineFixtures) public init(listener: DownloadListener, fixtureDirectory: URL) {
+        self.init(directory: fixtureDirectory, listener: listener)
+    }
+    #endif
+
     init(
         database: EhDatabase = .shared,
         directory: URL? = nil,
@@ -302,6 +308,93 @@ public actor DownloadManager {
         insertRegisteredTask(task, atFront: true)
         invalidateStorageSnapshot()
         return gallery
+    }
+
+    /// The file scan is read-only and runs off the queue. Confirmation does
+    /// not walk the tree again or treat newly discovered paths as consent.
+    public func previewUnregisteredDownloadCleanup() async throws -> DownloadCleanupPreview {
+        let root = try DownloadDirectoryInventory.Root(finishedDeletionRoot)
+        let protected = try maintenanceProtectedIDs()
+        return try await Task.detached(priority: .utility) {
+            let entries = try DownloadDirectoryInventory.scan(root).filter { $0.gid > 0 && !protected.contains($0.gid) }
+            return DownloadCleanupPreview(root: root, candidates: entries,
+                                          allocatedBytes: DownloadDirectoryInventory.allocatedBytes(in: entries))
+        }.value
+    }
+
+    public func cleanUnregisteredDownloads(_ preview: DownloadCleanupPreview) throws -> DownloadCleanupResult {
+        guard preview.root.stillMatches(finishedDeletionRoot) else { throw DownloadMaintenanceError.directoryChanged }
+        let protected = try maintenanceProtectedIDs()
+        var result = DownloadCleanupResult()
+        for candidate in preview.candidates {
+            guard preview.root.stillMatches(finishedDeletionRoot), candidate.isUnchanged,
+                  !protected.contains(candidate.gid) else {
+                result.changed += 1
+                continue
+            }
+            do {
+                // No suspension between revalidation and this mutation:
+                // queue registration or transfer start cannot interleave.
+                try FileManager.default.removeItem(at: candidate.url)
+                result.deleted += 1
+            } catch {
+                result.failed += 1
+            }
+        }
+        if result.deleted > 0 || result.failed > 0 { invalidateStorageSnapshot() }
+        return result
+    }
+
+    /// Reuse the same directory inventory and the existing actor-owned
+    /// registration paths. One corrupt sidecar must not hide valid restores.
+    public func restoreUnregisteredDownloads() async throws -> DownloadRestoreResult {
+        let root = try DownloadDirectoryInventory.Root(finishedDeletionRoot)
+        guard !database.isDegraded else { throw DownloadMaintenanceError.libraryUnavailable }
+        let entries = try await Task.detached(priority: .utility) { try DownloadDirectoryInventory.scan(root) }.value
+        guard root.stillMatches(finishedDeletionRoot) else { throw DownloadMaintenanceError.directoryChanged }
+        var protected = try maintenanceProtectedIDs()
+        var result = DownloadRestoreResult()
+        for entry in entries where !protected.contains(entry.gid) {
+            guard root.stillMatches(finishedDeletionRoot), entry.isUnchanged else {
+                result.failed += 1
+                continue
+            }
+            let sidecar = entry.url.appendingPathComponent(SpiderInfoFile.filename)
+            let attributes: [FileAttributeKey: Any]
+            do { attributes = try FileManager.default.attributesOfItem(atPath: sidecar.path) }
+            catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+                [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { continue }
+            catch { result.unreadable += 1; continue }
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  let info = SpiderInfoFile.readHeader(from: entry.url), info.gid == entry.gid,
+                  info.pages > 0, !info.token.isEmpty else {
+                result.unreadable += 1
+                continue
+            }
+            do {
+                let restored = try OfflineGallery.isImported(gid: info.gid, token: info.token)
+                    ? restoreOfflineGallery(info, from: entry.url)
+                    : restoreRetainedDownload(info, from: entry.url)
+                if restored {
+                    result.restored += 1
+                    protected.insert(entry.gid)
+                } else { result.failed += 1 }
+            } catch { result.failed += 1 }
+        }
+        return result
+    }
+
+    private func maintenanceProtectedIDs() throws -> Set<Int64> {
+        guard !database.isDegraded else { throw DownloadMaintenanceError.libraryUnavailable }
+        do {
+            var ids = Set(try database.getAllDownloads().map(\.gid))
+            ids.formUnion(downloadQueue.map { $0.gallery.gid })
+            if let gid = runner?.attempt.gid { ids.insert(gid) }
+            if let gid = pendingFileDeletion?.gid { ids.insert(gid) }
+            return ids
+        } catch {
+            throw DownloadMaintenanceError.libraryUnavailable
+        }
     }
 
     /// Re-registers an imported copy after the user retained its files.
