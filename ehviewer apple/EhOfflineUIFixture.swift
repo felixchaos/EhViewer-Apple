@@ -1209,6 +1209,9 @@ enum EhOfflineUIFixture {
                 AppSettings.shared.startPosition = StartPosition.topLeft.rawValue
             } else if autoPageScenario == "direction-owner" {
                 AppSettings.shared.readingDirection = 3  // Legacy vertical preference.
+            } else if autoPageScenario == "vertical-spacing" {
+                AppSettings.shared.readingDirection = ReadingDirection.topToBottom.rawValue
+                AppSettings.shared.showPageInterval = false
             } else {
                 AppSettings.shared.readingDirection = autoPageScenario == "vertical-wide"
                     ? ReadingDirection.topToBottom.rawValue : ReadingDirection.rightToLeft.rawValue
@@ -1219,7 +1222,7 @@ enum EhOfflineUIFixture {
         let progressKey = "reading_progress_\(synthetic.gid)"
         if deepReaderDirectory {
             UserDefaults.standard.set(28, forKey: progressKey)
-        } else if autoPageScenario == "seek-direction" || autoPageScenario == "direction-owner" {
+        } else if ["seek-direction", "direction-owner", "vertical-spacing"].contains(autoPageScenario ?? "") {
             UserDefaults.standard.set(2, forKey: progressKey)
         } else if autoPageScenario == "end-single" {
             UserDefaults.standard.set(3, forKey: progressKey)

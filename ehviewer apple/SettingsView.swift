@@ -865,20 +865,14 @@ struct SettingsView: View {
                 }
             }
 
-            Picker("页面缩放", selection: Binding(
-                get: { ScaleMode(persistedRawValue: AppSettings.shared.pageScaling) },
-                set: { AppSettings.shared.pageScaling = $0.rawValue }
-            )) {
+            Picker("页面缩放", selection: $settings.readerScaleMode) {
                 ForEach(ScaleMode.allCases, id: \.rawValue) { mode in
                     Text(mode.label).tag(mode)
                 }
             }
             .accessibilityIdentifier("settings-picker-page-scaling")
 
-            Picker("起始位置", selection: Binding(
-                get: { StartPosition(persistedRawValue: AppSettings.shared.startPosition) },
-                set: { AppSettings.shared.startPosition = $0.rawValue }
-            )) {
+            Picker("起始位置", selection: $settings.readerStartPosition) {
                 ForEach(StartPosition.allCases, id: \.rawValue) { position in
                     Text(position.label).tag(position)
                 }
@@ -918,10 +912,7 @@ struct SettingsView: View {
                 set: { AppSettings.shared.showBattery = $0 }
             ))
 
-            Toggle("显示页间距", isOn: Binding(
-                get: { AppSettings.shared.showPageInterval },
-                set: { AppSettings.shared.showPageInterval = $0 }
-            ))
+            Toggle("显示页间距", isOn: $settings.showPageInterval)
 
             #if DEBUG && os(iOS)
             Toggle("音量键翻页", isOn: Binding(

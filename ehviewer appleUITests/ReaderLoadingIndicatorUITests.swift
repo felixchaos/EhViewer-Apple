@@ -578,6 +578,97 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testContinuousPageIntervalUpdatesInPlaceWithoutMovingTheReader() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "vertical", autoPage: "vertical-spacing")
+        let third = app.staticTexts["Fixture page 3"]
+        let fourth = app.staticTexts["Fixture page 4"]
+        let settings = app.buttons["reader-settings"].firstMatch
+        let done = app.buttons["reader-settings-done"].firstMatch
+        let toggle = app.switches["reader-settings-page-interval"].firstMatch
+
+        // Measure the separation between the actual green and red pages.
+        // Measuring rendered pixels catches a toggle that only changes storage.
+        func boundary() -> (gap: Double, center: Double)? {
+            guard let image = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage,
+                  let column = image.cropping(to: CGRect(x: Int(Double(image.width) * 0.19), y: 0,
+                                                        width: 1, height: image.height)) else { return nil }
+            let scale = Double(image.height) / app.frame.height
+            var rgba = [UInt8](repeating: 0, count: image.height * 4)
+            return rgba.withUnsafeMutableBytes { bytes in
+                guard let ctx = CGContext(data: bytes.baseAddress, width: 1, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let px = bytes.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                ctx.draw(column, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+                var green: [Int] = []
+                var red: [Int] = []
+                for y in (image.height / 10)..<(image.height * 9 / 10) {
+                    let r = Int(px[y * 4]), g = Int(px[y * 4 + 1]), b = Int(px[y * 4 + 2])
+                    if g > 135 && g > r + 80 && g > b + 50 { green.append(y) }
+                    if r > 170 && r > g + 85 && r > b + 75 { red.append(y) }
+                }
+                guard let g0 = green.first, let g1 = green.last, let r0 = red.first, let r1 = red.last else { return nil }
+                let left: Int, right: Int
+                if g1 < r0 { left = g1; right = r0 }
+                else if r1 < g0 { left = r1; right = g0 }
+                else { return nil }
+                return (Double(right - left - 1) / scale, Double(right + left) / (2 * scale))
+            }
+        }
+
+        func measure(gap: ClosedRange<Double>, file: StaticString = #filePath, line: UInt = #line) throws -> Double {
+            let deadline = Date().addingTimeInterval(6)
+            var observed: (gap: Double, center: Double)?
+            repeat {
+                observed = boundary()
+                if let observed, gap.contains(observed.gap) { return observed.center }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            } while Date() < deadline
+            XCTFail("Expected rendered spacing \(gap) pt; found \(String(describing: observed)).",
+                    file: file, line: line)
+            return try XCTUnwrap(observed?.center, file: file, line: line)
+        }
+
+        func changeInterval(from current: String, to next: String) {
+            if !settings.isHittable {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.68)).tap()
+            }
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            settings.tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertEqual(toggle.value as? String, current)
+            let control = toggle.switches.firstMatch
+            if control.exists { control.tap() }
+            else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap() }
+            XCTAssertTrue(waitForValue(next, of: toggle, timeout: 3))
+            done.tap()
+        }
+
+        XCTAssertTrue(third.waitForExistence(timeout: 6))
+        let resumed = try measure(gap: 0...2)
+        let dragStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.80))
+        let dragEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.64))
+        dragStart.press(forDuration: 0.05, thenDragTo: dragEnd, withVelocity: .slow, thenHoldForDuration: 0.15)
+        let before = try measure(gap: 0...2)
+        XCTAssertGreaterThan(abs(before - resumed), 50, "Exercise a position inside the page, not its resume anchor.")
+        XCTAssertTrue(third.exists)
+        changeInterval(from: "0", to: "1")
+        let spaced = try measure(gap: 6...12)
+        XCTAssertLessThanOrEqual(abs(spaced - before), 12, "Toggling must not jump to a different artwork position.")
+        XCTAssertTrue(third.exists)
+        changeInterval(from: "1", to: "0")
+        let restored = try measure(gap: 0...2)
+        XCTAssertLessThanOrEqual(abs(restored - before), 5)
+        XCTAssertTrue(third.exists)
+
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.84))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.23))
+        bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(fourth.waitForExistence(timeout: 5), "A fresh scroll must still advance reading progress.")
+    }
+
     @MainActor func testDirectionPickerAndShortcutAgreeWithSwipeAndReopen() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openReader(mode: "vertical", autoPage: "direction-owner", fit: true)

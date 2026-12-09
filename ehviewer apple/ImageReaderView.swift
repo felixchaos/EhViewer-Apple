@@ -103,10 +103,6 @@ struct ImageReaderView: View {
 
     private var readingDirection: ReadingDirection { vm.readingDirection }
 
-    // 从设置读取
-    @State private var scaleMode: ScaleMode = .fit
-    @State private var startPosition: StartPosition = .topRight
-
     // 自动翻页
     @State private var autoPageEnabled = false
     private var isReaderSceneActive: Bool {
@@ -123,7 +119,6 @@ struct ImageReaderView: View {
 
     // 垂直滚动模式
     @State private var lastScrollChangeTime: Date = .distantPast
-    /// Perf P0-2: 一次性缓存 showPageInterval 设置，避免滚动路径上读 UserDefaults
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
     @State private var fixtureScrollMetrics = FixtureScrollMetrics()
     @State private var fixtureExportDigest = ""
@@ -138,7 +133,17 @@ struct ImageReaderView: View {
         var width = 0
     }
     #endif
-    @State private var verticalPageInterval: Bool = false
+    private var continuousContentScale: CGFloat {
+        #if os(iOS)
+        verticalZoom
+        #else
+        1
+        #endif
+    }
+
+    private var continuousPageSpacing: CGFloat {
+        AppSettings.shared.showPageInterval ? 8 * continuousContentScale : 0
+    }
 
     #if os(iOS)
     @State private var zoomedSinglePages: Set<Int> = []
@@ -429,9 +434,7 @@ struct ImageReaderView: View {
         #endif
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(
-                readingDirection: Binding(get: { vm.readingDirection }, set: { vm.selectReadingDirection($0) }),
-                scaleMode: $scaleMode,
-                startPosition: $startPosition
+                readingDirection: Binding(get: { vm.readingDirection }, set: { vm.selectReadingDirection($0) })
             )
         }
         .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
@@ -607,10 +610,6 @@ struct ImageReaderView: View {
             vm.setDoublePagePreference(true)
         }
         #endif
-        scaleMode = ScaleMode(persistedRawValue: AppSettings.shared.pageScaling)
-        startPosition = StartPosition(persistedRawValue: AppSettings.shared.startPosition)
-        verticalPageInterval = AppSettings.shared.showPageInterval
-
         #if os(iOS)
         isReaderVisible = true
         updateIdleTimerOwnership()
@@ -638,7 +637,7 @@ struct ImageReaderView: View {
     private func stepFromPagingKey(forward: Bool) {
         if readingDirection == .topToBottom {
             guard !verticalPinchActive, !showSettings, !showPageGrid else { return }
-            if verticalMediaScroll.step(forward: forward, pageSpacing: verticalPageInterval ? 8 * verticalZoom : 0,
+            if verticalMediaScroll.step(forward: forward, pageSpacing: continuousPageSpacing,
                                         onMovement: vm.beginVerticalViewportInput) {
                 return
             }
@@ -923,8 +922,8 @@ struct ImageReaderView: View {
                                    onZoomChanged: @escaping (Bool) -> Void) -> ZoomableImageView {
         ZoomableImageView(
             artwork: canvas,
-            scaleMode: scaleMode,
-            startPosition: startPosition,
+            scaleMode: AppSettings.shared.readerScaleMode,
+            startPosition: AppSettings.shared.readerStartPosition,
             onSingleTap: { location, viewSize in
                 handleTapZone(location: location, viewSize: viewSize)
             },
@@ -1081,15 +1080,13 @@ struct ImageReaderView: View {
 
     private func verticalScrollReader(geometry: GeometryProxy) -> some View {
         let viewportWidth = geometry.size.width
+        let contentWidth = viewportWidth * continuousContentScale
         #if os(iOS)
-        let contentWidth = viewportWidth * verticalZoom
         let axes: Axis.Set = [.vertical, .horizontal]
-        let spacing = verticalPageInterval ? 8 * verticalZoom : 0
         #else
-        let contentWidth = viewportWidth
         let axes: Axis.Set = .vertical
-        let spacing: CGFloat = verticalPageInterval ? 8 : 0
         #endif
+        let spacing = continuousPageSpacing
 
         return ScrollViewReader { proxy in
             ScrollView(axes, showsIndicators: false) {
@@ -1153,6 +1150,11 @@ struct ImageReaderView: View {
             .simultaneousGesture(SpatialTapGesture().onEnded { value in
                 handleSettledVerticalTap(at: value.location, size: geometry.size)
             })
+            #endif
+            #if os(iOS)
+            // A layout-only preference change is not a page turn. The next
+            // native drag or key step will release the existing viewport hold.
+            .onChange(of: AppSettings.shared.showPageInterval) { vm.requireFreshVerticalViewportInput() }
             #endif
             .onChange(of: vm.verticalScrollPage) { _, visiblePage in
                 if let visiblePage { navigate(.verticalViewport(visiblePage)) }
@@ -1850,8 +1852,7 @@ private struct ReaderInformationHeader: View {
 
 struct ReaderSettingsSheet: View {
     @Binding var readingDirection: ReadingDirection
-    @Binding var scaleMode: ScaleMode
-    @Binding var startPosition: StartPosition
+    @Bindable private var settings = AppSettings.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1867,27 +1868,21 @@ struct ReaderSettingsSheet: View {
                 }
 
                 Section("缩放模式") {
-                    Picker("缩放", selection: $scaleMode) {
+                    Picker("缩放", selection: $settings.readerScaleMode) {
                         ForEach(ScaleMode.allCases, id: \.rawValue) { mode in
                             Text(mode.label).tag(mode)
                         }
                     }
                     .accessibilityIdentifier("reader-picker-page-scaling")
-                    .onChange(of: scaleMode) { _, newValue in
-                        AppSettings.shared.pageScaling = newValue.rawValue
-                    }
                 }
 
                 Section("起始位置") {
-                    Picker("位置", selection: $startPosition) {
+                    Picker("位置", selection: $settings.readerStartPosition) {
                         ForEach(StartPosition.allCases, id: \.rawValue) { pos in
                             Text(pos.label).tag(pos)
                         }
                     }
                     .accessibilityIdentifier("reader-picker-start-position")
-                    .onChange(of: startPosition) { _, newValue in
-                        AppSettings.shared.startPosition = newValue.rawValue
-                    }
                 }
 
                 Section("显示") {
@@ -1906,10 +1901,8 @@ struct ReaderSettingsSheet: View {
                         set: { AppSettings.shared.showBattery = $0 }
                     ))
                     .accessibilityIdentifier("reader-settings-show-battery")
-                    Toggle("页面间距", isOn: Binding(
-                        get: { AppSettings.shared.showPageInterval },
-                        set: { AppSettings.shared.showPageInterval = $0 }
-                    ))
+                    Toggle("页面间距", isOn: $settings.showPageInterval)
+                    .accessibilityIdentifier("reader-settings-page-interval")
                 }
 
                 // Android dialog_gallery_menu.xml 里有而我们缺的三项：
