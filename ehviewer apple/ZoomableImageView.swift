@@ -401,55 +401,22 @@ class ZoomableScrollView: UIScrollView {
         }
         lastLayoutBoundsSize = bounds.size
 
-        guard let imageView = viewWithTag(1001) as? ReaderZoomArtworkView else { return }
-        let imgSize = imageView.artwork.size
-        guard imgSize.width > 0, imgSize.height > 0 else { return }
-
-        let wScale = bounds.width / imgSize.width
-        let hScale = bounds.height / imgSize.height
-
-        // 对齐 Android ImageView.setScaleOffset: 根据 scaleMode 计算缩放比例
-        var fitScale: CGFloat
-        switch scaleMode {
-        case .origin:
-            fitScale = 1.0
-        case .fitWidth:
-            fitScale = wScale
-        case .fitHeight:
-            fitScale = hScale
-        case .fit:
-            fitScale = min(wScale, hScale)
-        case .fixed:
-            fitScale = 1.0
-        }
-
-        let scaledW = imgSize.width * fitScale
-        let scaledH = imgSize.height * fitScale
-
-        // 设置 imageView 尺寸
-        imageView.frame = CGRect(x: 0, y: 0, width: scaledW, height: scaledH)
-        contentSize = CGSize(width: scaledW, height: scaledH)
-
-        // 居中或边缘对齐 (对齐 Android ImageView.adjustPosition)
-        centerImageView()
-
-        // 应用起始位置 (对齐 Android ImageView startPosition)
+        guard let imageView = viewWithTag(1001) as? ReaderZoomArtworkView,
+              let placement = ReaderArtworkPlacement(artworkSize: imageView.artwork.size, viewport: bounds.size,
+                                                      mode: scaleMode, start: startPosition) else { return }
+        imageView.frame = placement.artworkFrame
+        contentSize = placement.artworkFrame.size
         if needsStartPositionApply {
-            applyStartPosition(scaledW: scaledW, scaledH: scaledH)
+            contentOffset = placement.startOffset
             needsStartPositionApply = false
         }
-
-        // 布局完成后更新滚动状态 — 确保 1x 缩放时不拦截父 ScrollView 的翻页手势
         updateScrollInteraction()
     }
 
-    /// 居中图片: 小于屏幕时居中，大于屏幕时对齐边缘 (对齐 Android ImageView.adjustPosition)
     func centerImageView() {
         guard let imageView = viewWithTag(1001) as? ReaderZoomArtworkView else { return }
-        var f = imageView.frame
-        f.origin.x = f.width < bounds.width ? (bounds.width - f.width) / 2 : 0
-        f.origin.y = f.height < bounds.height ? (bounds.height - f.height) / 2 : 0
-        imageView.frame = f
+        let size = imageView.frame.size
+        imageView.frame.origin = ReaderArtworkPlacement.centeredOrigin(artwork: size, viewport: bounds.size)
     }
 
     /// 钳制水平偏移到有效范围，防止横向漂移/黑边 (对齐 Android: 图片不允许水平越界)
@@ -470,27 +437,6 @@ class ZoomableScrollView: UIScrollView {
         if abs(contentOffset.x - targetX) > 0.1 {
             contentOffset.x = targetX
         }
-    }
-
-    /// 设置初始滚动偏移 (对齐 Android ImageView startPosition 逻辑)
-    private func applyStartPosition(scaledW: CGFloat, scaledH: CGFloat) {
-        let maxOffsetX = max(0, scaledW - bounds.width)
-        let maxOffsetY = max(0, scaledH - bounds.height)
-
-        var offset: CGPoint
-        switch startPosition {
-        case .topLeft:
-            offset = CGPoint(x: 0, y: 0)
-        case .topRight:
-            offset = CGPoint(x: maxOffsetX, y: 0)
-        case .bottomLeft:
-            offset = CGPoint(x: 0, y: maxOffsetY)
-        case .bottomRight:
-            offset = CGPoint(x: maxOffsetX, y: maxOffsetY)
-        case .center:
-            offset = CGPoint(x: maxOffsetX / 2, y: maxOffsetY / 2)
-        }
-        contentOffset = offset
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -550,11 +496,12 @@ struct ZoomableImageView: NSViewRepresentable {
         scrollView.maxMagnification = 5.0
         scrollView.backgroundColor = .black
 
-        let imageView = ReaderZoomArtworkView(artwork: artwork)
-        scrollView.documentView = imageView
-        context.coordinator.imageView = imageView
+        let document = ReaderArtworkDocumentView(artwork: artwork)
+        scrollView.documentView = document
+        context.coordinator.document = document
         context.coordinator.scrollView = scrollView
         context.coordinator.scaleMode = scaleMode
+        context.coordinator.startPosition = startPosition
 
         // 单击手势
         let singleTap = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
@@ -588,53 +535,25 @@ struct ZoomableImageView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let imageView = context.coordinator.imageView else { return }
-        let changed = imageView.apply(artwork)
-        let needsLayout = changed || context.coordinator.scaleMode != scaleMode || context.coordinator.lastViewSize == .zero
-        if changed { scrollView.magnification = 1.0 }
-        context.coordinator.scaleMode = scaleMode
-        context.coordinator.onSingleTap = onSingleTap
-        context.coordinator.onZoomChanged = onZoomChanged
-        if needsLayout {
-            Self.layoutImageStatic(in: scrollView, imageView: imageView, scaleMode: scaleMode)
-            context.coordinator.lastViewSize = scrollView.bounds.size
-        }
-    }
-
-    /// 对齐 Android ImageView.setScaleOffset 的缩放布局
-    static func layoutImageStatic(in scrollView: NSScrollView, imageView: ReaderZoomArtworkView, scaleMode: ScaleMode) {
-        let imgSize = imageView.artwork.size
-        let viewSize = scrollView.bounds.size
-        guard imgSize.width > 0, imgSize.height > 0, viewSize.width > 0, viewSize.height > 0 else { return }
-
-        let wScale = viewSize.width / imgSize.width
-        let hScale = viewSize.height / imgSize.height
-
-        var fitScale: CGFloat
-        switch scaleMode {
-        case .origin:    fitScale = 1.0
-        case .fitWidth:  fitScale = wScale
-        case .fitHeight: fitScale = hScale
-        case .fit:       fitScale = min(wScale, hScale)
-        case .fixed:     fitScale = 1.0
-        }
-
-        let scaledW = imgSize.width * fitScale
-        let scaledH = imgSize.height * fitScale
-
-        // 居中 (对齐 Android adjustPosition: 小于视口时居中)
-        let x = max(0, (viewSize.width - scaledW) / 2)
-        let y = max(0, (viewSize.height - scaledH) / 2)
-        imageView.frame = CGRect(x: x, y: y, width: scaledW, height: scaledH)
+        let coordinator = context.coordinator
+        guard let document = coordinator.document else { return }
+        let artworkChanged = document.artworkView.apply(artwork)
+        let settingsChanged = coordinator.scaleMode != scaleMode || coordinator.startPosition != startPosition
+        coordinator.scaleMode = scaleMode
+        coordinator.startPosition = startPosition
+        coordinator.onSingleTap = onSingleTap
+        coordinator.onZoomChanged = onZoomChanged
+        coordinator.layoutIfNeeded(force: artworkChanged || settingsChanged)
     }
 
     class Coordinator: NSObject {
-        weak var imageView: ReaderZoomArtworkView?
+        weak var document: ReaderArtworkDocumentView?
         weak var scrollView: NSScrollView?
         var onSingleTap: ((CGPoint, CGSize) -> Void)?
         var onZoomChanged: ((Bool) -> Void)?
         var scaleMode: ScaleMode = .fit
-        var lastViewSize: CGSize = .zero
+        var startPosition: StartPosition = .topLeft
+        private var lastViewSize: CGSize = .zero
 
         init(onSingleTap: ((CGPoint, CGSize) -> Void)?, onZoomChanged: ((Bool) -> Void)?) {
             self.onSingleTap = onSingleTap
@@ -645,16 +564,35 @@ struct ZoomableImageView: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self)
         }
 
-        /// 窗口尺寸变化时重新布局图片
         @objc func frameDidChange(_ notification: Notification) {
-            guard let scrollView, let imageView else { return }
-            let newSize = scrollView.bounds.size
-            guard newSize != lastViewSize, newSize.width > 0, newSize.height > 0 else { return }
-            lastViewSize = newSize
-            // 重新布局 (reset magnification 以适应新窗口尺寸)
-            scrollView.magnification = 1.0
-            ZoomableImageView.layoutImageStatic(in: scrollView, imageView: imageView, scaleMode: scaleMode)
-            onZoomChanged?(false)
+            layoutIfNeeded()
+        }
+
+        func layoutIfNeeded(force: Bool = false) {
+            guard let scrollView, let document else { return }
+            let clip = scrollView.contentView
+            // Use the visible viewport, excluding any non-overlay scrollers;
+            // frame size is unaffected by the current native magnification.
+            let viewport = clip.frame.size
+            guard force || viewport != lastViewSize,
+                  let placement = ReaderArtworkPlacement(artworkSize: document.artworkView.artwork.size,
+                                                          viewport: viewport, mode: scaleMode,
+                                                          start: startPosition) else { return }
+            lastViewSize = viewport
+            let wasZoomed = scrollView.magnification > 1.1
+            if scrollView.magnification != 1 { scrollView.magnification = 1 }
+            document.setFrameSize(placement.documentSize)
+            document.artworkView.frame = placement.artworkFrame
+            let visible = CGRect(origin: placement.startOffset, size: placement.viewport)
+            clip.scroll(to: clip.convert(visible, from: document).origin)
+            scrollView.reflectScrolledClipView(clip)
+
+            if wasZoomed {
+                Task { @MainActor [weak self] in
+                    guard let self, let current = self.scrollView, current.magnification <= 1.1 else { return }
+                    onZoomChanged?(false)
+                }
+            }
         }
 
         /// 缩放结束时同步 isZoomed 状态
@@ -690,6 +628,22 @@ struct ZoomableImageView: NSViewRepresentable {
             onSingleTap?(flippedLocation, size)
         }
     }
+}
+
+/// Keep the scrollable surface at least as large as the viewport. Centering
+/// the artwork inside this surface does not change the native clip origin.
+final class ReaderArtworkDocumentView: NSView {
+    let artworkView: ReaderZoomArtworkView
+    override var isFlipped: Bool { true }
+
+    init(artwork: ReaderImageCanvas) {
+        artworkView = ReaderZoomArtworkView(artwork: artwork)
+        super.init(frame: .zero)
+        addSubview(artworkView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 final class ReaderZoomArtworkView: NSView {
