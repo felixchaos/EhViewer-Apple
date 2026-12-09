@@ -226,6 +226,105 @@ struct GalleryAuxiliaryRecoveryTests {
         #expect(model.allPreviews.map(\.position) == [0, 1])
     }
 
+    @Test func exactDeepPreviewJumpDoesNotLoadAllInterveningBatches() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews(Array(0..<8)), totalPages: 5, galleryPages: 40)
+        var batches: [Int] = []
+        let found = try await model.loadUpTo(position: 33) { batch in
+            batches.append(batch)
+            return self.previews(Array((batch * 8)..<((batch + 1) * 8)))
+        }
+        #expect(found)
+        #expect(batches == [4])
+        #expect(model.firstPage == 4)
+        #expect(model.allPreviews.map(\.position) == Array(32..<40))
+        #expect(model.batchForPosition(33) == 4)
+        #expect(!model.hasNextPage)
+    }
+
+    @Test func missingExactPreviewLeavesOtherBatchesAndViewportUnchanged() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews(Array(0..<8)), totalPages: 5, galleryPages: 40)
+        var batches: [Int] = []
+        let found = try await model.loadUpTo(position: 33) { batch in
+            batches.append(batch)
+            return self.previews(Array((batch * 8)..<((batch + 1) * 8)).filter { $0 != 33 })
+        }
+        #expect(!found)
+        #expect(batches == [4])
+        #expect(model.firstPage == 0)
+        #expect(model.nextPage == 1)
+        #expect(model.allPreviews.map(\.position) == Array(0..<8))
+    }
+
+    @Test func missingCachedPreviewRetriesOnlyItsOwnBatchAndKeepsNeighbors() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews(Array(0..<8)), totalPages: 5, galleryPages: 40)
+        #expect(try await model.loadNextPage { _ in self.previews([8, 10, 11, 12, 13, 14, 15]) })
+        #expect(try await model.loadNextPage { _ in self.previews(Array(16..<24)) })
+        var calls: [Int] = []
+        #expect(try await !model.loadUpTo(position: 9) { batch in
+            calls.append(batch)
+            return self.previews([8, 10])
+        })
+        #expect(calls == [1])
+        #expect(model.allPreviews.map(\.position) == Array(0..<24).filter { $0 != 9 })
+        #expect(model.canRetryImageJump(to: 9))
+        #expect(try await model.loadUpTo(position: 9) { batch in
+            calls.append(batch)
+            return self.previews(Array(8..<16))
+        })
+        #expect(calls == [1, 1])
+        #expect(model.allPreviews.map(\.position) == Array(0..<24))
+        #expect(model.firstPage == 0 && model.nextPage == 3)
+    }
+
+    @Test func exactAdjacentJumpSharesCurrentFetchAndRequiresItsTargetBeforeAppending() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews(Array(0..<8)), totalPages: 5, galleryPages: 40)
+        let started = Gate(), release = Gate(), jumpStarted = Gate()
+        let grid = Task {
+            try await model.loadNextPage { batch in
+                #expect(batch == 1)
+                started.open()
+                await release.wait()
+                return self.previews([8, 10])
+            }
+        }
+        await started.wait()
+        let jump = Task {
+            jumpStarted.open()
+            return try await model.loadUpTo(position: 9) { _ in
+                Issue.record("The jump must use the pending fetch")
+                return self.previews([])
+            }
+        }
+        await jumpStarted.wait()
+        release.open()
+        #expect(try await !grid.value)
+        #expect(try await !jump.value)
+        #expect(model.nextPage == 1 && model.firstPage == 0)
+        #expect(model.allPreviews.map(\.position) == Array(0..<8))
+    }
+
+    @Test func cancelledExactJumpCannotReplaceTheGridWithLateResults() async throws {
+        let model = GalleryPreviewsViewModel(seed: previews(Array(0..<8)), totalPages: 5, galleryPages: 40)
+        let started = Gate(), release = Gate()
+        let pending = Task {
+            try await model.loadUpTo(position: 33) { batch in
+                #expect(batch == 4)
+                started.open()
+                await release.wait()
+                return self.previews(Array(32..<40))
+            }
+        }
+        await started.wait()
+        model.cancelPageRequest()
+        release.open()
+        do {
+            _ = try await pending.value
+            Issue.record("A late exact response must not move a cancelled grid")
+        } catch is CancellationError {}
+        #expect(model.firstPage == 0 && model.nextPage == 1)
+        #expect(model.allPreviews.map(\.position) == Array(0..<8))
+    }
+
     @Test func previewJumpJoinsAnInFlightGridRequest() async throws {
         let model = GalleryPreviewsViewModel(seed: previews([0]), totalPages: 3)
         let started = Gate(), unblock = Gate(), jumpStarted = Gate()

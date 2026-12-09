@@ -49,7 +49,8 @@ struct GalleryPreviewsView: View {
         self.totalPages = totalPages
         self.galleryPages = galleryPages
         self.initialPreviewSet = initialPreviewSet
-        _vm = State(initialValue: GalleryPreviewsViewModel(seed: initialPreviewSet, totalPages: totalPages))
+        _vm = State(initialValue: GalleryPreviewsViewModel(seed: initialPreviewSet, totalPages: totalPages,
+                                                           galleryPages: galleryPages))
     }
     
     var body: some View {
@@ -235,7 +236,7 @@ struct GalleryPreviewsView: View {
     private func canRetryJump(_ jump: JumpRequest) -> Bool {
         switch jump.target {
         case .batch: return true
-        case .image: return vm.hasNextPage || vm.firstPage > 0
+        case .image(let position): return vm.canRetryImageJump(to: position)
         }
     }
 
@@ -260,7 +261,7 @@ struct GalleryPreviewsView: View {
     private func fetchPreview(_ page: Int) async throws -> PreviewSet {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.deepReaderDirectory {
-            return try await EhOfflineUIFixture.fetchDirectoryPreviews(batch: page).0
+            return try await EhOfflineUIFixture.fetchFullGridPreviews(batch: page)
         }
         #endif
         let site = GalleryActionService.siteBaseURL
@@ -392,16 +393,36 @@ final class GalleryPreviewsViewModel {
     private(set) var pageFailed = false
     private var positions: Set<Int> = []
     private let totalPages: Int
+    private let galleryPages: Int?
+    private let layout: PreviewBatchLayout?
     private var batches: [Int: PreviewSet] = [:]
     private var batchByPosition: [Int: Int] = [:]
-    private var request: (id: UUID, page: Int, action: LoadAction, task: Task<Bool, Error>)?
+    private var request: BatchRequest?
 
-    private enum LoadAction { case append, prepend, replace }
+    private enum LoadAction { case append, prepend, replace, merge }
+
+    private struct BatchRequest {
+        let id: UUID
+        let page: Int
+        let action: LoadAction
+        var requiredPosition: Int?
+        let task: Task<Bool, Error>
+    }
 
     var hasNextPage: Bool { nextPage < totalPages }
 
-    init(seed: PreviewSet, totalPages: Int) {
+    init(seed: PreviewSet, totalPages: Int, galleryPages: Int? = nil) {
         self.totalPages = totalPages
+        self.galleryPages = galleryPages
+        let firstPositions = (0..<seed.count).compactMap { seed.position(at: $0) }
+        if let galleryPages, galleryPages > 0, totalPages > 0,
+           let candidate = PreviewBatchLayout(firstBatch: firstPositions),
+           candidate.width <= galleryPages,
+           candidate.batch(containing: galleryPages - 1) == totalPages - 1 {
+            layout = candidate
+        } else {
+            layout = nil
+        }
         batches[0] = seed
         appendPreviews(from: seed, batch: 0)
     }
@@ -434,16 +455,20 @@ final class GalleryPreviewsViewModel {
         allPreviews.first { batchByPosition[$0.position] == page }?.position
     }
 
-    private func loadBatch(_ page: Int, action: LoadAction, fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
+    private func loadBatch(_ page: Int, action: LoadAction, requiredPosition: Int? = nil,
+                           fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
         try Task.checkCancellation()
-        if let request {
-            guard request.page == page, request.action == action else { return false }
-            return try await request.task.value
+        if let active = request {
+            guard active.page == page, active.action == action else { return false }
+            // An exact jump can join the grid's existing append/prepend. Promote
+            // the validation before that response can change the visible rows.
+            if let requiredPosition { request?.requiredPosition = requiredPosition }
+            return try await active.task.value
         }
 
         let id = UUID()
         isLoadingMore = true
-        pageFailed = false
+        if action == .append { pageFailed = false }
         let task = Task {
             defer {
                 if request?.id == id {
@@ -453,24 +478,25 @@ final class GalleryPreviewsViewModel {
             }
             do {
                 let previews: PreviewSet
-                if let cached = batches[page] { previews = cached }
-                else { previews = try await fetch(page) }
-                try Task.checkCancellation()
-                guard request?.id == id else { throw CancellationError() }
-                if action == .replace {
-                    switch previews {
-                    case .large(let items) where items.isEmpty: return false
-                    case .normal(let items) where items.isEmpty: return false
-                    default: break
-                    }
+                if let cached = batches[page],
+                   Self.contains(request?.requiredPosition, in: cached) {
+                    previews = cached
+                } else {
+                    previews = try await fetch(page)
                 }
+                try Task.checkCancellation()
+                guard let active = request, active.id == id else { throw CancellationError() }
+                guard Self.contains(active.requiredPosition, in: previews),
+                      action != .replace || !previews.isEmpty else { return false }
                 batches[page] = previews
                 switch action {
                 case .append:
                     nextPage = page + 1
                 case .prepend:
                     firstPage = page
+                case .merge: break  // Fill a hole in a visible batch without resetting the grid.
                 case .replace:
+                    pageFailed = false
                     positions.removeAll()
                     batchByPosition.removeAll()
                     allPreviews.removeAll()
@@ -486,8 +512,14 @@ final class GalleryPreviewsViewModel {
                 throw error
             }
         }
-        request = (id, page, action, task)
+        request = BatchRequest(id: id, page: page, action: action,
+                               requiredPosition: requiredPosition, task: task)
         return try await task.value
+    }
+
+    private static func contains(_ position: Int?, in previews: PreviewSet) -> Bool {
+        guard let position else { return true }
+        return (0..<previews.count).contains { previews.position(at: $0) == position }
     }
 
     func cancelPageRequest() {
@@ -496,7 +528,38 @@ final class GalleryPreviewsViewModel {
         isLoadingMore = false
     }
 
+    private func exactBatch(for position: Int) -> Int? {
+        guard let galleryPages, position >= 0, position < galleryPages else { return nil }
+        return layout?.batch(containing: position)
+    }
+
+    func canRetryImageJump(to position: Int) -> Bool {
+        exactBatch(for: position) != nil || hasNextPage || firstPage > 0
+    }
+
     func loadUpTo(position: Int, fetch: @escaping @MainActor (Int) async throws -> PreviewSet) async throws -> Bool {
+        try Task.checkCancellation()
+        guard position >= 0, galleryPages.map({ position < $0 }) != false else { return false }
+        if positions.contains(position) { return true }
+
+        if let page = exactBatch(for: position) {
+            let action: LoadAction
+            if page == nextPage { action = .append }
+            else if page == firstPage - 1 { action = .prepend }
+            else if (firstPage..<nextPage).contains(page) { action = .merge }
+            else { action = .replace }
+
+            if let active = request,
+               active.page != page || active.action != action
+                   || active.requiredPosition.map({ $0 != position }) == true {
+                cancelPageRequest()
+            }
+            let accepted = try await loadBatch(page, action: action, requiredPosition: position, fetch: fetch)
+            try Task.checkCancellation()
+            return accepted && positions.contains(position)
+        }
+
+        // Without trustworthy first-batch geometry, preserve the existing scan.
         while !positions.contains(position) {
             try Task.checkCancellation()
             if firstPage > 0, let first = allPreviews.first?.position, position < first {

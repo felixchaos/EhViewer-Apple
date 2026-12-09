@@ -126,6 +126,67 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         XCTAssertFalse(blue(pixel(image, boundary, y: 0.035)), "The exact 0.8 boundary must fit.")
     }
 
+    @MainActor func testGalleryNumericJumpSkipsUnavailableBatchesAndOpensCorrectArtwork() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
+        app.launchEnvironment["EH_FIXTURE_PREVIEW_ROUTE_TEST"] = "1"
+        app.launchEnvironment["EH_FIXTURE_GRID_DIRECT_JUMP"] = "1"
+        app.launchArguments += ["-reading_direction", "0"]
+        app.launch()
+
+        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        gallery.tap()
+        let all = app.buttons["gallery-detail-all-previews"].firstMatch
+        for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(all.isHittable, app.debugDescription)
+        all.tap()
+        let first = app.buttons["gallery-preview-image-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 7))
+        let anchor = first.frame.minY
+
+        func jump(to page: String) {
+            app.buttons["gallery-preview-image-open"].tap()
+            let alert = app.alerts["跳转至预览页"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            let field = alert.textFields.firstMatch
+            field.tap()
+            field.typeText(page)
+            alert.buttons["跳转"].tap()
+        }
+
+        // Batch 4 (one-based) is deliberately slow on its first request.
+        jump(to: "25")
+        let dismiss = app.buttons["gallery-preview-jump-dismiss"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        XCTAssertEqual(dismiss.label, "取消")
+        dismiss.tap()
+        XCTAssertTrue(first.isHittable)
+        XCTAssertEqual(first.frame.minY, anchor, accuracy: 3)
+
+        // The intervening batches are unavailable. Batches must not be scanned.
+        jump(to: "34")
+        let target = app.buttons["gallery-preview-image-34"]
+        XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(target.isHittable)
+        target.tap()
+        let image = app.staticTexts["reader-zoom-page-34"].firstMatch
+        let shown = NSPredicate { _, _ in image.exists && image.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)],
+                                      timeout: 9), .completed)
+        let close = app.buttons["reader-close"]
+        if !close.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertTrue(target.isHittable)
+    }
+
     @MainActor func testGalleryPreviewBatchJumpCancelAndOpenExactImage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

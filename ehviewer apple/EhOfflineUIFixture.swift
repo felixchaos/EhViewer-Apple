@@ -147,6 +147,15 @@ enum EhOfflineUIFixture {
         return (directoryPreviews(batch: batch), 5)
     }
 
+    static func fetchFullGridPreviews(batch: Int) async throws -> PreviewSet {
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_GRID_DIRECT_JUMP"] == "1", (1...2).contains(batch) {
+            // These batches are irrelevant to a direct jump; the fixture
+            // intentionally cannot serve them even if the footer preloads.
+            throw URLError(.resourceUnavailable)
+        }
+        return try await fetchDirectoryPreviews(batch: batch).0
+    }
+
     static let largeReaderPages = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
