@@ -1,4 +1,5 @@
 import Foundation
+import EhSpider
 import Testing
 @testable import ehviewer_apple
 
@@ -37,6 +38,29 @@ struct GalleryArchiveExporterTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: first.deletingLastPathComponent().path) == [first.lastPathComponent])
         #expect(before == after)
         #expect(before != other)
+    }
+
+    @Test func archiveUsesTheSameRepairedOriginalAsTheOfflineReader() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pages = root.appendingPathComponent("pages", isDirectory: true)
+        try FileManager.default.createDirectory(at: pages, withIntermediateDirectories: true)
+        let truncated = pages.appendingPathComponent("00000001.jpg")
+        let repaired = pages.appendingPathComponent("00000001.png")
+        let original = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAE0lEQVR4nGMQWOAAQQwfGhQgCABDlAeB3NIycgAAAABJRU5ErkJggg=="))
+        let bad = Data([0xFF, 0xD8, 0xFF, 0xAA])
+        try bad.write(to: truncated)
+        try original.write(to: repaired)
+
+        #expect(SpiderInfoFile.getLocalImageURL(in: pages, pageIndex: 0) == repaired)
+        let archive = try await GalleryArchiveExporter.exportZip(
+            from: pages, pageCount: 1, title: "Recovered", stagingRoot: root.appendingPathComponent("out"))
+        let data = try Data(contentsOf: archive.url)
+        #expect(data.range(of: Data("00000001.png".utf8)) != nil)
+        #expect(data.range(of: Data("00000001.jpg".utf8)) == nil)
+        #expect(try Data(contentsOf: truncated) == bad)
+        #expect(try Data(contentsOf: repaired) == original)
     }
 
     @Test func emptyArchiveDoesNotLeaveTemporaryFiles() async throws {

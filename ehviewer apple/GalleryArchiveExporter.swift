@@ -79,7 +79,8 @@ nonisolated enum GalleryArchiveExporter {
         var hasPages = false
         for index in 0..<pageCount {
             try Task.checkCancellation()
-            guard let source = SpiderDen.findImageFile(in: dir, index: index),
+            // Share the same repaired original selected by offline reading.
+            guard let source = SpiderInfoFile.getLocalImageURL(in: dir, pageIndex: index),
                   try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
             else { continue }
             try copyPageBytes(from: source, to: pages.appendingPathComponent(source.lastPathComponent))
