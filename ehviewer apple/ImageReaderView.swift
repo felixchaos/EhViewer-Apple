@@ -53,6 +53,13 @@ struct ImageReaderView: View {
     @State private var readerInstanceID = UUID()
     @State private var readerWindow = WorkspaceNativeWindowSource()
     @State private var isReaderVisible = false
+    @State private var keyboardRestoration: UInt64 = 0
+
+    private var readerAcceptsHardwareInput: Bool {
+        isReaderVisible && isReaderSceneActive &&
+            !showSettings && !showPageGrid && !showTutorial && pressedArtworkPage == nil &&
+            pageExports.file == nil && pageExports.share == nil
+    }
 
     private var requestedReaderBrightness: Int? {
         guard isReaderVisible, scenePhase == .active, AppSettings.shared.customScreenLightness else { return nil }
@@ -66,7 +73,7 @@ struct ImageReaderView: View {
     }
 
     private var volumePagingEnabled: Bool {
-        isReaderVisible && isReaderSceneActive && AppSettings.shared.volumePage
+        readerAcceptsHardwareInput && AppSettings.shared.volumePage
     }
 
     private var wantsIdleTimerDisabled: Bool {
@@ -406,10 +413,10 @@ struct ImageReaderView: View {
                     if EhOfflineUIFixture.tallVolumeFixture {
                         Text("Fixture scroll").accessibilityValue(String(fixtureScrollMetrics.y))
                         if ProcessInfo.processInfo.environment["EH_FIXTURE_KEY_COMMANDS"] == "1" {
-                            Button("Fixture PgDn") { KeyCommandView.sendFixtureKey(UIKeyCommand.inputPageDown, onKey: handleReaderKey) }
-                            Button("Fixture PgUp") { KeyCommandView.sendFixtureKey(UIKeyCommand.inputPageUp, onKey: handleReaderKey) }
-                            Button("Fixture Down") { KeyCommandView.sendFixtureKey(UIKeyCommand.inputDownArrow, onKey: handleReaderKey) }
-                            Button("Fixture Up") { KeyCommandView.sendFixtureKey(UIKeyCommand.inputUpArrow, onKey: handleReaderKey) }
+                            Button("Fixture PgDn") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputPageDown) }
+                            Button("Fixture PgUp") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputPageUp) }
+                            Button("Fixture Down") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputDownArrow) }
+                            Button("Fixture Up") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputUpArrow) }
                         }
                     }
                 }
@@ -432,10 +439,13 @@ struct ImageReaderView: View {
             }
         }
         #endif
-        .sheet(isPresented: $showSettings) {
+        .sheet(isPresented: $showSettings, onDismiss: readerPanelDidDismiss) {
             ReaderSettingsSheet(
                 readingDirection: Binding(get: { vm.readingDirection }, set: { vm.selectReadingDirection($0) })
             )
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            .overlay(alignment: .bottom) { ReaderResponderProbe(surface: "settings") }
+            #endif
         }
         .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -452,7 +462,7 @@ struct ImageReaderView: View {
             Button("取消", role: .cancel) {}
         }
         #endif
-        .sheet(isPresented: $showPageGrid) {
+        .sheet(isPresented: $showPageGrid, onDismiss: readerPanelDidDismiss) {
             ReaderPageGrid(
                 total: vm.totalPages, current: vm.currentPage, gid: gid, token: token,
                 seed: previewSet, localDirectory: vm.pagePreviewDirectory
@@ -460,7 +470,13 @@ struct ImageReaderView: View {
                 showPageGrid = false
                 navigate(.jump(target))
             }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            .overlay(alignment: .bottom) { ReaderResponderProbe(surface: "directory") }
+            #endif
         }
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        .overlay(alignment: .bottom) { ReaderResponderProbe(surface: "artwork") }
+        #endif
         // 跳页弹窗已随浮动导航一起删除：跳页现在走顶栏的目录网格
         // （ReaderPageGrid）和底栏的滑杆，不再需要手输页码
         // 键盘 / 外置翻页器
@@ -472,9 +488,8 @@ struct ImageReaderView: View {
         // macOS 上 `.focusable()` 没有这些副作用，继续用 onKeyPress。
         #if os(iOS)
         .background {
-            KeyCommandCatcher { action in
-                handleReaderKey(action)
-            }
+            KeyCommandCatcher(enabled: readerAcceptsHardwareInput, restoration: keyboardRestoration,
+                              onKey: handleReaderKey)
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         }
@@ -600,6 +615,14 @@ struct ImageReaderView: View {
         return .preferred
     }
 
+    private func readerPanelDidDismiss() {
+        #if os(iOS)
+        // A sheet can release its native responder after SwiftUI updates the
+        // presentation binding. Reacquire once the platform finishes dismissal.
+        keyboardRestoration &+= 1
+        #endif
+    }
+
     private func setupReader() {
         vm.startPageInput()
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -635,8 +658,9 @@ struct ImageReaderView: View {
     }
 
     private func stepFromPagingKey(forward: Bool) {
+        guard readerAcceptsHardwareInput else { return }
         if readingDirection == .topToBottom {
-            guard !verticalPinchActive, !showSettings, !showPageGrid else { return }
+            guard !verticalPinchActive else { return }
             if verticalMediaScroll.step(forward: forward, pageSpacing: continuousPageSpacing,
                                         onMovement: vm.beginVerticalViewportInput) {
                 return
@@ -678,6 +702,7 @@ struct ImageReaderView: View {
     #if os(iOS)
     /// 把硬件按键映射成翻页动作 —— 方向键要按当前阅读方向解释
     private func handleReaderKey(_ action: ReaderKeyAction) {
+        guard readerAcceptsHardwareInput else { return }
         switch action {
         case .pageUp, .arrowUp: stepFromPagingKey(forward: false)
         case .pageDown, .arrowDown: stepFromPagingKey(forward: true)

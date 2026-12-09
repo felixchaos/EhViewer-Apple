@@ -1,6 +1,72 @@
 import XCTest
 
 final class ReaderLoadingIndicatorUITests: XCTestCase {
+    @MainActor func testReaderKeyboardResponderFollowsThePresentedSurface() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_AUTO_PAGE"] = "seek-direction"
+        app.launchEnvironment["EH_FIXTURE_READER_RESPONDER"] = "1"
+        app.launch()
+        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 8))
+        read.tap()
+
+        func expectPage(_ page: Int, _ reason: String) {
+            XCTAssertTrue(app.staticTexts["Fixture page \(page)"].waitForExistence(timeout: 5), reason + " " + app.debugDescription)
+        }
+
+        func probe(_ surface: String, _ direction: String) {
+            let button = app.buttons["reader-responder-\(surface)-\(direction)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
+            button.tap()
+        }
+
+        func reveal(_ button: XCUIElement) {
+            if !button.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap() }
+            XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(button.isHittable)
+        }
+
+        expectPage(3, "Initial reader position")
+        probe("artwork", "next")
+        expectPage(4, "UIKit must route an action to the visible reader")
+        let settings = app.buttons["reader-settings"]
+        reveal(settings)
+        settings.tap()
+        probe("settings", "next")
+        probe("settings", "escape")
+        let settingsDone = app.buttons["reader-settings-done"]
+        XCTAssertTrue(settingsDone.isHittable)
+        settingsDone.tap()
+        expectPage(4, "The settings sheet must prevent a hidden page change")
+        probe("artwork", "previous")
+        expectPage(3, "The reader must regain routing after settings closes")
+
+        let directory = app.buttons["reader-pages"]
+        reveal(directory)
+        directory.tap()
+        let title = app.navigationBars["跳转到第 3 页"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        probe("directory", "next")
+        probe("directory", "escape")
+        XCTAssertTrue(title.exists, "Reader position must not change under the directory")
+        let target = app.buttons["reader-directory-page-2"].firstMatch
+        XCTAssertTrue(target.isHittable)
+        target.tap()
+        expectPage(2, "The explicit directory selection must win")
+        probe("artwork", "previous")
+        expectPage(1, "The reader must regain routing after selecting a page")
+
+        probe("artwork", "escape")
+        XCTAssertTrue(read.waitForExistence(timeout: 5), "Escape returns to the presenting detail after the panels close")
+    }
+
     @MainActor func testSpreadLongPressTargetsTheTouchedPage() throws {
         try checkSpreadLongPress(includeNativeExportCancellation: true)
     }
