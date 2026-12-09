@@ -38,6 +38,15 @@ enum ReadingDirection: Int, CaseIterable {
         self == Self(persistedRawValue: storedValue) ? nil : rawValue
     }
 
+    @MainActor static var preferred: Self {
+        .init(persistedRawValue: AppSettings.shared.readingDirection)
+    }
+
+    @MainActor func saveAsDefault() {
+        guard let update = persistedUpdate(from: AppSettings.shared.readingDirection) else { return }
+        AppSettings.shared.readingDirection = update
+    }
+
     var label: String {
         switch self {
         case .leftToRight: return "从左到右"
@@ -193,7 +202,7 @@ class ReaderViewModel {
     /// Only a fresh native drag or an explicit viewport step releases the
     /// layout hold. Programmatic repositioning is not a reading action.
     func beginVerticalViewportInput() {
-        guard acceptsPageInput, layoutReadingDirection == .topToBottom else { return }
+        guard acceptsPageInput, readingDirection == .topToBottom else { return }
         verticalViewportNeedsInput = false
     }
     #endif
@@ -205,7 +214,7 @@ class ReaderViewModel {
     }
 
     private func acceptsHorizontalPaging(_ surface: ReaderPagingCommit.Surface) -> Bool {
-        acceptsPageInput && totalPages > 0 && layoutReadingDirection != .topToBottom &&
+        acceptsPageInput && totalPages > 0 && readingDirection != .topToBottom &&
             (surface == .spread) == isDoublePageEnabled
     }
 
@@ -274,12 +283,12 @@ class ReaderViewModel {
             viewportIsVertical = false
             keepsChrome = true
         case let .horizontalViewport(page):
-            guard layoutReadingDirection != .topToBottom else { return nil }
+            guard readingDirection != .topToBottom else { return nil }
             target = page
             viewportIsVertical = false
             keepsChrome = false
         case let .verticalViewport(page):
-            guard layoutReadingDirection == .topToBottom else { return nil }
+            guard readingDirection == .topToBottom else { return nil }
             #if os(iOS)
             guard !verticalViewportNeedsInput else { return nil }
             #endif
@@ -294,7 +303,7 @@ class ReaderViewModel {
         verticalScrollPage = target
         cancelDistantDownloads(from: target)
         syncSpreadIndex()
-        if !viewportIsVertical && layoutReadingDirection == .topToBottom {
+        if !viewportIsVertical && readingDirection == .topToBottom {
             #if os(iOS)
             requireFreshVerticalViewportInput()
             #endif
@@ -377,7 +386,11 @@ class ReaderViewModel {
     @ObservationIgnored private var readerImageSession: UInt64 = 0
     @ObservationIgnored private var readerSurfaceRetired = false
 
-    init(decodeAdmission: BitmapDecodeAdmission<PlatformImage>? = nil) {
+    init(readingDirection: ReadingDirection = .leftToRight,
+         saveReadingDirection: @escaping (ReadingDirection) -> Void = { _ in },
+         decodeAdmission: BitmapDecodeAdmission<PlatformImage>? = nil) {
+        self.readingDirection = readingDirection
+        self.saveReadingDirection = saveReadingDirection
         self.decodeAdmission = decodeAdmission ?? Self.sharedDecodeAdmission
     }
 
@@ -616,10 +629,12 @@ class ReaderViewModel {
 
     @ObservationIgnored private var userDoublePageOverride: Bool?
     @ObservationIgnored private var windowDefaultsToSpreads = false
-    @ObservationIgnored private var layoutReadingDirection: ReadingDirection = .leftToRight
+    /// The mode of this reader, not an observation of the default for new readers.
+    private(set) var readingDirection: ReadingDirection
+    @ObservationIgnored private let saveReadingDirection: (ReadingDirection) -> Void
 
     func toggleDoublePage() {
-        guard layoutReadingDirection != .topToBottom else { return }
+        guard readingDirection != .topToBottom else { return }
         setDoublePagePreference(!isDoublePageEnabled)
     }
 
@@ -641,9 +656,14 @@ class ReaderViewModel {
         resolveDoublePageMode()
     }
 
-    func updateReadingDirection(_ direction: ReadingDirection) {
-        guard layoutReadingDirection != direction else { return }
-        layoutReadingDirection = direction
+    func toggleHorizontalReadingDirection() {
+        selectReadingDirection(readingDirection == .rightToLeft ? .leftToRight : .rightToLeft)
+    }
+
+    /// Commit layout and input mode together; only an explicit change updates the default.
+    func selectReadingDirection(_ direction: ReadingDirection) {
+        guard readingDirection != direction else { return }
+        readingDirection = direction
         invalidateHorizontalPaging()
         if direction == .topToBottom {
             #if os(iOS)
@@ -655,12 +675,14 @@ class ReaderViewModel {
             verticalPositionRequest = nil
         }
         resolveDoublePageMode()
+        if totalPages > 0 { restoreCachedImages(around: currentPage) }
+        saveReadingDirection(direction)
     }
 
     private func resolveDoublePageMode() {
         // Preserve the horizontal preference, but never use its spreads for
         // vertical page stepping, preload partners, or progress labels.
-        applyDoublePageMode(layoutReadingDirection != .topToBottom &&
+        applyDoublePageMode(readingDirection != .topToBottom &&
                             (userDoublePageOverride ?? windowDefaultsToSpreads))
     }
 
@@ -787,7 +809,7 @@ class ReaderViewModel {
         }
     }
 
-    func spreadPresentation(at index: Int, direction: ReadingDirection) -> SpreadPresentation? {
+    func spreadPresentation(at index: Int) -> SpreadPresentation? {
         guard index >= 0 && index < spreads.count else { return nil }
         let spread = spreads[index]
 
@@ -814,7 +836,7 @@ class ReaderViewModel {
             return SpreadPresentation(canvas: .single(primary), displayedPage: spread.primaryPage)
         }
 
-        let rtl = direction == .rightToLeft
+        let rtl = readingDirection == .rightToLeft
         let left = rtl ? (secondary, secondaryPage) : (primary, spread.primaryPage)
         let right = rtl ? (primary, spread.primaryPage) : (secondary, secondaryPage)
         return SpreadPresentation(canvas: .pair(left: left, right: right))
@@ -913,7 +935,7 @@ class ReaderViewModel {
         return sharedDecodedPage(at: index)
     }
 
-    func restoreCachedImages(around page: Int) {
+    private func restoreCachedImages(around page: Int) {
         let radius = retentionRadius
         let lo = max(0, page - radius)
         let hi = min(max(0, totalPages - 1), page + radius)
@@ -1004,7 +1026,7 @@ class ReaderViewModel {
         // SwiftUI's onChange does not apply initial scroll values. Keep the
         // presentation anchors coherent even when the logical page stays put.
         verticalScrollPage = currentPage
-        if layoutReadingDirection == .topToBottom {
+        if readingDirection == .topToBottom {
             #if os(iOS)
             requireFreshVerticalViewportInput()
             #endif

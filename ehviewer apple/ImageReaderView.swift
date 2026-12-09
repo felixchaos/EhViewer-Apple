@@ -101,8 +101,9 @@ struct ImageReaderView: View {
         return readerSeekCycle
     }
 
+    private var readingDirection: ReadingDirection { vm.readingDirection }
+
     // 从设置读取
-    @State private var readingDirection: ReadingDirection = .topToBottom
     @State private var scaleMode: ScaleMode = .fit
     @State private var startPosition: StartPosition = .topRight
 
@@ -193,7 +194,8 @@ struct ImageReaderView: View {
         self.galleryHint = galleryHint
         self.onRequestClose = onRequestClose
 
-        let viewModel = ReaderViewModel()
+        let viewModel = ReaderViewModel(readingDirection: Self.initialReadingDirection,
+                                        saveReadingDirection: { $0.saveAsDefault() })
         viewModel.gid = gid
         viewModel.token = token
         // Fix Race: 不在 init 中设置 totalPages — 延迟到 openGallery()
@@ -258,7 +260,6 @@ struct ImageReaderView: View {
             }
             .onAppear {
                 // 检测宽屏+横屏 → 双页模式 (iPad 竖屏不触发)
-                vm.updateReadingDirection(readingDirection)
                 vm.updateLayout(screenWidth: geometry.size.width, screenHeight: geometry.size.height)
                 vm.computeSpreads()
             }
@@ -304,7 +305,8 @@ struct ImageReaderView: View {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             // Let XCTest query controls without racing their idle deadline.
             // The separate seek-timeout fixture still exercises three seconds.
-            delay = EhOfflineUIFixture.autoPageScenario == "seek-direction" ? .seconds(12) : .seconds(3)
+            delay = ["seek-direction", "direction-owner"].contains(EhOfflineUIFixture.autoPageScenario ?? "")
+                ? .seconds(12) : .seconds(3)
             #else
             delay = .seconds(3)
             #endif
@@ -344,9 +346,15 @@ struct ImageReaderView: View {
                 .padding(4).background(.black).foregroundStyle(.white)
                 .allowsHitTesting(false)
             } else if EhOfflineUIFixture.autoPageFixture {
-                Text("Fixture page \(vm.currentPage + 1)")
-                    .padding(6).background(.black).foregroundStyle(.white)
-                    .allowsHitTesting(false)
+                VStack(alignment: .trailing) {
+                    Text("Fixture page \(vm.currentPage + 1)")
+                    if EhOfflineUIFixture.autoPageScenario == "direction-owner" {
+                        Text("Fixture direction preference")
+                            .accessibilityValue(String(AppSettings.shared.readingDirection))
+                    }
+                }
+                .padding(6).background(.black).foregroundStyle(.white)
+                .allowsHitTesting(false)
             } else if EhOfflineUIFixture.diskReaderMode != nil {
                 Text(verbatim: "\(EhOfflineUIFixture.diskReaderTrace.metadataRequests)")
                     .accessibilityIdentifier("fixture-disk-metadata-requests")
@@ -421,7 +429,7 @@ struct ImageReaderView: View {
         #endif
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(
-                readingDirection: $readingDirection,
+                readingDirection: Binding(get: { vm.readingDirection }, set: { vm.selectReadingDirection($0) }),
                 scaleMode: $scaleMode,
                 startPosition: $startPosition
             )
@@ -452,11 +460,6 @@ struct ImageReaderView: View {
         }
         // 跳页弹窗已随浮动导航一起删除：跳页现在走顶栏的目录网格
         // （ReaderPageGrid）和底栏的滑杆，不再需要手输页码
-        // 切换阅读模式时从 NSCache 恢复已加载图片，避免重新下载
-        .onChange(of: readingDirection) { _, current in
-            vm.updateReadingDirection(current)
-            vm.restoreCachedImages(around: vm.currentPage)
-        }
         // 键盘 / 外置翻页器
         //
         // iOS 走 UIKit responder chain (KeyCommandCatcher):
@@ -579,30 +582,31 @@ struct ImageReaderView: View {
         if let onRequestClose { onRequestClose() } else { dismiss() }
     }
 
+    private static var initialReadingDirection: ReadingDirection {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if let fixture = EhOfflineUIFixture.readerLoadingMode {
+            return fixture == "vertical" ? .topToBottom
+                : (fixture.hasPrefix("spread-error") ? .rightToLeft : .leftToRight)
+        }
+        if EhOfflineUIFixture.readerGestureFixture {
+            return EhOfflineUIFixture.verticalGestureFixture ? .topToBottom : .leftToRight
+        }
+        if EhOfflineUIFixture.tallVolumeFixture { return .topToBottom }
+        if EhOfflineUIFixture.largeReaderPages { return .leftToRight }
+        #endif
+        return .preferred
+    }
+
     private func setupReader() {
         vm.startPageInput()
-        readingDirection = ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.largeReaderPages {
-            readingDirection = .leftToRight
-            if ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER_PAIR"] == "1" {
-                vm.setDoublePagePreference(true)
-            }
-        }
-        if EhOfflineUIFixture.autoPageScenario == "end-spread" {
+        if EhOfflineUIFixture.autoPageScenario == "end-spread" ||
+            EhOfflineUIFixture.readerLoadingMode?.hasPrefix("spread") == true ||
+            (EhOfflineUIFixture.largeReaderPages &&
+             ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER_PAIR"] == "1") {
             vm.setDoublePagePreference(true)
         }
-        if EhOfflineUIFixture.tallVolumeFixture { readingDirection = .topToBottom }
-        if EhOfflineUIFixture.readerGestureFixture {
-            readingDirection = EhOfflineUIFixture.verticalGestureFixture ? .topToBottom : .leftToRight
-        }
-        if let fixture = EhOfflineUIFixture.readerLoadingMode {
-            readingDirection = fixture == "vertical" ? .topToBottom
-                : (fixture.hasPrefix("spread-error") ? .rightToLeft : .leftToRight)
-            if fixture.hasPrefix("spread") { vm.setDoublePagePreference(true) }
-        }
         #endif
-        vm.updateReadingDirection(readingDirection)
         scaleMode = ScaleMode(persistedRawValue: AppSettings.shared.pageScaling)
         startPosition = StartPosition(persistedRawValue: AppSettings.shared.startPosition)
         verticalPageInterval = AppSettings.shared.showPageInterval
@@ -848,7 +852,7 @@ struct ImageReaderView: View {
 
     /// The native zoom host uses the same canvas for one or two source pages.
     private func spreadPageView(spread: PageSpread) -> some View {
-        let presentation = vm.spreadPresentation(at: spread.id, direction: readingDirection)
+        let presentation = vm.spreadPresentation(at: spread.id)
         let active = spread.pages.contains(vm.currentPage)
         let ready = spread.pages.allSatisfy { vm.isImageReady($0) && !vm.errorPages.contains($0) }
         return ZStack(alignment: .bottom) {
@@ -1702,8 +1706,7 @@ struct ImageReaderView: View {
                 }
                 modeBlock(ReaderGestureGuidance(direction: readingDirection).directionTitle,
                           isOn: readingDirection == .rightToLeft) {
-                    readingDirection = readingDirection == .rightToLeft ? .leftToRight : .rightToLeft
-                    AppSettings.shared.readingDirection = readingDirection.rawValue
+                    vm.toggleHorizontalReadingDirection()
                 }
                 modeBlock("自动", isOn: autoPageEnabled) { toggleAutoPage() }
                     .accessibilityIdentifier("reader-auto-page-toggle")
@@ -1864,9 +1867,7 @@ struct ReaderSettingsSheet: View {
                             Label(dir.label, systemImage: dir.icon).tag(dir)
                         }
                     }
-                    .onChange(of: readingDirection) { _, newValue in
-                        AppSettings.shared.readingDirection = newValue.rawValue
-                    }
+                    .accessibilityIdentifier("reader-picker-direction")
                 }
 
                 Section("缩放模式") {

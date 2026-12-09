@@ -1202,15 +1202,19 @@ enum EhOfflineUIFixture {
         }
         if readerPhaseFixture { AppSettings.shared.autoPageInterval = 3 }
         if autoPageFixture {
-            AppSettings.shared.readingDirection = autoPageScenario == "vertical-wide"
-                ? ReadingDirection.topToBottom.rawValue : ReadingDirection.rightToLeft.rawValue
+            if autoPageScenario == "direction-owner" {
+                AppSettings.shared.readingDirection = 3  // Legacy vertical preference.
+            } else {
+                AppSettings.shared.readingDirection = autoPageScenario == "vertical-wide"
+                    ? ReadingDirection.topToBottom.rawValue : ReadingDirection.rightToLeft.rawValue
+            }
             AppSettings.shared.autoPageInterval = autoPageScenario == "legacy" ? 45 : 2
         }
         UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
         let progressKey = "reading_progress_\(synthetic.gid)"
         if deepReaderDirectory {
             UserDefaults.standard.set(28, forKey: progressKey)
-        } else if autoPageScenario == "seek-direction" {
+        } else if autoPageScenario == "seek-direction" || autoPageScenario == "direction-owner" {
             UserDefaults.standard.set(2, forKey: progressKey)
         } else if autoPageScenario == "end-single" {
             UserDefaults.standard.set(3, forKey: progressKey)

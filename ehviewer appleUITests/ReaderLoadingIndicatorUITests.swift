@@ -500,6 +500,114 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertFalse(loading.exists)
     }
 
+    @MainActor func testDirectionPickerAndShortcutAgreeWithSwipeAndReopen() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "vertical", autoPage: "direction-owner", fit: true)
+        let picker = app.descendants(matching: .any)["reader-picker-direction"].firstMatch
+        let settings = app.buttons["reader-settings"].firstMatch
+        let close = app.buttons["reader-close"].firstMatch
+        let done = app.buttons["reader-settings-done"].firstMatch
+        let seek = app.sliders["reader-seek-slider"].firstMatch
+        let preference = app.staticTexts["Fixture direction preference"]
+        let read = app.buttons["gallery-detail-read"].firstMatch
+
+        func current(_ page: Int) {
+            XCTAssertTrue(app.staticTexts["Fixture page \(page)"].waitForExistence(timeout: 6))
+        }
+        func showsPaintedPage(red: Bool) {
+            let colored = NSPredicate { _, _ in
+                let capture = XCUIScreen.main.screenshot().pngRepresentation
+                guard let image = UIImage(data: capture)?.cgImage,
+                      let pixel = image.cropping(to: CGRect(x: Int(Double(image.width) * 0.62),
+                                                            y: Int(Double(image.height) * 0.44),
+                                                            width: 1, height: 1)) else { return false }
+                var rgba = [UInt8](repeating: 0, count: 4)
+                return rgba.withUnsafeMutableBytes { bytes in
+                    guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                                                  bitsPerComponent: 8, bytesPerRow: 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                          let px = bytes.bindMemory(to: UInt8.self).baseAddress else { return false }
+                    context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    return red ? px[0] > 180 && px[2] < 140 : px[2] > 180 && px[0] < 140
+                }
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: colored, object: nil)],
+                                          timeout: 5), .completed, "The selected neutral page must actually render.")
+        }
+        func reveal() {
+            if !seek.isHittable {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.69)).tap()
+            }
+            XCTAssertTrue(seek.waitForExistence(timeout: 5), app.debugDescription)
+        }
+        func choose(_ label: String) {
+            picker.tap()
+            let button = app.buttons.matching(NSPredicate(format: "label == %@", label))
+                .allElementsBoundByIndex.last(where: \.isHittable)
+            if let button { button.tap() }
+            else {
+                let option = app.staticTexts[label].firstMatch
+                XCTAssertTrue(option.waitForExistence(timeout: 4))
+                option.tap()
+            }
+        }
+        func swipe(from x: CGFloat, to end: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.50))
+            let finish = app.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.50))
+            start.press(forDuration: 0.05, thenDragTo: finish, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+
+        current(3)
+        reveal()
+        XCTAssertTrue(app.buttons["上→下"].isHittable)
+        XCTAssertEqual(preference.value as? String, "3")
+        settings.tap()
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        choose("从上到下")
+        done.tap()
+        XCTAssertEqual(preference.value as? String, "3", "Re-selecting vertical must not rewrite a legacy preference.")
+
+        settings.tap()
+        choose("从右到左")
+        done.tap()
+        current(3)
+        reveal()
+        XCTAssertTrue(app.buttons["右→左"].isHittable)
+        XCTAssertEqual(preference.value as? String, "1")
+        swipe(from: 0.24, to: 0.84)
+        current(4)
+        showsPaintedPage(red: true)
+
+        reveal()
+        app.buttons["右→左"].tap()
+        current(4)
+        XCTAssertTrue(app.buttons["左→右"].isHittable)
+        XCTAssertEqual(preference.value as? String, "0")
+        swipe(from: 0.80, to: 0.23)
+        current(5)
+        showsPaintedPage(red: false)
+
+        reveal()
+        settings.tap()
+        choose("从上到下")
+        done.tap()
+        current(5)
+        XCTAssertEqual(preference.value as? String, "2")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        current(5)
+        reveal()
+        XCTAssertTrue(app.buttons["上→下"].isHittable)
+        XCTAssertFalse(app.buttons["双页"].isHittable)
+        close.tap()
+        XCTAssertTrue(read.waitForExistence(timeout: 5))
+        read.tap()
+        current(5)
+        reveal()
+        XCTAssertTrue(app.buttons["上→下"].isHittable)
+    }
+
     @MainActor func testPortraitSeekMirrorsTrackInRightToLeftReading() throws {
         try checkSeekReadingDirection(orientation: .portrait)
     }

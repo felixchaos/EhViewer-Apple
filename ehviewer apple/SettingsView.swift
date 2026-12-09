@@ -857,11 +857,8 @@ struct SettingsView: View {
             }
 
             Picker("阅读方向", selection: Binding(
-                get: { ReadingDirection(persistedRawValue: AppSettings.shared.readingDirection) },
-                set: { direction in
-                    guard let value = direction.persistedUpdate(from: AppSettings.shared.readingDirection) else { return }
-                    AppSettings.shared.readingDirection = value
-                }
+                get: { ReadingDirection.preferred },
+                set: { $0.saveAsDefault() }
             )) {
                 ForEach(ReadingDirection.allCases, id: \.rawValue) { direction in
                     Text(ReaderGestureGuidance(direction: direction).directionTitle).tag(direction)

@@ -148,18 +148,18 @@ struct ReaderResizeTests {
         let vm = ReaderViewModel()
         vm.totalPages = 5
         vm.applyOpeningPage(2, galleryID: vm.gid)
-        vm.updateReadingDirection(.topToBottom)
+        vm.selectReadingDirection(.topToBottom)
         vm.updateLayout(screenWidth: 820, screenHeight: 650)
         vm.computeSpreads()
         #expect(!vm.isDoublePageEnabled)
         #expect(vm.pageTurnTarget(forSpreadID: 3) == 3)
 
-        vm.updateReadingDirection(.leftToRight)
+        vm.selectReadingDirection(.leftToRight)
         #expect(vm.isDoublePageEnabled)
         vm.toggleDoublePage()
-        vm.updateReadingDirection(.topToBottom)
+        vm.selectReadingDirection(.topToBottom)
         vm.updateLayout(screenWidth: 1024, screenHeight: 680)
-        vm.updateReadingDirection(.rightToLeft)
+        vm.selectReadingDirection(.rightToLeft)
         #expect(!vm.isDoublePageEnabled)
         #expect(vm.currentPage == 2)
     }
@@ -168,6 +168,59 @@ struct ReaderResizeTests {
 
 @MainActor
 struct ReaderNavigationCommandTests {
+    @Test func directionChangeCommitsInputAndDefaultWithoutWritingProgressOrAnotherReader() throws {
+        let suite = "reader-direction-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let progress = ReaderProgressStore(defaults: defaults)
+        var stored = 3
+        var writes = [Int]()
+        let initial = ReadingDirection(persistedRawValue: stored)
+        let other = ReaderViewModel(readingDirection: initial)
+        let vm = ReaderViewModel(readingDirection: initial, saveReadingDirection: {
+            if let update = $0.persistedUpdate(from: stored) {
+                stored = update
+                writes.append(update)
+            }
+        })
+        vm.gid = 93
+        vm.totalPages = 7
+        vm.startPageInput()
+        defer { vm.stopPageInput() }
+        vm.updateLayout(screenWidth: 1024, screenHeight: 650)
+        vm.setDoublePagePreference(false)
+        #expect(vm.navigate(.seek(2), progress: progress)?.page == 2)
+        vm.selectReadingDirection(.topToBottom)
+        #expect(stored == 3)
+        #expect(writes.isEmpty)
+
+        vm.selectReadingDirection(.rightToLeft)
+        #expect(vm.readingDirection == .rightToLeft)
+        #expect(other.readingDirection == .topToBottom)
+        #expect(vm.navigate(.verticalViewport(1), progress: progress) == nil)
+        vm.beginHorizontalPaging(.single)
+        vm.toggleHorizontalReadingDirection()
+        #expect(vm.readingDirection == .leftToRight)
+        #expect(vm.settleHorizontalPaging(.single, anchor: 3) == .restoreExplicitAnchor)
+        #expect(progress.savedPage(for: 93) == 2)
+        #expect(vm.currentPage == 2)
+        vm.beginHorizontalPaging(.single)
+        #expect(vm.settleHorizontalPaging(.single, anchor: 3) == .move(to: 3))
+        #expect(vm.navigate(.horizontalViewport(3), progress: progress)?.page == 3)
+
+        vm.setDoublePagePreference(true)
+        vm.selectReadingDirection(.topToBottom)
+        #expect(vm.currentPage == 3)
+        #expect(vm.verticalPositionRequest?.page == 3)
+        #expect(!vm.isDoublePageEnabled)
+        #expect(vm.navigate(.horizontalViewport(4), progress: progress) == nil)
+        vm.selectReadingDirection(.rightToLeft)
+        #expect(vm.isDoublePageEnabled)
+        #expect(vm.verticalPositionRequest == nil)
+        #expect(progress.savedPage(for: 93) == 3)
+        #expect(writes == [1, 0, 2, 1])
+    }
+
     @Test func controlsAndViewportsShareOneSelectionAndOneProgressWritePath() throws {
         let suite = "reader-command-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -187,7 +240,7 @@ struct ReaderNavigationCommandTests {
         #expect(vm.navigate(.horizontalViewport(7), progress: progress)?.hidesChrome == true)
         #expect(progress.savedPage(for: 91) == 7)
 
-        vm.updateReadingDirection(.topToBottom)
+        vm.selectReadingDirection(.topToBottom)
         vm.updateLayout(screenWidth: 410, screenHeight: 830)
         #expect(vm.currentPage == 7)
         #expect(progress.savedPage(for: 91) == 7)
@@ -258,8 +311,10 @@ struct ReaderWidePageTests {
         #expect(vm.currentSpreadIndex == 4)
         #expect(vm.currentPage == 4)
         #expect(vm.pageTurnTarget(forSpreadID: vm.currentSpreadIndex) == nil)
-        #expect(vm.spreadPresentation(at: 2, direction: .rightToLeft)?.canvas.layers.first?.image === wide)
-        #expect(vm.spreadPresentation(at: 3, direction: .leftToRight)?.displayedPage == 3)
+        vm.selectReadingDirection(.rightToLeft)
+        #expect(vm.spreadPresentation(at: 2)?.canvas.layers.first?.image === wide)
+        vm.selectReadingDirection(.leftToRight)
+        #expect(vm.spreadPresentation(at: 3)?.displayedPage == 3)
     }
 
     @Test func learnsInSinglePageModeAndDoesNotForgetEvictedDimensions() {
@@ -1355,11 +1410,11 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         let first = page(CGSize(width: 1600, height: 2400), color: .red)
         let second = page(CGSize(width: 1600, height: 2400), color: .blue)
         let model = spread(first, nil)
-        let solo = try #require(model.spreadPresentation(at: 0, direction: .leftToRight))
+        let solo = try #require(model.spreadPresentation(at: 0))
         #expect(solo.canvas.layers.count == 1)
         #expect(solo.canvas.layers[0].image === first)
         model.cachedImages[1] = second
-        let canvas = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        let canvas = try #require(model.spreadPresentation(at: 0)).canvas
         #expect(canvas.size == CGSize(width: 3200, height: 2400))
         #expect(canvas.layers.count == 2)
         #expect(canvas.layers[0].image === first)
@@ -1369,7 +1424,7 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
     @Test func nativeZoomHostPreservesBothSourceImagesAndUsesOneCanvas() throws {
         let first = page(CGSize(width: 2600, height: 3600), color: .red)
         let second = page(CGSize(width: 2500, height: 3500), color: .blue)
-        let canvas = try #require(spread(first, second).spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        let canvas = try #require(spread(first, second).spreadPresentation(at: 0)).canvas
         let scroll = ZoomableScrollView(frame: CGRect(x: 0, y: 0, width: 900, height: 450))
         let view = ReaderZoomArtworkView(artwork: canvas)
         view.tag = 1001
@@ -1423,18 +1478,19 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         model.applyOpeningPage(2, galleryID: model.gid)
         model.cachedImages[1] = first
         model.cachedImages[2] = second
-        model.updateReadingDirection(.leftToRight)
+        model.selectReadingDirection(.leftToRight)
         model.setDoublePagePreference(true)
-        let original = try #require(model.spreadPresentation(at: 1, direction: .leftToRight)).canvas
+        let original = try #require(model.spreadPresentation(at: 1)).canvas
         let view = ReaderZoomArtworkView(artwork: original)
         #expect(!view.apply(original))
-        let reversed = try #require(model.spreadPresentation(at: 1, direction: .rightToLeft)).canvas
+        model.selectReadingDirection(.rightToLeft)
+        let reversed = try #require(model.spreadPresentation(at: 1)).canvas
         #expect(view.apply(reversed))
         #expect((view.subviews.first as? UIImageView)?.image === second)
-        model.updateReadingDirection(.topToBottom)
+        model.selectReadingDirection(.topToBottom)
         #expect(!model.isDoublePageEnabled)
         #expect(model.verticalScrollPage == 2)
-        model.updateReadingDirection(.leftToRight)
+        model.selectReadingDirection(.leftToRight)
         #expect(model.isDoublePageEnabled)
         #expect(model.currentPage == 2)
         model.toggleDoublePage()
@@ -1446,16 +1502,17 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         let primary = page(CGSize(width: 24, height: 80), color: .red)
         let secondary = page(CGSize(width: 58, height: 100), color: .blue)
         let model = spread(primary, secondary)
-        let ltr = try #require(model.spreadPresentation(at: 0, direction: .leftToRight))
+        let ltr = try #require(model.spreadPresentation(at: 0))
         #expect(ltr.page(at: CGPoint(x: 0.20, y: 0.5)) == 0)
         #expect(ltr.page(at: CGPoint(x: 0.40, y: 0.5)) == 1)
         #expect(ltr.page(at: CGPoint(x: 0.20, y: 0.02)) == nil)
-        let rtl = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft))
+        model.selectReadingDirection(.rightToLeft)
+        let rtl = try #require(model.spreadPresentation(at: 0))
         #expect(rtl.page(at: CGPoint(x: 0.65, y: 0.5)) == 1)
         #expect(rtl.page(at: CGPoint(x: 0.85, y: 0.5)) == 0)
         #expect(rtl.page(at: CGPoint(x: 0.85, y: 0.98)) == nil)
         model.errorPages.insert(0)
-        let fallback = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft))
+        let fallback = try #require(model.spreadPresentation(at: 0))
         #expect(fallback.page(at: CGPoint(x: 0.5, y: 0.5)) == 1)
         #expect(fallback.page(at: CGPoint(x: -0.1, y: 0.5)) == nil)
     }
@@ -1464,8 +1521,9 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         let first = page(CGSize(width: 32, height: 32), color: .red)
         let second = page(CGSize(width: 32, height: 32), color: .blue)
         let model = spread(first, second)
-        let ltr = try #require(model.spreadPresentation(at: 0, direction: .leftToRight)).canvas
-        let rtl = try #require(model.spreadPresentation(at: 0, direction: .rightToLeft)).canvas
+        let ltr = try #require(model.spreadPresentation(at: 0)).canvas
+        model.selectReadingDirection(.rightToLeft)
+        let rtl = try #require(model.spreadPresentation(at: 0)).canvas
         #expect(ltr.layers.map(\.page) == [0, 1])
         #expect(rtl.layers.map(\.page) == [1, 0])
         #expect(ltr.layers[0].image === first)
@@ -2045,7 +2103,7 @@ struct ReaderSharedMemorySpreadTests {
         vm.cachedImages.removeAll()
         #expect(vm.image(at: 0) === primary)
         #expect(vm.image(at: 1) == nil)
-        let fallback = vm.spreadPresentation(at: 0, direction: .leftToRight)
+        let fallback = vm.spreadPresentation(at: 0)
         #expect(fallback?.canvas.layers.first?.image === primary)
         #expect(fallback?.canvas.layers.count == 1)
 
@@ -2054,7 +2112,7 @@ struct ReaderSharedMemorySpreadTests {
         vm.cachedImages.removeAll()
         #expect(vm.image(at: 0) === primary)
         #expect(vm.image(at: 1) === secondary)
-        let spread = try #require(vm.spreadPresentation(at: 0, direction: .leftToRight)).canvas
+        let spread = try #require(vm.spreadPresentation(at: 0)).canvas
         #expect(spread.size == CGSize(width: 2, height: 1))
         #expect(spread.layers.count == 2)
         #expect(spread.layers[0].image === primary)
