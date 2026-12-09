@@ -12,6 +12,7 @@ import EhSpider
 import EhSettings
 import EhDownload
 import EhAPI
+import EhCookie
 
 #if canImport(UIKit)
 import UIKit
@@ -347,6 +348,7 @@ class ReaderViewModel {
     /// Perf: 以下属性仅用于内部状态管理，不被任何 View 读取，
     /// 标记 @ObservationIgnored 避免写入时触发冗余 body 重绘
     @ObservationIgnored private var pTokens: [Int: String] = [:]
+    @ObservationIgnored private var previewRequests = PreviewBatchRequests<PreviewRequest>()
     @ObservationIgnored private var showKeys: [Int: String] = [:]
     /// 每页最近一次页面返回的 nl key — 用于跳过挂掉的 H@H 节点 (对齐 Android skipHathKey)
     @ObservationIgnored private var skipHathKeys: [Int: String] = [:]
@@ -392,6 +394,9 @@ class ReaderViewModel {
     private func retireImageWork() {
         readerImageSession &+= 1
         pageMaintenanceGeneration &+= 1
+        let previousPreviews = previewRequests
+        previewRequests = .init()
+        Task { await previousPreviews.retire() }
         pageTurnTask?.cancel()
         pageTurnTask = nil
         preloadTask?.cancel()
@@ -1819,9 +1824,25 @@ class ReaderViewModel {
 
     /// Per-call inputs for exercising the real resolver without online access.
     struct PageResolver {
-        let html: (String) async throws -> String
+        fileprivate let id = UUID()
+        let html: @MainActor @Sendable (String) async throws -> String
         let page: (String) async throws -> GalleryPageResult
         let sleep: (UInt64) async throws -> Void
+
+        init(html: @escaping @MainActor @Sendable (String) async throws -> String,
+             page: @escaping (String) async throws -> GalleryPageResult,
+             sleep: @escaping (UInt64) async throws -> Void) {
+            self.html = html
+            self.page = page
+            self.sleep = sleep
+        }
+    }
+
+    nonisolated private struct PreviewRequest: Hashable, Sendable {
+        let url: URL
+        let account: EhCookieManager.SessionRevision?
+        let fixture: UUID?
+        let revisions: [Int: Int]
     }
 
     private struct PageResolutionContext {
@@ -1935,11 +1956,22 @@ class ReaderViewModel {
             if let ready = pTokens[index] {
                 pageToken = ready
             } else {
-                let siblingRevisions = retryGeneration
-                let tokens = try await fetchPTokens(page: index, gid: context.gid, token: token, resolver: resolver)
-                guard ownsResolution(index, context), loadingPages[index] == owner else { return }
-                for (page, value) in tokens where siblingRevisions[page, default: 0] == retryGeneration[page, default: 0] {
-                    pTokens[page] = value
+                let detailPage = index / 20
+                let address = "\(site)g/\(context.gid)/\(token)/\(detailPage > 0 ? "?p=\(detailPage)" : "")"
+                guard let url = URL(string: address) else { throw URLError(.badURL) }
+                let account = resolver == nil && url.host == "exhentai.org"
+                    ? EhCookieManager.shared.sessionRevision : nil
+                let request = PreviewRequest(url: url, account: account, fixture: resolver?.id,
+                                             revisions: retryGeneration)
+                let override = resolver?.html
+                let tokens = try await previewRequests.load(key: request) {
+                    try await Self.fetchPTokens(url: request.url, override: override)
+                }
+                guard ownsResolution(index, context), loadingPages[index] == owner,
+                      site == GalleryActionService.siteBaseURL,
+                      account.map({ $0 == EhCookieManager.shared.sessionRevision }) ?? true else { return }
+                for (page, value) in tokens where request.revisions[page, default: 0] == retryGeneration[page, default: 0] {
+                    if pTokens[page] == nil { pTokens[page] = value }
                 }
                 guard let ready = pTokens[index] else {
                     throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "pToken not found"])
@@ -2147,19 +2179,12 @@ class ReaderViewModel {
         }
     }
 
-    private func fetchPTokens(
-        page: Int, gid: Int64, token: String, resolver: PageResolver?
+    private static func fetchPTokens(
+        url: URL, override: (@MainActor @Sendable (String) async throws -> String)?
     ) async throws -> [Int: String] {
-        let site = GalleryActionService.siteBaseURL
-        let detailPage = page / 20
-        let urlStr = "\(site)g/\(gid)/\(token)/\(detailPage > 0 ? "?p=\(detailPage)" : "")"
-        guard let url = URL(string: urlStr) else {
-            throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "Bad URL"])
-        }
-
         // Build a detached value; only a still-owned load may publish any token.
         let html: String
-        if let resolver { html = try await resolver.html(url.absoluteString) }
+        if let override { html = try await override(url.absoluteString) }
         else { html = try await EhAPI.shared.fetchHTML(url: url.absoluteString) }
         let range = NSRange(html.startIndex..., in: html)
         var tokens: [Int: String] = [:]

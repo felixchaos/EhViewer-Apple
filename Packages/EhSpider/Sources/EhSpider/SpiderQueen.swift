@@ -30,7 +30,7 @@ public actor SpiderQueen {
     private var imageUrls: [String?]    // 每页的图片 URL
     private var showKey: String?        // showpage API 的 showKey
     private var activeTasks: [Int: Task<Void, Never>] = [:]
-    private let previewRequests = DownloadPreviewRequests()
+    private let previewRequests = PreviewBatchRequests<Int>()
     // Persisted geometry may describe a different thumbnail setting.
     private var downloadPreviewWidth: Int?
 
@@ -483,7 +483,7 @@ public actor SpiderQueen {
     }
 
     private func loadDownloadPreview(page: Int, covering index: Int) async throws {
-        _ = try await previewRequests.load(page: page) {
+        _ = try await previewRequests.load(key: page) {
             try await self.cacheDownloadPreview(page: page, covering: index)
         }
         try Task.checkCancellation()

@@ -1478,6 +1478,60 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ReaderPageResolverOwnershipTests {
+    @Test func neighboringColdPagesShareOnePreviewFetchButNotTheNextBatch() async {
+        let vm = ReaderViewModel()
+        let gid: Int64 = 900010001036
+        _ = vm.prepareForGallery(targetGid: gid, targetToken: "neutral-preview")
+        vm.totalPages = 45
+        let pages = [38, 39, 40]
+        defer { for page in pages { GalleryCache.shared.removeImageURL(gid: gid, page: page) } }
+
+        let heldFirstPreview = HeldReaderCacheLookup()
+        var previewCounts: [String: Int] = [:]
+        var pageRequests: Set<String> = []
+        let resolver = ReaderViewModel.PageResolver(
+            html: { address in
+                let batch = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "p" })?.value ?? "missing"
+                previewCounts[batch, default: 0] += 1
+                switch batch {
+                case "1":
+                    if previewCounts[batch] == 1 { _ = await heldFirstPreview.read() }
+                    return "/s/aaaa/\(gid)-39 /s/bbbb/\(gid)-40"
+                case "2":
+                    return "/s/cccc/\(gid)-41"
+                default:
+                    Issue.record("An unexpected request reached the preview resolver")
+                    throw CancellationError()
+                }
+            },
+            page: { address in
+                let path = URL(string: address)?.path ?? ""
+                pageRequests.insert(path)
+                return .init(imageUrl: "https://image.invalid" + path + ".png")
+            },
+            sleep: { _ in Issue.record("A successful load should not back off"); throw CancellationError() }
+        )
+        let first = Task { await vm.loadPage(38, resolver: resolver) }
+        await heldFirstPreview.waitUntilStarted()
+        let adjacent = Task { await vm.loadPage(39, resolver: resolver) }
+        // Do not release the batch until the adjacent page has claimed its load,
+        // or the old implementation has already finished its independent one.
+        for _ in 0..<200 {
+            if !vm.isStalled(39) || vm.imageURLs[39] != nil { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(!vm.isStalled(39) || vm.imageURLs[39] != nil)
+        await vm.loadPage(40, resolver: resolver)
+        #expect(vm.imageURLs[40]?.hasSuffix("/s/cccc/\(gid)-41.png") == true)
+        #expect(vm.imageURLs[38] == nil)
+        await heldFirstPreview.finish()
+        await first.value
+        await adjacent.value
+        #expect(previewCounts == ["1": 1, "2": 1])
+        #expect(pageRequests == ["/s/aaaa/\(gid)-39", "/s/bbbb/\(gid)-40", "/s/cccc/\(gid)-41"])
+        #expect(pages.allSatisfy { vm.imageURLs[$0] != nil })
+    }
+
     @Test(arguments: [false, true])
     func oldHTMLCannotPublishOrDropReplacementMarkers(returnToOriginal: Bool) async {
         let vm = ReaderViewModel()
