@@ -83,8 +83,8 @@ struct ImageReaderView: View {
     @State private var pageExports = ReaderPageExportSession()
     #if os(iOS)
     @State private var pressedArtworkPage: Int?
-    #endif
     @State private var isZoomed = false
+    #endif
     @State private var showTutorial = false
 
     // 跳页输入
@@ -239,7 +239,7 @@ struct ImageReaderView: View {
                         verticalScrollReader(geometry: artworkGeometry)
                     } else {
                         #if os(macOS)
-                        macOSPageReader(geometry: artworkGeometry)
+                        macOSPageReader()
                         #else
                         horizontalPageReader(width: artworkGeometry.size.width)
                         #endif
@@ -713,11 +713,15 @@ struct ImageReaderView: View {
     }
 
     #if os(macOS)
+    private var canTurnMacPage: Bool {
+        workspaceIsActive && macCommandGate.allows() &&
+            vm.totalPages > 0 && !showSettings && !showPageGrid && !showTutorial
+    }
+
     private var macReaderCommands: MacReaderCommands? {
         guard workspaceIsActive, macCommandGate.allows() else { return nil }
-        let canTurn = vm.totalPages > 0 && !showSettings && !showPageGrid && !showTutorial
-        return MacReaderCommands(previous: canTurn ? { goToPreviousPage() } : nil,
-                                 next: canTurn ? { goToNextPage() } : nil,
+        return MacReaderCommands(previous: canTurnMacPage ? { goToPreviousPage() } : nil,
+                                 next: canTurnMacPage ? { goToNextPage() } : nil,
                                  close: { closeReader() })
     }
     #endif
@@ -826,29 +830,66 @@ struct ImageReaderView: View {
     // MARK: - macOS Page Reader
 
     #if os(macOS)
-    private func macOSPageReader(geometry: GeometryProxy) -> some View {
-        ZStack {
-            if vm.isDoublePageEnabled {
-                let spreadIdx = vm.currentSpreadIndex ?? 0
-                let spread = spreadIdx < vm.spreads.count
-                    ? vm.spreads[spreadIdx]
-                    : vm.spreads.last ?? PageSpread(id: 0, primaryPage: 0, secondaryPage: nil)
-                spreadPageView(spread: spread)
-            } else {
-                pageImage(index: vm.currentPage)
+    private func macOSPageReader() -> some View {
+        let current = vm.currentPage
+        let spreadIndex = vm.currentSpreadIndex ?? 0
+        let spread = vm.isDoublePageEnabled
+            ? (vm.spreads.indices.contains(spreadIndex) ? vm.spreads[spreadIndex] : vm.spreads.last)
+            : nil
+        let presentation = spread.flatMap { vm.spreadPresentation(at: $0.id) }
+        let pages = spread?.pages ?? [current]
+        let canvas = spread == nil
+            ? (vm.errorPages.contains(current) ? nil : vm.image(at: current).map(ReaderImageCanvas.single))
+            : presentation?.canvas
+        let ready = pages.allSatisfy { vm.isImageReady($0) && !vm.errorPages.contains($0) }
+
+        // Keep the native scroll surface mounted across page changes, loading,
+        // and spread changes. A gesture that changed pages cannot turn again.
+        var artwork = horizontalArtwork(canvas ?? .placeholder, surface: spread == nil ? .single : .spread,
+                                        anchor: spread?.id ?? current, active: canvas != nil) { _ in }
+        artwork.selection = spread.map { .spread($0.id) } ?? .page(current)
+        artwork.onWheelPageTurn = canTurnMacPage ? { handleKeyNavigation(forward: $0) } : nil
+
+        return ZStack(alignment: .bottom) {
+            artwork.contextMenu {
+                if canvas != nil {
+                    if let spread, let second = spread.secondaryPage, presentation?.displayedPage == nil {
+                        Menu("第 \(spread.primaryPage + 1) 页") { pageMenu(index: spread.primaryPage) }
+                        Menu("第 \(second + 1) 页") { pageMenu(index: second) }
+                    } else {
+                        pageMenu(index: presentation?.displayedPage ?? spread?.primaryPage ?? current)
+                    }
+                }
             }
 
-            ScrollWheelPageNavigator(
-                onNext: { goToNextPage() },
-                onPrevious: { goToPreviousPage() },
-                isZoomed: isZoomed
-            )
+            if canvas == nil {
+                pageLoadingIndicator(for: pages, active: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if spread != nil, !ready {
+                pageLoadingIndicator(for: pages, active: true, overImage: true)
+                    .padding(.bottom, 100)
+            }
         }
+        .overlay { artworkLoadTasks(for: spread != nil || canvas == nil ? pages : []) }
     }
     #endif
 
+    private func artworkLoadTasks(for pages: [Int]) -> some View {
+        // Retrying a page must not restart its neighbor's loading task.
+        ForEach(pages, id: \.self) { page in
+            Color.clear
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .task(id: "\(vm.imageURLs[page] ?? "")_\(vm.retryGeneration[page, default: 0])") {
+                    vm.learnCachedSpreadShapes(for: [page])
+                    await vm.superviseLoading(of: page)
+                }
+        }
+    }
+
     // MARK: - Spread Page View
 
+    #if os(iOS)
     /// The native zoom host uses the same canvas for one or two source pages.
     private func spreadPageView(spread: PageSpread) -> some View {
         let presentation = vm.spreadPresentation(at: spread.id)
@@ -870,7 +911,6 @@ struct ImageReaderView: View {
                                              ?? (EhOfflineUIFixture.largeReaderPages && active
                                                  ? "reader-fixture-active-spread" : "reader-drawn-spread"))
                     #endif
-                    #if os(iOS)
                     .accessibilityActions {
                         if let page = presentation.displayedPage {
                             Button("第 \(page + 1) 页操作") { pressedArtworkPage = page }
@@ -880,19 +920,6 @@ struct ImageReaderView: View {
                             }
                         }
                     }
-                    #else
-                    .contextMenu {
-                        if let page = presentation.displayedPage {
-                            pageMenu(index: page)
-                        } else if let second = spread.secondaryPage {
-                            let first = spread.primaryPage
-                            Menu("第 \(first + 1) 页") { pageMenu(index: first) }
-                            Menu("第 \(second + 1) 页") { pageMenu(index: second) }
-                        } else {
-                            pageMenu(index: spread.primaryPage)
-                        }
-                    }
-                    #endif
                 if !ready, active {
                     // Keep the first image readable while its partner loads.
                     pageLoadingIndicator(for: spread.pages, active: true, overImage: true)
@@ -904,19 +931,9 @@ struct ImageReaderView: View {
                     .background { unavailableArtworkTapTarget }
             }
         }
-        .overlay {
-            // Retrying a page must not restart its neighbor's loading task.
-            ForEach(spread.pages, id: \.self) { page in
-                Color.clear
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .task(id: "\(vm.imageURLs[page] ?? "")_\(vm.retryGeneration[page, default: 0])") {
-                        vm.learnCachedSpreadShapes(for: [page])
-                        await vm.superviseLoading(of: page)
-                    }
-            }
-        }
+        .overlay { artworkLoadTasks(for: spread.pages) }
     }
+    #endif
 
     private func horizontalArtwork(_ canvas: ReaderImageCanvas, surface: ReaderPagingCommit.Surface,
                                    anchor: Int, active: Bool, onZoomChanged: @escaping (Bool) -> Void) -> ZoomableImageView {
@@ -938,6 +955,7 @@ struct ImageReaderView: View {
         )
     }
 
+    #if os(iOS)
     private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, anchor: Int, active: Bool) -> ZoomableImageView {
         var view = horizontalArtwork(spread.canvas, surface: .spread, anchor: anchor, active: active) { zoomed in
             if active {
@@ -945,13 +963,12 @@ struct ImageReaderView: View {
                 isZoomed = zoomed
             }
         }
-        #if os(iOS)
         view.onImageLongPress = active ? { point in
             if let page = spread.page(at: point) { pressedArtworkPage = page }
         } : nil
-        #endif
         return view
     }
+    #endif
 
     /// One status for the displayed image or spread. A prefetched placeholder
     /// may be partially visible, but must not start a second spinner.
@@ -1324,18 +1341,15 @@ struct ImageReaderView: View {
         })
     }
 
+    #if os(iOS)
     private func pageImage(index: Int) -> some View {
         Group {
             if !vm.errorPages.contains(index), let cachedImage = vm.image(at: index) {
                 singlePageArtwork(cachedImage, index: index)
-                #if os(macOS)
-                    .contextMenu { pageMenu(index: index) }
-                #else
                     .accessibilityActions {
                         Button("第 \(index + 1) 页操作") { pressedArtworkPage = index }
                     }
                     .onDisappear { _ = zoomedSinglePages.remove(index) }
-                #endif
             } else {
                 pageLoadingIndicator(for: [index], active: index == vm.currentPage)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1350,25 +1364,20 @@ struct ImageReaderView: View {
     private func singlePageArtwork(_ image: PlatformImage, index: Int) -> ZoomableImageView {
         var view = horizontalArtwork(.single(image), surface: .single, anchor: index,
                                      active: vm.currentPage == index) { zoomed in
-            #if os(iOS)
             if zoomed {
                 if vm.currentPage == index { vm.invalidateHorizontalPaging() }
                 zoomedSinglePages.insert(index)
             } else {
                 zoomedSinglePages.remove(index)
             }
-            #else
-            isZoomed = zoomed
-            #endif
         }
-        #if os(iOS)
         view.onImageLongPress = vm.currentPage == index ? { _ in pressedArtworkPage = index } : nil
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.readerGestureFixture { view.fixturePage = index }
         #endif
-        #endif
         return view
     }
+    #endif
 
     // MARK: - Tap Zone Detection
 
@@ -2014,71 +2023,6 @@ struct ReaderSettingsSheet: View {
         #endif
     }
 }
-
-// MARK: - macOS Scroll Wheel Page Navigator
-
-#if os(macOS)
-/// macOS 滚轮翻页 — 累积 deltaY 超过阈值翻页
-struct ScrollWheelPageNavigator: NSViewRepresentable {
-    let onNext: () -> Void
-    let onPrevious: () -> Void
-    let isZoomed: Bool
-
-    func makeNSView(context: Context) -> ScrollWheelCaptureView {
-        let view = ScrollWheelCaptureView()
-        view.onNext = onNext
-        view.onPrevious = onPrevious
-        view.isZoomed = isZoomed
-        return view
-    }
-
-    func updateNSView(_ nsView: ScrollWheelCaptureView, context: Context) {
-        nsView.onNext = onNext
-        nsView.onPrevious = onPrevious
-        nsView.isZoomed = isZoomed
-    }
-
-    class ScrollWheelCaptureView: NSView {
-        var onNext: (() -> Void)?
-        var onPrevious: (() -> Void)?
-        var isZoomed: Bool = false
-        private var accumulatedDelta: CGFloat = 0
-        private let threshold: CGFloat = 40
-        private var lastScrollTime: Date = .distantPast
-
-        override func scrollWheel(with event: NSEvent) {
-            guard !isZoomed else {
-                super.scrollWheel(with: event)
-                return
-            }
-
-            let delta = event.scrollingDeltaY
-            let now = Date()
-            if now.timeIntervalSince(lastScrollTime) > 0.5 {
-                accumulatedDelta = 0
-            }
-            lastScrollTime = now
-
-            accumulatedDelta += delta
-
-            if accumulatedDelta > threshold {
-                accumulatedDelta = 0
-                onPrevious?()
-            } else if accumulatedDelta < -threshold {
-                accumulatedDelta = 0
-                onNext?()
-            }
-        }
-
-        override var acceptsFirstResponder: Bool { true }
-
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            if isZoomed { return nil }
-            return frame.contains(point) ? self : nil
-        }
-    }
-}
-#endif
 
 #if os(iOS)
 /// A mounted scroll surface owns only its transient visible ID. Both layouts
