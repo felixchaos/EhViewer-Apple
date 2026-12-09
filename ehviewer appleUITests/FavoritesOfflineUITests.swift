@@ -1480,7 +1480,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(resume.staticTexts["1 / 3 页 · 33%"].exists)
     }
 
-    @MainActor private func checkMountedImport(nativePicker: Bool, clearResume: Bool = false) {
+    @MainActor private func checkMountedImport(nativePicker: Bool, clearResume: Bool = false, verifyPersistence: Bool = false) {
         let importID = UUID().uuidString
         let fileBase = "offline-regression-" + importID
         XCUIDevice.shared.orientation = .portrait
@@ -1499,28 +1499,51 @@ final class FavoritesOfflineUITests: XCTestCase {
             tab("首页", in: app)
             XCTAssertTrue(app.buttons["home-continue-reading"].firstMatch.waitForNonExistence(timeout: 6))
         }
-        tab("我的", in: app)
+        func openImportSettings() -> XCUIElement {
+            tab("我的", in: app)
+            let entry = app.buttons["settings-favorites-entry"].firstMatch
+            for _ in 0..<3 where !entry.isHittable { app.swipeUp() }
+            XCTAssertTrue(entry.isHittable)
+            entry.tap()
+            let button = app.buttons["settings-android-library-import"].firstMatch
+            if !button.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Missing import control") }
+            XCTAssertTrue(button.isHittable)
+            return button
+        }
 
-        let entry = app.buttons["settings-favorites-entry"].firstMatch
-        for _ in 0..<3 where !entry.isHittable { app.swipeUp() }
-        XCTAssertTrue(entry.isHittable)
-        entry.tap()
-        let importButton = app.buttons["settings-android-library-import"].firstMatch
-        if !importButton.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Missing import control") }
-        XCTAssertTrue(importButton.exists)
-        importButton.tap()
-
-        if nativePicker {
+        func selectFile(using button: XCUIElement) {
+            button.tap()
+            guard nativePicker else { return }
             let searchField = app.searchFields.firstMatch
             XCTAssertTrue(searchField.waitForExistence(timeout: 6))
             searchField.tap()
-            searchField.typeText(importID)
+            if (searchField.value as? String) != importID {
+                searchField.typeText(importID)
+            }
             let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS %@ OR label CONTAINS %@",
                                                      fileBase, fileBase)).firstMatch
-            XCTAssertTrue(file.waitForExistence(timeout: 8))
+            XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
             file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         }
 
+        func leaveImportSettings() {
+            let labeledBack = app.buttons["返回"].firstMatch
+            let duoSystemBack = app.buttons["BackButton"].firstMatch
+            let nativeBack = app.navigationBars.buttons.firstMatch
+            if labeledBack.isHittable {
+                labeledBack.tap()
+            } else if duoSystemBack.isHittable {
+                duoSystemBack.tap()
+            } else if nativeBack.isHittable {
+                nativeBack.tap()
+            } else {
+                attachHierarchy(app, note: "Missing settings Back after import")
+                XCTFail("Missing settings Back after import")
+            }
+        }
+
+        let importButton = openImportSettings()
+        selectFile(using: importButton)
         let preview = app.staticTexts["导入预览"]
         if !preview.waitForExistence(timeout: 8) { attachHierarchy(app, note: "The import selection did not open preview") }
         XCTAssertTrue(preview.exists)
@@ -1528,7 +1551,15 @@ final class FavoritesOfflineUITests: XCTestCase {
             app.navigationBars["导入安卓资料"].buttons["取消"].tap()
             XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
             XCTAssertFalse(app.alerts["导入完成"].exists)
-            importButton.tap()
+            if verifyPersistence {
+                leaveImportSettings()
+                tab("历史", in: app)
+                XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 6),
+                              "Cancelling preview must not commit imported rows.")
+                selectFile(using: openImportSettings())
+            } else {
+                selectFile(using: importButton)
+            }
             XCTAssertTrue(preview.waitForExistence(timeout: 6))
         }
         app.buttons["导入"].tap()
@@ -1536,20 +1567,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         if !success.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Import failed") }
         XCTAssertTrue(success.exists)
         success.buttons["好"].tap()
-        let labeledBack = app.buttons["返回"].firstMatch
-        let duoSystemBack = app.buttons["BackButton"].firstMatch
-        let nativeBack = app.navigationBars.buttons.firstMatch
-        if labeledBack.isHittable {
-            labeledBack.tap()
-        } else if duoSystemBack.isHittable {
-            duoSystemBack.tap()
-        } else if nativeBack.isHittable {
-            nativeBack.tap()
-        } else {
-            attachHierarchy(app, note: "Missing settings Back after import")
-            XCTFail("Missing settings Back after import")
-            return
-        }
+        leaveImportSettings()
         tab("收藏", in: app)
         let importedFavorite = app.staticTexts["Imported favorite fixture"].firstMatch
         XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
@@ -1578,6 +1596,28 @@ final class FavoritesOfflineUITests: XCTestCase {
         } else {
             XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
         }
+
+        if verifyPersistence {
+            app.terminate()
+            // Leave the selected export on disk; do not reseed or clear the
+            // app database on the next launch.
+            app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_IMPORT")
+            app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_REIMPORT_CLEARED_RESUME")
+            app.launch()
+            XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["home-continue-reading"].firstMatch.exists)
+            tab("收藏", in: app)
+            XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
+            tab("历史", in: app)
+            XCTAssertTrue(importedRead.waitForExistence(timeout: 8))
+            selectFile(using: openImportSettings())
+            XCTAssertTrue(preview.waitForExistence(timeout: 8))
+            let confirm = app.navigationBars["导入安卓资料"].buttons["导入"]
+            XCTAssertTrue(confirm.exists)
+            XCTAssertFalse(confirm.isEnabled, "Importing the same export twice must not add duplicates.")
+            app.navigationBars["导入安卓资料"].buttons["取消"].tap()
+            XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
+        }
     }
 
     @MainActor func testImportRefreshesMountedTabsAndKeepsHomeResume() {
@@ -1591,7 +1631,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testNativeFilesImportRefreshesMountedTabs() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
                           "Native Files provider smoke is an explicit separate check.")
-        checkMountedImport(nativePicker: true)
+        checkMountedImport(nativePicker: true, clearResume: true, verifyPersistence: true)
     }
 
     @MainActor func testLaunchPreferenceSelectsPopularAndRankingRequests() {
