@@ -148,6 +148,16 @@ enum EhOfflineUIFixture {
     static let largeReaderPages = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
+    @MainActor @Observable
+    final class DiskReaderTrace {
+        private(set) var metadataRequests = 0
+        func rejectMetadata<T>() throws -> T {
+            metadataRequests += 1
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+    static let diskReaderTrace = DiskReaderTrace()
+
     static let diskReaderMode: String? = {
         guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_DISK_READER"],
               ["seed", "reuse"].contains(mode) else { return nil }
@@ -1095,11 +1105,10 @@ enum EhOfflineUIFixture {
     static func seedReaderFiles() async -> Bool {
         if let mode = diskReaderMode {
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
-            // Resolve synthetic non-local URLs without entering the real API.
-            // The offline URL protocol fails any actual image request.
+            // Do not populate page tokens or URL cache: the reader only
+            // receives previously written encoded images, even after relaunch.
             for page in 0..<synthetic.pages {
-                GalleryCache.shared.putImageURL("https://eh-offline-fixture.invalid/disk-page-\(page).png",
-                                                gid: synthetic.gid, page: page)
+                GalleryCache.shared.removeImageURL(gid: synthetic.gid, page: page)
             }
             if mode == "reuse" {
                 SpiderDen.initialize()

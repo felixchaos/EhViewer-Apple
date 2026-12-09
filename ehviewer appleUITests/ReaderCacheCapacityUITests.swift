@@ -67,12 +67,19 @@ final class ReaderCacheCapacityUITests: XCTestCase {
                                           timeout: 8), .completed, "Page \(page) must render from encoded cache bytes.")
         }
 
+        func expectNoMetadata() {
+            let count = app.staticTexts["fixture-disk-metadata-requests"].firstMatch
+            XCTAssertTrue(count.waitForExistence(timeout: 4))
+            XCTAssertEqual(count.label, "0", "An encoded cache hit must not wait for page metadata.")
+        }
+
         open("seed")
         visible(1)
         let forward = app.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.50))
         let backward = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.50))
         forward.tap()
         visible(2)
+        expectNoMetadata()
 
         // A clean process has no decoded page in memory and the fixture will
         // not seed again, provide a local download or serve an image request.
@@ -83,6 +90,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         visible(1)
         forward.tap()
         visible(2)
+        expectNoMetadata()
     }
 
     @MainActor private func openCacheSettings(failure: Bool) -> XCUIApplication {

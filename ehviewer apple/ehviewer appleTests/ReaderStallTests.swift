@@ -656,6 +656,77 @@ struct ReaderDiskCacheOwnershipTests {
         #expect(result == .missing)
     }
 
+    @Test func diskHitNeverAsksForMetadataAndClearsOnlyThatPagesFailure() async {
+        let vm = ReaderViewModel()
+        vm.gid = 900010001017
+        vm.totalPages = 2
+        vm.errorPages = [0, 1]
+        vm.errorMessages = [0: "old metadata failure", 1: "unrelated"]
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")!
+        await vm.downloadImageData(0, cacheLookup: { _, _ in png }, metadata: .once,
+                                   resolver: neverResolveMetadata)
+        #expect(vm.cachedImages[0] != nil)
+        #expect(vm.imageURLs[0] == nil)
+        #expect(vm.errorPages == [1])
+        #expect(vm.errorMessages == [1: "unrelated"])
+        #expect(await vm.pageExport(0, cacheLookup: { _, _ in png })?.bytes == png)
+    }
+
+    @Test func diskMissRunsTheCurrentMetadataResolverOnce() async {
+        let vm = ReaderViewModel()
+        vm.gid = 900010001018
+        vm.totalPages = 1
+        let tape = ArtworkEventTape()
+        let resolver = ReaderViewModel.PageResolver(
+            html: { _ in
+                tape.events.append("metadata")
+                throw URLError(.notConnectedToInternet)
+            },
+            page: { _ in
+                Issue.record("A failed metadata lookup must not continue to image URLs.")
+                throw URLError(.notConnectedToInternet)
+            },
+            sleep: { _ in Issue.record("One-shot admission must not schedule metadata retries.") }
+        )
+        await vm.downloadImageData(0, cacheLookup: { _, _ in
+            await tape.recordDiskMiss()
+        }, metadata: .once, resolver: resolver)
+        #expect(tape.events == ["disk", "metadata"])
+        #expect(vm.cachedImages[0] == nil)
+        #expect(vm.activeDownloadPages().isEmpty)
+    }
+
+    @Test func missingImportedPageCannotUseTemporaryBytesOrMetadata() async {
+        let vm = ReaderViewModel()
+        _ = vm.prepareForGallery(targetGid: -900010001019, targetToken: "offline-import-v1")
+        vm.totalPages = 1
+        await vm.downloadImageData(0, cacheLookup: { _, _ in
+            Issue.record("An imported gallery may not substitute a missing managed file from the temporary cache.")
+            return nil
+        }, metadata: .retry, resolver: neverResolveMetadata)
+        #expect(vm.errorPages == [0])
+        #expect(vm.cachedImages[0] == nil)
+        #expect(vm.imageURLs[0] == nil)
+    }
+
+    private var neverResolveMetadata: ReaderViewModel.PageResolver {
+        .init(html: { _ in
+            Issue.record("Metadata must not be needed for this page.")
+            throw URLError(.notConnectedToInternet)
+        }, page: { _ in
+            Issue.record("Remote page lookup is not allowed.")
+            throw URLError(.notConnectedToInternet)
+        }, sleep: { _ in Issue.record("Unexpected retry.") })
+    }
+
+    @MainActor private final class ArtworkEventTape {
+        var events: [String] = []
+        func recordDiskMiss() -> Data? {
+            events.append("disk")
+            return nil
+        }
+    }
+
     @Test func cancelledOrRetriedMissCannotReachFallback() async {
         let vm = ReaderViewModel()
         vm.gid = 900010001012
@@ -693,6 +764,8 @@ struct ReaderDiskCacheOwnershipTests {
         let otherReader = ReaderViewModel()
         firstReader.gid = 900010001015
         otherReader.gid = firstReader.gid
+        firstReader.totalPages = 1
+        otherReader.totalPages = 1
         firstReader.startPageInput()
         otherReader.startPageInput()
         let old = HeldReaderCacheLookup()
@@ -735,6 +808,7 @@ struct ReaderDiskCacheOwnershipTests {
     @Test func cancellingACellWaitKeepsTheSameReadersTaskAlive() async {
         let reader = ReaderViewModel()
         reader.gid = 900010001016
+        reader.totalPages = 1
         reader.startPageInput()
         let source = HeldReaderCacheLookup()
         let visibleCell = Task { await reader.downloadImageData(0, cacheLookup: { _, _ in await source.read() }) }
@@ -759,6 +833,7 @@ struct ReaderDiskCacheOwnershipTests {
     @Test func cancelledLookupCannotDropItsReplacementTaskSlot() async {
         let vm = ReaderViewModel()
         vm.gid = 900010001013
+        vm.totalPages = 1
         let old = HeldReaderCacheLookup()
         let replacement = HeldReaderCacheLookup()
 
@@ -812,6 +887,7 @@ struct ReaderDirectResponseOwnershipTests {
         let vm = ReaderViewModel()
         let original: Int64 = 900010001020
         vm.gid = original
+        vm.totalPages = 1
         let lookup = HeldReaderCacheLookup()
         let active = Task { await vm.downloadImageData(0, cacheLookup: { _, _ in await lookup.read() }) }
         await lookup.waitUntilStarted()
@@ -837,6 +913,7 @@ struct ReaderDirectResponseOwnershipTests {
         if returnToOriginal {
             _ = vm.prepareForGallery(targetGid: original, targetToken: "fixture")
         }
+        vm.totalPages = 1
         let replacementLookup = HeldReaderCacheLookup()
         let replacement = Task {
             await vm.downloadImageData(0, cacheLookup: { _, _ in await replacementLookup.read() })
@@ -858,6 +935,7 @@ struct ReaderDirectResponseOwnershipTests {
     @Test func directResponseUsesOriginalKeyAndDoesNotPublishAfterCancellationDuringPersistence() async {
         let vm = ReaderViewModel()
         vm.gid = 900010001022
+        vm.totalPages = 1
         let lookup = HeldReaderCacheLookup()
         let active = Task { await vm.downloadImageData(0, cacheLookup: { _, _ in await lookup.read() }) }
         await lookup.waitUntilStarted()

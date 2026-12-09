@@ -343,6 +343,11 @@ struct ImageReaderView: View {
                 Text("Fixture page \(vm.currentPage + 1)")
                     .padding(6).background(.black).foregroundStyle(.white)
                     .allowsHitTesting(false)
+            } else if EhOfflineUIFixture.diskReaderMode != nil {
+                Text(verbatim: "\(EhOfflineUIFixture.diskReaderTrace.metadataRequests)")
+                    .accessibilityIdentifier("fixture-disk-metadata-requests")
+                    .padding(4).foregroundStyle(.white).background(.black)
+                    .allowsHitTesting(false)
             } else if EhOfflineUIFixture.largeReaderPages {
                 VStack {
                     let index = vm.currentPage

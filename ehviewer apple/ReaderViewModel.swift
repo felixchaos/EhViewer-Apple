@@ -1175,12 +1175,9 @@ class ReaderViewModel {
         resolve: ((Int) async -> Void)? = nil, load: ((Int) async -> Void)? = nil
     ) async {
         if let resolve { await resolve(page) }
-        else if load == nil { await loadPage(page) }
-        // A duplicate callback for the same selection may skip an already
-        // in-flight URL lookup; its original caller must still start the bytes.
         guard canLoadForPageSelection(owner) else { return }
         if let load { await load(page) }
-        else { await downloadImageData(page) }
+        else { await downloadImageData(page, metadata: resolve == nil ? .once : .alreadyResolved) }
     }
 
     func loadCurrentPage() async {
@@ -1244,10 +1241,15 @@ class ReaderViewModel {
     ///
     /// 表现就是「明明加载到 100% 了又重新开始」，流量翻倍。图片下到一半的
     /// 字节没有任何复用价值，取消它省不下什么，重下却要付全额。
+    enum PageMetadataPolicy { case alreadyResolved, once, retry }
+
+    /// One task owns local selection, cache admission and any subsequent
+    /// metadata/image request. A visible page can join speculative work.
     func downloadImageData(
-        _ index: Int, cacheLookup: (@Sendable (Int64, Int) async -> Data?)? = nil
+        _ index: Int, cacheLookup: (@Sendable (Int64, Int) async -> Data?)? = nil,
+        metadata: PageMetadataPolicy = .alreadyResolved, resolver: PageResolver? = nil
     ) async {
-        guard canStartImageWork else { return }
+        guard canStartImageWork, (0..<totalPages).contains(index) else { return }
         if let inFlight = downloadTasks[index] {
             // 已经有人在下这一页，等它就行，不要再发一个请求
             await inFlight.task.value
@@ -1261,7 +1263,8 @@ class ReaderViewModel {
         )
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performImageDownload(index, owner: owner, cacheLookup: cacheLookup)
+            await self.performImageDownload(index, owner: owner, cacheLookup: cacheLookup,
+                                            metadata: metadata, resolver: resolver)
         }
         downloadTasks[index] = (identity, task)
         await task.value
@@ -1300,9 +1303,12 @@ class ReaderViewModel {
     }
 
     private func performImageDownload(
-        _ index: Int, owner: ImageDownloadOwner, cacheLookup: (@Sendable (Int64, Int) async -> Data?)?
+        _ index: Int, owner: ImageDownloadOwner, cacheLookup: (@Sendable (Int64, Int) async -> Data?)?,
+        metadata: PageMetadataPolicy, resolver: PageResolver?
     ) async {
         guard ownsDownload(index, owner) else { return }
+        let local = settleLocalPageSource(index)
+        if local, imageURLs[index] == nil { return } // An imported page is never a network/cache fallback.
         // A large current bitmap can outlive its entry in the shared NSCache.
         // Its session-owned strong reference is enough; don't decode it again.
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -1311,9 +1317,13 @@ class ReaderViewModel {
         #else
         let usesOldCacheLookup = false
         #endif
-        if !usesOldCacheLookup && cachedImages[index] != nil { return }
+        if !usesOldCacheLookup && cachedImages[index] != nil {
+            clearPageFailure(index)
+            return
+        }
         if let cached = sharedDecodedPage(at: index) {
             if cachedImages[index] == nil { publishDecodedPage(cached, at: index) }
+            clearPageFailure(index)
             return
         }
 
@@ -1331,8 +1341,20 @@ class ReaderViewModel {
         #endif
         guard await readPageFromDiskCache(index, lookup: diskLookup) == .missing,
               ownsDownload(index, owner) else { return }
-        guard let urlString = imageURLs[index], let initialURL = URL(string: urlString),
-              !initialURL.isFileURL else { return }
+        if imageURLs[index] == nil {
+            switch metadata {
+            case .alreadyResolved: break
+            case .once: await loadPage(index, resolver: resolver)
+            case .retry: await loadPageWithRetry(index, resolver: resolver)
+            }
+        }
+        guard ownsDownload(index, owner),
+              let urlString = imageURLs[index], let initialURL = URL(string: urlString) else { return }
+        if initialURL.isFileURL {
+            // A managed download can finish during cache admission.
+            await loadDownloadedPage(index, from: initialURL, source: urlString)
+            return
+        }
 
         guard !downloadingImages.contains(index) else { return }
         // 可变: 换 H@H 节点后 URL 会变 (对齐 Android SpiderQueen 的 nl= 重试)
@@ -1534,7 +1556,7 @@ class ReaderViewModel {
 
         Self.imageCache.setObject(image, forKey: decodedCacheKey(for: index, source: .web), cost: Self.decodedCost(of: image))
         publishDecodedPage(image, at: index)
-        errorPages.remove(index)
+        clearPageFailure(index)
         downloadProgress.removeValue(forKey: index)
         evictDistantPages(from: currentPage)
     }
@@ -1571,7 +1593,13 @@ class ReaderViewModel {
 
         Self.imageCache.setObject(image, forKey: key, cost: Self.decodedCost(of: image))
         publishDecodedPage(image, at: index)
+        clearPageFailure(index)
         return .loaded
+    }
+
+    private func clearPageFailure(_ index: Int) {
+        errorPages.remove(index)
+        errorMessages.removeValue(forKey: index)
     }
 
     /// Export only encoded bytes already held by the app. Do not resolve a
@@ -1682,7 +1710,7 @@ class ReaderViewModel {
             Self.imageCache.setObject(image, forKey: key, cost: Self.decodedCost(of: image))
             publishDecodedPage(image, at: index)
             downloadProgress.removeValue(forKey: index)
-            errorPages.remove(index)
+            clearPageFailure(index)
         } else {
             errorPages.insert(index)
             errorMessages[index] = "本地文件读取失败"
@@ -1845,32 +1873,49 @@ class ReaderViewModel {
         downloadDir.flatMap { SpiderInfoFile.getLocalImageURL(in: $0, pageIndex: index) }
     }
 
-    func loadPage(_ index: Int, resolver: PageResolver? = nil) async {
-        guard canStartImageWork, index >= 0, index < totalPages else { return }
-        guard imageURLs[index] == nil, loadingPages[index] == nil else { return }
-
-        let context = resolutionContext(index)
-        // 优先本地 (Fix D-1: 通过 DownloadManager 统一路径，本地找不到时回退网络)
+    /// Returns true when managed storage owns this page, including a
+    /// missing file in an explicitly imported gallery.
+    @discardableResult
+    private func settleLocalPageSource(_ index: Int) -> Bool {
+        if imageURLs[index].flatMap(URL.init(string:))?.isFileURL == true { return true }
         if let localURL = localPageURL(at: index) {
-            // Capture file metadata once on resolution, never from a view body.
+            // Version decoded local data separately from any earlier web image.
             let attributes = try? localURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             if let modified = attributes?.contentModificationDate, let size = attributes?.fileSize {
                 localPageRevisions[index] = "\(modified.timeIntervalSinceReferenceDate):\(size)"
             } else {
-                // If the file cannot be versioned, don't share it across readers.
                 localPageRevisions[index] = UUID().uuidString
             }
+            cachedImages.removeValue(forKey: index)
             imageURLs[index] = localURL.absoluteString
-            errorPages.remove(index)
-            return
+            clearPageFailure(index)
+            return true
         }
-
-        if OfflineGallery.isImported(gid: context.gid, token: token) {
+        if OfflineGallery.isImported(gid: gid, token: token) {
+            cachedImages.removeValue(forKey: index)
+            imageURLs.removeValue(forKey: index)
             errorPages.insert(index)
             errorMessages[index] = "未找到本地图片。检查下载库中的画廊文件。"
-            return
+            return true
         }
+        return false
+    }
 
+    func loadPage(_ index: Int, resolver suppliedResolver: PageResolver? = nil) async {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        let resolver = suppliedResolver ?? (EhOfflineUIFixture.diskReaderMode == nil ? nil : PageResolver(
+            html: { _ in try EhOfflineUIFixture.diskReaderTrace.rejectMetadata() },
+            page: { _ in try EhOfflineUIFixture.diskReaderTrace.rejectMetadata() },
+            sleep: { _ in throw CancellationError() }
+        ))
+        #else
+        let resolver = suppliedResolver
+        #endif
+        guard canStartImageWork, index >= 0, index < totalPages else { return }
+        guard imageURLs[index] == nil, loadingPages[index] == nil else { return }
+
+        guard !settleLocalPageSource(index) else { return }
+        let context = resolutionContext(index)
         if let cached = GalleryCache.shared.getImageURL(gid: context.gid, page: index) {
             imageURLs[index] = cached
             errorPages.remove(index)
@@ -1957,18 +2002,10 @@ class ReaderViewModel {
         usedSkipHathKeys.removeValue(forKey: index)
         GalleryCache.shared.removeImageURL(gid: gid, page: index)
         loadingPages[index] = nil
-        let context = resolutionContext(index)
         #if DEBUG
-        if let fixture = directResponseFixture {
-            imageURLs[index] = fixture.retryURL.absoluteString
-        } else {
-            await loadPageWithRetry(index)
-        }
-        #else
-        await loadPageWithRetry(index)
+        if let fixture = directResponseFixture { imageURLs[index] = fixture.retryURL.absoluteString }
         #endif
-        guard ownsResolution(index, context) else { return }
-        await downloadImageData(index)
+        await downloadImageData(index, metadata: .retry)
     }
 
     /// 预加载 — 前 1 页 + 后 preloadImage 页 (并行)
@@ -2022,6 +2059,7 @@ class ReaderViewModel {
             && !errorPages.contains(index)
             && !downloadingImages.contains(index)
             && loadingPages[index] == nil
+            && downloadTasks[index] == nil
     }
 
     /// 盯着某一页，直到它出图或出错。
@@ -2035,11 +2073,7 @@ class ReaderViewModel {
         while canStartImageWork && readerImageSession == session {
             if isImageReady(index) || errorPages.contains(index) { return }
             if isStalled(index) {
-                if imageURLs[index] == nil {
-                    await loadPageWithRetry(index)
-                } else {
-                    await downloadImageData(index)
-                }
+                await downloadImageData(index, metadata: .retry)
             }
             // 只在占位符还挂着时轮询，间隔取得比人眼察觉卡顿的阈值大一点
             try? await Task.sleep(for: .milliseconds(500))
@@ -2081,6 +2115,7 @@ class ReaderViewModel {
                 p != page
                     && !isImageReady(p)
                     && loadingPages[p] == nil
+                    && downloadTasks[p] == nil
                     && !downloadingImages.contains(p)
             }
             // 距离近的先来；同距离时优先阅读方向那一侧
@@ -2101,14 +2136,11 @@ class ReaderViewModel {
                 for p in batch {
                     group.addTask { [weak self] in
                         guard let self, !Task.isCancelled else { return }
-                        await self.loadPage(p)
-                        guard !Task.isCancelled else { return }
-                        if restrictLocalDecodes,
-                           let source = await self.imageURLs[p], URL(string: source)?.isFileURL == true,
-                           visible.allSatisfy({ abs($0 - p) > 1 }) {
+                        if restrictLocalDecodes, visible.allSatisfy({ abs($0 - p) > 1 }),
+                           await self.localPageURL(at: p) != nil {
                             return
                         }
-                        await self.downloadImageData(p)
+                        await self.downloadImageData(p, metadata: .once)
                     }
                 }
             }
