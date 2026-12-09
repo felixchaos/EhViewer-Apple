@@ -18,6 +18,7 @@ enum EhOfflineUIFixture {
     static let enabled = ProcessInfo.processInfo.environment["EH_OFFLINE_UI_FIXTURE"] == "1"
     static let autoPageScenario = enabled ? ProcessInfo.processInfo.environment["EH_FIXTURE_AUTO_PAGE"] : nil
     static let autoPageFixture = autoPageScenario != nil
+    static let artworkPlacementFixture = autoPageScenario == "artwork-placement"
     static let volumePagingFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_VOLUME_PAGING"] == "1"
     static let readerPhaseFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_PHASE"] == "1"
     static let tallVolumeFixture = volumePagingFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_TALL_VOLUME"] == "1"
@@ -207,7 +208,7 @@ enum EhOfflineUIFixture {
     }()
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: artworkPlacementFixture ? 900010000151 : gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
@@ -1202,7 +1203,11 @@ enum EhOfflineUIFixture {
         }
         if readerPhaseFixture { AppSettings.shared.autoPageInterval = 3 }
         if autoPageFixture {
-            if autoPageScenario == "direction-owner" {
+            if artworkPlacementFixture {
+                AppSettings.shared.readingDirection = ReadingDirection.leftToRight.rawValue
+                AppSettings.shared.pageScaling = ScaleMode.fit.rawValue
+                AppSettings.shared.startPosition = StartPosition.topLeft.rawValue
+            } else if autoPageScenario == "direction-owner" {
                 AppSettings.shared.readingDirection = 3  // Legacy vertical preference.
             } else {
                 AppSettings.shared.readingDirection = autoPageScenario == "vertical-wide"
@@ -1251,10 +1256,18 @@ enum EhOfflineUIFixture {
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)
         for page in 0..<completed.pages {
             let color: UIColor = [.systemRed, .systemBlue, .systemGreen][page % 3]
+            let placementSample = artworkPlacementFixture && page == 0
             let height: CGFloat = (verticalGestureFixture || horizontalTallPanFixture) ? 520 : (tallVolumeFixture && page == 2 ? 1_440 : 180)
-            let width: CGFloat = readerLoadingMode == "spread-wide-page" && page == 1 ? 280 : 120
+            let width: CGFloat = placementSample ? 540 : (readerLoadingMode == "spread-wide-page" && page == 1 ? 280 : 120)
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))
             let image = renderer.image { ctx in
+                if placementSample {
+                    UIColor(red: 1, green: 0, blue: 1, alpha: 1).setFill()
+                    ctx.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
+                    UIColor(red: 0, green: 1, blue: 1, alpha: 1).setFill()
+                    ctx.fill(CGRect(x: width / 2, y: 0, width: width / 2, height: height))
+                    return
+                }
                 color.setFill()
                 ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 if height > 180 {

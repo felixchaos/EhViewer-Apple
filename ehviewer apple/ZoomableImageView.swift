@@ -59,11 +59,9 @@ struct ReaderImageCanvas {
 
 #if os(iOS)
 struct ZoomableImageView: UIViewRepresentable {
-    let image: UIImage
+    let artwork: ReaderImageCanvas
     let scaleMode: ScaleMode
     let startPosition: StartPosition
-    /// 是否允许在 1x 缩放时拦截水平滑动 (翻页模式需要 false 以允许 TabView 翻页)
-    var allowsHorizontalScrollAtMinZoom: Bool = false
     /// 单击回调 — 传入点击位置(相对于视口)和视口尺寸，由调用方判断触发区域
     /// 对齐 Android GalleryView: 单击和双击互斥，双击优先 (require(toFail:))
     var onSingleTap: ((CGPoint, CGSize) -> Void)?
@@ -71,8 +69,9 @@ struct ZoomableImageView: UIViewRepresentable {
     var onImageLongPress: ((CGPoint) -> Void)?
     /// 缩放状态变化回调 — 通知外层当前是否处于放大状态
     var onZoomChanged: ((Bool) -> Void)?
-    var canvas: ReaderImageCanvas?
-    private var artwork: ReaderImageCanvas { canvas ?? .single(image) }
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    var fixturePage: Int? = nil
+    #endif
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onSingleTap: onSingleTap, onZoomChanged: onZoomChanged)
@@ -90,16 +89,18 @@ struct ZoomableImageView: UIViewRepresentable {
         scrollView.alwaysBounceHorizontal = false
         scrollView.isDirectionalLockEnabled = true
         scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.panGestureRecognizer.isEnabled = false
         scrollView.scaleMode = scaleMode
         scrollView.startPosition = startPosition
-        scrollView.allowsHorizontalScrollAtMinZoom = allowsHorizontalScrollAtMinZoom
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        scrollView.fixturePage = fixturePage
+        #endif
 
         let imageView = ReaderZoomArtworkView(artwork: artwork)
         imageView.tag = 1001
         scrollView.addSubview(imageView)
         context.coordinator.imageView = imageView
         context.coordinator.scrollView = scrollView
-        context.coordinator.allowsHorizontalScrollAtMinZoom = allowsHorizontalScrollAtMinZoom
 
         // 双击缩放手势 (对齐 Android GalleryView 双击缩放)
         let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
@@ -131,33 +132,18 @@ struct ZoomableImageView: UIViewRepresentable {
         let scaleModeChanged = scrollView.scaleMode != scaleMode
         let startPositionChanged = scrollView.startPosition != startPosition
 
-        if imageChanged {
+        if imageChanged || scaleModeChanged || startPositionChanged {
+            scrollView.scaleMode = scaleMode
+            scrollView.startPosition = startPosition
             scrollView.zoomScale = scrollView.minimumZoomScale
             scrollView.needsStartPositionApply = true
-        }
-
-        if scaleModeChanged {
-            scrollView.scaleMode = scaleMode
-            scrollView.needsStartPositionApply = true
-        }
-
-        if startPositionChanged {
-            scrollView.startPosition = startPosition
-            scrollView.needsStartPositionApply = true
-        }
-
-        if imageChanged || scaleModeChanged || startPositionChanged {
             scrollView.lastLayoutBoundsSize = .zero
         }
 
-        context.coordinator.allowsHorizontalScrollAtMinZoom = allowsHorizontalScrollAtMinZoom
         context.coordinator.onSingleTap = onSingleTap
         context.coordinator.onImageLongPress = onImageLongPress
         context.coordinator.imagePress?.isEnabled = onImageLongPress != nil
         context.coordinator.onZoomChanged = onZoomChanged
-
-        // 同步 allowsHorizontalScrollAtMinZoom 到 ZoomableScrollView
-        scrollView.allowsHorizontalScrollAtMinZoom = allowsHorizontalScrollAtMinZoom
 
         // 仅在需要重新布局时才调用 setNeedsLayout，避免不必要的重绘
         if imageChanged || scaleModeChanged || startPositionChanged {
@@ -174,7 +160,6 @@ struct ZoomableImageView: UIViewRepresentable {
         var onImageLongPress: ((CGPoint) -> Void)?
         var onSingleTap: ((CGPoint, CGSize) -> Void)?
         var onZoomChanged: ((Bool) -> Void)?
-        var allowsHorizontalScrollAtMinZoom: Bool = false
         private var lastIsZoomed: Bool = false
 
         init(onSingleTap: ((CGPoint, CGSize) -> Void)?, onZoomChanged: ((Bool) -> Void)?) {
@@ -187,67 +172,39 @@ struct ZoomableImageView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            // 始终钳制水平偏移，防止任何横向漂移/黑边 (对齐 Android GalleryView: 不允许水平越界)
-            let contentW = scrollView.contentSize.width
-            let boundsW = scrollView.bounds.width
-            guard contentW > 0 && boundsW > 0 else { return }
-
-            var targetX = scrollView.contentOffset.x
-            if contentW <= boundsW + 1 {
-                // 内容宽度 ≤ 视口: 锁定到居中位置，完全禁止水平移动
-                targetX = max(0, (contentW - boundsW) / 2)
-            } else {
-                // 内容宽度 > 视口 (放大时): 钳制到有效范围 [0, maxOffset]，防止过度滚动
-                let maxX = contentW - boundsW
-                targetX = min(max(0, targetX), maxX)
-            }
-            if abs(scrollView.contentOffset.x - targetX) > 0.1 {
-                scrollView.contentOffset.x = targetX
-            }
+            guard let zoomView = scrollView as? ZoomableScrollView else { return }
+            zoomView.clampHorizontalOffset()
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            zoomView.refreshFixtureProbe()
+            #endif
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            guard let imageView else { return }
-            // 居中图片 (对齐 Android GalleryView.layout)
-            let boundsSize = scrollView.bounds.size
-            var frameToCenter = imageView.frame
-
-            if frameToCenter.size.width < boundsSize.width {
-                frameToCenter.origin.x = (boundsSize.width - frameToCenter.size.width) / 2
-            } else {
-                frameToCenter.origin.x = 0
-            }
-
-            if frameToCenter.size.height < boundsSize.height {
-                frameToCenter.origin.y = (boundsSize.height - frameToCenter.size.height) / 2
-            } else {
-                frameToCenter.origin.y = 0
-            }
-
-            imageView.frame = frameToCenter
-
-            if let zoomScrollView = scrollView as? ZoomableScrollView {
-                zoomScrollView.clampHorizontalOffset()
-                zoomScrollView.updateScrollInteraction()
-
-                let isZoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
-                // 通知外层缩放状态变化
-                if isZoomed != lastIsZoomed {
-                    lastIsZoomed = isZoomed
-                    onZoomChanged?(isZoomed)
-                }
-            }
+            guard let zoomView = scrollView as? ZoomableScrollView else { return }
+            zoomView.centerImageView()
+            zoomView.clampHorizontalOffset()
+            zoomView.updateScrollInteraction()
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            zoomView.refreshFixtureProbe()
+            #endif
+            publishZoomState(zoomView)
         }
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-            if let zoomScrollView = scrollView as? ZoomableScrollView {
-                zoomScrollView.updateScrollInteraction()
+            guard let zoomView = scrollView as? ZoomableScrollView else { return }
+            zoomView.updateScrollInteraction()
+            publishZoomState(zoomView)
+        }
 
-                let isZoomed = scale > scrollView.minimumZoomScale + 0.01
-                if isZoomed != lastIsZoomed {
-                    lastIsZoomed = isZoomed
-                    onZoomChanged?(isZoomed)
-                }
+        private func publishZoomState(_ scrollView: UIScrollView) {
+            let zoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
+            guard zoomed != lastIsZoomed else { return }
+            lastIsZoomed = zoomed
+            // Layout changes can reset native zoom inside updateUIView.
+            // Notify SwiftUI after that update, with only the latest state.
+            Task { @MainActor [weak self] in
+                guard let self, lastIsZoomed == zoomed, self.scrollView?.window != nil else { return }
+                onZoomChanged?(zoomed)
             }
         }
 
@@ -339,6 +296,31 @@ final class ReaderZoomArtworkView: UIView {
 /// 自定义 UIScrollView — 实现完整的 ScaleMode 布局逻辑 (对齐 Android ImageView.setScaleOffset)
 /// 在 fit/fitWidth 模式的 1x 缩放时不拦截水平手势，让父 ScrollView 正常翻页
 class ZoomableScrollView: UIScrollView {
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    var fixturePage: Int? {
+        didSet {
+            guard let fixturePage else { return }
+            fixtureProbe.accessibilityIdentifier = "reader-zoom-page-\(fixturePage + 1)"
+            if fixtureProbe.superview == nil { addSubview(fixtureProbe) }
+            refreshFixtureProbe()
+        }
+    }
+    private let fixtureProbe: UILabel = {
+        let label = UILabel(frame: .zero)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .white
+        label.isUserInteractionEnabled = false
+        return label
+    }()
+    func refreshFixtureProbe() {
+        guard fixturePage != nil else { return }
+        fixtureProbe.text = zoomScale > minimumZoomScale + 0.01 ? "Zoomed" : "Fit"
+        fixtureProbe.accessibilityValue = "\(Int(zoomScale * 1000))|\(-Int(contentOffset.y))"
+        fixtureProbe.frame = CGRect(origin: bounds.origin, size: CGSize(width: 70, height: 22))
+        bringSubviewToFront(fixtureProbe)
+    }
+    #endif
+
     /// 用于检测 bounds 是否变化，避免冗余布局
     var lastLayoutBoundsSize: CGSize = .zero
     /// 缩放模式 (对齐 Android ImageView.SCALE_*)
@@ -347,8 +329,6 @@ class ZoomableScrollView: UIScrollView {
     var startPosition: StartPosition = .center
     /// 是否需要在下次布局时应用起始位置
     var needsStartPositionApply = true
-    /// 是否允许 1x 缩放时水平滚动 (垂直滚动模式需要)
-    var allowsHorizontalScrollAtMinZoom: Bool = false
 
     // Leave the view enabled to receive taps and pinches. Reject only
     // a pan that has nothing to move, so the outer reader can still page.
@@ -356,10 +336,15 @@ class ZoomableScrollView: UIScrollView {
         zoomScale > minimumZoomScale + 0.01
             || contentSize.width > bounds.width + 1
             || contentSize.height > bounds.height + 1
-            || allowsHorizontalScrollAtMinZoom
     }
 
     func updateScrollInteraction() {
+        // The artwork has no pan at fit. Do not make the outer pager wait
+        // for a nested recognizer that cannot move anything. Taps and pinch
+        // remain enabled; once zoom or the selected base scale overflows,
+        // this canvas owns the pan on the axes it can actually scroll.
+        let canPan = allowsPan
+        if panGestureRecognizer.isEnabled != canPan { panGestureRecognizer.isEnabled = canPan }
         bounces = zoomScale <= minimumZoomScale + 0.01
     }
 
@@ -392,6 +377,9 @@ class ZoomableScrollView: UIScrollView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        defer { refreshFixtureProbe() }
+        #endif
 
         // 确保父级手势关系已建立 (didMoveToWindow 可能未覆盖所有场景)
         if linkedParentPan == nil {
@@ -456,7 +444,7 @@ class ZoomableScrollView: UIScrollView {
     }
 
     /// 居中图片: 小于屏幕时居中，大于屏幕时对齐边缘 (对齐 Android ImageView.adjustPosition)
-    private func centerImageView() {
+    func centerImageView() {
         guard let imageView = viewWithTag(1001) as? ReaderZoomArtworkView else { return }
         var f = imageView.frame
         f.origin.x = f.width < bounds.width ? (bounds.width - f.width) / 2 : 0
@@ -543,14 +531,11 @@ class ZoomableScrollView: UIScrollView {
 // MARK: - macOS 实现
 
 struct ZoomableImageView: NSViewRepresentable {
-    let image: NSImage
+    let artwork: ReaderImageCanvas
     let scaleMode: ScaleMode
     let startPosition: StartPosition
-    var allowsHorizontalScrollAtMinZoom: Bool = false
     var onSingleTap: ((CGPoint, CGSize) -> Void)?
     var onZoomChanged: ((Bool) -> Void)?
-    var canvas: ReaderImageCanvas?
-    private var artwork: ReaderImageCanvas { canvas ?? .single(image) }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onSingleTap: onSingleTap, onZoomChanged: onZoomChanged)

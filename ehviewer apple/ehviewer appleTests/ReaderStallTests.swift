@@ -1452,6 +1452,37 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
         #expect((view.subviews.last as? UIImageView)?.image === second)
     }
 
+    @Test func aFittedCanvasYieldsPagingAndOverflowUsesTheChosenEdge() {
+        let artwork = page(CGSize(width: 400, height: 100), color: .blue)
+        let canvas = ReaderZoomArtworkView(artwork: .single(artwork))
+        canvas.tag = 1001
+        let scroll = ZoomableScrollView(frame: CGRect(x: 0, y: 0, width: 220, height: 220))
+        scroll.addSubview(canvas)
+
+        func place(_ mode: ScaleMode, _ start: StartPosition) {
+            scroll.scaleMode = mode
+            scroll.startPosition = start
+            scroll.needsStartPositionApply = true
+            scroll.lastLayoutBoundsSize = .zero
+            scroll.layoutSubviews()
+        }
+
+        place(.fit, .topRight)
+        #expect(abs(scroll.contentSize.width - 220) < 0.5)
+        #expect(abs(canvas.frame.minY - 82.5) < 0.5)
+        #expect(!scroll.panGestureRecognizer.isEnabled)
+        place(.fitHeight, .topRight)
+        #expect(abs(scroll.contentSize.width - 880) < 0.5)
+        #expect(abs(scroll.contentOffset.x - 660) < 0.5)
+        #expect(scroll.panGestureRecognizer.isEnabled)
+        place(.fitHeight, .topLeft)
+        #expect(abs(scroll.contentOffset.x) < 0.5)
+        #expect(scroll.panGestureRecognizer.isEnabled)
+        place(.fit, .topLeft)
+        #expect(abs(scroll.contentOffset.x) < 0.5)
+        #expect(!scroll.panGestureRecognizer.isEnabled)
+    }
+
     @Test func allScaleModesUseTheSameArtworkCoordinates() {
         let image = page(CGSize(width: 300, height: 450), color: .blue)
         let canvas = ReaderImageCanvas.pair(left: (image, 0), right: (image, 1))

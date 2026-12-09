@@ -500,6 +500,84 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertFalse(loading.exists)
     }
 
+    @MainActor func testSinglePageSettingsChangeRenderedScaleAndStartEdge() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", autoPage: "artwork-placement")
+        let settings = app.buttons["reader-settings"].firstMatch
+        let done = app.buttons["reader-settings-done"].firstMatch
+        let close = app.buttons["reader-close"].firstMatch
+
+        func choose(_ pickerID: String, _ label: String) {
+            if !settings.isHittable {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.69)).tap()
+            }
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            settings.tap()
+            let picker = app.descendants(matching: .any)[pickerID].firstMatch
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            picker.tap()
+            let button = app.buttons.matching(NSPredicate(format: "label == %@", label))
+                .allElementsBoundByIndex.last(where: \.isHittable)
+            if let button { button.tap() }
+            else {
+                let option = app.staticTexts[label].firstMatch
+                XCTAssertTrue(option.waitForExistence(timeout: 4))
+                option.tap()
+            }
+            let readback = (picker.value as? String ?? "") + picker.label
+            XCTAssertTrue(readback.contains(label) || picker.staticTexts[label].exists)
+            done.tap()
+        }
+        func checkImage(left: String, right: String, file: StaticString = #filePath, line: UInt = #line) {
+            var observed = ["?", "?"]
+            let pixels = NSPredicate { _, _ in
+                guard let image = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage
+                else { return false }
+                observed = [0.20, 0.80].map { x in
+                    guard let pixel = image.cropping(to: CGRect(x: Int(Double(image.width) * x),
+                                                                 y: Int(Double(image.height) * 0.45),
+                                                                 width: 1, height: 1)) else { return "?" }
+                    var rgba = [UInt8](repeating: 0, count: 4)
+                    return rgba.withUnsafeMutableBytes { bytes in
+                        guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                                                      bitsPerComponent: 8, bytesPerRow: 4,
+                                                      space: CGColorSpaceCreateDeviceRGB(),
+                                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                              let px = bytes.bindMemory(to: UInt8.self).baseAddress
+                        else { return "?" }
+                        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                        if px[0] > 195, px[1] < 65, px[2] > 195 { return "magenta" }
+                        if px[0] < 65, px[1] > 195, px[2] > 195 { return "cyan" }
+                        return "\(px[0]),\(px[1]),\(px[2])"
+                    }
+                }
+                return observed == [left, right]
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pixels, object: nil)],
+                                          timeout: 5), .completed,
+                           "Expected \(left), \(right) on screen; drew \(observed).", file: file, line: line)
+        }
+
+        XCTAssertTrue(app.staticTexts["Fixture page 1"].waitForExistence(timeout: 6))
+        checkImage(left: "magenta", right: "cyan")  // The whole strip fits.
+        choose("reader-picker-page-scaling", "适应高度")
+        checkImage(left: "magenta", right: "magenta")  // Cropped to the beginning.
+        choose("reader-picker-start-position", "右上")
+        checkImage(left: "cyan", right: "cyan")  // Same saved page, other edge.
+        XCTAssertTrue(app.staticTexts["Fixture page 1"].exists)
+
+        choose("reader-picker-page-scaling", "适应屏幕")
+        checkImage(left: "magenta", right: "cyan")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.50))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.50))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(app.staticTexts["Fixture page 2"].waitForExistence(timeout: 6))
+        if !close.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.68)).tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testDirectionPickerAndShortcutAgreeWithSwipeAndReopen() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openReader(mode: "vertical", autoPage: "direction-owner", fit: true)

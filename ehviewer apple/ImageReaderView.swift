@@ -82,7 +82,7 @@ struct ImageReaderView: View {
     @State private var showPageGrid = false
     @State private var pageExports = ReaderPageExportSession()
     #if os(iOS)
-    @State private var pressedSpreadPage: Int?
+    @State private var pressedArtworkPage: Int?
     #endif
     @State private var isZoomed = false
     @State private var showTutorial = false
@@ -441,9 +441,9 @@ struct ImageReaderView: View {
         }))
         #if os(iOS)
         .confirmationDialog(
-            pressedSpreadPage.map { "第 \($0 + 1) 页" } ?? "",
-            isPresented: Binding(get: { pressedSpreadPage != nil }, set: { if !$0 { pressedSpreadPage = nil } }),
-            titleVisibility: .visible, presenting: pressedSpreadPage
+            pressedArtworkPage.map { "第 \($0 + 1) 页" } ?? "",
+            isPresented: Binding(get: { pressedArtworkPage != nil }, set: { if !$0 { pressedArtworkPage = nil } }),
+            titleVisibility: .visible, presenting: pressedArtworkPage
         ) { page in
             pageMenu(index: page)
             Button("取消", role: .cancel) {}
@@ -874,10 +874,10 @@ struct ImageReaderView: View {
                     #if os(iOS)
                     .accessibilityActions {
                         if let page = presentation.displayedPage {
-                            Button("第 \(page + 1) 页操作") { pressedSpreadPage = page }
+                            Button("第 \(page + 1) 页操作") { pressedArtworkPage = page }
                         } else {
                             ForEach(spread.pages, id: \.self) { page in
-                                Button("第 \(page + 1) 页操作") { pressedSpreadPage = page }
+                                Button("第 \(page + 1) 页操作") { pressedArtworkPage = page }
                             }
                         }
                     }
@@ -919,26 +919,29 @@ struct ImageReaderView: View {
         }
     }
 
-    private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, active: Bool) -> ZoomableImageView {
-        var view = ZoomableImageView(
-            image: spread.canvas.layers[0].image,
+    private func horizontalArtwork(_ canvas: ReaderImageCanvas,
+                                   onZoomChanged: @escaping (Bool) -> Void) -> ZoomableImageView {
+        ZoomableImageView(
+            artwork: canvas,
             scaleMode: scaleMode,
             startPosition: startPosition,
-            allowsHorizontalScrollAtMinZoom: false,
             onSingleTap: { location, viewSize in
                 handleTapZone(location: location, viewSize: viewSize)
             },
-            onZoomChanged: { zoomed in
-                if active {
-                    if zoomed { vm.invalidateHorizontalPaging() }
-                    isZoomed = zoomed
-                }
-            }
+            onZoomChanged: onZoomChanged
         )
-        view.canvas = spread.canvas
+    }
+
+    private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, active: Bool) -> ZoomableImageView {
+        var view = horizontalArtwork(spread.canvas) { zoomed in
+            if active {
+                if zoomed { vm.invalidateHorizontalPaging() }
+                isZoomed = zoomed
+            }
+        }
         #if os(iOS)
         view.onImageLongPress = active ? { point in
-            if let page = spread.page(at: point) { pressedSpreadPage = page }
+            if let page = spread.page(at: point) { pressedArtworkPage = page }
         } : nil
         #endif
         return view
@@ -1239,8 +1242,7 @@ struct ImageReaderView: View {
         let estimatedHeight = containerWidth * 1.4
 
         if !vm.errorPages.contains(index), let cachedImage = vm.image(at: index) {
-            // Perf: 垂直滚动模式使用轻量渲染 — 不加载 SwiftUIZoomableImage 的
-            // GeometryReader + PreferenceKey + 3 套手势识别器，大幅减少 LazyVStack 滑动开销
+            // Continuous scrolling keeps one lightweight vertical canvas.
             let imgSize = cachedImage.size
             let ratio = imgSize.width > 0 ? imgSize.height / imgSize.width : 1.4
 
@@ -1316,42 +1318,14 @@ struct ImageReaderView: View {
     private func pageImage(index: Int) -> some View {
         Group {
             if !vm.errorPages.contains(index), let cachedImage = vm.image(at: index) {
-                #if os(iOS)
-                SwiftUIZoomableImage(
-                    image: cachedImage,
-                    isFullPage: true,
-                    pageIndex: index,
-                    onSingleTap: { location, viewSize in
-                        handleTapZone(location: location, viewSize: viewSize)
-                    },
-                    onZoomChanged: { zoomed in
-                        if zoomed {
-                            if vm.currentPage == index { vm.invalidateHorizontalPaging() }
-                            zoomedSinglePages.insert(index)
-                        } else {
-                            zoomedSinglePages.remove(index)
-                        }
-                    }
-                )
-                // 单页菜单（对齐 Android GalleryActivity.showPageDialog）。
-                // 此前一项都没有：一页加载坏了只能退出重进，想留一张也没出口。
-                .contextMenu {
-                    pageMenu(index: index)
-                }
+                singlePageArtwork(cachedImage, index: index)
+                #if os(macOS)
+                    .contextMenu { pageMenu(index: index) }
                 #else
-                ZoomableImageView(
-                    image: cachedImage,
-                    scaleMode: scaleMode,
-                    startPosition: startPosition,
-                    allowsHorizontalScrollAtMinZoom: readingDirection == .topToBottom,
-                    onSingleTap: { location, viewSize in
-                        handleTapZone(location: location, viewSize: viewSize)
-                    },
-                    onZoomChanged: { zoomed in
-                        isZoomed = zoomed
+                    .accessibilityActions {
+                        Button("第 \(index + 1) 页操作") { pressedArtworkPage = index }
                     }
-                )
-                .contextMenu { pageMenu(index: index) }
+                    .onDisappear { _ = zoomedSinglePages.remove(index) }
                 #endif
             } else {
                 pageLoadingIndicator(for: [index], active: index == vm.currentPage)
@@ -1362,6 +1336,28 @@ struct ImageReaderView: View {
                     }
             }
         }
+    }
+
+    private func singlePageArtwork(_ image: PlatformImage, index: Int) -> ZoomableImageView {
+        var view = horizontalArtwork(.single(image)) { zoomed in
+            #if os(iOS)
+            if zoomed {
+                if vm.currentPage == index { vm.invalidateHorizontalPaging() }
+                zoomedSinglePages.insert(index)
+            } else {
+                zoomedSinglePages.remove(index)
+            }
+            #else
+            isZoomed = zoomed
+            #endif
+        }
+        #if os(iOS)
+        view.onImageLongPress = vm.currentPage == index ? { _ in pressedArtworkPage = index } : nil
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.readerGestureFixture { view.fixturePage = index }
+        #endif
+        #endif
+        return view
     }
 
     // MARK: - Tap Zone Detection
@@ -2017,227 +2013,6 @@ struct ReaderSettingsSheet: View {
         #endif
     }
 }
-
-// Perf P0-2: PageOffsetPreferenceKey 已移除 — 改用 .scrollPosition(id:) 追踪页码
-
-// MARK: - Edge Swipe Dismiss (iOS fullScreenCover 边缘侧滑返回)
-
-// MARK: - SwiftUI Zoomable Image (纯 SwiftUI 缩放)
-
-/// PreferenceKey: 向父视图传递子视图尺寸
-private struct ViewSizePreferenceKey: PreferenceKey {
-    static var defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
-        value = nextValue()
-    }
-}
-
-/// 纯 SwiftUI 可缩放图片 — 不使用 UIScrollView，彻底避免与父 ScrollView 的手势冲突
-///
-/// 手势架构:
-/// 1. 单击与双击互斥。未放大时拖动交给翻页，放大后拖动优先平移。
-/// 2. 双指缩放 (MagnifyGesture): 始终以 .simultaneousGesture 挂载，不阻塞父 ScrollView
-/// 3. 拖动平移 (DragGesture): 通过 overlay + allowsHitTesting(isZoomed) 控制
-///    - 1x 时 overlay 不接收触摸 → 父 ScrollView 自由滚动/翻页
-///    - >1x 时 overlay 拦截触摸 → 拖动平移图片，阻止父 ScrollView 滚动
-///    - overlay 上平移比点按优先且互斥；缩放仍可同时识别
-#if os(iOS)
-private struct SwiftUIZoomableImage: View {
-    let image: PlatformImage
-    /// 全屏页模式 (翻页阅读器) vs 流式模式 (垂直滚动)
-    var isFullPage: Bool = false
-    let pageIndex: Int
-    var onSingleTap: ((CGPoint, CGSize) -> Void)?
-    var onZoomChanged: ((Bool) -> Void)?
-
-    @State private var scale: CGFloat = 1.0
-    @State private var lastScale: CGFloat = 1.0
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
-    @State private var viewSize: CGSize = .zero
-    /// 防止双指缩放时触发拖动平移
-    @State private var isPinching: Bool = false
-
-    private var isZoomed: Bool { scale > 1.01 }
-
-    var body: some View {
-        let imgSize = image.size
-        let ratio = imgSize.width > 0 ? imgSize.height / imgSize.width : 1.0
-
-        imageContent(ratio: ratio)
-            .contentShape(Rectangle())
-            .background {
-                GeometryReader { geo in
-                    Color.clear
-                        .preference(key: ViewSizePreferenceKey.self, value: geo.size)
-                }
-            }
-            .onPreferenceChange(ViewSizePreferenceKey.self) { viewSize = $0 }
-            .onAppear { if isZoomed { onZoomChanged?(true) } }
-            .onDisappear { if isZoomed { onZoomChanged?(false) } }
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            .overlay(alignment: .topLeading) {
-                if EhOfflineUIFixture.readerGestureFixture {
-                    Text(isZoomed ? "Zoomed" : "Fit")
-                        .accessibilityIdentifier("reader-zoom-page-\(pageIndex + 1)")
-                        .accessibilityValue(Text(verbatim: "\(Int(scale * 1000))|\(Int(offset.height))"))
-                        .allowsHitTesting(false)
-                }
-            }
-            #endif
-            // At fit, the pager owns drags. Only a confirmed tap can
-            // toggle chrome or turn the page; no delayed synthetic taps.
-            .gesture(confirmedTapGesture, including: isZoomed ? .subviews : .all)
-            // ── 缩放后的拖动 overlay ──
-            // allowsHitTesting: 1x 时不拦截 → 父 ScrollView 正常; >1x 时拦截 → 拖动平移
-            .overlay {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .allowsHitTesting(isZoomed)
-                    // A small drag can satisfy the tap recognizer's movement
-                    // tolerance. Once panning wins, never also run a tap zone.
-                    .gesture(
-                        DragGesture(minimumDistance: 5)
-                            .onChanged { value in
-                                guard !isPinching else { return }
-                                let proposed = CGSize(
-                                    width: lastOffset.width + value.translation.width,
-                                    height: lastOffset.height + value.translation.height
-                                )
-                                offset = clampOffset(proposed)
-                            }
-                            .onEnded { _ in
-                                if isPinching {
-                                    offset = lastOffset
-                                } else {
-                                    lastOffset = offset
-                                }
-                            }
-                            .exclusively(before: confirmedTapGesture)
-                    )
-            }
-            .simultaneousGesture(magnifyGesture)
-    }
-
-    // MARK: - Gesture Definitions
-
-    /// One pinch recognizer serves both fitted and zoomed artwork.
-    private var magnifyGesture: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                isPinching = true
-                scale = max(1.0, min(3.0, lastScale * value.magnification))
-            }
-            .onEnded { _ in
-                isPinching = false
-                lastScale = scale
-                if scale < 1.1 {
-                    withAnimation(.spring()) { resetZoom() }
-                } else {
-                    onZoomChanged?(true)
-                }
-            }
-    }
-
-    private var confirmedTapGesture: some Gesture {
-        SpatialTapGesture(count: 2)
-            .onEnded { _ in toggleDoubleTapZoom() }
-            .exclusively(before:
-                SpatialTapGesture(count: 1)
-                    .onEnded { value in onSingleTap?(value.location, viewSize) }
-            )
-    }
-
-    private func toggleDoubleTapZoom() {
-        withAnimation(.spring(duration: 0.3)) {
-            if scale < 1.5 {
-                scale = 2.0
-                lastScale = 2.0
-                onZoomChanged?(true)
-            } else {
-                resetZoom()
-            }
-        }
-    }
-
-    // MARK: - Image Content
-
-    @ViewBuilder
-    private func imageContent(ratio: CGFloat) -> some View {
-        if isFullPage {
-            if image.isAnimated {
-                #if os(macOS)
-                AnimatedImageView(image: image, contentMode: .scaleProportionallyUpOrDown)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .clipped()
-                #else
-                AnimatedImageView(image: image, contentMode: .scaleAspectFit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .clipped()
-                #endif
-            } else {
-                nativeImage(image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .clipped()
-            }
-        } else {
-            if image.isAnimated {
-                #if os(macOS)
-                AnimatedImageView(image: image, contentMode: .scaleProportionallyUpOrDown)
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(1.0 / ratio, contentMode: .fit)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .clipped()
-                #else
-                AnimatedImageView(image: image, contentMode: .scaleAspectFit)
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(1.0 / ratio, contentMode: .fit)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .clipped()
-                #endif
-            } else {
-                nativeImage(image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(1.0 / ratio, contentMode: .fit)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .clipped()
-            }
-        }
-    }
-
-    private func resetZoom() {
-        scale = 1.0
-        lastScale = 1.0
-        offset = .zero
-        lastOffset = .zero
-        onZoomChanged?(false)
-    }
-
-    /// 限制平移范围: 不允许超过缩放后多出的可视区域
-    private func clampOffset(_ proposed: CGSize) -> CGSize {
-        let maxX = max(0, viewSize.width * (scale - 1) / 2)
-        let maxY = max(0, viewSize.height * (scale - 1) / 2)
-        return CGSize(
-            width: min(maxX, max(-maxX, proposed.width)),
-            height: min(maxY, max(-maxY, proposed.height))
-        )
-    }
-}
-#endif
-
 
 // MARK: - macOS Scroll Wheel Page Navigator
 

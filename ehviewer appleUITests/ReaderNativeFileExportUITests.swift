@@ -9,6 +9,9 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         let id = try XCTUnwrap(ProcessInfo.processInfo.environment["EH_FIXTURE_EXPORT_DESTINATION"])
         XCTAssertNotNil(UUID(uuidString: id))
         let app = XCUIApplication()
+        // The shared native artwork host must keep the horizontal page's
+        // actual original-file action working, not just the vertical menu.
+        app.launchArguments += ["-reading_direction", "0", "-page_scaling", "3"]
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_ENCODED_EXPORT"] = "1"
