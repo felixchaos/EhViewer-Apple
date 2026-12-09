@@ -281,7 +281,9 @@ public actor SpiderQueen {
             do {
                 try Task.checkCancellation()
                 // 0. 检查是否已在缓存/下载目录中 (快速路径)
-                if await spiderDen.contain(index: index, allowReaderCache: downloadQuality == nil) {
+                let verifiesExistingPage = mode == .download && downloadQuality == .original
+                if await spiderDen.contain(index: index, allowReaderCache: downloadQuality == nil,
+                                          verifiesExistingPage: verifiesExistingPage) {
                     pageStates[index] = Self.stateFinish
                     if let fileUrl = await spiderDen.getImageFileURL(index: index) {
                         imageUrls[index] = fileUrl.absoluteString
@@ -409,6 +411,10 @@ public actor SpiderQueen {
                text.contains("<html") || text.contains("<!DOCTYPE") {
                 throw SpiderError.antiHijackDetected
             }
+        }
+
+        if mode == .download && !DownloadedImageIntegrity.accepts(data, response: httpResponse) {
+            throw SpiderError.invalidResponseData
         }
 
         // 从 URL 或 Content-Type 获取扩展名

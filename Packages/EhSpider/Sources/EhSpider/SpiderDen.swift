@@ -214,20 +214,30 @@ public actor SpiderDen {
     }
 
     /// 在目录中查找图片文件 (对应 Android findImageFile)
-    public static func findImageFile(in dir: URL, index: Int) -> URL? {
+    public static func findImageFile(in dir: URL, index: Int, verifiesExistingPage: Bool = false,
+                                     prefersValidAlternate: Bool = false) -> URL? {
+        var candidates: [(url: URL, size: Int)] = []
         for ext in supportedExtensions {
             let filename = generateImageFilename(index: index, extension: ext)
             let file = dir.appendingPathComponent(filename)
-            // A truncated write or a directory with a page filename is
-            // missing for both Reader and download-resume purposes. Keep
-            // looking for another supported extension without decoding files.
-            if let attributes = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-               attributes.isRegularFile == true,
-               let byteCount = attributes.fileSize, byteCount > 0 {
-                return file
+            guard let attributes = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  attributes.isRegularFile == true,
+                  let byteCount = attributes.fileSize, byteCount > 0 else { continue }
+            if verifiesExistingPage {
+                if DownloadedImageIntegrity.acceptsFile(file, count: byteCount) { return file }
+            } else {
+                if !prefersValidAlternate { return file }
+                candidates.append((file, byteCount))
             }
         }
-        return nil
+
+        // A repaired page can have a different extension. Prefer a usable
+        // alternate without deleting old files or decoding every listed page.
+        if candidates.count > 1,
+           let complete = candidates.first(where: { DownloadedImageIntegrity.acceptsFile($0.url, count: $0.size) }) {
+            return complete.url
+        }
+        return candidates.first?.url
     }
 
     // MARK: - 缓存键
@@ -246,18 +256,19 @@ public actor SpiderDen {
     }
 
     /// 检查下载目录中是否包含图片
-    private func containInDownloadDir(index: Int) -> Bool {
+    private func containInDownloadDir(index: Int, verifiesExistingPage: Bool = false) -> Bool {
         guard let dir = getDownloadDir() else { return false }
-        return Self.findImageFile(in: dir, index: index) != nil
+        return Self.findImageFile(in: dir, index: index, verifiesExistingPage: verifiesExistingPage) != nil
     }
 
     /// 检查是否包含图片 (对应 Android contain)
-    public func contain(index: Int, allowReaderCache: Bool = true) -> Bool {
+    public func contain(index: Int, allowReaderCache: Bool = true, verifiesExistingPage: Bool = false) -> Bool {
         switch mode {
         case .read:
             return containInCache(index: index) || containInDownloadDir(index: index)
         case .download:
-            return containInDownloadDir(index: index) || (allowReaderCache && copyFromCacheToDownloadDir(index: index))
+            return containInDownloadDir(index: index, verifiesExistingPage: verifiesExistingPage)
+                || (allowReaderCache && copyFromCacheToDownloadDir(index: index))
         }
     }
 
@@ -280,7 +291,7 @@ public actor SpiderDen {
         let destFile = dir.appendingPathComponent(filename)
 
         do {
-            try data.write(to: destFile)
+            try data.write(to: destFile, options: .atomic)
             return true
         } catch {
             print("[SpiderDen] Failed to copy from cache: \(error)")
@@ -387,7 +398,7 @@ public actor SpiderDen {
         let file = downloadDir.appendingPathComponent(filename)
 
         do {
-            try data.write(to: file)
+            try data.write(to: file, options: .atomic)
             return true
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteOutOfSpaceError {
             print("[SpiderDen] ❌ 磁盘已满，无法写入页面 \(index)")
@@ -453,7 +464,7 @@ public actor SpiderDen {
 
     private func readFromDownloadDir(index: Int) -> Data? {
         guard let dir = getDownloadDir(),
-              let file = Self.findImageFile(in: dir, index: index) else {
+              let file = Self.findImageFile(in: dir, index: index, prefersValidAlternate: true) else {
             return nil
         }
         return try? Data(contentsOf: file)
@@ -462,7 +473,7 @@ public actor SpiderDen {
     /// 获取图片文件URL (用于显示)
     public func getImageFileURL(index: Int) -> URL? {
         if let dir = getDownloadDir(),
-           let file = Self.findImageFile(in: dir, index: index) {
+           let file = Self.findImageFile(in: dir, index: index, prefersValidAlternate: true) {
             return file
         }
         return nil

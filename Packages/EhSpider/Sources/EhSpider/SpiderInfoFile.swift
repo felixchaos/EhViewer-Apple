@@ -136,7 +136,7 @@ public struct SpiderInfoFile: Sendable {
 
         var downloaded = Set<Int>()
         if totalPages <= 2_048 {
-            for pageIndex in 0..<totalPages where getLocalImageURL(in: directory, pageIndex: pageIndex) != nil {
+            for pageIndex in 0..<totalPages where SpiderDen.findImageFile(in: directory, index: pageIndex) != nil {
                 downloaded.insert(pageIndex)
             }
             return downloaded
@@ -156,7 +156,7 @@ public struct SpiderInfoFile: Sendable {
             let index = Int(pageNumber) - 1
             guard SpiderDen.generateImageFilename(index: index, extension: ext) == entry.lastPathComponent,
                   !downloaded.contains(index),
-                  getLocalImageURL(in: directory, pageIndex: index) != nil else { continue }
+                  SpiderDen.findImageFile(in: directory, index: index) != nil else { continue }
             downloaded.insert(index)
         }
         return downloaded
@@ -169,6 +169,6 @@ public struct SpiderInfoFile: Sendable {
     /// - Returns: 本地图片 URL，不存在返回 nil
     public static func getLocalImageURL(in directory: URL, pageIndex: Int) -> URL? {
         guard pageIndex >= 0, pageIndex < Int.max else { return nil }
-        return SpiderDen.findImageFile(in: directory, index: pageIndex)
+        return SpiderDen.findImageFile(in: directory, index: pageIndex, prefersValidAlternate: true)
     }
 }

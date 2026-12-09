@@ -59,7 +59,7 @@ struct DownloadQualityTests {
         #expect(await fixture.htmlPages + fixture.apiPages == pages)
         for page in 0..<pages {
             let path = try #require(await spider.getLocalImageUrl(page))
-            #expect(try Data(contentsOf: path) == Data("1600-\(page + 1).png".utf8))
+            #expect(try Data(contentsOf: path) == OriginalPageTransport.resampled)
         }
     }
 
@@ -87,7 +87,7 @@ struct DownloadQualityTests {
         await spider.startDownload()
         #expect(await fixture.imageRequests == [test.expectedFile])
         let path = try #require(await spider.getLocalImageUrl(0))
-        #expect(try Data(contentsOf: path) == Data(test.expectedFile.utf8))
+        #expect(try Data(contentsOf: path) == (test.expectedFile == "original.png" ? OriginalPageTransport.original : OriginalPageTransport.resampled))
     }
 }
 
@@ -115,7 +115,7 @@ private actor QualityTransport {
             #expect(url.host == "fixture.invalid")
             type = "image/png"
             imageRequests.append(url.lastPathComponent)
-            data = Data(url.lastPathComponent.utf8)
+            data = url.lastPathComponent == "original.png" ? OriginalPageTransport.original : OriginalPageTransport.resampled
         }
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
                                                      headerFields: ["Content-Type": type]))
@@ -158,7 +158,7 @@ private actor ResizedMetadataFixture {
         } else {
             #expect(url.host == "fixture.invalid")
             #expect(cookies.cookies(for: url)?.isEmpty ?? true)
-            data = Data(url.lastPathComponent.utf8)
+            data = OriginalPageTransport.resampled
             type = "image/png"
         }
         return (data, try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
