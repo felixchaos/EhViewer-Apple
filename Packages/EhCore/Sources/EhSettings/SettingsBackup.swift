@@ -68,6 +68,7 @@ public enum SettingsBackup {
         AppSettings.detailCoverSizeKey: .integer,
         AppSettings.detailCardWidthKey: .integerRange(AppSettings.detailCardWidthRange),
         "thumb_resolution": .integer, "fix_thumb_url": .boolean,
+        AppSettings.secureScreenKey: .boolean,
         "enable_secure": .boolean, "security_delay": .integer, "save_parse_error_body": .boolean,
         "history_info_size": .integer, AppSettings.themeKey: .integer, "launch_page": .integer,
         "show_gallery_pages": .boolean, "cellular_network_warning": .boolean,

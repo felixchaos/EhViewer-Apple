@@ -146,6 +146,7 @@ struct SettingsBackupTests {
                 "default_favorite_2": -2, "thumb_size": 1, "detail_size": 2,
                 "detail_card_width": 1,
                 "thumb_resolution": 1, "fix_thumb_url": true, "enable_secure": false, "security_delay": 30,
+                AppSettings.secureScreenKey: true,
                 "save_parse_error_body": false, "history_info_size": 200, "theme": 2, "launch_page": 1,
                 "show_gallery_pages": true, "cellular_network_warning": false,
                 "custom_screen_lightness": true, "screen_lightness": 75,
@@ -307,6 +308,24 @@ struct SettingsBackupTests {
                 #expect(!target.bool(forKey: "show_live_activity"))
                 #expect(target.bool(forKey: "sync_download_while_reading"))
             }
+        }
+    }
+
+    @Test func previewPrivacyRestoreDoesNotTouchAppLockAndOldBackupsLeaveItIntact() throws {
+        try withIsolatedDefaults { defaults in
+            defaults.set(true, forKey: "enable_secure")
+            let key = AppSettings.secureScreenKey
+            _ = try SettingsBackup.restoreJSON(Data(#"{"secure_screen":true}"#.utf8), into: defaults)
+            #expect(defaults.bool(forKey: key))
+            #expect(defaults.bool(forKey: "enable_secure"))
+            _ = try SettingsBackup.restoreJSON(Data(#"{"theme":2}"#.utf8), into: defaults)
+            #expect(defaults.bool(forKey: key))
+            let invalid = Data(#"{"secure_screen":0,"theme":1}"#.utf8)
+            #expect(throws: SettingsBackup.RestoreError.invalidValue(key: key)) {
+                _ = try SettingsBackup.restoreJSON(invalid, into: defaults)
+            }
+            #expect(defaults.bool(forKey: key))
+            #expect(defaults.integer(forKey: "theme") == 2)
         }
     }
 

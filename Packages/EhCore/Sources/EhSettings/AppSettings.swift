@@ -687,6 +687,8 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.builtExHosts) { _defaults.set(newValue, forKey: "built_ex_hosts") } }
     }
 
+    public static let secureScreenKey = "secure_screen"
+
     /// 隐私遮罩（对齐 Android privacy_settings.xml 的 enable_secure，默认关闭）。
     ///
     /// Android 那边是给窗口加 FLAG_SECURE：既禁截屏，也让最近任务里的预览图变空白。
@@ -702,8 +704,8 @@ public final class AppSettings: @unchecked Sendable {
     /// 而改动 enableSecurity 的键又会把现有用户的应用锁设置清掉。
     /// 所以新设置换个键，旧的不动。
     public var enableSecureScreen: Bool {
-        get { readPreference(\.enableSecureScreen) { _defaults.bool(forKey: "secure_screen") } }
-        set { updatePreference(\.enableSecureScreen) { _defaults.set(newValue, forKey: "secure_screen") } }
+        get { readPreference(\.enableSecureScreen) { _defaults.bool(forKey: Self.secureScreenKey) } }
+        set { updatePreference(\.enableSecureScreen) { _defaults.set(newValue, forKey: Self.secureScreenKey) } }
     }
 
     // MARK: - 代理
