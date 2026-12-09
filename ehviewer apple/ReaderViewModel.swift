@@ -140,6 +140,30 @@ class ReaderViewModel {
     @ObservationIgnored private var horizontalPaging = ReaderPagingCommit()
     @ObservationIgnored private var viewportRevision: UInt64 = 0
     @ObservationIgnored private var viewportSize: CGSize?
+    @ObservationIgnored private var horizontalMagnificationRevision: UInt64 = 0
+    private(set) var fixedHorizontalScale: CGFloat = 1
+
+    struct HorizontalMagnificationOrigin: Equatable {
+        let surface: ReaderPagingCommit.Surface
+        let anchor: Int
+        let reader: UInt64
+        let selection: UInt64
+        let layout: UInt64
+        let spread: UInt64
+    }
+
+    func horizontalMagnificationOrigin(_ surface: ReaderPagingCommit.Surface, anchor: Int) -> HorizontalMagnificationOrigin? {
+        guard acceptsHorizontalPaging(surface), horizontalAnchor(for: surface) == anchor else { return nil }
+        return .init(surface: surface, anchor: anchor, reader: readerImageSession, selection: pageSelectionGeneration,
+                     layout: horizontalMagnificationRevision, spread: surface == .spread ? spreadLayoutRevision : 0)
+    }
+
+    func commitHorizontalMagnification(_ scale: CGFloat, from origin: HorizontalMagnificationOrigin) {
+        guard horizontalMagnificationOrigin(origin.surface, anchor: origin.anchor) == origin,
+              scale.isFinite, scale > 0 else { return }
+        let bounded = min(10, max(0.1, scale))
+        if abs(fixedHorizontalScale - bounded) > 0.0001 { fixedHorizontalScale = bounded }
+    }
     #if os(iOS)
     @ObservationIgnored private var verticalViewportNeedsInput = true
 
@@ -597,6 +621,7 @@ class ReaderViewModel {
         let size = CGSize(width: screenWidth, height: screenHeight)
         if size != viewportSize {
             viewportSize = size
+            horizontalMagnificationRevision &+= 1
             invalidateHorizontalPaging()
             #if os(iOS)
             requireFreshVerticalViewportInput()
@@ -614,6 +639,7 @@ class ReaderViewModel {
     func selectReadingDirection(_ direction: ReadingDirection) {
         guard readingDirection != direction else { return }
         readingDirection = direction
+        horizontalMagnificationRevision &+= 1
         invalidateHorizontalPaging()
         if direction == .topToBottom {
             #if os(iOS)
@@ -639,6 +665,7 @@ class ReaderViewModel {
     private func applyDoublePageMode(_ enabled: Bool) {
         guard enabled != isDoublePageEnabled else { return }
         isDoublePageEnabled = enabled
+        horizontalMagnificationRevision &+= 1
         invalidateHorizontalPaging()
         computeSpreads()
         syncSpreadIndex()
@@ -1021,6 +1048,7 @@ class ReaderViewModel {
     /// UI 会因 totalPages == 0 立即切入 Loading 状态
     private func resetState() {
         appliedOpeningRequest = nil
+        fixedHorizontalScale = 1
         retireImageWork()
         horizontalPaging = ReaderPagingCommit()
         verticalPositionRequest = nil

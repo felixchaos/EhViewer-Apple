@@ -856,7 +856,7 @@ struct ImageReaderView: View {
         let ready = spread.pages.allSatisfy { vm.isImageReady($0) && !vm.errorPages.contains($0) }
         return ZStack(alignment: .bottom) {
             if let presentation {
-                spreadImageView(presentation, active: active)
+                spreadImageView(presentation, anchor: spread.id, active: active)
                     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(presentation.displayedPage.map { "第 \($0 + 1) 页图片" } ?? "双页图片")
@@ -918,12 +918,19 @@ struct ImageReaderView: View {
         }
     }
 
-    private func horizontalArtwork(_ canvas: ReaderImageCanvas,
-                                   onZoomChanged: @escaping (Bool) -> Void) -> ZoomableImageView {
-        ZoomableImageView(
+    private func horizontalArtwork(_ canvas: ReaderImageCanvas, surface: ReaderPagingCommit.Surface,
+                                   anchor: Int, active: Bool, onZoomChanged: @escaping (Bool) -> Void) -> ZoomableImageView {
+        let mode = AppSettings.shared.readerScaleMode
+        return ZoomableImageView(
             artwork: canvas,
-            scaleMode: AppSettings.shared.readerScaleMode,
+            scaleMode: mode,
             startPosition: AppSettings.shared.readerStartPosition,
+            fixedScale: mode == .fixed ? vm.fixedHorizontalScale : 1,
+            isActiveArtwork: active,
+            beginUserZoom: active ? { [vm] in
+                guard let origin = vm.horizontalMagnificationOrigin(surface, anchor: anchor) else { return nil }
+                return { scale in vm.commitHorizontalMagnification(scale, from: origin) }
+            } : nil,
             onSingleTap: { location, viewSize in
                 handleTapZone(location: location, viewSize: viewSize)
             },
@@ -931,8 +938,8 @@ struct ImageReaderView: View {
         )
     }
 
-    private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, active: Bool) -> ZoomableImageView {
-        var view = horizontalArtwork(spread.canvas) { zoomed in
+    private func spreadImageView(_ spread: ReaderViewModel.SpreadPresentation, anchor: Int, active: Bool) -> ZoomableImageView {
+        var view = horizontalArtwork(spread.canvas, surface: .spread, anchor: anchor, active: active) { zoomed in
             if active {
                 if zoomed { vm.invalidateHorizontalPaging() }
                 isZoomed = zoomed
@@ -1341,7 +1348,8 @@ struct ImageReaderView: View {
     }
 
     private func singlePageArtwork(_ image: PlatformImage, index: Int) -> ZoomableImageView {
-        var view = horizontalArtwork(.single(image)) { zoomed in
+        var view = horizontalArtwork(.single(image), surface: .single, anchor: index,
+                                     active: vm.currentPage == index) { zoomed in
             #if os(iOS)
             if zoomed {
                 if vm.currentPage == index { vm.invalidateHorizontalPaging() }

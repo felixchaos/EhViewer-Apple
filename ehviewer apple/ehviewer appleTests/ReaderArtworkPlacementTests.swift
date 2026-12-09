@@ -53,6 +53,75 @@ import AppKit
                                        mode: .fit, start: .center) == nil)
     }
 
+    @Test func fixedScaleUsesReferenceAndDoesNotRebaseAnActiveCamera() throws {
+        let art = CGSize(width: 500, height: 300)
+        let viewport = CGSize(width: 250, height: 250)
+        let fixed = try #require(ReaderArtworkPlacement(artworkSize: art, viewport: viewport,
+                                                         mode: .fixed, start: .bottomRight, fixedScale: 0.8))
+        let origin = try #require(ReaderArtworkPlacement(artworkSize: art, viewport: viewport,
+                                                          mode: .origin, start: .bottomRight, fixedScale: 0.8))
+        #expect(fixed.artworkFrame.size == CGSize(width: 400, height: 240))
+        #expect(fixed.startOffset == CGPoint(x: 150, y: 0))
+        #expect(origin.artworkFrame.size == art)
+        #expect(!ReaderArtworkPlacement.needsFixedRebase(mode: .fixed, wasActive: true, active: true,
+                                                          previousScale: 1, scale: 0.8))
+        #expect(ReaderArtworkPlacement.needsFixedRebase(mode: .fixed, wasActive: true, active: false,
+                                                         previousScale: 1, scale: 0.8))
+        #expect(ReaderArtworkPlacement.needsFixedRebase(mode: .fixed, wasActive: false, active: true,
+                                                         previousScale: 0.8, scale: 0.8))
+    }
+
+    @Test func nativeCaptureDeclinesCancelledStaleUnchangedAndLayoutEvents() throws {
+        let viewport = CGSize(width: 300, height: 600)
+        var capture = ReaderArtworkZoomCapture()
+        var chosen: [CGFloat] = []
+        let accept: ReaderArtworkZoomCapture.Begin = { { chosen.append($0) } }
+        #expect(capture.finish(viewport: viewport, base: 0.5, magnification: 2) == nil)
+        capture.begin(viewport: viewport, magnification: 1, source: accept, isNativePinch: true)
+        #expect(capture.finish(viewport: viewport, base: 0.5, magnification: 2, nativePinchCancelled: true) == nil)
+        capture.begin(viewport: viewport, magnification: 1, source: accept)
+        #expect(capture.finish(viewport: viewport, base: 0.5, magnification: 1) == nil)
+        capture.begin(viewport: viewport, magnification: 1, source: accept)
+        #expect(capture.finish(viewport: CGSize(width: 600, height: 300), base: 0.5, magnification: 2) == nil)
+        let earlierTicket = capture.begin(viewport: viewport, magnification: 1, source: accept)
+        let latestTicket = capture.begin(viewport: viewport, magnification: 1, source: accept)
+        let earlier = try #require(earlierTicket)
+        let latest = try #require(latestTicket)
+        #expect(capture.finish(id: earlier, viewport: viewport, base: 0.5, magnification: 2) == nil)
+        capture.finish(id: latest, viewport: viewport, base: 0.4, magnification: 2)?()
+        #expect(chosen == [0.8])
+    }
+
+    @MainActor @Test func explicitScaleBelongsToItsReaderAndRejectsRetiredViewportInput() throws {
+        let reader = ReaderViewModel(saveReadingDirection: { _ in })
+        let otherReader = ReaderViewModel(saveReadingDirection: { _ in })
+        reader.startPageInput()
+        reader.totalPages = 4
+        let start = try #require(reader.horizontalMagnificationOrigin(.single, anchor: 0))
+        // This also happens when a pinch takes ownership from the pager.
+        reader.invalidateHorizontalPaging()
+        reader.commitHorizontalMagnification(1.8, from: start)
+        #expect(reader.fixedHorizontalScale == 1.8)
+        #expect(otherReader.fixedHorizontalScale == 1)
+        #expect(reader.horizontalMagnificationOrigin(.single, anchor: 1) == nil)
+
+        reader.updateLayout(screenWidth: 340, screenHeight: 660)
+        reader.commitHorizontalMagnification(0.5, from: start)
+        #expect(reader.fixedHorizontalScale == 1.8)
+        let afterLayout = try #require(reader.horizontalMagnificationOrigin(.single, anchor: 0))
+        reader.selectReadingDirection(.topToBottom)
+        reader.selectReadingDirection(.leftToRight)
+        reader.commitHorizontalMagnification(0.5, from: afterLayout)
+        #expect(reader.fixedHorizontalScale == 1.8)
+
+        let afterDirection = try #require(reader.horizontalMagnificationOrigin(.single, anchor: 0))
+        reader.stopPageInput()
+        reader.commitHorizontalMagnification(0.5, from: afterDirection)
+        #expect(reader.fixedHorizontalScale == 1.8)
+        _ = reader.prepareForGallery(targetGid: 900010000501, targetToken: "fixture")
+        #expect(reader.fixedHorizontalScale == 1)
+    }
+
     #if os(macOS)
     @MainActor
     @Test func nativeClipAppliesLiveStartEdgesWithoutReplacingArtwork() {

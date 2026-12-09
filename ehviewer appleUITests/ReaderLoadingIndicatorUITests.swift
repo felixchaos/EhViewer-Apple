@@ -503,31 +503,8 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
     @MainActor func testSinglePageSettingsChangeRenderedScaleAndStartEdge() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try openReader(mode: "horizontal", autoPage: "artwork-placement")
-        let settings = app.buttons["reader-settings"].firstMatch
-        let done = app.buttons["reader-settings-done"].firstMatch
         let close = app.buttons["reader-close"].firstMatch
 
-        func choose(_ pickerID: String, _ label: String) {
-            if !settings.isHittable {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.69)).tap()
-            }
-            XCTAssertTrue(settings.waitForExistence(timeout: 5))
-            settings.tap()
-            let picker = app.descendants(matching: .any)[pickerID].firstMatch
-            XCTAssertTrue(picker.waitForExistence(timeout: 5))
-            picker.tap()
-            let button = app.buttons.matching(NSPredicate(format: "label == %@", label))
-                .allElementsBoundByIndex.last(where: \.isHittable)
-            if let button { button.tap() }
-            else {
-                let option = app.staticTexts[label].firstMatch
-                XCTAssertTrue(option.waitForExistence(timeout: 4))
-                option.tap()
-            }
-            let readback = (picker.value as? String ?? "") + picker.label
-            XCTAssertTrue(readback.contains(label) || picker.staticTexts[label].exists)
-            done.tap()
-        }
         func checkImage(left: String, right: String, file: StaticString = #filePath, line: UInt = #line) {
             var observed = ["?", "?"]
             let pixels = NSPredicate { _, _ in
@@ -560,13 +537,13 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["Fixture page 1"].waitForExistence(timeout: 6))
         checkImage(left: "magenta", right: "cyan")  // The whole strip fits.
-        choose("reader-picker-page-scaling", "适应高度")
+        chooseReaderSetting("reader-picker-page-scaling", "适应高度", in: app)
         checkImage(left: "magenta", right: "magenta")  // Cropped to the beginning.
-        choose("reader-picker-start-position", "右上")
+        chooseReaderSetting("reader-picker-start-position", "右上", in: app)
         checkImage(left: "cyan", right: "cyan")  // Same saved page, other edge.
         XCTAssertTrue(app.staticTexts["Fixture page 1"].exists)
 
-        choose("reader-picker-page-scaling", "适应屏幕")
+        chooseReaderSetting("reader-picker-page-scaling", "适应屏幕", in: app)
         checkImage(left: "magenta", right: "cyan")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.50))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.50))
@@ -576,6 +553,116 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testFixedScaleKeepsTheLastUserZoomAcrossPages() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", autoPage: "fixed-artwork-scale")
+        let first = app.staticTexts["Fixture page 1"].firstMatch
+        let second = app.staticTexts["Fixture page 2"].firstMatch
+
+        // Actual painted height, not a picker value or UIKit's relative zoom.
+        func paintedHeight(yellow: Bool) -> CGFloat? {
+            guard let image = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage,
+                  let stripe = image.cropping(to: CGRect(x: Int(Double(image.width) * 0.24), y: 0,
+                                                        width: 1, height: image.height)) else { return nil }
+            var rgba = [UInt8](repeating: 0, count: image.height * 4)
+            return rgba.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 1, height: image.height,
+                                              bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let px = bytes.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                context.draw(stripe, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+                var rows = 0
+                for y in (image.height / 20)..<(image.height * 19 / 20) {
+                    let r = px[y * 4], g = px[y * 4 + 1], b = px[y * 4 + 2]
+                    let painted = yellow ? r > 195 && g > 195 && b < 65
+                        : b > 195 && ((r > 195 && g < 65) || (g > 195 && r < 65))
+                    if painted { rows += 1 }
+                }
+                guard rows > 0 else { return nil }
+                return CGFloat(rows) * app.frame.height / CGFloat(image.height)
+            }
+        }
+
+        func waitForHeight(yellow: Bool, label: String, matching: (CGFloat) -> Bool,
+                           file: StaticString = #filePath, line: UInt = #line) throws -> CGFloat {
+            let deadline = Date().addingTimeInterval(7)
+            var observed: CGFloat?
+            repeat {
+                observed = paintedHeight(yellow: yellow)
+                if let observed, matching(observed) { return observed }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            } while Date() < deadline
+            XCTFail("\(label); rendered height \(String(describing: observed))", file: file, line: line)
+            return try XCTUnwrap(observed, file: file, line: line)
+        }
+
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        let fit = try waitForHeight(yellow: false, label: "The first page must fit") { $0 > 75 && $0 < 180 }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
+        let magnified = try waitForHeight(yellow: false, label: "Double tap must zoom to the native target") {
+            abs($0 - fit * 2.5) <= 15
+        }
+        chooseReaderSetting("reader-picker-page-scaling", "固定缩放", in: app)
+        XCTAssertTrue(first.exists)
+        func jump(to page: Int) {
+            let directory = app.buttons["reader-pages"].firstMatch
+            if !directory.isHittable {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.65)).tap()
+            }
+            XCTAssertTrue(directory.waitForExistence(timeout: 5))
+            directory.tap()
+            let target = app.buttons[String(page)].firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 5))
+            target.tap()
+        }
+        jump(to: 2)
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        _ = try waitForHeight(yellow: true, label: "The next page must use the manual scale (\(magnified) pt)") {
+            abs($0 - magnified) <= 15
+        }
+
+        app.pinch(withScale: 1.38, velocity: 0.75)
+        let pinched = try waitForHeight(yellow: true, label: "Pinching a fixed-scale page must change its artwork") {
+            $0 > magnified + 32 && $0 < 500
+        }
+        XCTAssertTrue(second.exists)
+        jump(to: 1)
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        _ = try waitForHeight(yellow: false, label: "The newly pinched scale must follow a return to page 1 (\(pinched) pt)") {
+            abs($0 - pinched) <= 15
+        }
+        chooseReaderSetting("reader-picker-page-scaling", "原始大小", in: app)
+        XCTAssertTrue(first.exists)
+        _ = try waitForHeight(yellow: false, label: "Original size must not use the remembered scale") {
+            abs($0 - pinched) > 28
+        }
+    }
+
+    @MainActor private func chooseReaderSetting(_ pickerID: String, _ label: String, in app: XCUIApplication) {
+        let settings = app.buttons["reader-settings"].firstMatch
+        let done = app.buttons["reader-settings-done"].firstMatch
+        if !settings.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.69)).tap()
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let picker = app.descendants(matching: .any)[pickerID].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.tap()
+        let button = app.buttons.matching(NSPredicate(format: "label == %@", label))
+            .allElementsBoundByIndex.last(where: \.isHittable)
+        if let button { button.tap() }
+        else {
+            let option = app.staticTexts[label].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 4))
+            option.tap()
+        }
+        let readback = (picker.value as? String ?? "") + picker.label
+        XCTAssertTrue(readback.contains(label) || picker.staticTexts[label].exists)
+        done.tap()
     }
 
     @MainActor func testContinuousPageIntervalUpdatesInPlaceWithoutMovingTheReader() throws {

@@ -62,6 +62,9 @@ struct ZoomableImageView: UIViewRepresentable {
     let artwork: ReaderImageCanvas
     let scaleMode: ScaleMode
     let startPosition: StartPosition
+    var fixedScale: CGFloat = 1
+    var isActiveArtwork = true
+    var beginUserZoom: ReaderArtworkZoomCapture.Begin?
     /// 单击回调 — 传入点击位置(相对于视口)和视口尺寸，由调用方判断触发区域
     /// 对齐 Android GalleryView: 单击和双击互斥，双击优先 (require(toFail:))
     var onSingleTap: ((CGPoint, CGSize) -> Void)?
@@ -92,6 +95,9 @@ struct ZoomableImageView: UIViewRepresentable {
         scrollView.panGestureRecognizer.isEnabled = false
         scrollView.scaleMode = scaleMode
         scrollView.startPosition = startPosition
+        scrollView.fixedScale = fixedScale
+        scrollView.isActiveArtwork = isActiveArtwork
+        context.coordinator.beginUserZoom = beginUserZoom
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         scrollView.fixturePage = fixturePage
         #endif
@@ -131,8 +137,19 @@ struct ZoomableImageView: UIViewRepresentable {
         let imageChanged = imageView.apply(artwork)
         let scaleModeChanged = scrollView.scaleMode != scaleMode
         let startPositionChanged = scrollView.startPosition != startPosition
+        let activeChanged = scrollView.isActiveArtwork != isActiveArtwork
+        // Publishing the recent scale must not reset the page still under
+        // the user's fingers. Incoming or inactive pages adopt the new base.
+        let fixedPlacementChanged = ReaderArtworkPlacement.needsFixedRebase(mode: scaleMode,
+            wasActive: scrollView.isActiveArtwork, active: isActiveArtwork,
+            previousScale: scrollView.fixedScale, scale: fixedScale)
+        let needsPlacement = imageChanged || scaleModeChanged || startPositionChanged || fixedPlacementChanged
+        context.coordinator.beginUserZoom = beginUserZoom
+        if activeChanged || needsPlacement { context.coordinator.zoomCapture.cancel() }
+        scrollView.fixedScale = fixedScale
+        scrollView.isActiveArtwork = isActiveArtwork
 
-        if imageChanged || scaleModeChanged || startPositionChanged {
+        if needsPlacement {
             scrollView.scaleMode = scaleMode
             scrollView.startPosition = startPosition
             scrollView.zoomScale = scrollView.minimumZoomScale
@@ -146,7 +163,7 @@ struct ZoomableImageView: UIViewRepresentable {
         context.coordinator.onZoomChanged = onZoomChanged
 
         // 仅在需要重新布局时才调用 setNeedsLayout，避免不必要的重绘
-        if imageChanged || scaleModeChanged || startPositionChanged {
+        if needsPlacement {
             scrollView.setNeedsLayout()
         }
     }
@@ -160,6 +177,8 @@ struct ZoomableImageView: UIViewRepresentable {
         var onImageLongPress: ((CGPoint) -> Void)?
         var onSingleTap: ((CGPoint, CGSize) -> Void)?
         var onZoomChanged: ((Bool) -> Void)?
+        var beginUserZoom: ReaderArtworkZoomCapture.Begin?
+        var zoomCapture = ReaderArtworkZoomCapture()
         private var lastIsZoomed: Bool = false
 
         init(onSingleTap: ((CGPoint, CGSize) -> Void)?, onZoomChanged: ((Bool) -> Void)?) {
@@ -190,10 +209,22 @@ struct ZoomableImageView: UIViewRepresentable {
             publishZoomState(zoomView)
         }
 
+        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+            guard let state = scrollView.pinchGestureRecognizer?.state,
+                  state == .began || state == .changed else { return }
+            zoomCapture.begin(viewport: scrollView.bounds.size, magnification: scrollView.zoomScale,
+                              source: beginUserZoom, isNativePinch: true)
+        }
+
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             guard let zoomView = scrollView as? ZoomableScrollView else { return }
             zoomView.updateScrollInteraction()
             publishZoomState(zoomView)
+            guard zoomView.window != nil else { zoomCapture.cancel(); return }
+            let state = scrollView.pinchGestureRecognizer?.state
+            let submit = zoomCapture.finish(viewport: zoomView.bounds.size, base: zoomView.artworkBaseScale,
+                                            magnification: scale, nativePinchCancelled: state == .cancelled || state == .failed)
+            submit?()
         }
 
         private func publishZoomState(_ scrollView: UIScrollView) {
@@ -210,6 +241,7 @@ struct ZoomableImageView: UIViewRepresentable {
 
         @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
             guard let scrollView else { return }
+            zoomCapture.begin(viewport: scrollView.bounds.size, magnification: scrollView.zoomScale, source: beginUserZoom)
 
             if scrollView.zoomScale > scrollView.minimumZoomScale + 0.01 {
                 // 已放大 → 缩小回 1x (对齐 Android GalleryView: 双击回 fitScale)
@@ -327,6 +359,9 @@ class ZoomableScrollView: UIScrollView {
     var scaleMode: ScaleMode = .fit
     /// 起始位置 (对齐 Android ImageView.START_POSITION_*)
     var startPosition: StartPosition = .center
+    var fixedScale: CGFloat = 1
+    var isActiveArtwork = true
+    private(set) var artworkBaseScale: CGFloat = 1
     /// 是否需要在下次布局时应用起始位置
     var needsStartPositionApply = true
 
@@ -403,7 +438,9 @@ class ZoomableScrollView: UIScrollView {
 
         guard let imageView = viewWithTag(1001) as? ReaderZoomArtworkView,
               let placement = ReaderArtworkPlacement(artworkSize: imageView.artwork.size, viewport: bounds.size,
-                                                      mode: scaleMode, start: startPosition) else { return }
+                                                      mode: scaleMode, start: startPosition,
+                                                      fixedScale: fixedScale) else { return }
+        artworkBaseScale = placement.scale
         imageView.frame = placement.artworkFrame
         contentSize = placement.artworkFrame.size
         if needsStartPositionApply {
@@ -480,6 +517,9 @@ struct ZoomableImageView: NSViewRepresentable {
     let artwork: ReaderImageCanvas
     let scaleMode: ScaleMode
     let startPosition: StartPosition
+    var fixedScale: CGFloat = 1
+    var isActiveArtwork = true
+    var beginUserZoom: ReaderArtworkZoomCapture.Begin?
     var onSingleTap: ((CGPoint, CGSize) -> Void)?
     var onZoomChanged: ((Bool) -> Void)?
 
@@ -502,6 +542,9 @@ struct ZoomableImageView: NSViewRepresentable {
         context.coordinator.scrollView = scrollView
         context.coordinator.scaleMode = scaleMode
         context.coordinator.startPosition = startPosition
+        context.coordinator.fixedScale = fixedScale
+        context.coordinator.isActiveArtwork = isActiveArtwork
+        context.coordinator.beginUserZoom = beginUserZoom
 
         // 单击手势
         let singleTap = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
@@ -523,7 +566,13 @@ struct ZoomableImageView: NSViewRepresentable {
             object: scrollView
         )
 
-        // 监听缩放变化 → 同步 isZoomed 状态
+        // Track user-controlled magnification independently of layout resets.
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.magnificationWillStart(_:)),
+            name: NSScrollView.willStartLiveMagnifyNotification,
+            object: scrollView
+        )
         NotificationCenter.default.addObserver(
             context.coordinator,
             selector: #selector(Coordinator.magnificationDidChange(_:)),
@@ -539,11 +588,19 @@ struct ZoomableImageView: NSViewRepresentable {
         guard let document = coordinator.document else { return }
         let artworkChanged = document.artworkView.apply(artwork)
         let settingsChanged = coordinator.scaleMode != scaleMode || coordinator.startPosition != startPosition
+        let activeChanged = coordinator.isActiveArtwork != isActiveArtwork
+        let fixedPlacementChanged = ReaderArtworkPlacement.needsFixedRebase(mode: scaleMode,
+            wasActive: coordinator.isActiveArtwork, active: isActiveArtwork,
+            previousScale: coordinator.fixedScale, scale: fixedScale)
+        if activeChanged { coordinator.zoomCapture.cancel() }
         coordinator.scaleMode = scaleMode
         coordinator.startPosition = startPosition
+        coordinator.fixedScale = fixedScale
+        coordinator.isActiveArtwork = isActiveArtwork
+        coordinator.beginUserZoom = beginUserZoom
         coordinator.onSingleTap = onSingleTap
         coordinator.onZoomChanged = onZoomChanged
-        coordinator.layoutIfNeeded(force: artworkChanged || settingsChanged)
+        coordinator.layoutIfNeeded(force: artworkChanged || settingsChanged || fixedPlacementChanged)
     }
 
     class Coordinator: NSObject {
@@ -553,6 +610,11 @@ struct ZoomableImageView: NSViewRepresentable {
         var onZoomChanged: ((Bool) -> Void)?
         var scaleMode: ScaleMode = .fit
         var startPosition: StartPosition = .topLeft
+        var fixedScale: CGFloat = 1
+        var isActiveArtwork = true
+        var beginUserZoom: ReaderArtworkZoomCapture.Begin?
+        var zoomCapture = ReaderArtworkZoomCapture()
+        private var artworkBaseScale: CGFloat = 1
         private var lastViewSize: CGSize = .zero
 
         init(onSingleTap: ((CGPoint, CGSize) -> Void)?, onZoomChanged: ((Bool) -> Void)?) {
@@ -577,7 +639,9 @@ struct ZoomableImageView: NSViewRepresentable {
             guard force || viewport != lastViewSize,
                   let placement = ReaderArtworkPlacement(artworkSize: document.artworkView.artwork.size,
                                                           viewport: viewport, mode: scaleMode,
-                                                          start: startPosition) else { return }
+                                                          start: startPosition, fixedScale: fixedScale) else { return }
+            zoomCapture.cancel()
+            artworkBaseScale = placement.scale
             lastViewSize = viewport
             let wasZoomed = scrollView.magnification > 1.1
             if scrollView.magnification != 1 { scrollView.magnification = 1 }
@@ -595,28 +659,40 @@ struct ZoomableImageView: NSViewRepresentable {
             }
         }
 
-        /// 缩放结束时同步 isZoomed 状态
+        @objc func magnificationWillStart(_ notification: Notification) {
+            guard let scrollView else { return }
+            zoomCapture.begin(viewport: scrollView.contentView.frame.size, magnification: scrollView.magnification,
+                              source: beginUserZoom)
+        }
+
         @objc func magnificationDidChange(_ notification: Notification) {
             guard let scrollView else { return }
             onZoomChanged?(scrollView.magnification > 1.1)
+            finishUserZoom()
+        }
+
+        private func finishUserZoom(id: UUID? = nil) {
+            guard let scrollView, scrollView.window != nil else { zoomCapture.cancel(); return }
+            let submit = zoomCapture.finish(id: id, viewport: scrollView.contentView.frame.size,
+                                            base: artworkBaseScale, magnification: scrollView.magnification)
+            submit?()
         }
 
         @objc func handleDoubleTap(_ gesture: NSClickGestureRecognizer) {
             guard let scrollView else { return }
-            if scrollView.magnification > 1.1 {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.3
-                    scrollView.animator().magnification = 1.0
-                }
-                onZoomChanged?(false)
-            } else {
-                let point = gesture.location(in: scrollView.documentView)
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.3
-                    scrollView.animator().setMagnification(2.5, centeredAt: point)
-                }
-                onZoomChanged?(true)
-            }
+            let ticket = zoomCapture.begin(viewport: scrollView.contentView.frame.size,
+                                           magnification: scrollView.magnification, source: beginUserZoom)
+            let wasZoomed = scrollView.magnification > 1.1
+            let point = gesture.location(in: scrollView.documentView)
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.3
+                if wasZoomed { scrollView.animator().magnification = 1 }
+                else { scrollView.animator().setMagnification(2.5, centeredAt: point) }
+            }, completionHandler: { [weak self] in
+                guard let ticket else { return }
+                self?.finishUserZoom(id: ticket)
+            })
+            onZoomChanged?(!wasZoomed)
         }
 
         @objc func handleSingleTap(_ gesture: NSClickGestureRecognizer) {
