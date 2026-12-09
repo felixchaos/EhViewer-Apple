@@ -2,6 +2,47 @@ import XCTest
 import UIKit
 
 final class ReaderPageDirectoryUITests: XCTestCase {
+    @MainActor func testUncachedLatePageUsesActualPreviewBatchAndRendersAfterJump() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
+        app.launchEnvironment["EH_FIXTURE_PREVIEW_ROUTE_TEST"] = "1"
+        app.launchArguments += ["-reading_direction", "0"]
+        app.launch()
+
+        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
+        gallery.tap()
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 7))
+        read.tap()
+
+        func expectVisibleArtwork(_ page: Int) {
+            let image = app.staticTexts["reader-zoom-page-\(page)"].firstMatch
+            let shown = NSPredicate { _, _ in image.exists && image.isHittable }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)],
+                                          timeout: 9), .completed, "Expected decoded artwork for page \(page).")
+        }
+        expectVisibleArtwork(29)
+        let directory = app.buttons["reader-pages"]
+        if !directory.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.60)).tap() }
+        XCTAssertTrue(directory.waitForExistence(timeout: 5))
+        directory.tap()
+        XCTAssertTrue(app.navigationBars["跳转到第 29 页"].waitForExistence(timeout: 5))
+        let nextBatch = app.buttons["34"].firstMatch
+        for _ in 0..<5 where !nextBatch.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(nextBatch.isHittable)
+        nextBatch.tap()
+        expectVisibleArtwork(34)
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.50)).tap()
+        expectVisibleArtwork(33)
+    }
+
     @MainActor func testPreviewGridsResizeAndKeepWideAndBoundaryImagesUncropped() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

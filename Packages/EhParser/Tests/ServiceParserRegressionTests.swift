@@ -5,6 +5,32 @@ import Testing
 
 @Suite("Offline service parser regression")
 struct ServiceParserRegressionTests {
+    @Test(arguments: [8, 20, 40])
+    func derivesWidthOnlyFromCompleteZeroBasedBatch(width: Int) throws {
+        let layout = try #require(PreviewBatchLayout(firstBatch: (0..<width).reversed()))
+        #expect(layout.width == width)
+        #expect(layout.batch(containing: width - 1) == 0)
+        #expect(layout.batch(containing: width) == 1)
+        #expect(layout.batch(containing: width * 4 + 2) == 4)
+        #expect(layout.batch(containing: -1) == nil)
+        #expect(PreviewBatchLayout(firstBatch: [0, 0, 2]) == nil)
+        #expect(PreviewBatchLayout(firstBatch: [0, 1, 3]) == nil)
+        #expect(PreviewBatchLayout(firstBatch: Array(width..<(width + 3))) == nil)
+        #expect(PreviewBatchLayout(firstBatch: [Int]()) == nil)
+    }
+
+    @Test func previewTokensRejectAnotherGalleryAndInvalidPageNumbers() {
+        let body = """
+        <a href="/s/a1b2c3d4e5/51-1">First</a>
+        <a href="/s/ffff000000/999-1">Foreign</a>
+        <a href="/s/abcdef0123/51-0">Invalid</a>
+        <a href="/s/bcdef01234/51-4">After the end</a>
+        <a href="https://e-hentai.org/s/cdef012345/51-3">Last</a>
+        """
+        #expect(GalleryPageUrlParser.previewTokens(in: body, gallery: 51, pageCount: 3)
+                == [0: "a1b2c3d4e5", 2: "cdef012345"])
+    }
+
     @Test func userTagsAllowMissingEmptyAndHeaderOnlyContainers() throws {
         let bodies = [
             "<main>Nothing to show</main>",

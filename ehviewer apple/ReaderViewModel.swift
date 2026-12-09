@@ -8,6 +8,7 @@
 
 import SwiftUI
 import EhModels
+import EhParser
 import EhSpider
 import EhSettings
 import EhDownload
@@ -348,6 +349,7 @@ class ReaderViewModel {
     /// Perf: 以下属性仅用于内部状态管理，不被任何 View 读取，
     /// 标记 @ObservationIgnored 避免写入时触发冗余 body 重绘
     @ObservationIgnored private var pTokens: [Int: String] = [:]
+    @ObservationIgnored private var previewLayout: PreviewBatchLayout?
     @ObservationIgnored private var previewRequests = PreviewBatchRequests<PreviewRequest>()
     @ObservationIgnored private var showKeys: [Int: String] = [:]
     /// 每页最近一次页面返回的 nl key — 用于跳过挂掉的 H@H 节点 (对齐 Android skipHathKey)
@@ -601,10 +603,6 @@ class ReaderViewModel {
         #endif
         return URLSession(configuration: config)
     }()
-
-    private static let pTokenUrlPattern = try! NSRegularExpression(
-        pattern: #"/s/([0-9a-f]+)/(\d+)-(\d+)"#
-    )
 
     private static let pagesPattern = try! NSRegularExpression(
         pattern: #"(\d+)\s*pages?"#, options: .caseInsensitive
@@ -1068,6 +1066,7 @@ class ReaderViewModel {
 
         // 私有状态
         pTokens.removeAll()
+        previewLayout = nil
         showKeys.removeAll()
         skipHathKeys.removeAll()
         usedSkipHathKeys.removeAll()
@@ -1090,21 +1089,11 @@ class ReaderViewModel {
     }
 
     func extractPTokens(from previewSet: PreviewSet) {
-        let urls: [String]
-        switch previewSet {
-        case .normal(let items): urls = items.map { $0.pageUrl }
-        case .large(let items): urls = items.map { $0.pageUrl }
-        }
-
-        for url in urls {
-            let range = NSRange(url.startIndex..., in: url)
-            if let match = Self.pTokenUrlPattern.firstMatch(in: url, range: range),
-               let ptRange = Range(match.range(at: 1), in: url),
-               let pnRange = Range(match.range(at: 3), in: url) {
-                let pt = String(url[ptRange])
-                let pn = Int(url[pnRange]) ?? 0
-                pTokens[pn - 1] = pt
-            }
+        let urls = (0..<previewSet.count).compactMap { previewSet.pageUrl(at: $0) }
+        let tokens = GalleryPageUrlParser.previewTokens(in: urls.joined(separator: " "), gallery: gid, pageCount: totalPages)
+        pTokens.merge(tokens) { _, incoming in incoming }
+        if tokens.count == previewSet.count, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
+            previewLayout = layout
         }
     }
 
@@ -1136,13 +1125,10 @@ class ReaderViewModel {
                   let count = Int(html[countRange]), count > 0 else { return }
             totalPages = count
 
-            let matches = Self.pTokenUrlPattern.matches(in: html, range: range)
-            for m in matches {
-                guard let ptRange = Range(m.range(at: 1), in: html),
-                      let pnRange = Range(m.range(at: 3), in: html) else { continue }
-                let pt = String(html[ptRange])
-                let pn = Int(html[pnRange]) ?? 0
-                pTokens[pn - 1] = pt
+            let tokens = GalleryPageUrlParser.previewTokens(in: html, gallery: gid, pageCount: count)
+            pTokens.merge(tokens) { _, incoming in incoming }
+            if let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
+                previewLayout = layout
             }
         } catch {}
     }
@@ -1344,7 +1330,13 @@ class ReaderViewModel {
         #else
         let diskLookup = cacheLookup
         #endif
-        guard await readPageFromDiskCache(index, lookup: diskLookup) == .missing,
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        let geometryProbe = EhOfflineUIFixture.previewRouteProbe && gid == EhOfflineUIFixture.synthetic.gid
+        let admittedDiskLookup = geometryProbe ? { @Sendable (_: Int64, _: Int) async -> Data? in nil } : diskLookup
+        #else
+        let admittedDiskLookup = diskLookup
+        #endif
+        guard await readPageFromDiskCache(index, lookup: admittedDiskLookup) == .missing,
               ownsDownload(index, owner) else { return }
         if imageURLs[index] == nil {
             switch metadata {
@@ -1361,6 +1353,14 @@ class ReaderViewModel {
             return
         }
 
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if geometryProbe {
+            guard let bytes = EhOfflineUIFixture.coverImageData(for: initialURL) else { return }
+            await completeNetworkImage(index, data: bytes, url: initialURL, owner: owner,
+                                       cacheWriter: { _, _, _ in }, persistentWriter: { _, _, _ in })
+            return
+        }
+        #endif
         guard !downloadingImages.contains(index) else { return }
         // 可变: 换 H@H 节点后 URL 会变 (对齐 Android SpiderQueen 的 nl= 重试)
         var url = initialURL
@@ -1924,7 +1924,9 @@ class ReaderViewModel {
 
     func loadPage(_ index: Int, resolver suppliedResolver: PageResolver? = nil) async {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        let resolver = suppliedResolver ?? (EhOfflineUIFixture.diskReaderMode == nil ? nil : PageResolver(
+        let fixtureResolver = EhOfflineUIFixture.previewRouteProbe && gid == EhOfflineUIFixture.synthetic.gid
+            ? EhOfflineUIFixture.previewRouteResolver : nil
+        let resolver = suppliedResolver ?? fixtureResolver ?? (EhOfflineUIFixture.diskReaderMode == nil ? nil : PageResolver(
             html: { _ in try EhOfflineUIFixture.diskReaderTrace.rejectMetadata() },
             page: { _ in try EhOfflineUIFixture.diskReaderTrace.rejectMetadata() },
             sleep: { _ in throw CancellationError() }
@@ -1951,32 +1953,20 @@ class ReaderViewModel {
 
         do {
             let site = GalleryActionService.siteBaseURL
-            let pageToken: String
-
-            if let ready = pTokens[index] {
-                pageToken = ready
-            } else {
-                let detailPage = index / 20
-                let address = "\(site)g/\(context.gid)/\(token)/\(detailPage > 0 ? "?p=\(detailPage)" : "")"
-                guard let url = URL(string: address) else { throw URLError(.badURL) }
-                let account = resolver == nil && url.host == "exhentai.org"
-                    ? EhCookieManager.shared.sessionRevision : nil
-                let request = PreviewRequest(url: url, account: account, fixture: resolver?.id,
-                                             revisions: retryGeneration)
-                let override = resolver?.html
-                let tokens = try await previewRequests.load(key: request) {
-                    try await Self.fetchPTokens(url: request.url, override: override)
+            if pTokens[index] == nil {
+                let lackedLayout = previewLayout == nil
+                if lackedLayout {
+                    try await resolvePreviewBatch(0, for: index, site: site,
+                                                  context: context, owner: owner, resolver: resolver)
                 }
-                guard ownsResolution(index, context), loadingPages[index] == owner,
-                      site == GalleryActionService.siteBaseURL,
-                      account.map({ $0 == EhCookieManager.shared.sessionRevision }) ?? true else { return }
-                for (page, value) in tokens where request.revisions[page, default: 0] == retryGeneration[page, default: 0] {
-                    if pTokens[page] == nil { pTokens[page] = value }
+                if pTokens[index] == nil, let batch = previewLayout?.batch(containing: index),
+                   !lackedLayout || batch != 0 {
+                    try await resolvePreviewBatch(batch, for: index, site: site,
+                                                  context: context, owner: owner, resolver: resolver)
                 }
-                guard let ready = pTokens[index] else {
-                    throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "pToken not found"])
-                }
-                pageToken = ready
+            }
+            guard let pageToken = pTokens[index] else {
+                throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "pToken not found"])
             }
 
             let pageURL = "\(site)s/\(pageToken)/\(context.gid)-\(index + 1)"
@@ -2179,21 +2169,37 @@ class ReaderViewModel {
         }
     }
 
-    private static func fetchPTokens(
-        url: URL, override: (@MainActor @Sendable (String) async throws -> String)?
-    ) async throws -> [Int: String] {
-        // Build a detached value; only a still-owned load may publish any token.
-        let html: String
-        if let override { html = try await override(url.absoluteString) }
-        else { html = try await EhAPI.shared.fetchHTML(url: url.absoluteString) }
-        let range = NSRange(html.startIndex..., in: html)
-        var tokens: [Int: String] = [:]
-        for match in Self.pTokenUrlPattern.matches(in: html, range: range) {
-            guard let ptRange = Range(match.range(at: 1), in: html),
-                  let pnRange = Range(match.range(at: 3), in: html) else { continue }
-            let page = (Int(html[pnRange]) ?? 0) - 1
-            tokens[page] = String(html[ptRange])
+    private func resolvePreviewBatch(
+        _ batch: Int, for index: Int, site: String,
+        context: PageResolutionContext, owner: UUID, resolver: PageResolver?
+    ) async throws {
+        let galleryToken = token
+        let address = "\(site)g/\(context.gid)/\(galleryToken)/\(batch > 0 ? "?p=\(batch)" : "")"
+        guard ownsResolution(index, context), loadingPages[index] == owner,
+              site == GalleryActionService.siteBaseURL else { throw CancellationError() }
+        guard let url = URL(string: address) else { throw URLError(.badURL) }
+        let account = resolver == nil && url.host == "exhentai.org"
+            ? EhCookieManager.shared.sessionRevision : nil
+        let request = PreviewRequest(url: url, account: account, fixture: resolver?.id,
+                                     revisions: retryGeneration)
+        let override = resolver?.html
+        let total = totalPages
+        let gallery = context.gid
+        let tokens = try await previewRequests.load(key: request) {
+            let html: String
+            if let override { html = try await override(request.url.absoluteString) }
+            else { html = try await EhAPI.shared.fetchHTML(url: request.url.absoluteString) }
+            return GalleryPageUrlParser.previewTokens(in: html, gallery: gallery, pageCount: total)
         }
-        return tokens
+        guard ownsResolution(index, context), loadingPages[index] == owner,
+              token == galleryToken, site == GalleryActionService.siteBaseURL,
+              account.map({ $0 == EhCookieManager.shared.sessionRevision }) ?? true else { throw CancellationError() }
+
+        if batch == 0, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
+            previewLayout = layout
+        }
+        for (page, value) in tokens where request.revisions[page, default: 0] == retryGeneration[page, default: 0] {
+            if pTokens[page] == nil { pTokens[page] = value }
+        }
     }
 }

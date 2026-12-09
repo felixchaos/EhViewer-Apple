@@ -175,7 +175,7 @@ final class ReaderPreviewSource {
     }
 
     private var items: [Int: PreviewItem.PreviewType] = [:]
-    private var batchSize: Int?
+    private var layout: PreviewBatchLayout?
     private var batchCount: Int?
     private var completed: Set<Int> = []
     private var requests: [Int: Pending] = [:]
@@ -187,18 +187,17 @@ final class ReaderPreviewSource {
         if let seed {
             merge(seed, firstBatch: true)
             // Need the server count for later batches, even if this seed is complete.
-            if batchSize != nil, batchCount != nil { completed.insert(0) }
+            if layout != nil, batchCount != nil { completed.insert(0) }
         }
     }
 
     func preview(for index: Int) async -> PreviewItem.PreviewType? {
         guard index >= 0, !Task.isCancelled else { return nil }
         if let item = items[index] { return item }
-        if batchSize == nil || batchCount == nil { await load(0) }
+        if layout == nil || batchCount == nil { await load(0) }
         if let item = items[index] { return item }
-        guard !Task.isCancelled, let batchSize, let batchCount else { return nil }
-        let batch = index / batchSize
-        guard batch < batchCount else { return nil }
+        guard !Task.isCancelled, let batch = layout?.batch(containing: index),
+              let batchCount, batch < batchCount else { return nil }
         await load(batch)
         return items[index]
     }
@@ -241,8 +240,8 @@ final class ReaderPreviewSource {
             positions = pages.map(\.position)
             for page in pages { items[page.position] = .normal(page) }
         }
-        if firstBatch, !positions.isEmpty, Set(positions) == Set(0..<positions.count) {
-            batchSize = positions.count
+        if firstBatch, let firstLayout = PreviewBatchLayout(firstBatch: positions) {
+            layout = firstLayout
         }
     }
 }

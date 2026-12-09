@@ -500,9 +500,9 @@ public actor SpiderQueen {
         spiderInfo.pTokenMap.merge(tokens) { _, new in new }
         // Only the first page establishes width; the last can be shorter.
         // Do not learn an incorrect width from a sparse/malformed response.
-        if page == 0, tokens.keys.allSatisfy({ $0 < tokens.count }) {
-            downloadPreviewWidth = tokens.count
-            spiderInfo.previewPerPage = tokens.count
+        if page == 0, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
+            downloadPreviewWidth = layout.width
+            spiderInfo.previewPerPage = layout.width
         }
         return tokens
     }
@@ -527,18 +527,7 @@ public actor SpiderQueen {
         }
         let html = String(data: data, encoding: .utf8) ?? ""
 
-        // Extract 1-based preview URLs; only merge tokens for this gallery.
-        let pattern = try NSRegularExpression(pattern: #"/s/([0-9a-f]+)/(\d+)-(\d+)"#)
-        let matches = pattern.matches(in: html, range: NSRange(html.startIndex..., in: html))
-        var tokens: [Int: String] = [:]
-        for m in matches {
-            guard let ptRange = Range(m.range(at: 1), in: html),
-                  let gidRange = Range(m.range(at: 2), in: html),
-                  let pnRange = Range(m.range(at: 3), in: html),
-                  Int64(html[gidRange]) == galleryInfo.gid,
-                  let page = Int(html[pnRange]), page > 0, page <= galleryInfo.pages else { continue }
-            tokens[page - 1] = String(html[ptRange])
-        }
+        let tokens = GalleryPageUrlParser.previewTokens(in: html, gallery: galleryInfo.gid, pageCount: galleryInfo.pages)
         guard !tokens.isEmpty else { throw SpiderError.pTokenNotFound }
         return tokens
     }

@@ -24,6 +24,7 @@ enum EhOfflineUIFixture {
     static let readerGestureFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_GESTURES"] == "1"
     static let verticalGestureFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_VERTICAL_GESTURES"] == "1"
     static let horizontalTallPanFixture = readerGestureFixture && ProcessInfo.processInfo.environment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] == "1"
+    static let previewRouteProbe = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_ROUTE_TEST"] == "1"
     static let deepReaderDirectory = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DEEP_READER_DIRECTORY"] == "1"
     static var drawerBackdropSample: URL? {
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_BACKDROP"] == "1" else { return nil }
@@ -133,7 +134,8 @@ enum EhOfflineUIFixture {
 
     static func directoryPreviews(batch: Int) -> PreviewSet {
         .large((batch * 8..<min(batch * 8 + 8, 40)).map {
-            LargePreview(position: $0, imageUrl: "https://reader-directory-fixture.invalid/\($0)")
+            LargePreview(position: $0, imageUrl: "https://reader-directory-fixture.invalid/\($0)",
+                         pageUrl: previewRouteProbe ? "/s/a1b2c3d4e5/\(synthetic.gid)-\($0 + 1)" : "")
         })
     }
 
@@ -163,6 +165,27 @@ enum EhOfflineUIFixture {
               ["seed", "reuse"].contains(mode) else { return nil }
         return mode
     }()
+    static let previewRouteResolver: ReaderViewModel.PageResolver? = {
+        guard previewRouteProbe else { return nil }
+        return ReaderViewModel.PageResolver(html: { address in
+            guard let url = URLComponents(string: address),
+                  url.path.split(separator: "/").map(String.init) == ["g", String(synthetic.gid), synthetic.token]
+            else { throw URLError(.resourceUnavailable) }
+            let batch = url.queryItems?.first(where: { $0.name == "p" })?.value.flatMap(Int.init) ?? 0
+            guard (0..<5).contains(batch) else { throw URLError(.resourceUnavailable) }
+            return (batch * 8..<min(batch * 8 + 8, synthetic.pages)).map {
+                "/s/a1b2c3d4e5/\(synthetic.gid)-\($0 + 1)"
+            }.joined(separator: " ")
+        }, page: { address in
+            guard let url = URL(string: address),
+                  let last = url.path.split(separator: "/").last,
+                  let page = Int(last.split(separator: "-").last ?? ""),
+                  (1...synthetic.pages).contains(page),
+                  url.path == "/s/a1b2c3d4e5/\(synthetic.gid)-\(page)"
+            else { throw URLError(.resourceUnavailable) }
+            return .init(imageUrl: "https://reader-directory-fixture.invalid/\(page - 1)")
+        }, sleep: { _ in throw CancellationError() })
+    }()
     static let readerLoadingMode: String? = {
         guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_LOADING"],
               ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "vertical", "horizontal"].contains(mode) else { return nil }
@@ -170,7 +193,7 @@ enum EhOfflineUIFixture {
     }()
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
@@ -1103,6 +1126,14 @@ enum EhOfflineUIFixture {
     ])
 
     static func seedReaderFiles() async -> Bool {
+        if previewRouteProbe {
+            UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
+            UserDefaults.standard.set(28, forKey: "reading_progress_\(synthetic.gid)")
+            for index in 0..<synthetic.pages {
+                GalleryCache.shared.removeImageURL(gid: synthetic.gid, page: index)
+            }
+            return true
+        }
         if let mode = diskReaderMode {
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
             // Do not populate page tokens or URL cache: the reader only

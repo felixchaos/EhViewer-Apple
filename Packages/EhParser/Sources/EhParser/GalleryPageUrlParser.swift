@@ -14,6 +14,27 @@ public enum GalleryPageUrlParser {
         pattern: #"/s/([0-9a-f]{10})/(\d+)-(\d+)"#
     )
 
+    // Preview HTML has historically accepted hex token lengths independently
+    // of the standalone-link validator; only gallery-owned pages are usable.
+    private static let previewPattern = try! NSRegularExpression(
+        pattern: #"/s/([0-9a-f]+)/(\d+)-(\d+)"#
+    )
+
+    public static func previewTokens(in source: String, gallery: Int64, pageCount: Int) -> [Int: String] {
+        let range = NSRange(source.startIndex..., in: source)
+        var tokens: [Int: String] = [:]
+        for match in previewPattern.matches(in: source, range: range) {
+            guard let token = Range(match.range(at: 1), in: source),
+                  let gid = Range(match.range(at: 2), in: source),
+                  let page = Range(match.range(at: 3), in: source),
+                  Int64(source[gid]) == gallery,
+                  let number = Int(source[page]), number > 0,
+                  pageCount <= 0 || number <= pageCount else { continue }
+            tokens[number - 1] = String(source[token])
+        }
+        return tokens
+    }
+
     /// 解析结果
     public struct Result: Sendable {
         public var gid: Int64

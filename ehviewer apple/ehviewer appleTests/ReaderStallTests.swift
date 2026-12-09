@@ -1478,11 +1478,79 @@ private final class ReaderDirectFixtureProtocol: URLProtocol, @unchecked Sendabl
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ReaderPageResolverOwnershipTests {
+    @Test(arguments: [8, 40])
+    func knownFirstBatchRoutesAnUncachedPageToItsActualBatch(width: Int) async {
+        let vm = ReaderViewModel()
+        let gid = 900010001080 + Int64(width)
+        _ = vm.prepareForGallery(targetGid: gid, targetToken: "neutral-preview-layout")
+        vm.totalPages = width * 3
+        let target = width + 1
+        defer { GalleryCache.shared.removeImageURL(gid: gid, page: target) }
+
+        let seed = PreviewSet.large((0..<width).map { page in
+            LargePreview(position: page, pageUrl: "/s/aaaa/\(gid)-\(page + 1)")
+        })
+        vm.extractPTokens(from: seed)
+        var batches: [Int] = []
+        var expectedPageRequests: [String] = []
+        let resolver = ReaderViewModel.PageResolver(
+            html: { address in
+                let item = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "p" })
+                let batch = item?.value.flatMap(Int.init) ?? 0
+                batches.append(batch)
+                return (batch * width..<min((batch + 1) * width, width * 3))
+                    .map { "/s/bbbb/\(gid)-\($0 + 1)" }.joined(separator: " ")
+            },
+            page: { address in
+                expectedPageRequests.append(URL(string: address)?.path ?? "")
+                return .init(imageUrl: "https://image.invalid/uncached-page.png")
+            },
+            sleep: { _ in throw CancellationError() }
+        )
+        await vm.loadPage(target, resolver: resolver)
+        #expect(batches == [1])
+        #expect(expectedPageRequests == ["/s/bbbb/\(gid)-\(target + 1)"])
+        #expect(vm.imageURLs[target] == "https://image.invalid/uncached-page.png")
+    }
+
+    @Test func coldDeepJumpLearnsGeometryBeforeRequestingTheTargetBatch() async {
+        let vm = ReaderViewModel()
+        let gid: Int64 = 900010001129
+        _ = vm.prepareForGallery(targetGid: gid, targetToken: "neutral-preview-layout")
+        let width = 8
+        vm.totalPages = 45
+        let target = 33
+        defer { GalleryCache.shared.removeImageURL(gid: gid, page: target) }
+        var batches: [Int] = []
+        var openedPages: [String] = []
+        let resolver = ReaderViewModel.PageResolver(
+            html: { address in
+                let item = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "p" })
+                let batch = item?.value.flatMap(Int.init) ?? 0
+                batches.append(batch)
+                return (batch * width..<min((batch + 1) * width, 45))
+                    .map { "/s/aaaa/\(gid)-\($0 + 1)" }.joined(separator: " ")
+            },
+            page: { address in
+                openedPages.append(URL(string: address)?.path ?? "")
+                return .init(imageUrl: "https://image.invalid/jumped-page.png")
+            },
+            sleep: { _ in throw CancellationError() }
+        )
+        await vm.loadPage(target, resolver: resolver)
+        #expect(batches == [0, 4])
+        #expect(openedPages == ["/s/aaaa/\(gid)-34"])
+        #expect(vm.imageURLs[target] == "https://image.invalid/jumped-page.png")
+    }
+
     @Test func neighboringColdPagesShareOnePreviewFetchButNotTheNextBatch() async {
         let vm = ReaderViewModel()
         let gid: Int64 = 900010001036
         _ = vm.prepareForGallery(targetGid: gid, targetToken: "neutral-preview")
         vm.totalPages = 45
+        vm.extractPTokens(from: .large((0..<20).map {
+            LargePreview(position: $0, pageUrl: "/s/aaaa/\(gid)-\($0 + 1)")
+        }))
         let pages = [38, 39, 40]
         defer { for page in pages { GalleryCache.shared.removeImageURL(gid: gid, page: page) } }
 
