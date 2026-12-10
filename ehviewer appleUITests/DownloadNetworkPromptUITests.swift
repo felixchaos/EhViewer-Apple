@@ -40,6 +40,10 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         detail.tap()
         XCTAssertTrue(group.waitForExistence(timeout: 6))
         XCTAssertFalse(group.isSelected, "Cancel must not remember the group or enqueue the gallery.")
+        let oneTimeQuality = app.buttons["download-quality-780"].firstMatch
+        XCTAssertTrue(oneTimeQuality.isHittable)
+        oneTimeQuality.tap()
+        XCTAssertTrue(oneTimeQuality.isSelected)
         group.tap()
         let remember = app.switches["记住下载分类"].firstMatch
         if !remember.isHittable { app.swipeUp() }
@@ -57,6 +61,8 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         openHistoryDownload(in: app, history: other)
         XCTAssertTrue(submit.waitForExistence(timeout: 6))
         XCTAssertFalse(group.exists)
+        XCTAssertTrue(app.buttons["download-quality-a"].firstMatch.isSelected,
+                      "Submitting with a one-time resolution must not change the next download's default.")
         submit.tap()
         XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
 
