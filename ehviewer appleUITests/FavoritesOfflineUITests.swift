@@ -1944,6 +1944,126 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(outside.exists)
     }
 
+    @MainActor func testClearingHistorySearchOnlyRemovesConfirmedMatches() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_SEARCH"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launchArguments = ["-show_jpn_title", "NO"]
+        app.launch()
+
+        let willow = app.staticTexts["History search willow"].firstMatch
+        let pine = app.staticTexts["History search pine"].firstMatch
+        let toggle = app.buttons["history-search-toggle"].firstMatch
+        let field = app.textFields["history-search-field"].firstMatch
+        XCTAssertTrue(willow.waitForExistence(timeout: 8))
+        XCTAssertTrue(pine.exists)
+
+        toggle.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("CEDAR\n")
+        XCTAssertTrue(pine.waitForNonExistence(timeout: 5))
+        let dialog = openClearHistoryDialog(in: app)
+        let cancel = dialog.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+        } else {
+            // Popover-style confirmation uses an outside-tap dismiss region
+            // instead of rendering the system's cancel-role action.
+            let dismiss = app.otherElements["PopoverDismissRegion"].firstMatch
+            XCTAssertTrue(dismiss.exists)
+            let frame = dismiss.frame
+            let gap = dialog.frame.minY - frame.minY
+            XCTAssertGreaterThan(gap, 60)
+            dismiss.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: gap / (2 * frame.height))).tap()
+        }
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(willow.exists, "Cancelling must preserve the matched history.")
+        XCTAssertEqual(field.value as? String, "CEDAR")
+
+        confirmClearHistory(in: app)
+        XCTAssertTrue(willow.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["无匹配记录"].firstMatch.waitForExistence(timeout: 6))
+        toggle.tap()
+        XCTAssertTrue(pine.waitForExistence(timeout: 8), "Clearing a search must not erase unrelated history.")
+        XCTAssertFalse(willow.exists)
+    }
+
+    @MainActor func testClearingNestedHistoryKeepsParentAndOutsideScope() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1"
+        app.launchEnvironment["EH_FIXTURE_EVICT_TAG_DETAIL"] = "1"
+        app.launch()
+        let history = app.collectionViews["history-compact-list"].firstMatch
+        let item = history.staticTexts["Synthetic tag history item"].firstMatch
+        let outside = history.staticTexts["Outside scope fixture"].firstMatch
+        let parentSearch = app.buttons["history-search-toggle"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        XCTAssertTrue(outside.exists)
+
+        parentSearch.tap()
+        let field = app.textFields["history-search-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Synthetic\n")
+        XCTAssertTrue(outside.waitForNonExistence(timeout: 5))
+        item.tap()
+        let detailTag = app.buttons["route fixture"].firstMatch
+        XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
+        detailTag.tap()
+
+        let workspaceBack = app.buttons["workspace-back"].firstMatch
+        XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
+        let other = app.staticTexts["Synthetic history tag result"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 8))
+        app.buttons["history-workspace-search-toggle"].firstMatch.tap()
+        let childField = app.textFields.matching(identifier: "history-search-field").allElementsBoundByIndex
+            .last(where: { $0.isHittable })
+        guard let childField else { return XCTFail("Missing active child search field") }
+        childField.typeText("result\n")
+        XCTAssertTrue(other.isHittable)
+        confirmClearHistory(in: app)
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["无匹配记录"].firstMatch.waitForExistence(timeout: 6))
+
+        workspaceBack.tap()
+        XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
+        back(app)
+        XCTAssertTrue(item.waitForExistence(timeout: 8), "Child cleanup must preserve other parent rows.")
+        XCTAssertEqual(field.value as? String, "Synthetic")
+        XCTAssertFalse(outside.exists, "Parent search must still apply after return.")
+        parentSearch.tap()
+        XCTAssertTrue(outside.waitForExistence(timeout: 8), "Rows outside the inherited query must remain.")
+        XCTAssertFalse(history.staticTexts["Synthetic history tag result"].firstMatch.exists)
+    }
+
+    @MainActor private func openClearHistoryDialog(in app: XCUIApplication) -> XCUIElement {
+        let titles = ["清空", "清空筛选结果"]
+        let controls = app.buttons.matching(NSPredicate(format: "label IN %@", titles))
+        XCTAssertTrue(controls.firstMatch.waitForExistence(timeout: 6))
+        guard let trigger = controls.allElementsBoundByIndex.last(where: { $0.isHittable }) else {
+            XCTFail("Cannot reach the history clear action.")
+            return app.sheets.firstMatch
+        }
+        trigger.tap()
+        let dialog = app.sheets.firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+        return dialog
+    }
+
+    @MainActor private func confirmClearHistory(in app: XCUIApplication) {
+        let dialog = openClearHistoryDialog(in: app)
+        let confirm = dialog.buttons.matching(NSPredicate(format: "label IN %@", ["清空", "清空筛选结果"])).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+    }
+
     @MainActor private func chooseCategory(_ slot: Int, in app: XCUIApplication) {
         let button = app.buttons["favorites-category-open"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 8))

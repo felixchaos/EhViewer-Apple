@@ -35,6 +35,7 @@ struct HistoryView: View {
     private var searchText: String { vm.searchText }
     @State private var isSearching = false
     @State private var searchFocus = false
+    @State private var pendingClear: HistoryViewModel.ClearRequest?
     /// 点续读钮时直接开阅读器，不经详情页
     @State private var resumeItem: ReaderLaunch?
     /// 待选收藏夹的画廊（没设默认收藏夹时）
@@ -69,12 +70,16 @@ struct HistoryView: View {
             await vm.observeHistory(limit: limit)
         }
         .onChange(of: workspaceIsActive) { _, active in
-            if !active { searchFocus = false }
+            if !active {
+                searchFocus = false
+                pendingClear = nil
+            }
         }
     }
 
     private var historyInnerContent: some View {
         let records = vm.visibleRecords(in: workspaceRoute)
+        let isFiltered = vm.hasFilter(in: workspaceRoute)
         return VStack(spacing: 0) {
             if isSearching {
                 EhSearchBar(
@@ -96,16 +101,20 @@ struct HistoryView: View {
                 .accessibilityIdentifier(workspaceRoute == nil ? "history-search-toggle" : "history-workspace-search-toggle")
                 .accessibilityHidden(!workspaceIsActive)
                 .disabled(!workspaceIsActive)
-                if !vm.records.isEmpty {
-                    Button("清空", role: .destructive) { vm.showClearConfirm = true }
-                        .font(.system(size: 15))
-                        .foregroundStyle(EhColor.danger)
+                if workspaceIsActive, !records.isEmpty {
+                    Button(role: .destructive) {
+                        pendingClear = vm.clearRequest(in: workspaceRoute)
+                    } label: {
+                        if isFiltered { Text("清空筛选结果") } else { Text("清空") }
+                    }
+                    .font(.system(size: 15))
+                    .foregroundStyle(EhColor.danger)
                 }
             }
 
             Group {
                 if records.isEmpty {
-                    if searchText.isEmpty {
+                    if !isFiltered {
                         EhStateView(kind: .empty(
                             symbol: "clock",
                             title: "无阅读记录",
@@ -141,11 +150,26 @@ struct HistoryView: View {
             }
             .navigationDestination(item: $wideDestination) { $0.view() }
             #endif
-            .confirmationDialog("确认清空所有历史记录？", isPresented: $vm.showClearConfirm, titleVisibility: .visible) {
-                Button("清空", role: .destructive) {
-                    vm.clearAll()
+            .confirmationDialog(clearTitle, isPresented: Binding(
+                get: { pendingClear != nil },
+                set: { if !$0 { pendingClear = nil } }
+            ), titleVisibility: .visible, presenting: pendingClear) { request in
+                Button("取消", role: .cancel) {}
+                Button(role: .destructive) { vm.clear(request) } label: {
+                    switch request {
+                    case .all: Text("清空")
+                    case .matching: Text("清空筛选结果")
+                    }
                 }
             }
+    }
+
+    private var clearTitle: Text {
+        if case let .matching(gids) = pendingClear {
+            Text("确认删除 \(gids.count) 条筛选结果？")
+        } else {
+            Text("确认清空所有历史记录？")
+        }
     }
 
     private func toggleHistorySearch() {
@@ -513,7 +537,10 @@ extension HistoryRecord {
 @Observable
 class HistoryViewModel {
     var records: [HistoryRecord] = []
-    var showClearConfirm = false
+    enum ClearRequest {
+        case all
+        case matching(Set<Int64>)
+    }
 
     private var queryEditor = WorkspaceQueryEditor("")
     var searchText: String { queryEditor.applied }
@@ -521,6 +548,18 @@ class HistoryViewModel {
     /// History is intentionally live: changes are applied immediately, unlike
     /// in the staged Favorites and Downloads editors.
     func applyLiveQuery(_ query: String) { queryEditor.apply(query) }
+
+    func hasFilter(in workspaceRoute: TagWorkspaceRoute?) -> Bool {
+        workspaceRoute != nil || !searchText.isEmpty
+    }
+
+    func clearRequest(in workspaceRoute: TagWorkspaceRoute?) -> ClearRequest? {
+        let gids = Set(visibleRecords(in: workspaceRoute).map(\.gid))
+        guard !gids.isEmpty else { return nil }
+        // Freeze the displayed scope before confirmation. An observation may
+        // add new matching records while the confirmation is on screen.
+        return hasFilter(in: workspaceRoute) ? .matching(gids) : .all
+    }
 
     func visibleRecords(in workspaceRoute: TagWorkspaceRoute?) -> [HistoryRecord] {
         if let workspaceRoute {
@@ -556,22 +595,17 @@ class HistoryViewModel {
 
     func deleteByGid(_ gid: Int64) { delete(gids: [gid]) }
 
-    func delete(gids: Set<Int64>) {
-        Task {
-            do {
-                try await ReadingHistoryStore.shared.remove(gids)
-            } catch {
-                debugLog("Failed to delete history: \(error)")
-            }
-        }
-    }
+    func delete(gids: Set<Int64>) { clear(.matching(gids)) }
 
-    func clearAll() {
+    func clear(_ request: ClearRequest) {
         Task {
             do {
-                try await ReadingHistoryStore.shared.clear()
+                switch request {
+                case .all: try await ReadingHistoryStore.shared.clear()
+                case .matching(let gids): try await ReadingHistoryStore.shared.remove(gids)
+                }
             } catch {
-                debugLog("Failed to clear history: \(error)")
+                debugLog("Failed to remove history: \(error)")
             }
         }
     }
