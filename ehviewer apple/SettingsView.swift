@@ -142,6 +142,9 @@ struct SettingsView: View {
     private var profile: AccountProfileStore { .shared }
     private var updateChecker: AppUpdateChecker { .shared }
     private var readerCache: ReaderCacheMaintenance { .shared }
+    #if EH_OFFLINE_UI_FIXTURE && os(iOS) && targetEnvironment(simulator)
+    @State private var fixtureUpdateAssetLinkCount = 0
+    #endif
     @AppStorage(AppUpdateChecker.automaticCheckKey) private var automaticallyChecksForUpdates = true
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     #if os(iOS)
@@ -1428,16 +1431,23 @@ struct SettingsView: View {
                      : "未能确认最低系统版本。安装前请核对发行说明。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                NavigationLink("查看发行说明") {
-                    List {
-                        Section("v\(info.version)") {
-                            releaseNotesContent(info.releaseNotes, url: info.releaseURL)
-                        }
-                    }
-                    .navigationTitle("发行说明")
-                }
-                Link("下载安装包", destination: info.downloadURL)
             }
+            // A Form row has one automatic action. Keep internal navigation
+            // and opening the package URL in separate rows.
+            NavigationLink("查看发行说明") {
+                List {
+                    Section("v\(info.version)") {
+                        releaseNotesContent(info.releaseNotes, url: info.releaseURL)
+                    }
+                }
+                .navigationTitle("发行说明")
+            }
+            updateAssetLink(info.downloadURL)
+            #if EH_OFFLINE_UI_FIXTURE && os(iOS) && targetEnvironment(simulator)
+            if fixtureUpdateAssetLinkCount > 0 {
+                Text("Fixture update asset links: \(fixtureUpdateAssetLinkCount)")
+            }
+            #endif
         case .noNewerRelease:
             Text("未找到可提供的更高版本。")
                 .foregroundStyle(.secondary)
@@ -1448,6 +1458,25 @@ struct SettingsView: View {
             Text("无法检查更新。请检查网络后重试。")
                 .foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder
+    private func updateAssetLink(_ url: URL) -> some View {
+        let link = Link("下载安装包", destination: url)
+            .accessibilityIdentifier("about-download-update-asset")
+        #if EH_OFFLINE_UI_FIXTURE && os(iOS) && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled,
+           ProcessInfo.processInfo.environment["EH_FIXTURE_PUBLIC_UPDATES"] == "retry" {
+            link.environment(\.openURL, OpenURLAction { _ in
+                fixtureUpdateAssetLinkCount += 1
+                return .handled
+            })
+        } else {
+            link
+        }
+        #else
+        link
+        #endif
     }
 
     private var whatsNewView: some View {

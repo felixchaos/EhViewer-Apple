@@ -224,6 +224,10 @@ final class AppUpdateChecker {
     @ObservationIgnored private var releasePagesTask: Task<[Data], Error>?
     @ObservationIgnored private var savedReleasePages: (pages: [Data], fetchedAt: Date)?
 
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @ObservationIgnored private var fixtureDidFailReleaseFetch = false
+    #endif
+
     private init() {}
 
     var currentVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0" }
@@ -322,10 +326,15 @@ final class AppUpdateChecker {
     private func fetch(_ url: URL, timeout: TimeInterval) async throws -> Data {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
-            guard ProcessInfo.processInfo.environment["EH_FIXTURE_PUBLIC_UPDATES"] == "1" else {
+            let scenario = ProcessInfo.processInfo.environment["EH_FIXTURE_PUBLIC_UPDATES"]
+            guard scenario == "1" || scenario == "retry" else {
                 throw URLError(.notConnectedToInternet)
             }
             if url == AppUpdateCatalog.feedURL { return Data(#"{"apps":[]}"#.utf8) }
+            if scenario == "retry", !fixtureDidFailReleaseFetch {
+                fixtureDidFailReleaseFetch = true
+                throw URLError(.notConnectedToInternet)
+            }
             let releases = "https://github.com/felixchaos/EhViewer-Apple/releases"
             let newer = "v99.0.0"
             let current = "v" + currentVersion
