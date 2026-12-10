@@ -436,6 +436,90 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["跟随系统"].firstMatch.isSelected)
     }
 
+    @MainActor func testNetworkProxyRejectsBadDraftAndPersistsOnlyExplicitApply() {
+        let app = launch()
+        let hostValue = "settings-test.invalid"
+        let portValue = "8080"
+        open("网络与容灾", in: app)
+        let manual = app.buttons["手动 HTTP"].firstMatch
+        let system = app.buttons["跟随系统"].firstMatch
+        let apply = app.buttons["应用代理设置"].firstMatch
+        let cancel = app.buttons["取消修改"].firstMatch
+        let host = app.textFields.element(boundBy: 0)
+        let port = app.textFields.element(boundBy: 1)
+
+        func clear(_ field: XCUIElement, placeholder: String) {
+            // The fields are trailing aligned. Tap after the existing text
+            // so deletion works even if the previous run left a saved draft.
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            if let value = field.value as? String, value != placeholder, !value.isEmpty {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+            }
+            XCTAssertEqual(field.value as? String, placeholder)
+        }
+        func enter(_ hostText: String, port portText: String) {
+            manual.tap()
+            XCTAssertTrue(host.waitForExistence(timeout: 5))
+            XCTAssertTrue(port.waitForExistence(timeout: 5))
+            clear(host, placeholder: "127.0.0.1")
+            host.typeText(hostText)
+            clear(port, placeholder: "7890")
+            port.typeText(portText)
+            XCTAssertEqual(host.value as? String, hostText)
+            XCTAssertEqual(port.value as? String, portText)
+        }
+        func tapVisible(_ element: XCUIElement) {
+            for _ in 0..<4 where !element.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(element.isHittable, app.debugDescription)
+            element.tap()
+        }
+
+        XCTAssertTrue(system.isSelected)
+        enter(hostValue, port: "65536")
+        tapVisible(apply)
+        let warning = app.staticTexts["手动代理需要有效地址和 1–65535 范围内的端口。"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(port.value as? String, "65536", "Validation must not overwrite the draft.")
+        XCTAssertTrue(apply.isEnabled)
+        tapVisible(cancel)
+        XCTAssertTrue(host.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(system.isSelected)
+        XCTAssertFalse(apply.isEnabled)
+
+        enter(hostValue, port: portValue)
+        tapVisible(apply)
+        XCTAssertTrue(app.staticTexts["代理设置已应用。"].waitForExistence(timeout: 4))
+        XCTAssertFalse(apply.isEnabled)
+        XCTAssertFalse(cancel.exists)
+
+        app.terminate()
+        app.launch()
+        let profile = app.buttons["我的"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        open("网络与容灾", in: app)
+        XCTAssertTrue(manual.isSelected)
+        XCTAssertEqual(host.value as? String, hostValue)
+        XCTAssertEqual(port.value as? String, portValue)
+
+        system.tap()
+        XCTAssertTrue(host.waitForNonExistence(timeout: 5))
+        tapVisible(cancel)
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertTrue(manual.isSelected)
+        XCTAssertEqual(host.value as? String, hostValue)
+        XCTAssertEqual(port.value as? String, portValue)
+
+        // Restore the neutral simulator preferences for unrelated scenarios.
+        clear(host, placeholder: "127.0.0.1")
+        clear(port, placeholder: "7890")
+        tapVisible(system)
+        tapVisible(apply)
+        XCTAssertTrue(app.staticTexts["代理设置已应用。"].waitForExistence(timeout: 4))
+        XCTAssertTrue(system.isSelected)
+        XCTAssertFalse(apply.isEnabled)
+    }
+
     @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false, rotationFixture: Bool = false, downloadRestoreFixture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
