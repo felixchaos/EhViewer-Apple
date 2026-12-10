@@ -95,6 +95,54 @@ final class ReaderNativeFileExportUITests: XCTestCase {
 }
 
 @MainActor enum NativeFilesPickerRegression {
+    static func openLocalAppFolder(_ app: XCUIApplication) {
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
+        // Recent items do not include a fresh file placed by the neutral fixture.
+        // Navigate the actual Files location instead of searching the Recents index.
+        let back = app.buttons["DOC.navBarButton.backInHistory"].firstMatch
+        let local = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND (label CONTAINS[c] %@ OR label CONTAINS[c] %@)",
+            "DOC.sidebar.item.", "iPhone", "iPad")).firstMatch
+        let inAppFolder = app.navigationBars.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH[c] %@", "EhViewer,")).firstMatch
+        for _ in 0..<4 {
+            if inAppFolder.exists { return }
+            if local.waitForExistence(timeout: 2) { break }
+            if back.waitForExistence(timeout: 2), back.isEnabled { back.tap() }
+        }
+        XCTAssertTrue(local.waitForExistence(timeout: 6))
+        local.tap()
+        let appFolder = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@", "EhViewer")).firstMatch
+        XCTAssertTrue(appFolder.waitForExistence(timeout: 8))
+        appFolder.tap()
+    }
+
+    static func tapVisibleFile(_ item: XCUIElement, in app: XCUIApplication) {
+        let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+        let collection = picker.collectionViews.firstMatch
+        // Files only exposes a few rows at a time. A seeded item may be below
+        // those rows when earlier tests have left other synthetic inputs.
+        let grid = collection.exists ? collection : picker
+        for _ in 0..<10 where !item.exists {
+            let lower = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.81))
+            let upper = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.30))
+            lower.press(forDuration: 0.06, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription)
+        let frame = app.frame
+        let visible = (frame.height * 0.24)...(frame.height * 0.79)
+        for _ in 0..<8 {
+            let y = item.frame.minY + item.frame.height * 0.27
+            if visible.contains(y) { break }
+            let upward = y > visible.upperBound
+            let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: upward ? 0.76 : 0.29))
+            let end = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: upward ? 0.40 : 0.62))
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.18)
+        }
+        let y = item.frame.minY + item.frame.height * 0.27
+        XCTAssertTrue(visible.contains(y), "The selected tile is not clear of the Files tab bar.")
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.27)).tap()
+    }
+
     static func cancel(in app: XCUIApplication, picker: XCUIElement) {
         // Files remembers its last directory. The exposed Cancel proxy may
         // be behind folder navigation, so prefer the native Browse button.

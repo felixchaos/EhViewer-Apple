@@ -37,6 +37,98 @@ final class AccountProfileUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["UID 970001"].isHittable)
     }
 
+    @MainActor func testAvatarFilesRoundTripRejectsBrokenImageAndRemovesOnRelaunch() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let id = UUID()
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_AVATAR_FILES"] = id.uuidString
+        print("Avatar Files fixture UUID: " + id.uuidString)
+        let name = app.staticTexts["Synthetic account"].firstMatch
+        let remove = app.buttons["account-avatar-remove"].firstMatch
+        let edit = app.buttons["account-avatar-edit"].firstMatch
+        let fromFile = app.buttons["account-avatar-file"].firstMatch
+
+        func openEditor() {
+            app.launch()
+            let tab = app.buttons["我的"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 8))
+            tab.tap()
+            let account = app.buttons["账号"].firstMatch
+            XCTAssertTrue(account.waitForExistence(timeout: 6))
+            account.tap()
+            XCTAssertTrue(name.waitForExistence(timeout: 6))
+            XCTAssertTrue(edit.isHittable)
+            edit.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).tap()
+            XCTAssertTrue(fromFile.waitForExistence(timeout: 6))
+        }
+
+        func choose(_ basename: String) {
+            fromFile.tap()
+            let picker = app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+            XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+            let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                                                      basename, basename)).firstMatch
+            if !file.waitForExistence(timeout: 2) {
+                NativeFilesPickerRegression.openLocalAppFolder(app)
+                let label = "00-Avatar-QA-" + String(id.uuidString.prefix(8))
+                let folder = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
+                XCTAssertTrue(folder.waitForExistence(timeout: 6), app.debugDescription)
+                NativeFilesPickerRegression.tapVisibleFile(folder, in: app)
+            }
+            NativeFilesPickerRegression.tapVisibleFile(file, in: app)
+            XCTAssertTrue(picker.waitForNonExistence(timeout: 8), app.debugDescription)
+        }
+
+        func avatarIsPink() -> Bool {
+            guard name.exists, let cg = app.screenshot().image.cgImage else { return false }
+            let rect = name.frame
+            // The profile's leading 52-point avatar sits 14 points before
+            // the name. Sample its center, clear of the circular clip.
+            let x = (rect.minX - 40 - app.frame.minX) * CGFloat(cg.width) / app.frame.width
+            let y = (rect.midY + 9 - app.frame.minY) * CGFloat(cg.height) / app.frame.height
+            guard let sample = cg.cropping(to: CGRect(x: x.rounded(), y: y.rounded(), width: 1, height: 1))
+            else { return false }
+            var pixel: [UInt8] = [0, 0, 0, 0]
+            pixel.withUnsafeMutableBytes { bytes in
+                let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return pixel[0] > 185 && Int(pixel[0]) > Int(pixel[1]) + 110 && Int(pixel[0]) > Int(pixel[2]) + 95
+        }
+
+        openEditor()
+        XCTAssertFalse(remove.exists || avatarIsPink())
+        choose("avatar-01-valid")
+        XCTAssertTrue(remove.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(avatarIsPink(), "The image selected through Files must render as the account avatar.")
+
+        choose("avatar-02-broken")
+        let warning = app.alerts["头像"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(warning.staticTexts["无法读取此图片。"].exists)
+        warning.buttons["确定"].tap()
+        XCTAssertTrue(remove.isHittable)
+        XCTAssertTrue(avatarIsPink(), "A bad file must not clear or replace the existing avatar.")
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_AVATAR_REOPEN"] = "1"
+        openEditor()
+        XCTAssertTrue(remove.isHittable)
+        XCTAssertTrue(avatarIsPink(), "The local avatar must survive a cold launch without reseeding.")
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(avatarIsPink())
+
+        app.terminate()
+        openEditor()
+        XCTAssertFalse(remove.exists || avatarIsPink(), "Removal must also survive a cold launch.")
+    }
+
     @MainActor private func openProfile(signedIn: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()

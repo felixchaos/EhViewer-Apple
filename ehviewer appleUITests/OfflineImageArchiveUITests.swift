@@ -38,7 +38,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         reveal(importer)
         importer.tap()
         XCUIDevice.shared.orientation = .portrait
-        openLocalAppFolder(app)
+        NativeFilesPickerRegression.openLocalAppFolder(app)
         let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
                                                  name, name)).firstMatch
         if !file.waitForExistence(timeout: 3) {
@@ -50,7 +50,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
             if submit.exists { submit.tap() }
         }
         XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
-        tapVisibleFile(file, in: app)
+        NativeFilesPickerRegression.tapVisibleFile(file, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["Browse View (Picker)"].firstMatch.waitForNonExistence(timeout: 8))
         XCUIDevice.shared.orientation = .landscapeLeft
         reveal(app.staticTexts["已导入 3 项设置。"].firstMatch)
@@ -128,10 +128,10 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let archive = app.buttons["导入 ZIP / CBZ"].firstMatch
         XCTAssertTrue(archive.waitForExistence(timeout: 5))
         archive.tap()
-        openLocalAppFolder(app)
+        NativeFilesPickerRegression.openLocalAppFolder(app)
         let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
                                                  name, name)).firstMatch
-        tapVisibleFile(file, in: app)
+        NativeFilesPickerRegression.tapVisibleFile(file, in: app)
 
         let gallery = app.staticTexts[name].firstMatch
         let status = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -204,7 +204,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let archive = app.buttons["导入 ZIP / CBZ"].firstMatch
         XCTAssertTrue(archive.waitForExistence(timeout: 5))
         archive.tap()
-        openLocalAppFolder(app)
+        NativeFilesPickerRegression.openLocalAppFolder(app)
         let fixtureFolder = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@",
                                                           "00-Reader-QA-Offline")).firstMatch
         XCTAssertTrue(fixtureFolder.waitForExistence(timeout: 8), app.debugDescription)
@@ -371,15 +371,23 @@ final class OfflineImageArchiveUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
 
         showPicker()
-        openLocalAppFolder(app)
+        NativeFilesPickerRegression.openLocalAppFolder(app)
         let folder = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
                                                    name, name)).firstMatch
-        tapVisibleFile(folder, in: app)
-        let open = app.buttons["DOCPicker.actionButton"].firstMatch
-        if open.waitForExistence(timeout: 3) { open.tap() }
+        NativeFilesPickerRegression.tapVisibleFile(folder, in: app)
+        // Open applies to the folder in the navigation bar. Never confirm
+        // merely because the parent directory's Open button is present.
+        let breadcrumb = sheet.navigationBars.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch
+        if !breadcrumb.waitForExistence(timeout: 3) && folder.isHittable { folder.tap() }
+        XCTAssertTrue(breadcrumb.waitForExistence(timeout: 5), app.debugDescription)
+        let open = sheet.buttons["DOCPicker.actionButton"].firstMatch
+        XCTAssertTrue(open.isHittable, app.debugDescription)
+        open.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 6), app.debugDescription)
 
-        let gallery = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
-                                                        name, "已完成")).firstMatch
+        let list = app.collectionViews["downloads-active-list"].firstMatch
+        let gallery = list.cells.containing(.staticText, identifier: name).firstMatch
         if !gallery.waitForExistence(timeout: 8) {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name = "Native folder selection outcome"
@@ -388,47 +396,13 @@ final class OfflineImageArchiveUITests: XCTestCase {
             XCTFail("The Files picker did not produce the synthetic folder gallery.")
             return
         }
-        gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.35)).tap()
+        XCTAssertTrue(gallery.staticTexts["已完成"].exists)
+        gallery.staticTexts[name].firstMatch.tap()
         let pages = app.buttons["reader-pages"]
         XCTAssertTrue(pages.waitForExistence(timeout: 8))
         pages.tap()
         XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["2"].exists)
-    }
-
-    @MainActor private func openLocalAppFolder(_ app: XCUIApplication) {
-        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
-        // Recent items do not include a fresh file placed by the neutral fixture.
-        // Navigate the actual Files location instead of searching the Recents index.
-        let back = app.buttons["DOC.navBarButton.backInHistory"].firstMatch
-        let local = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND (label CONTAINS[c] %@ OR label CONTAINS[c] %@)",
-            "DOC.sidebar.item.", "iPhone", "iPad")).firstMatch
-        let inAppFolder = app.navigationBars.buttons.matching(
-            NSPredicate(format: "label BEGINSWITH[c] %@", "EhViewer,")).firstMatch
-        for _ in 0..<4 {
-            if inAppFolder.exists { return }
-            if local.waitForExistence(timeout: 2) { break }
-            if back.waitForExistence(timeout: 2), back.isEnabled { back.tap() }
-        }
-        XCTAssertTrue(local.waitForExistence(timeout: 6))
-        local.tap()
-        let appFolder = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@", "EhViewer")).firstMatch
-        XCTAssertTrue(appFolder.waitForExistence(timeout: 8))
-        appFolder.tap()
-    }
-
-    @MainActor private func tapVisibleFile(_ item: XCUIElement, in app: XCUIApplication) {
-        XCTAssertTrue(item.waitForExistence(timeout: 8))
-        let frame = app.frame
-        let visible = (frame.height * 0.24)...(frame.height * 0.79)
-        for _ in 0..<8 {
-            let y = item.frame.minY + item.frame.height * 0.27
-            if visible.contains(y) { break }
-            if y > visible.upperBound { app.swipeUp() } else { app.swipeDown() }
-        }
-        let y = item.frame.minY + item.frame.height * 0.27
-        XCTAssertTrue(visible.contains(y), "The selected tile is not clear of the Files tab bar.")
-        item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.27)).tap()
     }
 
     @MainActor private func revealToolsOnPageTwo(_ app: XCUIApplication) {

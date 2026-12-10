@@ -44,6 +44,11 @@ enum EhOfflineUIFixture {
         try? png.write(to: sample, options: .atomic)
     }
 
+    static let avatarFileFixtureID: UUID? = {
+        guard enabled, let raw = ProcessInfo.processInfo.environment["EH_FIXTURE_AVATAR_FILES"] else { return nil }
+        return UUID(uuidString: raw)
+    }()
+
     static let drawerAccounts = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_ACCOUNTS"] == "1"
     static let cookieLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_COOKIE_LOGIN_FLOW"] == "1"
     static let inlineLoginFlow = drawerAccounts && ProcessInfo.processInfo.environment["EH_FIXTURE_INLINE_LOGIN_FLOW"] == "1"
@@ -734,7 +739,27 @@ enum EhOfflineUIFixture {
             tags: [.init(groupName: "artist", tags: ["field map fixture"])]))
     }
 
+    private static func seedAvatarInputs() {
+        guard let id = avatarFileFixtureID,
+              ProcessInfo.processInfo.environment["EH_FIXTURE_AVATAR_REOPEN"] != "1",
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        else { return }
+        let folder = documents.appendingPathComponent("00-Avatar-QA-" + String(id.uuidString.prefix(8)), isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let size = CGSize(width: 640, height: 320)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let good = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor(red: 0.97, green: 0.16, blue: 0.32, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        try? good.write(to: folder.appendingPathComponent("avatar-01-valid.png"), options: .atomic)
+        try? Data([0x89, 0x50, 0x4e, 0x47, 0x00])
+            .write(to: folder.appendingPathComponent("avatar-02-broken.png"), options: .atomic)
+    }
+
     static func seed() {
+        seedAvatarInputs()
         // Every synthetic session starts unlocked so a failed rotation UI
         // assertion cannot leave the next test stuck in the previous lock.
         UserDefaults.standard.set(0, forKey: "screen_rotation")

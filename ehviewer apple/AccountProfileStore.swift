@@ -115,10 +115,12 @@ final class AccountProfileStore {
                 )
             }
             let fixtureName = env["EH_FIXTURE_ACCOUNT_PROFILE"] == "1" ? "Synthetic account" : nil
+            let folder = EhOfflineUIFixture.avatarFileFixtureID.map { "OfflineAvatar-" + $0.uuidString }
+                ?? "OfflineAccountAvatars"
             return AccountProfileStore(
                 defaults: UserDefaults(suiteName: "OfflineAccountProfileFixture") ?? .standard,
                 files: AccountAvatarFiles(directory: URL.temporaryDirectory
-                    .appendingPathComponent("OfflineAccountAvatars", isDirectory: true)),
+                    .appendingPathComponent(folder, isDirectory: true)),
                 currentMemberID: { fixtureName.map { _ in "970001" } },
                 fetchName: { _ in fixtureName }
             )
