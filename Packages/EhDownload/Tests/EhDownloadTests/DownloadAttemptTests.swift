@@ -590,6 +590,36 @@ import EhSpider
         for path in pageLocations { #expect(!FileManager.default.fileExists(atPath: path.path)) }
     }
 
+    @Test func mixedDiskDeletionReportsIncompleteFilesAndKeepsRecoveryAvailable() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EhDatabase(storageURL: root.appendingPathComponent("deletion-test.sqlite"))
+        let blocked = fixture(560), removed = fixture(561), missing = fixture(562)
+        let manager = DownloadManager(database: store, directory: root)
+        let bytes = Data([1, 2, 3])
+        for gallery in [blocked, removed] {
+            try #require(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: bytes, extension: ".png"))
+        }
+        // Load the missing-folder record in the same manager without creating
+        // a download file. Its absence is idempotent, not a failed deletion.
+        try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: missing, state: DownloadManager.stateFinish)))
+        let reopened = DownloadManager(database: store, directory: root, removeGalleryDirectory: { directory in
+            if directory.lastPathComponent.hasPrefix("\(blocked.gid)-") { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(at: directory)
+        })
+        let identities = Dictionary(uniqueKeysWithValues: await reopened.getAllTasks().map { ($0.gallery.gid, $0.recordIdentity) })
+        try #require(identities.count == 3)
+        #expect(await reopened.deleteConfirmedDownloads(matching: identities, in: reopened.finishedDeletionRoot, withFiles: true)
+                == .filesRemain(recordsDeleted: 3, incompleteGalleries: 1))
+        #expect(try store.getAllDownloads().isEmpty)
+        let directory = reopened.galleryDirectory(gid: blocked.gid, title: blocked.bestTitle)
+        #expect(try Data(contentsOf: directory.appendingPathComponent("00000001.png")) == bytes)
+        #expect(!FileManager.default.fileExists(atPath: reopened.galleryDirectory(gid: removed.gid, title: removed.bestTitle).path))
+        let info = try #require(SpiderInfoFile.read(from: directory))
+        #expect(try await reopened.restoreRetainedDownload(info, from: directory))
+        #expect(await reopened.registeredDownloadIDs() == [blocked.gid])
+    }
+
     @Test func groupMoveRollsBackOnSecondWriteAndRejectsReplacedSelection() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -773,7 +803,8 @@ import EhSpider
         #expect(try store.getDownload(gid: gallery.gid)?.state == DownloadManager.stateFinish)
     }
 
-    @Test func deletionRemovesLateFilesBeforeStartingQueuedSibling() async throws {
+    @Test(arguments: [false, true])
+    func deferredDeletionReportsActualDiskOutcomeBeforeStartingQueuedSibling(_ blocksRemoval: Bool) async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try EhDatabase(inMemory: true)
@@ -786,12 +817,19 @@ import EhSpider
         let next = HeldTransfer(gid: sibling.gid)
         let factory = TransferSequence([old, next])
         let listener = RecordingListener()
-        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in factory.take() })
+        let manager = DownloadManager(database: store, directory: root, makeTransfer: { _, _, _ in factory.take() },
+                                      removeGalleryDirectory: { directory in
+            if blocksRemoval { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(at: directory)
+        })
         await manager.setListener(listener)
 
         await manager.startDownload(gallery: gallery)
         await old.waitUntilStarted()
-        await manager.deleteDownload(gid: gallery.gid, deleteFiles: true)
+        var changes = await manager.observeRegisteredDownloads().makeAsyncIterator()
+        _ = await changes.next()
+        let deletion = Task { await manager.deleteDownload(gid: gallery.gid, deleteFiles: true) }
+        _ = await changes.next()
         await manager.startDownload(gallery: sibling)
         #expect(try store.getDownload(gid: gallery.gid) == nil)
         #expect(await !next.hasStarted)
@@ -802,7 +840,10 @@ import EhSpider
         await next.waitUntilStarted()
         #expect(await old.observedCancellation)
         #expect(await old.didWriteLateFile)
-        #expect(!FileManager.default.fileExists(atPath: oldDirectory.path))
+        let expected: DownloadManager.DeletionOutcome = blocksRemoval
+            ? .filesRemain(recordsDeleted: 1, incompleteGalleries: 1) : .deleted(1)
+        #expect(await deletion.value == expected)
+        #expect(FileManager.default.fileExists(atPath: oldDirectory.path) == blocksRemoval)
         #expect(await listener.finished == [])
         #expect(await listener.progress == [])
         #expect(await manager.getTaskState(gid: sibling.gid) == DownloadManager.stateDownload)
@@ -935,7 +976,10 @@ import EhSpider
         await old.waitUntilStarted()
         let page = dir.appendingPathComponent("00000001.jpg")
         try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: page)
-        await manager.deleteDownload(gid: gallery.gid, deleteFiles: true)
+        var changes = await manager.observeRegisteredDownloads().makeAsyncIterator()
+        _ = await changes.next()
+        let deletion = Task { await manager.deleteDownload(gid: gallery.gid, deleteFiles: true) }
+        _ = await changes.next()
         try #require(await manager.startDownload(gallery: gallery, quality: .original) == .enqueued)
         #expect(await !new.hasStarted)
         #expect(FileManager.default.fileExists(atPath: page.path))
@@ -945,6 +989,7 @@ import EhSpider
         #expect(await reopened.getAllTasks().first?.downloadedPages == 0)
         #expect(await reopened.localGalleryDirectory(gid: gallery.gid) == nil)
         await old.allowReturn()
+        #expect(await deletion.value == .deleted(1))
         await new.waitUntilStarted()
         #expect(await old.didWriteLateFile)
         #expect(await manager.getAllTasks().first?.downloadedPages == 0)
@@ -1037,15 +1082,20 @@ import EhSpider
         try bytes.write(to: page)
         let downloads = await manager.getAllTasks()
         let task = try #require(downloads.first)
-        let removed = await manager.deleteConfirmedDownloads(matching: [gallery.gid: task.recordIdentity],
-                                                               in: root, withFiles: true)
-        #expect(removed == .deleted(1))
+        var changes = await manager.observeRegisteredDownloads().makeAsyncIterator()
+        _ = await changes.next()
+        let deletion = Task {
+            await manager.deleteConfirmedDownloads(matching: [gallery.gid: task.recordIdentity],
+                                                   in: manager.finishedDeletionRoot, withFiles: true)
+        }
+        _ = await changes.next()
         #expect(await manager.getAllTasks().isEmpty)
         #expect(try Data(contentsOf: page).count == bytes.count)
         var interim = await manager.observeStorageChanges().makeAsyncIterator()
         #expect(await interim.next() == initial)
 
         await old.allowReturn()
+        #expect(await deletion.value == .deleted(1))
         let afterCleanup = await observer.next()
         #expect(afterCleanup != nil && afterCleanup != initial)
         #expect(await interim.next() == afterCleanup)

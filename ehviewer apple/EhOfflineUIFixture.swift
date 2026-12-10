@@ -653,10 +653,17 @@ enum EhOfflineUIFixture {
         URL.temporaryDirectory.appendingPathComponent("download-batch-delete-" + $0.uuidString, isDirectory: true)
     }
 
-    private static var batchDeleteItems: [GalleryInfo]? {
-        guard let id = downloadBatchDeleteID, let offset = Int64(id.uuidString.prefix(8), radix: 16) else { return nil }
+    private nonisolated static let batchDeleteBase: Int64? = downloadBatchDeleteID.flatMap {
         // Disjoint from the other fixture ID ranges, including the generated share seeds.
-        let base = 950_000_000_000 + offset * 3
+        Int64($0.uuidString.prefix(8), radix: 16).map { 950_000_000_000 + $0 * 3 }
+    }
+
+    nonisolated static var downloadBatchBlockedRemovalGID: Int64? {
+        ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_BATCH_DELETE_FAIL"] == "1" ? batchDeleteBase : nil
+    }
+
+    private static var batchDeleteItems: [GalleryInfo]? {
+        guard let base = batchDeleteBase else { return nil }
         return ["First", "Second", "Keep"].enumerated().map { index, name in
             GalleryInfo(gid: base + Int64(index), token: "fixture", title: "Batch deletion " + name, pages: 2)
         }
@@ -1881,7 +1888,7 @@ struct EhOfflineReaderFixtureHost: View {
     var body: some View {
         Group {
             switch ready {
-            case .some(true): MainTabView()
+            case .some(true): MainTabView().ehToastHost()
             case .some(false): Text("Unable to seed offline reader fixture")
             case nil: ProgressView()
             }

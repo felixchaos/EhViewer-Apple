@@ -128,7 +128,7 @@ public actor DownloadManager {
         }
     }
 
-    private struct FileDeletion {
+    private struct FileDeletion: Hashable, Sendable {
         let gid: Int64
         let pages: Int
         let directory: URL
@@ -150,8 +150,15 @@ public actor DownloadManager {
         var transferFailed = false
     }
     private var backgroundRun: BackgroundRun?
-    private var pendingFileDeletion: FileDeletion?
+    // One transfer holds the file-writing slot. Identical requests share a
+    // cleanup receipt; different confirmed roots are not conflated.
+    private var pendingFileDeletions: [FileDeletion: [CheckedContinuation<Bool, Never>]] = [:]
+
+    private func hasPendingFileDeletion(gid: Int64) -> Bool {
+        pendingFileDeletions.keys.contains { $0.gid == gid }
+    }
     private let database: EhDatabase
+    private let removeGalleryDirectory: @Sendable (URL) throws -> Void
     private nonisolated let directoryOverride: URL?
     private let isApplicationActive: @MainActor @Sendable () -> Bool
     private let makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)?
@@ -185,8 +192,14 @@ public actor DownloadManager {
     }
 
     #if targetEnvironment(simulator)
-    @_spi(OfflineFixtures) public init(listener: DownloadListener, fixtureDirectory: URL) {
-        self.init(directory: fixtureDirectory, listener: listener)
+    @_spi(OfflineFixtures) public init(listener: DownloadListener, fixtureDirectory: URL,
+                                      blockedRemovalGID: Int64? = nil) {
+        self.init(directory: fixtureDirectory, listener: listener, removeGalleryDirectory: { folder in
+            if let blockedRemovalGID, folder.lastPathComponent.hasPrefix("\(blockedRemovalGID)-") {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try FileManager.default.removeItem(at: folder)
+        })
     }
     #endif
 
@@ -201,13 +214,15 @@ public actor DownloadManager {
             false
             #endif
         },
-        makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)? = nil
+        makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)? = nil,
+        removeGalleryDirectory: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     ) {
         self.database = database
         self.listener = listener
         self.directoryOverride = directory
         self.makeTransfer = makeTransfer
         self.isApplicationActive = isApplicationActive
+        self.removeGalleryDirectory = removeGalleryDirectory
         // 确保下载目录存在
         var dir = downloadDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -390,7 +405,7 @@ public actor DownloadManager {
             var ids = Set(try database.getAllDownloads().map(\.gid))
             ids.formUnion(downloadQueue.map { $0.gallery.gid })
             if let gid = runner?.attempt.gid { ids.insert(gid) }
-            if let gid = pendingFileDeletion?.gid { ids.insert(gid) }
+            ids.formUnion(pendingFileDeletions.keys.map(\.gid))
             return ids
         } catch {
             throw DownloadMaintenanceError.libraryUnavailable
@@ -462,7 +477,7 @@ public actor DownloadManager {
     }
 
     private func retainedDownloadConflicts(with gallery: GalleryInfo, quality: DownloadQuality) throws -> Bool {
-        if pendingFileDeletion?.gid == gallery.gid { return false }
+        if hasPendingFileDeletion(gid: gallery.gid) { return false }
         let directory = galleryDirectory(gid: gallery.gid, title: gallery.bestTitle)
         // A retired transfer can still finish writing. Use only the same
         // proven policy until that runner has drained.
@@ -642,32 +657,33 @@ public actor DownloadManager {
 
     public enum DeletionOutcome: Equatable, Sendable {
         case deleted(Int)
+        case filesRemain(recordsDeleted: Int, incompleteGalleries: Int)
         case stale
         case failed
     }
 
     @discardableResult
-    public func deleteDownload(gid: Int64, deleteFiles: Bool = false) -> DeletionOutcome {
+    public func deleteDownload(gid: Int64, deleteFiles: Bool = false) async -> DeletionOutcome {
         guard let task = downloadQueue.first(where: { $0.gallery.gid == gid }) else { return .stale }
-        return commitDeletion([task], withFiles: deleteFiles, root: finishedDeletionRoot)
+        return await commitDeletion([task], withFiles: deleteFiles, root: finishedDeletionRoot)
     }
 
     /// Delete only the same completed tasks shown for confirmation.
     @discardableResult
-    public func deleteFinishedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL) -> DeletionOutcome {
-        deleteConfirmedDownloads(matching: identities, in: confirmedRoot, withFiles: true, onlyFinished: true)
+    public func deleteFinishedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL) async -> DeletionOutcome {
+        await deleteConfirmedDownloads(matching: identities, in: confirmedRoot, withFiles: true, onlyFinished: true)
     }
 
     /// A filter change or replacement with the same GID must not add a task
     /// to an already-confirmed deletion.
     @discardableResult
     public func deleteConfirmedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL,
-                                         withFiles: Bool) -> DeletionOutcome {
-        deleteConfirmedDownloads(matching: identities, in: confirmedRoot, withFiles: withFiles, onlyFinished: false)
+                                         withFiles: Bool) async -> DeletionOutcome {
+        await deleteConfirmedDownloads(matching: identities, in: confirmedRoot, withFiles: withFiles, onlyFinished: false)
     }
 
     private func deleteConfirmedDownloads(matching identities: [Int64: UUID], in confirmedRoot: URL,
-                                          withFiles: Bool, onlyFinished: Bool) -> DeletionOutcome {
+                                          withFiles: Bool, onlyFinished: Bool) async -> DeletionOutcome {
         let currentRoot = finishedDeletionRoot
         guard confirmedRoot.isFileURL, confirmedRoot.path == currentRoot.path else { return .stale }
         let targets = downloadQueue.filter { task in
@@ -675,10 +691,10 @@ public actor DownloadManager {
             return identities[gid] == task.recordIdentity
                 && (!onlyFinished || getTaskState(gid: gid) == Self.stateFinish)
         }
-        return commitDeletion(targets, withFiles: withFiles, root: currentRoot)
+        return await commitDeletion(targets, withFiles: withFiles, root: currentRoot)
     }
 
-    private func commitDeletion(_ targets: [DownloadTask], withFiles: Bool, root: URL) -> DeletionOutcome {
+    private func commitDeletion(_ targets: [DownloadTask], withFiles: Bool, root: URL) async -> DeletionOutcome {
         guard !targets.isEmpty else { return .stale }
         // Do not erase real files when the persistent database could not open.
         guard !withFiles || !database.isDegraded || directoryOverride != nil else { return .failed }
@@ -696,36 +712,61 @@ public actor DownloadManager {
         downloadQueue.removeAll { removed.contains($0.gallery.gid) }
         registeredDownloadsDidChange()
 
-        var removedFilesImmediately = false
-        for task in targets {
-            let gid = task.gallery.gid
-            if withFiles {
-                let title = task.gallery.bestTitle
-                let folder = root.appendingPathComponent(Self.galleryDirectoryName(gid: gid, title: title))
+        var cleanupAttempted = false
+        var incomplete = 0
+        var deferred: FileDeletion?
+        if withFiles {
+            for task in targets {
+                let gid = task.gallery.gid
+                let folder = root.appendingPathComponent(Self.galleryDirectoryName(gid: gid, title: task.gallery.bestTitle))
                 let deletion = FileDeletion(gid: gid, pages: task.gallery.pages, directory: folder)
                 if runner?.attempt.gid == gid {
-                    // Wait for all of the retired transfer's writes to drain.
-                    if pendingFileDeletion == nil { pendingFileDeletion = deletion }
+                    deferred = deletion
                 } else {
-                    removeFiles(deletion)
-                    removedFilesImmediately = true
+                    if !removeFiles(deletion) { incomplete += 1 }
+                    cleanupAttempted = true
                 }
             }
         }
-        if removedFilesImmediately { invalidateStorageSnapshot() }
+        // A failed removal may itself have removed some directory entries.
+        if cleanupAttempted { invalidateStorageSnapshot() }
         _ = closeNotificationBatchIfIdle()
         processQueue()
-        return .deleted(gids.count)
+        if let deferred {
+            // The retired transfer still owns outstanding writes. Do not
+            // report a completed removal until the drain actually finishes.
+            let removed = await withCheckedContinuation { receipt in
+                pendingFileDeletions[deferred, default: []].append(receipt)
+            }
+            if !removed { incomplete += 1 }
+        }
+        return incomplete == 0 ? .deleted(gids.count)
+            : .filesRemain(recordsDeleted: gids.count, incompleteGalleries: incomplete)
     }
 
-    private func removeFiles(_ deletion: FileDeletion) {
+    private func removeFiles(_ deletion: FileDeletion) -> Bool {
         if deletion.pages > 0 {
             // A caller supplying an isolated directory is not using the app's
             // shared read cache.
             if directoryOverride == nil { SpiderDen.clearCache(forGid: deletion.gid, pages: deletion.pages) }
         }
         // Deferred cleanup must not pick up a later Settings change.
-        try? FileManager.default.removeItem(at: deletion.directory)
+        do {
+            try removeGalleryDirectory(deletion.directory)
+            return true
+        } catch {
+            // Do not confuse permission errors with absence (fileExists also
+            // returns false for inaccessible paths). Verify the folder itself,
+            // because a missing child can also make removeItem throw.
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: deletion.directory.path)
+                return false
+            } catch let probe as CocoaError {
+                return probe.code == .fileNoSuchFile || probe.code == .fileReadNoSuchFile
+            } catch {
+                return false
+            }
+        }
     }
 
     public func getAllTasks() -> [DownloadTask] {
@@ -994,9 +1035,11 @@ public actor DownloadManager {
         runner = nil
         startQueueAfterDrain = false
         recoverForegroundAfterDrain = false
-        if let deletion = pendingFileDeletion {
-            pendingFileDeletion = nil
-            removeFiles(deletion)
+        let deferred = pendingFileDeletions
+        pendingFileDeletions.removeAll()
+        for (deletion, receipts) in deferred {
+            let removed = removeFiles(deletion)
+            for receipt in receipts { receipt.resume(returning: removed) }
         }
         // This is also the last possible write from a completed or paused
         // transfer. Do not trigger recursive scans on each loaded page.
@@ -1221,7 +1264,7 @@ public actor DownloadManager {
     ) -> Bool {
         guard !OfflineGallery.isImported(gid: gallery.gid, token: gallery.token),
               !Task.isCancelled, pageIndex >= 0, !data.isEmpty,
-              pendingFileDeletion?.gid != gallery.gid,
+              !hasPendingFileDeletion(gid: gallery.gid),
               runner?.attempt.gid != gallery.gid else { return false }
         let existingIndex = downloadQueue.firstIndex { $0.gallery.gid == gallery.gid }
         // Reader cache bytes have no download-quality provenance. Keep the
@@ -1290,7 +1333,7 @@ public actor DownloadManager {
         guard let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid && $0.gallery.token == token }),
               let dir = localGalleryDirectory(gid: gid) else { return nil }
         let task = downloadQueue[index]
-        if !Task.isCancelled, runner?.attempt.gid != gid, pendingFileDeletion?.gid != gid,
+        if !Task.isCancelled, runner?.attempt.gid != gid, !hasPendingFileDeletion(gid: gid),
            task.canResume, task.quality == nil, task.downloadedPages == task.gallery.pages,
            !DownloadFolderQuality.containsMarker(in: dir) {
             reconcileReadingSyncProgress(at: index, directory: dir)

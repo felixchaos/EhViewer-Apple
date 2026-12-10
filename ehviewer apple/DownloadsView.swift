@@ -1907,7 +1907,7 @@ struct DownloadsView: View {
     private func batchDelete(withFiles: Bool) {
         guard let request = pendingBatchDeletion else { return }
         pendingBatchDeletion = nil
-        performDeletion(request, withFiles: withFiles, exitsSelection: true)
+        performDeletion(request, withFiles: withFiles)
     }
 
     private func deleteSingle(withFiles: Bool) {
@@ -1916,8 +1916,7 @@ struct DownloadsView: View {
         performDeletion(request, withFiles: withFiles)
     }
 
-    private func performDeletion(_ request: DeletionRequest, withFiles: Bool, onlyFinished: Bool = false,
-                                 exitsSelection: Bool = false) {
+    private func performDeletion(_ request: DeletionRequest, withFiles: Bool, onlyFinished: Bool = false) {
         Task {
             let outcome = if onlyFinished {
                 await AppDownloadRuntime.manager.deleteFinishedDownloads(matching: request.targets, in: request.root)
@@ -1925,12 +1924,9 @@ struct DownloadsView: View {
                 await AppDownloadRuntime.manager.deleteConfirmedDownloads(matching: request.targets, in: request.root,
                                                                       withFiles: withFiles)
             }
-            switch outcome {
-            case .deleted:
-                if exitsSelection { exitSelectMode() }
-            case .stale, .failed:
-                outcome.reportFailure()
-            }
+            // The visible-ID observer owns pruning selection when records
+            // disappear. A delayed disk outcome must not exit a new selection.
+            outcome.reportFailure()
         }
     }
 
@@ -2280,6 +2276,8 @@ extension DownloadManager.DeletionOutcome {
     @MainActor func reportFailure() {
         switch self {
         case .deleted: break
+        case .filesRemain(_, let count):
+            EhToast.failure("已删除下载记录，\(count) 个画廊的文件未能完全删除。可在下载设置中尝试恢复。")
         case .stale: EhToast.failure("下载记录或存储位置已更改，请重新选择。")
         case .failed: EhToast.failure("无法删除下载记录。本地文件未删除。")
         }

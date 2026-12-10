@@ -2529,6 +2529,73 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(a.waitForExistence(timeout: 8))
     }
 
+    @MainActor func testFailedDownloadFileRemovalWarnsAndRestoresOriginal() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let id = UUID().uuidString
+        print("Failed download deletion fixture UUID: " + id)
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_BATCH_DELETE"] = id
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_BATCH_DELETE_FAIL"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        let target = app.staticTexts["Batch deletion First"].firstMatch
+        let other = app.staticTexts["Batch deletion Second"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+        target.press(forDuration: 0.8)
+        let delete = app.buttons["删除"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        let files = app.buttons["删除记录和文件"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        files.tap()
+        let warning = app.staticTexts["已删除下载记录，1 个画廊的文件未能完全删除。可在下载设置中尝试恢复。"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 5),
+                      "A successful database deletion must not hide a failed file removal.")
+        XCTAssertTrue(target.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(other.isHittable)
+
+        let profile = app.buttons["我的"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 6))
+        profile.tap()
+        let entry = app.buttons["settings-downloads-entry"].firstMatch
+        for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
+        XCTAssertTrue(entry.isHittable, app.debugDescription)
+        entry.tap()
+        let restore = app.buttons["恢复下载项目"].firstMatch
+        for _ in 0..<7 where !restore.isHittable { app.swipeUp() }
+        XCTAssertTrue(restore.isHittable, app.debugDescription)
+        restore.tap()
+        let restored = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 个")).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 6), app.debugDescription)
+
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
+        let downloads = try XCTUnwrap(tabs.last(where: { $0.isHittable && $0.frame.midY > app.frame.maxY * 0.83 }))
+        downloads.tap()
+        XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+        target.tap()
+        let drawn = NSPredicate { _, _ in
+            guard let image = app.screenshot().image.cgImage,
+                  let sample = image.cropping(to: CGRect(
+                    x: Int(Double(image.width) * 0.56), y: Int(Double(image.height) * 0.46),
+                    width: 1, height: 1))
+            else { return false }
+            var pixel: [UInt8] = [0, 0, 0, 0]
+            pixel.withUnsafeMutableBytes { bytes in
+                let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return Int(pixel[0]) > Int(pixel[1]) + 65 && Int(pixel[0]) > Int(pixel[2]) + 65
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: drawn, object: nil)], timeout: 8),
+                       .completed, "A restored record must display the original first image offline.")
+    }
+
     @MainActor func testBatchDownloadDeletionCancelsThenKeepsUnselectedOfflineProgress() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

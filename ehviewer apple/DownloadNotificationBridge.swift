@@ -20,7 +20,8 @@ enum AppDownloadRuntime {
     static let manager: DownloadManager = {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if let root = EhOfflineUIFixture.downloadMaintenanceRoot ?? EhOfflineUIFixture.downloadBatchDeleteRoot {
-            return DownloadManager(listener: DownloadNotificationBridge.shared, fixtureDirectory: root)
+            return DownloadManager(listener: DownloadNotificationBridge.shared, fixtureDirectory: root,
+                                   blockedRemovalGID: EhOfflineUIFixture.downloadBatchBlockedRemovalGID)
         }
         #endif
         return DownloadManager(listener: DownloadNotificationBridge.shared)
