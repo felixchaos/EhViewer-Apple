@@ -2529,6 +2529,107 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(a.waitForExistence(timeout: 8))
     }
 
+    @MainActor func testBatchDownloadDeletionCancelsThenKeepsUnselectedOfflineProgress() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        let runID = UUID().uuidString
+        // Allows a read-only check of this fixture's isolated download root.
+        print("Batch deletion fixture UUID: " + runID)
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_BATCH_DELETE"] = runID
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+
+        let first = app.staticTexts["Batch deletion First"].firstMatch
+        let second = app.staticTexts["Batch deletion Second"].firstMatch
+        let keep = app.staticTexts["Batch deletion Keep"].firstMatch
+        let pages = app.buttons["reader-pages"].firstMatch
+        let close = app.buttons["reader-close"].firstMatch
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+
+        func showPageDirectory() {
+            if !pages.isHittable { center.tap() }
+            XCTAssertTrue(pages.waitForExistence(timeout: 6), app.debugDescription)
+            pages.tap()
+        }
+        func showsBlueOriginal() -> Bool {
+            guard let image = app.screenshot().image.cgImage,
+                  let sample = image.cropping(to: CGRect(
+                    x: Int(Double(image.width) * 0.56), y: Int(Double(image.height) * 0.46),
+                    width: 1, height: 1))
+            else { return false }
+            var rgba: [UInt8] = [0, 0, 0, 0]
+            rgba.withUnsafeMutableBytes { bytes in
+                let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return Int(rgba[2]) > Int(rgba[0]) + 75 && Int(rgba[2]) > Int(rgba[1]) + 45
+        }
+
+        XCTAssertTrue(first.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(second.isHittable)
+        XCTAssertTrue(keep.isHittable)
+        keep.tap()
+        showPageDirectory()
+        let pageTwo = app.buttons["2"].firstMatch
+        XCTAssertTrue(pageTwo.waitForExistence(timeout: 6), app.debugDescription)
+        pageTwo.tap()
+        let bluePage = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in showsBlueOriginal() }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [bluePage], timeout: 8), .completed,
+                       "The retained item must display its actual second offline image before deletion.")
+        if !close.isHittable { center.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 6), app.debugDescription)
+        close.tap()
+        XCTAssertTrue(keep.waitForExistence(timeout: 8))
+
+        app.buttons["downloads-actions"].firstMatch.tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let bar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
+        let delete = bar.buttons["删除"].firstMatch
+        let historyTab = app.buttons["历史"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 6))
+        XCTAssertFalse(historyTab.isHittable)
+        first.tap()
+        second.tap()
+
+        let confirmation = app.staticTexts["确认删除 2 个下载？"].firstMatch
+        let deleteFiles = app.buttons["删除记录和文件"].firstMatch
+        delete.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), app.debugDescription)
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.19)).tap() }
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(first.exists && second.exists && keep.exists)
+        XCTAssertTrue(delete.isHittable)
+        delete.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "Cancel must preserve the same two selected items.")
+        XCTAssertTrue(deleteFiles.isHittable)
+        deleteFiles.tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(second.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(keep.isHittable)
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(historyTab.waitForExistence(timeout: 6))
+        XCTAssertTrue(historyTab.isHittable)
+
+        app.terminate()
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_BATCH_REOPEN"] = "1"
+        app.launch()
+        XCTAssertTrue(keep.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(first.exists || second.exists)
+        keep.tap()
+        let reopenedBlue = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in showsBlueOriginal() }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reopenedBlue], timeout: 8), .completed,
+                       "The original second page must still render after relaunch without reseeding.")
+        showPageDirectory()
+        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 6), app.debugDescription)
+    }
+
     @MainActor func testSingleDownloadDeletionKeepsOtherFixtureAndCanCancel() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

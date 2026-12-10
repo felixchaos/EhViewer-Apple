@@ -642,7 +642,28 @@ enum EhOfflineUIFixture {
         return downloadGroupMoveFixture ? 900010055031 : 900010000026
     }
 
+    private nonisolated static let downloadBatchDeleteID: UUID? = {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["EH_OFFLINE_UI_FIXTURE"] == "1",
+              let value = environment["EH_FIXTURE_DOWNLOAD_BATCH_DELETE"] else { return nil }
+        return UUID(uuidString: value)
+    }()
+
+    nonisolated static let downloadBatchDeleteRoot = downloadBatchDeleteID.map {
+        URL.temporaryDirectory.appendingPathComponent("download-batch-delete-" + $0.uuidString, isDirectory: true)
+    }
+
+    private static var batchDeleteItems: [GalleryInfo]? {
+        guard let id = downloadBatchDeleteID, let offset = Int64(id.uuidString.prefix(8), radix: 16) else { return nil }
+        // Disjoint from the other fixture ID ranges, including the generated share seeds.
+        let base = 950_000_000_000 + offset * 3
+        return ["First", "Second", "Keep"].enumerated().map { index, name in
+            GalleryInfo(gid: base + Int64(index), token: "fixture", title: "Batch deletion " + name, pages: 2)
+        }
+    }
+
     static var downloadSortIDs: Set<Int64>? {
+        if let batchDeleteItems { return Set(batchDeleteItems.map(\.gid)) }
         guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_SORT"] == "1" else { return nil }
         return [downloadSortCompletedID, downloadSortPausedID]
     }
@@ -736,7 +757,7 @@ enum EhOfflineUIFixture {
             AppSettings.shared.thumbSize = value
         }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_DELETE_CONFIRMATION"] == "1" ||
-            downloadGroupMoveFixture || downloadShareFixtureBase != nil {
+            downloadGroupMoveFixture || downloadShareFixtureBase != nil || downloadBatchDeleteID != nil {
             AppSettings.shared.recentDownloadLabel = nil
         }
         if downloadGroupMoveFixture {
@@ -1168,6 +1189,24 @@ enum EhOfflineUIFixture {
     ])
 
     static func seedReaderFiles() async -> Bool {
+        if let batchDeleteItems {
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_BATCH_REOPEN"] == "1" { return true }
+            let manager = AppDownloadRuntime.manager
+            UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
+            for gallery in batchDeleteItems {
+                for (page, color) in [UIColor.systemRed, UIColor.systemBlue].enumerated() {
+                    let size = CGSize(width: 120, height: 180)
+                    let image = UIGraphicsImageRenderer(size: size).image { context in
+                        color.setFill()
+                        context.fill(CGRect(origin: .zero, size: size))
+                    }
+                    guard let bytes = image.pngData() else { return false }
+                    await manager.saveWhileReading(gallery: gallery, pageIndex: page, data: bytes, extension: ".png")
+                }
+                guard await manager.getDownloadedPageCount(gid: gallery.gid) == 2 else { return false }
+            }
+            return true
+        }
         if previewRouteProbe {
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
             UserDefaults.standard.set(28, forKey: "reading_progress_\(synthetic.gid)")
