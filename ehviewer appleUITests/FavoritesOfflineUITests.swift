@@ -748,6 +748,62 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
     }
 
+    @MainActor func testDownloadPaginationStaysReachableWhenCompactTabsReturn() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launchArguments = ["-download_list_pagination", "YES"]
+        app.launch()
+        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let next = app.buttons["downloads-page-next"].firstMatch
+        let page = app.staticTexts["downloads-page-indicator"].firstMatch
+        let size = app.buttons["downloads-page-size"].firstMatch
+
+        func assertControlsAboveTabs() {
+            XCTAssertTrue(tabs.waitForExistence(timeout: 6), app.debugDescription)
+            XCTAssertTrue(next.waitForExistence(timeout: 6))
+            // Compare the real interactive frames, not just tree presence.
+            let clear = NSPredicate { _, _ in
+                next.isHittable && size.isHittable && next.frame.maxY <= tabs.frame.minY + 2
+                    && size.frame.maxY <= tabs.frame.minY + 2
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)],
+                                          timeout: 5), .completed,
+                           "The floating tab strip must not own taps on the pagination footer.")
+        }
+        assertControlsAboveTabs()
+        size.tap()
+        app.buttons["每页 100 本"].firstMatch.tap()
+        XCTAssertEqual(page.value as? String, "第 1 / 6 页")
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Pagination fixture 101"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(page.value as? String, "第 2 / 6 页")
+
+        app.buttons["downloads-actions"].firstMatch.tap()
+        app.buttons["批量操作"].firstMatch.tap()
+        let done = app.buttons["downloads-selection-done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(next.isEnabled)
+        done.tap()
+        assertControlsAboveTabs()
+        XCTAssertEqual(page.value as? String, "第 2 / 6 页")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(next.isHittable)
+        XCTAssertEqual(page.value as? String, "第 2 / 6 页")
+        XCUIDevice.shared.orientation = .portrait
+        assertControlsAboveTabs()
+        XCTAssertEqual(page.value as? String, "第 2 / 6 页")
+        size.tap()
+        app.buttons["每页 50 本"].firstMatch.tap()
+    }
+
     @MainActor func testLargeDownloadsPageSizeAndSelectionOnlyAffectCurrentPage() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -813,9 +869,15 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         selection.buttons["完成"].firstMatch.tap()
 
-        // Restore the fixture's original page-size preference for later runs.
+        // Restore the original size after the floating bar and footer have
+        // finished exchanging places. AX existence alone can precede its hit region.
+        let footerReady = NSPredicate { _, _ in menu.isHittable && menu.isEnabled }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: footerReady, object: nil)],
+                                      timeout: 6), .completed, app.debugDescription)
         menu.tap()
-        app.buttons["每页 50 本"].firstMatch.tap()
+        let restore = app.buttons["每页 50 本"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 6))
+        restore.tap()
     }
 
     @MainActor func testDisablingDownloadsPaginationShowsNoPageControls() {

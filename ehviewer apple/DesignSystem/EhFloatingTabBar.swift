@@ -68,6 +68,45 @@ extension EnvironmentValues {
     }
 }
 
+private struct EhFloatingTabBarTopKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+private extension EnvironmentValues {
+    var ehFloatingTabBarTop: CGFloat? {
+        get { self[EhFloatingTabBarTopKey.self] }
+        set { self[EhFloatingTabBarTopKey.self] = newValue }
+    }
+}
+
+private struct EhPinnedBottomControlsClearance: ViewModifier {
+    @Environment(\.ehFloatingTabBarTop) private var tabTop
+    @Environment(\.ehFloatingTabBarClearance) private var maximum
+    @State private var boundary: CGFloat?
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        let overlap = if enabled, let tabTop, let boundary {
+            min(maximum, max(0, boundary - tabTop))
+        } else {
+            CGFloat.zero
+        }
+        content
+            .padding(.bottom, overlap)
+            // Read the boundary outside the padding, so moving the controls
+            // out of the overlap cannot feed back and remove their clearance.
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { boundary = $0 }
+    }
+}
+
+extension View {
+    /// Some retained NavigationStacks extend into the tab inset. A pinned
+    /// control uses just the overlap the window's native inset did not reserve.
+    func ehKeepsPinnedBottomControlsAboveTabs(_ enabled: Bool) -> some View {
+        modifier(EhPinnedBottomControlsClearance(enabled: enabled))
+    }
+}
+
 private struct EhTabBarDriverActiveKey: EnvironmentKey {
     static let defaultValue = true
 }
@@ -516,6 +555,7 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHiddenByDestination = false
+    @State private var tabTop: CGFloat?
     @State private var occlusion = EhFloatingTabBarOcclusion()
     @State private var scrollVisibility = EhTabBarScrollVisibility()
 
@@ -533,6 +573,7 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
         let controlsObscured = tabsAreObscured
         content
             .environment(\.ehFloatingTabBarClearance, isEnabled ? reservedHeight : 0)
+            .environment(\.ehFloatingTabBarTop, compactTabsVisible ? tabTop : nil)
             .environment(\.ehTabBarScrollVisibility, enablesScrollChrome ? scrollVisibility : nil)
             .environment(\.ehFloatingTabBarOcclusion, occlusion)
             .onPreferenceChange(EhHidesTabBarKey.self) { hidden in
@@ -544,17 +585,20 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
             .onChange(of: enablesScrollChrome) { _, _ in scrollVisibility.reset() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if compactTabsVisible {
-                    if controlsObscured {
-                        // Keep scroll geometry, but remove the buttons from
-                        // both hit testing and the accessibility hierarchy.
-                        Color.clear
-                            .frame(height: reservedHeight)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    } else {
-                        EhFloatingTabBar(items: items, selection: $selection, onReselect: onReselect)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    Group {
+                        if controlsObscured {
+                            // Keep scroll geometry, but remove the buttons from
+                            // both hit testing and the accessibility hierarchy.
+                            Color.clear
+                                .frame(height: reservedHeight)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        } else {
+                            EhFloatingTabBar(items: items, selection: $selection, onReselect: onReselect)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                     }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { tabTop = $0 }
                 }
             }
             // 键盘弹出时不要把导航条顶起来——它应该留在原地被键盘盖住。

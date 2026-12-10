@@ -390,6 +390,9 @@ struct DownloadsView: View {
                     batchActionBar(visibleGids: visibleGids, orderedGids: orderedGids, selected: selected)
                 }
             }
+            #if os(iOS)
+            .ehKeepsPinnedBottomControlsAboveTabs(page.isPaginated && !isSelectMode)
+            #endif
             .ehCompactHeader()
             .coordinateSpace(name: DownloadManualDisplayOrder.coordinateSpace)
             .onPreferenceChange(CoverDropFrames.self) { coverDropFrames = $0 }
