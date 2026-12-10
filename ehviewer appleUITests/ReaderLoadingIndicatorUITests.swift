@@ -164,6 +164,51 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertEqual(toggle.label, "开始自动翻页")
     }
 
+    @MainActor func testAutomaticPagingPausesOnHomeAndResumesFromTheSamePage() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try openReader(mode: "horizontal", autoPage: "cadence")
+        let first = app.staticTexts["Fixture page 1"]
+        let second = app.staticTexts["Fixture page 2"]
+        let third = app.staticTexts["Fixture page 3"]
+        let fourth = app.staticTexts["Fixture page 4"]
+        let toggle = app.buttons["reader-auto-page-toggle"]
+        let reveal = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 4))
+        // Stay away longer than the next scheduled turn.
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 3))
+        XCTAssertTrue(second.exists, "Leaving the app must not commit the next page.")
+        XCTAssertFalse(third.waitForExistence(timeout: 0.65),
+                       "A turn scheduled before backgrounding must not fire on return.")
+        XCTAssertTrue(third.waitForExistence(timeout: 4), "An enabled timer should resume with a new delay.")
+
+        if !toggle.exists { reveal.tap() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        XCTAssertEqual(toggle.label, "暂停自动翻页")
+        toggle.tap()
+        XCTAssertFalse(fourth.waitForExistence(timeout: 4.6))
+        XCTAssertTrue(third.exists)
+
+        let close = app.buttons["reader-close"]
+        if !close.exists { reveal.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        close.tap()
+        let read = app.buttons["gallery-detail-read"]
+        XCTAssertTrue(read.waitForExistence(timeout: 5))
+        read.tap()
+        XCTAssertTrue(third.waitForExistence(timeout: 5))
+        if !toggle.exists { reveal.tap() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        XCTAssertEqual(toggle.label, "开始自动翻页")
+    }
+
     @MainActor func testWideVerticalAutoTurnsOnePageAndReturnsToTheSamePosition() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
