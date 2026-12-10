@@ -101,6 +101,11 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
 
     @State private var drawerWidth: CGFloat = 0
     @State private var session = RightDrawerDragSession()
+    #if os(iOS)
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.ehFloatingTabBarOcclusion) private var tabBarOcclusion
+    @State private var modalOwner = UUID()
+    #endif
 
     private static var animation: Animation { .spring(response: 0.3, dampingFraction: 0.85) }
 
@@ -112,6 +117,12 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                     drawer(width: width)
                 }
             }
+            #if os(iOS)
+            .onChange(of: isOpen && workspaceIsActive, initial: true) { _, covering in
+                tabBarOcclusion?.setObscured(covering, owner: modalOwner)
+            }
+            .onDisappear { tabBarOcclusion?.setObscured(false, owner: modalOwner) }
+            #endif
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
                 retireDrag()
                 let width = ResponsiveLayout.quickSearchDrawerWidth(in: size.width)

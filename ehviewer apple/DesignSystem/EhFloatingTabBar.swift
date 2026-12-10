@@ -30,6 +30,31 @@ struct EhHidesTabBarKey: PreferenceKey {
     }
 }
 
+/// A window's modal surfaces cover floating controls without reallocating
+/// their safe-area inset. A retired surface can remove only its own claim.
+@MainActor @Observable
+final class EhFloatingTabBarOcclusion {
+    private var owners: Set<UUID> = []
+
+    var isObscured: Bool { !owners.isEmpty }
+
+    func setObscured(_ obscured: Bool, owner: UUID) {
+        if obscured, !owners.contains(owner) { owners.insert(owner) }
+        else if !obscured, owners.contains(owner) { owners.remove(owner) }
+    }
+}
+
+private struct EhFloatingTabBarOcclusionKey: EnvironmentKey {
+    static let defaultValue: EhFloatingTabBarOcclusion? = nil
+}
+
+extension EnvironmentValues {
+    var ehFloatingTabBarOcclusion: EhFloatingTabBarOcclusion? {
+        get { self[EhFloatingTabBarOcclusionKey.self] }
+        set { self[EhFloatingTabBarOcclusionKey.self] = newValue }
+    }
+}
+
 private struct EhFloatingTabBarClearanceKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
@@ -491,20 +516,25 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHiddenByDestination = false
+    @State private var occlusion = EhFloatingTabBarOcclusion()
     @State private var scrollVisibility = EhTabBarScrollVisibility()
 
     // The wide shell has no floating tabs, but Browse still uses this
     // visibility owner for its search row and category controls.
     private var enablesScrollChrome: Bool { !voiceOverEnabled }
+    private var tabsAreObscured: Bool { obscuresControls || occlusion.isObscured }
     private var shouldHide: Bool {
         !isEnabled || isHiddenByDestination || (enablesScrollChrome && scrollVisibility.hiddenOwner != nil)
     }
 
     func body(content: Content) -> some View {
+        let reservedHeight = EhSize.tabBarHeight + EhSize.tabBarBottomInset
+        let compactTabsVisible = !shouldHide
+        let controlsObscured = tabsAreObscured
         content
-            .environment(\.ehFloatingTabBarClearance,
-                         isEnabled ? EhSize.tabBarHeight + EhSize.tabBarBottomInset : 0)
+            .environment(\.ehFloatingTabBarClearance, isEnabled ? reservedHeight : 0)
             .environment(\.ehTabBarScrollVisibility, enablesScrollChrome ? scrollVisibility : nil)
+            .environment(\.ehFloatingTabBarOcclusion, occlusion)
             .onPreferenceChange(EhHidesTabBarKey.self) { hidden in
                 // A destination can hide the tab bar independently of
                 // the underlying Browse list's retained scroll/chrome state.
@@ -513,12 +543,18 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
             .onChange(of: selection) { _, _ in scrollVisibility.reset() }
             .onChange(of: enablesScrollChrome) { _, _ in scrollVisibility.reset() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !shouldHide {
-                    EhFloatingTabBar(items: items, selection: $selection, onReselect: onReselect)
-                        .opacity(obscuresControls ? 0 : 1)
-                        .accessibilityHidden(obscuresControls)
-                        .allowsHitTesting(!obscuresControls)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                if compactTabsVisible {
+                    if controlsObscured {
+                        // Keep scroll geometry, but remove the buttons from
+                        // both hit testing and the accessibility hierarchy.
+                        Color.clear
+                            .frame(height: reservedHeight)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    } else {
+                        EhFloatingTabBar(items: items, selection: $selection, onReselect: onReselect)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             }
             // 键盘弹出时不要把导航条顶起来——它应该留在原地被键盘盖住。

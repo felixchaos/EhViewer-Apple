@@ -947,6 +947,32 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["downloads-current-label"].firstMatch.label, group)
     }
 
+    @MainActor private func selectDownloadGroup(_ button: XCUIElement, in app: XCUIApplication, count: Int? = nil) {
+        let close = app.buttons["downloads-label-close"].firstMatch
+        let historyTab = app.buttons["历史"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        XCTAssertTrue(historyTab.waitForNonExistence(timeout: 4),
+                      "A covered tab must not receive a tap meant for the drawer.")
+        let drawer = app.collectionViews.allElementsBoundByIndex.last(where: \.isHittable)
+        // Stop the drag when the finger lifts, rather than flinging through
+        // a reused fixture's many labels and tapping a still-moving row.
+        for _ in 0..<15 where !button.isHittable {
+            let from = drawer?.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.82))
+            if let to = drawer?.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.23)) {
+                from?.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.18)
+            }
+        }
+        XCTAssertTrue(button.isHittable, app.debugDescription)
+        if let count { XCTAssertTrue(button.label.hasSuffix(count.formatted()), app.debugDescription) }
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.5)).tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), app.debugDescription)
+        let downloadsTab = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND selected == true", "下载")).firstMatch
+        XCTAssertTrue(downloadsTab.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(historyTab.waitForExistence(timeout: 4))
+        XCTAssertTrue(historyTab.isHittable)
+    }
+
     @MainActor func testDownloadLabelDeleteConfirmsAndMovesTaskToDefaultWithoutRemovingDownload() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -963,9 +989,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         let label = "Other Fixture Label"
         XCTAssertTrue(member.waitForExistence(timeout: 8), app.debugDescription)
         open.tap()
-        app.buttons["downloads-label-custom-\(label)"].firstMatch.tap()
+        let group = app.buttons["downloads-label-custom-\(label)"].firstMatch
+        selectDownloadGroup(group, in: app)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
-        XCTAssertFalse(other.exists)
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
         open.tap()
         app.buttons["downloads-manage-labels"].firstMatch.tap()
 
@@ -973,7 +1000,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         let swipeDelete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除"])).firstMatch
         let alert = app.alerts["删除下载标签"].firstMatch
         func showConfirmation() {
-            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+            let manager = app.collectionViews.allElementsBoundByIndex.last(where: \.isHittable)
+            for _ in 0..<12 where !row.isHittable { manager?.swipeUp(velocity: .slow) }
+            XCTAssertTrue(row.isHittable, app.debugDescription)
             if !swipeDelete.isHittable { row.swipeLeft() }
             XCTAssertTrue(swipeDelete.waitForExistence(timeout: 4), app.debugDescription)
             swipeDelete.tap()
@@ -1021,9 +1050,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         defaultMenu.tap()
         app.buttons[source].firstMatch.tap()
         open.tap()
-        app.buttons["downloads-label-custom-\(source)"].firstMatch.tap()
+        let sourceGroup = app.buttons["downloads-label-custom-\(source)"].firstMatch
+        selectDownloadGroup(sourceGroup, in: app)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
-        XCTAssertFalse(other.exists)
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
         let tag = list.cells.containing(.staticText, identifier: "Crown Other Label").firstMatch
             .buttons["gallery-row-tag-character:ice crown"]
         XCTAssertTrue(tag.waitForExistence(timeout: 5))
@@ -1039,7 +1069,9 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         func rename(_ name: String) {
             let sourceRow = app.buttons["manage-download-label-\(source)"].firstMatch
-            XCTAssertTrue(sourceRow.waitForExistence(timeout: 5), app.debugDescription)
+            let manager = app.collectionViews.allElementsBoundByIndex.last(where: \.isHittable)
+            for _ in 0..<12 where !sourceRow.isHittable { manager?.swipeUp(velocity: .slow) }
+            XCTAssertTrue(sourceRow.isHittable, app.debugDescription)
             sourceRow.tap()
             let alert = app.alerts["重命名标签"].firstMatch
             XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
@@ -1060,13 +1092,13 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
         XCTAssertEqual(pinned.label, updated)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
-        XCTAssertFalse(other.exists)
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
         app.buttons["workspace-back"].firstMatch.tap()
         let group = app.staticTexts["downloads-current-label"].firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         XCTAssertEqual(group.label, updated)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
-        XCTAssertFalse(other.exists)
+        XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
         actions.tap()
         XCTAssertTrue(defaultMenu.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(defaultMenu.label.contains(updated), defaultMenu.label)
@@ -2409,15 +2441,92 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["downloads-label-open"].firstMatch.tap()
         let filter = app.buttons["downloads-label-custom-Batch move fixture group"].firstMatch
         let close = app.buttons["downloads-label-close"].firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 6))
-        let drawerList = lists.element(boundBy: lists.count - 1)
-        for _ in 0..<12 where !filter.isHittable { drawerList.swipeUp(velocity: .fast) }
-        XCTAssertTrue(filter.isHittable, app.debugDescription)
-        XCTAssertTrue(filter.label.hasSuffix("2"), app.debugDescription)
-        filter.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        selectDownloadGroup(filter, in: app, count: 2)
         XCTAssertTrue(a.exists)
         XCTAssertTrue(b.exists)
+        // The group record and the downloaded originals have independent
+        // lifetimes. Removing a group must not remove its locally saved pages.
+        let groupName = "Batch move fixture group"
+        let open = app.buttons["downloads-label-open"].firstMatch
+        open.tap()
+        app.buttons["downloads-manage-labels"].firstMatch.tap()
+        let row = app.buttons["manage-download-label-\(groupName)"].firstMatch
+        let deletion = app.alerts["删除下载标签"].firstMatch
+        let swipeDelete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除"])).firstMatch
+        func showDeletion() {
+            XCTAssertTrue(row.waitForExistence(timeout: 6), app.debugDescription)
+            let manager = app.collectionViews.allElementsBoundByIndex.last(where: \.isHittable)
+            for _ in 0..<12 where !row.isHittable { manager?.swipeUp(velocity: .fast) }
+            XCTAssertTrue(row.isHittable)
+            if !swipeDelete.isHittable { row.swipeLeft() }
+            XCTAssertTrue(swipeDelete.waitForExistence(timeout: 5), app.debugDescription)
+            swipeDelete.tap()
+            XCTAssertTrue(deletion.waitForExistence(timeout: 5))
+        }
+        showDeletion()
+        deletion.buttons["取消"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        showDeletion()
+        deletion.buttons["删除标签"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+        app.buttons["download-label-manager-done"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 6))
+        open.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertFalse(filter.exists)
+        app.buttons["downloads-label-default"].firstMatch.tap()
+        XCTAssertTrue(a.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(b.exists)
+
+        app.terminate()
+        // Relaunch without reseeding the gallery, disk pages, or the group.
+        for key in ["EH_FIXTURE_LOCAL_READER", "EH_FIXTURE_DOWNLOAD_SORT", "EH_FIXTURE_DOWNLOAD_GROUP_MOVE"] {
+            app.launchEnvironment.removeValue(forKey: key)
+        }
+        app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 8), app.debugDescription)
+        open.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertFalse(filter.exists)
+        let defaultGroup = app.buttons["downloads-label-default"].firstMatch
+        XCTAssertTrue(defaultGroup.waitForExistence(timeout: 6))
+        if defaultGroup.isSelected { close.tap() } else { defaultGroup.tap() }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), app.debugDescription)
+        // This dedicated test simulator retains many synthetic rows from
+        // prior workflows. Use the actual persisted Default group and search.
+        app.buttons["downloads-search-open"].firstMatch.tap()
+        let search = app.textFields["downloads-search-field"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        search.tap()
+        search.typeText("Batch move")
+        app.buttons["downloads-search-apply"].firstMatch.tap()
+        XCTAssertTrue(a.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(b.exists)
+        a.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let current = app.staticTexts["reader-seek-current-page"].firstMatch
+        if !current.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap() }
+        XCTAssertTrue(current.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(current.label, "1")
+        XCTAssertEqual(app.staticTexts["reader-seek-last-page"].firstMatch.label, "3")
+        func firstPageIsRed() -> Bool {
+            guard let image = app.screenshot().image.cgImage,
+                  let sample = image.cropping(to: CGRect(
+                    x: Int(Double(image.width) * 0.65), y: Int(Double(image.height) * 0.43),
+                    width: 1, height: 1)) else { return false }
+            var rgba: [UInt8] = [0, 0, 0, 0]
+            rgba.withUnsafeMutableBytes { bytes in
+                let context = CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            // The first actual offline fixture page is red. A blank canvas,
+            // stale item cover, or network placeholder cannot pass this.
+            return Int(rgba[0]) > Int(rgba[1]) + 60 && Int(rgba[0]) > Int(rgba[2]) + 60
+        }
+        XCTAssertTrue(firstPageIsRed(), "The original offline page must render after relaunch.")
+        app.buttons["reader-close"].tap()
+        XCTAssertTrue(a.waitForExistence(timeout: 8))
     }
 
     @MainActor func testSingleDownloadDeletionKeepsOtherFixtureAndCanCancel() {
