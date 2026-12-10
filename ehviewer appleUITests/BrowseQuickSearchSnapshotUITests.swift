@@ -37,16 +37,34 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", keyword, "订阅")).firstMatch
         XCTAssertFalse(saved.exists, "This execution must save its own query, not find an older fixture.")
         save.tap()
-        func revealSaved() {
+        func revealSaved() throws -> XCUICoordinate {
             let list = app.collectionViews["quick-search-records"].firstMatch
             XCTAssertTrue(list.waitForExistence(timeout: 6), app.debugDescription)
-            for _ in 0..<10 {
-                if saved.exists, saved.isHittable { return }
-                list.swipeUp(velocity: .fast)
+            for _ in 0..<14 {
+                if saved.exists {
+                    // XCUI's inferred hit point can reject a visible row in
+                    // the former floating-tab inset. Tap its visible content
+                    // with the same screen coordinate a finger would use.
+                    let visible = saved.frame.intersection(list.frame).intersection(app.frame)
+                    if visible.width > 44, visible.height > 42 {
+                        let origin = app.frame.origin
+                        return app.coordinate(withNormalizedOffset: .zero)
+                            .withOffset(CGVector(dx: visible.midX - origin.x, dy: visible.midY - origin.y))
+                    }
+                }
+                let towardTop = saved.exists && !saved.frame.isEmpty && saved.frame.midY < list.frame.minY + 12
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: towardTop ? 0.28 : 0.78))
+                let to = list.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: towardTop ? 0.78 : 0.28))
+                from.press(forDuration: 0.08, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.18)
             }
-            XCTFail("The newly saved query did not appear in the shared catalog.")
+            let proof = XCTAttachment(screenshot: app.screenshot())
+            proof.name = "Saved-search drawer geometry"
+            proof.lifetime = .keepAlways
+            add(proof)
+            let missing: XCUICoordinate? = nil
+            return try XCTUnwrap(missing, "Saved query is not reachable. List: \(list.frame); row: \(saved.frame). \(app.debugDescription)")
         }
-        revealSaved()
+        _ = try revealSaved()
 
         // The Home drawer is a different Browse source, in the same app run.
         let close = app.buttons["gallery-right-drawer-close"].firstMatch
@@ -57,14 +75,13 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         try XCTUnwrap(home).tap()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openDrawer(in: app)
-        revealSaved()
+        _ = try revealSaved()
 
         app.terminate()
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openDrawer(in: app)
-        revealSaved()
-        saved.tap()
+        try revealSaved().tap()
         XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Global fixture result"].exists)
     }

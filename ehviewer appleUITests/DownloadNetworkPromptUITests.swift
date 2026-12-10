@@ -247,6 +247,16 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
         let downloadTab = try XCTUnwrap(tabs.last(where: { $0.isHittable && $0.frame.midY > app.frame.maxY * 0.83 }))
         downloadTab.tap()
+        // The restoration does not change the user's last group filter.
+        // Select All so prior workflows cannot conceal this restored row.
+        let groups = app.buttons["downloads-label-open"].firstMatch
+        XCTAssertTrue(groups.waitForExistence(timeout: 6), app.debugDescription)
+        groups.tap()
+        let allGroups = app.buttons["downloads-label-all"].firstMatch
+        let closeGroups = app.buttons["downloads-label-close"].firstMatch
+        XCTAssertTrue(allGroups.waitForExistence(timeout: 5))
+        if allGroups.isSelected { closeGroups.tap() } else { allGroups.tap() }
+        XCTAssertTrue(closeGroups.waitForNonExistence(timeout: 6))
         let restored = app.staticTexts["Later maintenance fixture \(suffix)"].firstMatch
         XCTAssertTrue(restored.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Earlier maintenance fixture \(suffix)"].firstMatch.exists)
