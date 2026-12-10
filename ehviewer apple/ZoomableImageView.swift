@@ -107,6 +107,7 @@ struct ZoomableImageView: UIViewRepresentable {
         scrollView.fixturePage = fixturePage
         #endif
 
+        scrollView.installViewportTouchSurface()
         let imageView = ReaderZoomArtworkView(artwork: artwork)
         imageView.tag = 1001
         scrollView.addSubview(imageView)
@@ -388,6 +389,16 @@ class ZoomableScrollView: UIScrollView {
         bounces = zoomScale <= minimumZoomScale + 0.01
     }
 
+    /// Give fitted margins the same UIKit content hit path as the artwork,
+    /// without extending the zoomed image or owning another gesture.
+    private let viewportTouchSurface = UIView()
+
+    func installViewportTouchSurface() {
+        viewportTouchSurface.isAccessibilityElement = false
+        viewportTouchSurface.accessibilityElementsHidden = true
+        insertSubview(viewportTouchSurface, at: 0)
+    }
+
     /// 已关联的父级 pan 手势 (用于 require(toFail:) 去重)
     private weak var linkedParentPan: UIPanGestureRecognizer?
 
@@ -417,6 +428,9 @@ class ZoomableScrollView: UIScrollView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
+        defer {
+            if viewportTouchSurface.frame != bounds { viewportTouchSurface.frame = bounds }
+        }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         defer { refreshFixtureProbe() }
         #endif

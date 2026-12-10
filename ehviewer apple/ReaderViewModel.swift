@@ -1721,7 +1721,7 @@ class ReaderViewModel {
         let key = decodedCacheKey(for: index, source: .local(url))
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if let mode = EhOfflineUIFixture.readerLoadingMode, mode != "spread-wide-page",
+        if let mode = EhOfflineUIFixture.readerLoadingMode, mode != "spread-wide-page", !EhOfflineUIFixture.mixedPageLayout,
            gallery == EhOfflineUIFixture.synthetic.gid {
             // Deliberately hold a real local image read at two repeatable phases.
             do { try await Task.sleep(for: .seconds(5)) } catch { return }

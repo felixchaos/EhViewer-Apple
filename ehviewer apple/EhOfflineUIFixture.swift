@@ -204,17 +204,18 @@ enum EhOfflineUIFixture {
     }()
     static let readerLoadingMode: String? = {
         guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_LOADING"],
-              ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "vertical", "horizontal"].contains(mode) else { return nil }
+              ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "mixed-page-layout", "vertical", "horizontal"].contains(mode) else { return nil }
         return mode
     }()
+    static let mixedPageLayout = readerLoadingMode == "mixed-page-layout"
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: fixedScaleFixture ? 900010000152 : artworkPlacementFixture ? 900010000151 : gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: mixedPageLayout ? 900010000153 : fixedScaleFixture ? 900010000152 : artworkPlacementFixture ? 900010000151 : gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
-        pages: autoPageFixture ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
+        pages: autoPageFixture || mixedPageLayout ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
     static let galleryInfoMode: String? = {
         guard enabled else { return nil }
@@ -1303,7 +1304,7 @@ enum EhOfflineUIFixture {
             UserDefaults.standard.set(1, forKey: progressKey)
         } else if tallVolumeFixture {
             UserDefaults.standard.set(2, forKey: progressKey)
-        } else if readerLoadingMode?.hasPrefix("spread") == true || ProcessInfo.processInfo.environment["EH_FIXTURE_SAVED_READER_PAGE"] == "1" {
+        } else if readerLoadingMode?.hasPrefix("spread") == true || mixedPageLayout || ProcessInfo.processInfo.environment["EH_FIXTURE_SAVED_READER_PAGE"] == "1" {
             UserDefaults.standard.set(1, forKey: progressKey)
         } else {
             UserDefaults.standard.removeObject(forKey: progressKey)
@@ -1331,10 +1332,12 @@ enum EhOfflineUIFixture {
                           category: .misc, rating: 4, pages: 2)
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)
         for page in 0..<completed.pages {
-            let color: UIColor = [.systemRed, .systemBlue, .systemGreen][page % 3]
+            let color: UIColor = mixedPageLayout
+                ? [.systemRed, .systemBlue, .systemGreen, .systemPurple, .systemOrange][page]
+                : [.systemRed, .systemBlue, .systemGreen][page % 3]
             let placementSample = (artworkPlacementFixture && page == 0) || (fixedScaleFixture && page < 2)
             let height: CGFloat = (verticalGestureFixture || horizontalTallPanFixture) ? 520 : (tallVolumeFixture && page == 2 ? 1_440 : 180)
-            let width: CGFloat = placementSample ? 540 : (readerLoadingMode == "spread-wide-page" && page == 1 ? 280 : 120)
+            let width: CGFloat = placementSample ? 540 : ((readerLoadingMode == "spread-wide-page" || mixedPageLayout) && page == 1 ? 280 : 120)
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height))
             let image = renderer.image { ctx in
                 if placementSample {

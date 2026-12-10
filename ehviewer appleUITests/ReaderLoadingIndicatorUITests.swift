@@ -1130,6 +1130,110 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed)
     }
 
+    @MainActor func testMixedPageSpreadKeepsBothNeighborsAndExactPageAcrossRotation() throws {
+        try checkMixedPageSpread(legacy: false)
+    }
+
+    @MainActor func testMixedPageSpreadAcceptsMarginSwipesOnLegacyGesturePath() throws {
+        try checkMixedPageSpread(legacy: true)
+    }
+
+    @MainActor private func checkMixedPageSpread(legacy: Bool) throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try openReader(mode: "mixed-page-layout", splitCenter: true, legacy: legacy, fit: true)
+        let wide = "reader-drawn-page-2"
+        let pair = "reader-drawn-spread"
+        let last = "reader-drawn-page-5"
+
+        func expectCenter(_ identifier: String) {
+            let item = app.descendants(matching: .any)[identifier].firstMatch
+            let centered = NSPredicate { _, _ in
+                item.exists && item.frame.contains(CGPoint(x: app.frame.midX, y: app.frame.midY))
+            }
+            let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: centered, object: nil)], timeout: 8)
+            if result != .completed {
+                let screenshot = XCTAttachment(screenshot: app.screenshot())
+                screenshot.name = "Mixed layout expected " + identifier
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            }
+            XCTAssertEqual(result, .completed, "Expected centered artwork: " + identifier)
+        }
+
+        func drag(next: Bool) {
+            // Start clear of the system's Back edge and the bottom reader bar.
+            // At these coordinates the fitted pair and final portrait page
+            // begin in their black margin, not inside their encoded image.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: next ? 0.83 : 0.17, dy: 0.48))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: next ? 0.17 : 0.83, dy: 0.48))
+            start.press(forDuration: 0.07, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+
+        let pages = app.buttons["reader-pages"].firstMatch
+        let close = app.buttons["reader-close"].firstMatch
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.53))
+
+        func openDirectory() {
+            if !pages.isHittable { center.tap() }
+            XCTAssertTrue(pages.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(pages.isHittable, app.debugDescription)
+            pages.tap()
+        }
+
+        expectCenter(wide)
+        drag(next: true)
+        expectCenter(pair)
+        drag(next: true)
+        expectCenter(last)
+        drag(next: false)
+        expectCenter(pair)
+
+        // Select the second member of the pair, not just the spread anchor.
+        openDirectory()
+        let fourth = app.buttons["4"].firstMatch
+        XCTAssertTrue(fourth.waitForExistence(timeout: 6))
+        fourth.tap()
+        expectCenter(pair)
+
+        XCUIDevice.shared.orientation = .portrait
+        let portraitOnPurpleFourthPage = NSPredicate { _, _ in
+            guard app.frame.width < app.frame.height,
+                  let image = app.screenshot().image.cgImage,
+                  let sample = image.cropping(to: CGRect(
+                    x: Int(Double(image.width) * 0.56), y: Int(Double(image.height) * 0.46),
+                    width: 1, height: 1)) else { return false }
+            var pixel: [UInt8] = [0, 0, 0, 0]
+            pixel.withUnsafeMutableBytes { bytes in
+                let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                    bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return Int(pixel[0]) > Int(pixel[1]) + 45 && Int(pixel[2]) > Int(pixel[1]) + 85
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: portraitOnPurpleFourthPage,
+                                                                      object: nil)], timeout: 8),
+                       .completed, "Portrait must render page four, not the paired anchor at page three.")
+        openDirectory()
+        XCTAssertTrue(app.navigationBars["跳转到第 4 页"].waitForExistence(timeout: 6))
+        fourth.tap()
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        expectCenter(pair)
+        drag(next: false)
+        expectCenter(wide)
+        if !close.isHittable { center.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        close.tap()
+        let read = app.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        read.tap()
+        expectCenter(wide)
+        openDirectory()
+        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 6))
+    }
+
     @MainActor func testCloseDuringLoadingAndReopenResumesWithoutStaleProgress() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
