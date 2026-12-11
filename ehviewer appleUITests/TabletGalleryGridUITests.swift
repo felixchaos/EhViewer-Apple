@@ -108,7 +108,7 @@ final class TabletGalleryGridUITests: XCTestCase {
             anchor.isHittable && abs(anchor.frame.minY - scroll.frame.minY - widePosition) <= 26
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [narrowAnchor], timeout: 6), .completed,
-                       "Missing \(visibleAnchor.0) at previous relative Y \(widePosition); actual \(anchor.frame.minY - scroll.frame.minY).")
+                       "Missing \(visibleAnchor.0) at previous relative Y \(widePosition); actual \(anchor.frame.minY - scroll.frame.minY). scroll \(scroll.frame) wide \(viewport) \(app.debugDescription)")
 
         XCUIDevice.shared.orientation = .landscapeLeft
         let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width >= 800 }, object: nil)

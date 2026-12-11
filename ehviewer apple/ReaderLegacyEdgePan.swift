@@ -19,12 +19,23 @@ enum ReaderLegacyGesturePath {
     }
 }
 
-/// Edge of the visible content pane, which can end before the hosting view
-/// on a notched landscape phone or before a neighboring pane in a split view.
+/// The edge strip's band in `view`: `edgeWidth` in from the visible content pane's edge (the
+/// pane can end before the hosting view on a notched landscape phone, or before a neighboring
+/// pane in a split view) and, where the pane reaches the window's safe area, on through the
+/// inset to the screen edge, as DrawerLayout's edge sits at the window edge.
 @MainActor
-func safeInteractionBounds(of view: UIView) -> CGRect {
+func edgeStrip(of view: UIView, leading: Bool, edgeWidth: CGFloat) -> CGRect {
     guard let window = view.window else { return view.bounds }
-    return view.bounds.intersection(view.convert(window.safeAreaLayoutGuide.layoutFrame, from: window))
+    let safe = view.convert(window.safeAreaLayoutGuide.layoutFrame, from: window)
+    let screen = view.convert(window.bounds, from: window)
+    let pane = view.bounds.intersection(safe)
+    guard !pane.isEmpty else { return .null }
+    if leading {
+        let start = view.bounds.minX <= safe.minX + 1 ? screen.minX : pane.minX
+        return CGRect(x: start, y: pane.minY, width: pane.minX + edgeWidth - start, height: pane.height)
+    }
+    let end = view.bounds.maxX >= safe.maxX - 1 ? screen.maxX : pane.maxX
+    return CGRect(x: pane.maxX - edgeWidth, y: pane.minY, width: end - pane.maxX + edgeWidth, height: pane.height)
 }
 
 /// Attaches a directional edge recognizer only within the represented view.
@@ -32,6 +43,7 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
     let leading: Bool
     let edgeWidth: CGFloat
     let enabled: Bool
+    /// Measure the strip from the safe area's edge, and take the inset past it too.
     var limitsToWindowSafeArea = false
     let onChange: (UIPanGestureRecognizer) -> Void
 
@@ -119,17 +131,20 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         /// a recognizer sees only touches inside its view, and SwiftUI may draw the pane in a
         /// branch beside this background. Measured at points along the strip.
         private func edgeTarget(in window: UIWindow) -> UIView? {
-            let viewport = convert(bounds, to: window)
-            let pane = limitsToWindowSafeArea
-                ? viewport.intersection(window.safeAreaLayoutGuide.layoutFrame) : viewport
-            guard !pane.isEmpty else { return nil }
-            let inset = min(edgeWidth, pane.width) / 2
-            let x = leading ? pane.minX + inset : pane.maxX - inset
+            let strip = convert(limitsToWindowSafeArea ? edgeStrip(of: self, leading: leading, edgeWidth: edgeWidth)
+                                                       : bounds, to: window)
+            guard !strip.isNull, !strip.isEmpty else { return nil }
+            let inset = min(edgeWidth, strip.width) / 2
+            // Both ends of a strip that runs into the inset: the touch there must reach the target too.
+            let xs = limitsToWindowSafeArea ? [strip.minX + 1, strip.maxX - 1]
+                : [leading ? strip.minX + inset : strip.maxX - inset]
             var target: UIView? = superview
-            for fraction in [0.25, 0.5, 0.75] {
-                let point = CGPoint(x: x, y: pane.minY + pane.height * fraction)
-                guard let hit = window.hitTest(point, with: nil) else { continue }
-                while let view = target, view !== window, !hit.isDescendant(of: view) { target = view.superview }
+            for x in xs {
+                for fraction in [0.25, 0.5, 0.75] {
+                    let point = CGPoint(x: x, y: strip.minY + strip.height * fraction)
+                    guard let hit = window.hitTest(point, with: nil) else { continue }
+                    while let view = target, view !== window, !hit.isDescendant(of: view) { target = view.superview }
+                }
             }
             guard let target, target !== window, target.isUserInteractionEnabled else { return nil }
             return target
@@ -139,9 +154,12 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             let point = touch.location(in: self)
-            let pane = limitsToWindowSafeArea ? safeInteractionBounds(of: self) : bounds
-            return window != nil && pane.contains(point)
-                && (leading ? point.x < pane.minX + edgeWidth : point.x >= pane.maxX - edgeWidth)
+            guard window != nil else { return false }
+            if limitsToWindowSafeArea {
+                return edgeStrip(of: self, leading: leading, edgeWidth: edgeWidth).contains(point)
+            }
+            return bounds.contains(point)
+                && (leading ? point.x < bounds.minX + edgeWidth : point.x >= bounds.maxX - edgeWidth)
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

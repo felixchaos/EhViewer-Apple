@@ -1,62 +1,60 @@
 import XCTest
 
 final class StandaloneGalleryOptionsUITests: XCTestCase {
+    /// GalleryListScene STATE_SEARCH: the panel changes nothing until its search FAB runs, and
+    /// ← keeps the panel's state for next time (Android keeps the SearchLayout view). After a
+    /// search the panel starts from the applied request.
     @MainActor func testPushedListOnlyStagesOptionsOnApply() {
         let app = openPushedList()
         let original = app.staticTexts["Synthetic Gallery"].firstMatch
         let four = app.staticTexts["Synthetic rating 4"].firstMatch
         let five = app.staticTexts["Synthetic rating 5"].firstMatch
-        let sheet = app.navigationBars["搜索选项"]
 
-        openOptions(in: app)
+        app.openListSearchPanel()
         app.switches["advanced-search-enable"].firstMatch.tap()
         let minimumRating = app.buttons["advanced-search-minimum-rating"].firstMatch
         reveal(minimumRating, in: app)
         minimumRating.tap()
         chooseRating(2, next: 4, in: app)
-        sheet.buttons["应用"].tap()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
-        leaveSearchFocus(in: app)
-        XCTAssertTrue(original.isHittable, "Apply on a standalone list must not submit a request.")
+        app.exitListSearch()
+        XCTAssertTrue(app.topScene.descendants(matching: .any)["search-layout"].waitForNonExistence(timeout: 5))
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: original)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed,
+                       "Leaving the panel must not submit a request. \(app.debugDescription)")
         XCTAssertFalse(four.exists)
-        submit(in: app)
-        XCTAssertTrue(four.waitForExistence(timeout: 8))
 
-        openOptions(in: app)
-        chooseRating(4, next: 5, in: app)
-        sheet.buttons["取消"].tap()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
-        submit(in: app)
+        app.openListSearchPanel()
+        reveal(app.advancedRating(4), in: app)
+        app.runListSearch()
         XCTAssertTrue(four.waitForExistence(timeout: 8))
-        XCTAssertFalse(five.exists)
+        XCTAssertFalse(app.topScene.descendants(matching: .any)["search-layout"].exists)
 
-        openOptions(in: app)
+        app.openListSearchPanel()
         chooseRating(4, next: 5, in: app)
-        let grabberArea = sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.10))
-        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.92))
-        grabberArea.press(forDuration: 0.05, thenDragTo: bottom)
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        app.exitListSearch()
         submit(in: app)
         XCTAssertTrue(four.waitForExistence(timeout: 8))
-        XCTAssertFalse(five.exists, "Swipe dismissal must not retain the draft.")
-        openOptions(in: app)
+        XCTAssertFalse(five.exists, "A keyword search keeps the applied options, not the panel's draft.")
+        app.openListSearchPanel()
         reveal(app.advancedRating(4), in: app)
         XCTAssertFalse(app.advancedRating(5).exists)
-        sheet.buttons["取消"].tap()
+        app.exitListSearch()
     }
 
     @MainActor func testPushedListUsesSharedDownloadAndFavoritePickers() {
         let app = openPushedList()
         let row = app.galleryRow(titled: "Synthetic Gallery")
-        let downloadPicker = app.navigationBars["下载到"]
+        // The download page (DownloadSetupView), Android's download-label dialog as a page.
+        let downloadPage = app.buttons["download-setup-back"].firstMatch
         let favoritePicker = app.navigationBars["选择收藏夹"]
 
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-download"].firstMatch.tap()
-        XCTAssertTrue(downloadPicker.waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["Fixture download label"].firstMatch.exists)
-        downloadPicker.buttons["取消"].tap()
-        XCTAssertTrue(downloadPicker.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(downloadPage.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.buttons["Fixture download label"].firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+        downloadPage.tap()
+        XCTAssertTrue(downloadPage.waitForNonExistence(timeout: 5))
 
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-favorite"].firstMatch.tap()
@@ -117,11 +115,6 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         return app
     }
 
-    @MainActor private func openOptions(in app: XCUIApplication) {
-        app.openListSearchPanel()
-        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
-    }
-
     @MainActor private func chooseRating(_ current: Int, next: Int, in app: XCUIApplication) {
         let rating = app.advancedRating(current)
         reveal(rating, in: app)
@@ -132,11 +125,6 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         if !element.isHittable { app.swipeUp() }
         XCTAssertTrue(element.waitForExistence(timeout: 5))
-    }
-
-    @MainActor private func leaveSearchFocus(in app: XCUIApplication) {
-        let exit = app.topScene.buttons["search-bar-exit"].firstMatch
-        if exit.isHittable { exit.tap() }
     }
 
     /// Resubmits the list's keyword from the SearchBar, as Android's search state does.

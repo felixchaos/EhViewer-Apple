@@ -19,19 +19,15 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
         // Android (GLS:589-592): the search panel presets 订阅搜索 in Subscriptions;
         // choosing 一般搜索 there searches the whole site.
-        let options = openAdvanced(in: app)
+        app.openListSearchPanel()
         let subscription = app.buttons["advanced-search-mode-1"].firstMatch
         let normal = app.buttons["advanced-search-mode-0"].firstMatch
         XCTAssertTrue(normal.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(subscription.isSelected)
         reveal(normal, in: app)
         normal.tap()
-        app.buttons["advanced-search-query-open"].tap()
-        let query = app.textFields["advanced-search-query-field"]
-        XCTAssertTrue(query.waitForExistence(timeout: 5))
-        query.typeText("offlineparity")
-        app.buttons["advanced-search-return-to-options"].tap()
-        options.buttons["应用"].tap()
+        app.typeInListSearchField("offlineparity")
+        app.runListSearch()
         XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(gallery(named: "Scoped fixture result", in: app).exists)
     }
@@ -97,24 +93,21 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let card = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         let anchor = card.frame
-        let options = openAdvanced(in: app)
-        let entry = app.buttons["advanced-search-query-open"]
-        entry.tap()
-        let field = app.textFields["advanced-search-query-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("draft")
-        let clear = app.buttons["advanced-search-query-clear"]
+        // The panel replaces the list in place (GalleryListScene ViewTransition); the ✕ clears
+        // the typed text and ← returns to the list where it was.
+        let panel = app.openListSearchPanel()
+        XCTAssertTrue(app.staticTexts["advanced-search-normal-title"].isHittable)
+        app.typeInListSearchField("draft")
+        let field = app.topScene.textFields["browse-query-field"].firstMatch
+        let clear = app.topScene.buttons["search-bar-clear"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
         clear.tap()
-        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
-        field.typeText("kept")
-        app.buttons["advanced-search-return-to-options"].tap()
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        XCTAssertEqual(entry.label, "kept")
-        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["advanced-search-normal-title"].isHittable)
-        options.buttons["advanced-search-back"].tap()
-        XCTAssertTrue(options.waitForNonExistence(timeout: 6))
+        // An empty field reports "" (or its hint on older runtimes).
+        XCTAssertTrue([nil, "", field.placeholderValue].contains(field.value as? String))
+        app.typeInListSearchField("kept")
+        XCTAssertEqual(field.value as? String, "kept")
+        app.exitListSearch()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
@@ -126,7 +119,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
     @MainActor func testAdvancedBlankFiveStarSearchPreservesNumberedPagination() {
         continueAfterFailure = false
         let app = launch()
-        let options = openAdvanced(in: app)
+        app.openListSearchPanel()
         app.switches["advanced-search-enable"].firstMatch.tap()
         let minimum = app.buttons["advanced-search-minimum-rating"].firstMatch
         reveal(minimum, in: app)
@@ -135,7 +128,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         reveal(current, in: app)
         current.tap()
         app.advancedRating(5).tap()
-        options.buttons["应用"].tap()
+        app.runListSearch()
         XCTAssertTrue(app.staticTexts["Synthetic rating 5"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Synthetic rating 5 numbered page"].waitForExistence(timeout: 8))
     }
@@ -145,7 +138,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let app = launch(chinese: true)
         app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
-        let options = openAdvanced(in: app)
+        app.openListSearchPanel()
         XCTAssertEqual(app.staticTexts["advanced-search-normal-title"].label, "普通搜索")
         let mode = app.buttons["advanced-search-mode-1"]
         XCTAssertTrue(mode.isSelected)
@@ -162,7 +155,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertEqual(from.placeholderValue, "最少")
         from.tap()
         from.typeText("17")
-        options.buttons["应用"].tap()
+        app.runListSearch()
         XCTAssertTrue(app.staticTexts["Watched open-ended page range"].waitForExistence(timeout: 8))
     }
 
@@ -177,7 +170,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
-        let options = openAdvanced(in: app)
+        let panel = app.openListSearchPanel()
         app.switches["advanced-search-enable"].firstMatch.tap()
         let pages = app.buttons["advanced-search-page-range"].firstMatch
         reveal(pages, in: app)
@@ -187,12 +180,10 @@ final class BrowseSearchScopeUITests: XCTestCase {
         from.tap()
         from.typeText("17")
 
-        let entry = app.buttons["advanced-search-query-open"]
-        XCTAssertTrue(entry.isHittable)
-        entry.tap()
-        let field = app.textFields["advanced-search-query-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        let rows = app.buttons.matching(identifier: "advanced-query-history")
+        // STATE_SEARCH_SHOW_LIST: tapping the SearchBar's field lists history and tags over the panel.
+        app.typeInListSearchField("")
+        let field = app.topScene.textFields["browse-query-field"].firstMatch
+        let rows = app.buttons.matching(identifier: "browse-query-history")
         XCTAssertTrue(rows["unrelated-history"].firstMatch.waitForExistence(timeout: 5))
         field.typeText("draft")
         XCTAssertFalse(rows["unrelated-history"].firstMatch.exists)
@@ -206,19 +197,17 @@ final class BrowseSearchScopeUITests: XCTestCase {
         rows[history].firstMatch.tap()
         XCTAssertEqual(field.value as? String, history)
         XCTAssertTrue(rows[history].firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(options.isHittable)
+        XCTAssertTrue(panel.exists)
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
         field.typeText(" ice cr")
-        let tag = app.buttons["advanced-query-tag"].firstMatch
+        let tag = app.buttons["browse-query-tag"].firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 5))
         tag.tap()
         let expected = #"draft-kept l:"english$" ice  c:"ice crown$""#
         XCTAssertEqual(field.value as? String, expected)
-        app.buttons["advanced-search-return-to-options"].tap()
-        XCTAssertEqual(entry.label, expected)
         XCTAssertEqual(from.value as? String, "17")
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
-        options.buttons["应用"].tap()
+        app.runListSearch()
         XCTAssertTrue(app.staticTexts["Only one watched draft request"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Unexpected draft request"].exists)
     }
@@ -266,7 +255,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
-        let options = openAdvanced(in: app)
+        let panel = app.openListSearchPanel()
         app.switches["advanced-search-enable"].firstMatch.tap()
         let pages = app.buttons["advanced-search-page-range"].firstMatch
         reveal(pages, in: app)
@@ -276,28 +265,25 @@ final class BrowseSearchScopeUITests: XCTestCase {
         from.tap()
         from.typeText("17")
 
-        let entry = app.buttons["advanced-search-query-open"]
-        let field = app.textFields["advanced-search-query-field"]
-        let link = app.buttons["advanced-query-link"]
+        let field = app.topScene.textFields["browse-query-field"].firstMatch
+        let link = app.buttons["browse-query-link"]
         let direct = "https://e-hentai.org/g/900010015101/a1b2c3d4e5/"
         let image = "https://exhentai.org/s/b2c3d4e5f6/900010015102-7"
-        entry.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText(direct)
+        app.typeInListSearchField(direct)
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
         XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
             .matching(NSPredicate(format: "label == %@", "Direct link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
+        // Back from the detail returns to the panel with its draft (GLS keeps STATE_SEARCH).
         app.popScene()
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        XCTAssertEqual(entry.label, direct)
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, direct)
         XCTAssertEqual(from.value as? String, "17")
-        XCTAssertFalse(field.exists)
+        XCTAssertFalse(link.exists)
 
-        entry.tap()
-        app.buttons["advanced-search-query-clear"].tap()
-        field.tap()
-        field.typeText(image)
+        app.typeInListSearchField("")
+        app.topScene.buttons["search-bar-clear"].firstMatch.tap()
+        app.typeInListSearchField(image)
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
         let retry = app.buttons["gallery-link-retry"]
@@ -307,15 +293,14 @@ final class BrowseSearchScopeUITests: XCTestCase {
             .matching(NSPredicate(format: "label == %@", "Resolved link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
         XCTAssertFalse(retry.exists)
         app.popScene()
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        XCTAssertEqual(entry.label, image)
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, image)
         XCTAssertEqual(from.value as? String, "17")
-        XCTAssertFalse(field.exists)
+        XCTAssertFalse(link.exists)
 
-        entry.tap()
-        app.buttons["advanced-search-query-clear"].tap()
-        app.buttons["advanced-search-return-to-options"].tap()
-        options.buttons["应用"].tap()
+        app.typeInListSearchField("")
+        app.topScene.buttons["search-bar-clear"].firstMatch.tap()
+        app.runListSearch()
         XCTAssertTrue(app.staticTexts["Watched open-ended page range"].waitForExistence(timeout: 8))
     }
 
@@ -342,13 +327,6 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(origin.waitForExistence(timeout: 6))
         XCTAssertTrue(origin.isHittable)
         XCTAssertFalse(link.exists)
-    }
-
-    @MainActor @discardableResult private func openAdvanced(in app: XCUIApplication) -> XCUIElement {
-        app.openListSearchPanel()
-        let options = app.navigationBars["搜索选项"]
-        XCTAssertTrue(options.waitForExistence(timeout: 6), app.debugDescription)
-        return options
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {

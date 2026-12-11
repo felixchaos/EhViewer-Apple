@@ -32,7 +32,7 @@ struct GalleryListView: View {
     private var canUseMacBrowseCommands: Bool {
         guard macBrowseVisible, workspaceIsActive,
               macCommandGate.allows(), browsePageVisible, !embeddedFavorites else { return false }
-        return !showAdvancedSearch && !showQuickSearch && !showTagSelector
+        return !searchPanelShown && !showQuickSearch && !showTagSelector
             && selectionBindings?.isSelecting.wrappedValue != true
     }
 
@@ -59,18 +59,12 @@ struct GalleryListView: View {
     @Environment(\.galleryViewportSize) private var galleryViewport
     @Environment(\.ehSceneChrome) private var sceneChrome
     @Environment(\.ehSceneNavigation) private var sceneNavigation
+    @Environment(\.ehWorkspaceBackRequest) private var workspaceBackRequest
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
-    @State private var listReflow = LibraryReflowPosition()
-    @State private var pendingListRestoration: LibraryReflowPosition.Restoration?
-    @State private var wideListDetail: WideListDetailAnchor?
-
-    private struct WideListDetailAnchor {
-        let gid: Int64
-        let originalColumns: Int
-        var dismissedAt: TimeInterval?
-    }
+    /// The card list's scroll-position anchor, kept across column reflows (EhReflowAnchor).
+    @State private var listAnchor: Int64?
     #endif
     @State private var needsSiteRefresh = false
     private var workspaceRoute: TagWorkspaceRoute?
@@ -79,11 +73,12 @@ struct GalleryListView: View {
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     @State private var viewModel = GalleryListViewModel()
     @State private var showQuickSearch = false
-    @State private var showAdvancedSearch = false
-    #if os(iOS)
-    @State private var showBrowseAdvancedSearch = false
-    @State private var browseAdvancedQuery = ""
-    #endif
+    /// GalleryListScene STATE_SEARCH / STATE_SEARCH_SHOW_LIST: while the SearchBar searches,
+    /// the SearchLayout panel takes the list's place (the SearchBar's + opens it).
+    @State private var searchPanelShown = false
+    /// The panel's own state. Like Android's SearchLayout view it outlives ←, until a search
+    /// is applied; the next panel then starts from the applied request.
+    @State private var searchPanelDraft: AdvancedSearchState?
     @State private var showTagSelector = false
     @State private var advancedSearch = AdvancedSearchState()
     @State private var selectedQuickSearch: QuickSearchRecord?
@@ -471,6 +466,8 @@ struct GalleryListView: View {
         #endif
     }
 
+    private var keyboardDoneToolbar: KeyboardDoneToolbar { KeyboardDoneToolbar(isShown: isSearchFocused) }
+
     @ViewBuilder
     private var compactListBody: some View {
         VStack(spacing: 0) {
@@ -496,8 +493,10 @@ struct GalleryListView: View {
         // Favorites owns the trailing edge for its categories and fast scroller.
         if case .favorites = effectiveMode { return false }
         // GalleryListScene.onExpand locks both drawers while the FAB column is open.
-        return browsePageVisible && workspaceIsActive && !showBrowseAdvancedSearch && !showAdvancedSearch
-            && !showTagSelector && !isSearchFocused && !isFabExpanded
+        // SearchBar STATE_SEARCH_LIST (typing, suggestions) locks them too (GLS:1863-1868);
+        // the panel without the keyboard does not.
+        let typing = isSearchFocused && (!searchPanelShown || searchFieldHasFocus)
+        return browsePageVisible && workspaceIsActive && !showTagSelector && !typing && !isFabExpanded
             && selectionBindings?.isSelecting.wrappedValue != true
         #else
         true
@@ -553,33 +552,9 @@ struct GalleryListView: View {
             .toolbar(browseSource != nil ? .hidden : .visible, for: .navigationBar)
             #endif
             .toolbar { galleryToolbar }
-            #if os(iOS)
-            .toolbar {
-                // Only for this list's own search field: a retained list under another scene would
-                // otherwise put 完成 over every keyboard in the window (dialogs included).
-                if isSearchFocused {
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button("完成") { isSearchFocused = false }
-                    }
-                }
-            }
-            #endif
-            // 整屏覆盖而不是贴在搜索栏下方的小浮层：
-            // 聚焦时列表内容与用户无关，让面板完全接管
-
+            .modifier(keyboardDoneToolbar)
             .modifier(quickSearchDrawer)
-            #if os(iOS)
-            .fullScreenCover(isPresented: $showBrowseAdvancedSearch) {
-                browseAdvancedSearchPage
-            }
-            #endif
-            .sheet(isPresented: $showAdvancedSearch) {
-                advancedSearchSheet
-            }
-            .sheet(isPresented: $showTagSelector) {
-                TagSelectorView { pickSearchTag($0) }
-            }
+            .modifier(searchPresentations)
             .onChange(of: selectedQuickSearch) { _, newValue in
                 if let search = newValue {
                     applyQuickSearch(search)
@@ -636,26 +611,9 @@ struct GalleryListView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { galleryToolbar }
-        #if os(iOS)
-        .toolbar {
-            // Only for this list's own search field: a retained list under another scene would
-            // otherwise put 完成 over every keyboard in the window (dialogs included).
-            if isSearchFocused {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完成") { isSearchFocused = false }
-                }
-            }
-        }
-        #endif
-
+        .modifier(keyboardDoneToolbar)
         .modifier(quickSearchDrawer)
-        .sheet(isPresented: $showAdvancedSearch) {
-            advancedSearchSheet
-        }
-        .sheet(isPresented: $showTagSelector) {
-            TagSelectorView { pickSearchTag($0) }
-        }
+        .modifier(searchPresentations)
         .onChange(of: selectedQuickSearch) { _, newValue in
             if let search = newValue {
                 applyQuickSearch(search)
@@ -750,73 +708,12 @@ struct GalleryListView: View {
 
     private func responsiveGalleryList(showJpn: Bool, isBatchSelecting: Bool) -> some View {
         let metrics = detailMetrics(width: listPaneWidth, size: detailCardWidth)
-        return ScrollViewReader { proxy in
-            cardList(showJpn: showJpn, isBatchSelecting: isBatchSelecting, metrics: metrics)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
-                    guard width > 0, abs(width - listPaneWidth) >= 1 else { return }
-                    let previous = detailMetrics(width: listPaneWidth, size: detailCardWidth).columns
-                    let next = detailMetrics(width: width, size: detailCardWidth).columns
-                    if listPaneWidth > 0, previous != next {
-                        retainListPosition(wasWide: previous > 1)
-                    }
-                    listPaneWidth = width
-                }
-                .onChange(of: detailCardWidth) { old, new in
-                    let previous = detailMetrics(width: listPaneWidth, size: old).columns
-                    let next = detailMetrics(width: listPaneWidth, size: new).columns
-                    if previous != next { retainListPosition(wasWide: previous > 1) }
-                }
-                .onChange(of: viewModel.galleries.first?.gid) { _, _ in
-                    pendingListRestoration = nil
-                    listReflow.clearFallback()
-                }
-                .onChange(of: workspaceIsActive) { wasActive, isActive in
-                    // A detail scene covering this list closed (the scene stack's counterpart
-                    // of the stack destination below being cleared).
-                    guard opensScenes, !wasActive, isActive, var anchor = wideListDetail,
-                          anchor.dismissedAt == nil else { return }
-                    anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
-                    wideListDetail = anchor
-                    if metrics.columns != anchor.originalColumns {
-                        retainListPosition(wasWide: true)
-                    }
-                }
-                .onChange(of: selectedGridDestination?.gallery.gid) { old, current in
-                    guard current == nil, let old, var anchor = wideListDetail, anchor.gid == old else { return }
-                    anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
-                    wideListDetail = anchor
-                    if metrics.columns != anchor.originalColumns {
-                        retainListPosition(wasWide: true)
-                    }
-                }
-                .task(id: selectedGridDestination == nil ? pendingListRestoration?.id : nil) {
-                    guard selectedGridDestination == nil, let request = pendingListRestoration else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, pendingListRestoration?.id == request.id else { return }
-                    proxy.scrollTo(request.gid, anchor: request.anchor)
-                    pendingListRestoration = nil
-                }
-        }
-    }
-
-    private func retainListPosition(wasWide: Bool) {
-        if let anchor = wideListDetail,
-           ProcessInfo.processInfo.systemUptime - (anchor.dismissedAt ?? .infinity) < 1.2,
-           viewModel.galleries.contains(where: { $0.gid == anchor.gid }) {
-            pendingListRestoration = .init(gid: anchor.gid, anchor: .center)
-        } else {
-            pendingListRestoration = listReflow.restore(fromWide: wasWide, orderedGids: viewModel.galleries.map(\.gid))
-        }
-    }
-
-    private func openListDetail(_ gallery: GalleryInfo, columns: Int) {
-        wideListDetail = .init(gid: gallery.gid, originalColumns: columns)
-        showGallery(galleryDestination(gallery))
-    }
-
-    private func captureListViewport(_ viewport: CGRect) {
-        let wide = detailMetrics(width: viewport.width, size: detailCardWidth).columns > 1
-        listReflow.setViewport(viewport, wide: wide, minimumWideWidth: nil)
+        return cardList(showJpn: showJpn, isBatchSelecting: isBatchSelecting, metrics: metrics)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                if width > 0, abs(width - listPaneWidth) >= 1 { listPaneWidth = width }
+            }
+            // A new request starts at its top.
+            .onChange(of: viewModel.galleries.first?.gid) { _, _ in listAnchor = nil }
     }
 
     /// The RecyclerView of `item_gallery_list` cards: 2dp card margins, `gallery_list_margin_*`
@@ -848,24 +745,26 @@ struct GalleryListView: View {
                                    onRequestFavorite: toggleFavorite, onTagTap: searchTag)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .onTapGesture { tapCard(gallery, columns: metrics.columns, isBatchSelecting: isBatchSelecting) }
+                        .onTapGesture { tapCard(gallery, isBatchSelecting: isBatchSelecting) }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("gallery-list-card-\(gallery.gid)")
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .accessibilityAction(named: Text(isBatchSelecting ? "选择" : "查看详情")) {
-                            tapCard(gallery, columns: metrics.columns, isBatchSelecting: isBatchSelecting)
+                            tapCard(gallery, isBatchSelecting: isBatchSelecting)
                         }
-                        .modifier(LibraryReflowSample(gid: gallery.gid, wide: metrics.columns > 1, position: listReflow))
                         .id(gallery.gid)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, metrics.inset)
                 .padding(.vertical, 4)
                 galleryScrollPagination
             }
             .background(EhColor.windowBackground)
         }
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { captureListViewport($0) }
+        // RecyclerView keeps its anchor child when the columns change (GalleryAdapterNew.setType).
+        .scrollPosition(id: $listAnchor, anchor: .top)
+        .ehReflowAnchor($listAnchor, width: listPaneWidth, lastID: viewModel.galleries.last?.gid)
         .accessibilityIdentifier("gallery-responsive-list")
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
@@ -877,9 +776,9 @@ struct GalleryListView: View {
         .modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
     }
 
-    private func tapCard(_ gallery: GalleryInfo, columns: Int, isBatchSelecting: Bool) {
+    private func tapCard(_ gallery: GalleryInfo, isBatchSelecting: Bool) {
         guard isBatchSelecting, let selection = selectionBindings?.selected else {
-            openListDetail(gallery, columns: columns)
+            showGallery(galleryDestination(gallery))
             return
         }
         Haptics.tap()
@@ -1134,26 +1033,9 @@ struct GalleryListView: View {
             }
         }
         .toolbar { galleryToolbar }
-        #if os(iOS)
-        .toolbar {
-            // Only for this list's own search field: a retained list under another scene would
-            // otherwise put 完成 over every keyboard in the window (dialogs included).
-            if isSearchFocused {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完成") { isSearchFocused = false }
-                }
-            }
-        }
-        #endif
-
+        .modifier(keyboardDoneToolbar)
         .modifier(quickSearchDrawer)
-        .sheet(isPresented: $showAdvancedSearch) {
-            advancedSearchSheet
-        }
-        .sheet(isPresented: $showTagSelector) {
-            TagSelectorView { pickSearchTag($0) }
-        }
+        .modifier(searchPresentations)
         .onChange(of: selectedQuickSearch) { _, newValue in
             if let search = newValue {
                 applyQuickSearch(search)
@@ -1207,14 +1089,57 @@ struct GalleryListView: View {
             // SearchBar or FAB: the scene has one of each, like Android's single scene.
             EhListSceneFrame(isChromeHidden: hidesBrowseChrome, isFabExpanded: $isFabExpanded,
                              fabItems: listFabItems, showsFab: showsListFab && browsePageVisible,
-                             content: content) {
+                             content: { searchStateContent(content) }) {
                 if browsePageVisible { searchCard }
             }
-            // The card leaves with the page, so its search state is ended here.
-            .onChange(of: browsePageVisible && workspaceIsActive) { _, active in
-                if !active { isSearchFocused = false }
+            // selectSearchFab: the search FAB replaces the primary one while searching.
+            .overlay(alignment: .bottomTrailing) {
+                if isSearchFocused && browsePageVisible {
+                    EhSearchFab { searchPanelShown ? applySearchPanel() : submitSearch() }
+                }
+            }
+            .animation(reduceBrowseMotion ? nil : .easeInOut(duration: EhFabMetrics.animation),
+                       value: isSearchFocused && browsePageVisible)
+            // A retained source that leaves the screen takes its search state with it. A scene
+            // opened on top (a gallery link from the suggestions) keeps it, as Android's does.
+            .onChange(of: browsePageVisible) { _, visible in
+                if !visible { isSearchFocused = false }
+            }
+            // onBackPressed: SEARCH_SHOW_LIST returns to SEARCH, the other search states to NORMAL.
+            .ehWorkspaceLocalBack(isSearchFocused && browsePageVisible)
+            .onChange(of: workspaceBackRequest) { _, _ in
+                guard workspaceIsActive, browsePageVisible, isSearchFocused else { return }
+                if searchPanelShown && searchFieldHasFocus {
+                    searchFieldHasFocus = false
+                } else {
+                    exitSearch()
+                }
             }
         }
+    }
+
+    /// ViewTransition between the list (0) and the SearchLayout (1). The list stays mounted
+    /// under the panel so it comes back at the same scroll position.
+    @ViewBuilder
+    private func searchStateContent<Content: View>(_ content: () -> Content) -> some View {
+        let showsPanel = isSearchFocused && searchPanelShown && browsePageVisible
+        ZStack {
+            content()
+                .opacity(showsPanel ? 0 : 1)
+                .allowsHitTesting(!showsPanel)
+                .accessibilityHidden(showsPanel)
+                .ehSuspendTabBarDriver(showsPanel)
+            if showsPanel {
+                SearchLayout(state: searchPanelDraftBinding, onImageSearch: showImageSearchUnavailable,
+                             onTagSelector: { showTagSelector = true })
+            }
+        }
+    }
+
+    /// The SearchBar's ←: back to the list with the applied keyword (GLS onClickLeftIcon).
+    private func exitSearch() {
+        isSearchFocused = false
+        restoreAppliedSearchField()
     }
 
     /// The SearchBar title (GalleryListScene.getSuitableTitleForUrlBuilder).
@@ -1254,31 +1179,42 @@ struct GalleryListView: View {
                 isSearchFocused = true
                 searchFieldHasFocus = true
             },
-            onRestingAction: {
-                isFabExpanded = false
-                if workspaceRoute?.origin.cloudSlot != nil {
-                    EhToast.failure("收藏夹搜索仅支持标题和标签等关键词")
-                } else {
-                    openAdvancedSearch()
-                }
-            },
-            onExitEditing: {
-                isSearchFocused = false
-                restoreAppliedSearchField()
-            },
+            onRestingAction: { openSearchPanel() },
+            onExitEditing: { exitSearch() },
             onClear: { viewModel.editQuery(.init(tokens: [], text: "")) },
             field: { searchCardField },
             below: { searchCardSuggestions }
         )
         .onChange(of: isSearchFocused) { _, focused in
-            searchFieldHasFocus = focused
-            if focused { viewModel.loadSearchHistory() }
+            if focused {
+                viewModel.loadSearchHistory()
+            } else {
+                searchFieldHasFocus = false
+                searchPanelShown = false
+            }
         }
     }
 
     @ViewBuilder
     private var searchCardField: some View {
         if browsePageVisible && workspaceIsActive {
+            HStack(spacing: 4) {
+                // The hint leads with a magnifier 1.25 × the text size (GalleryListScene hint span).
+                if viewModel.queryDraft.text.isEmpty && viewModel.queryDraft.tokens.isEmpty {
+                    Image("v_magnify_x24")
+                        .resizable()
+                        .frame(width: 19, height: 19)
+                        .foregroundStyle(EhColor.textTertiary)
+                        .accessibilityHidden(true)
+                }
+                searchCardTextField
+            }
+        } else {
+            Color.clear.frame(height: 24).accessibilityHidden(true)
+        }
+    }
+
+    private var searchCardTextField: some View {
             EhTokenSearchField(
                 text: Binding(
                     get: { viewModel.queryDraft.text },
@@ -1300,19 +1236,17 @@ struct GalleryListView: View {
                 ),
                 // The field exists only after a tap on the title asked for it.
                 allowsProgrammaticFocus: true,
-                onSubmit: { submitSearch() }
+                onSubmit: { searchPanelShown ? applySearchPanel() : submitSearch() }
             )
             .frame(height: 24)
-        } else {
-            Color.clear.frame(height: 24).accessibilityHidden(true)
-        }
     }
 
     /// Android SearchBar suggestions: they drop out of the card over the list
     /// (a gallery link, then search history, then tag completions).
     @ViewBuilder
     private var searchCardSuggestions: some View {
-        if isSearchFocused {
+        // SearchBar STATE_SEARCH_LIST: title entry, or the panel's field while typing.
+        if isSearchFocused && (!searchPanelShown || searchFieldHasFocus) {
             EhHairline()
             ScrollView {
                 GalleryQuerySuggestionRows(
@@ -1328,8 +1262,9 @@ struct GalleryListView: View {
                                                   text: GallerySearchQuery.insertingSuggestion($0, into: draft.text)))
                     },
                     onOpenLink: { link in
-                        isSearchFocused = false
-                        restoreAppliedSearchField()
+                        // SuggestionClick: SEARCH_SHOW_LIST collapses to SEARCH with its draft,
+                        // SIMPLE_SEARCH returns to NORMAL (GLS:1995-2003).
+                        if searchPanelShown { searchFieldHasFocus = false } else { exitSearch() }
                         openSearchLink(link)
                     }
                 )
@@ -1463,7 +1398,7 @@ struct GalleryListView: View {
             if browseSource != nil || usesBrowseRowNavigation, !isSearchFocused {
                 if workspaceRoute?.origin.cloudSlot == nil {
                     Button {
-                        openAdvancedSearch()
+                        openSearchPanel()
                     } label: {
                         Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
                             .labelStyle(.iconOnly)
@@ -1579,6 +1514,7 @@ struct GalleryListView: View {
         case .legacy(let saved), .snapshot(let saved): preset = saved
         }
         isSearchFocused = false
+        searchPanelDraft = nil
         if workspaceRoute != nil {
             let filters = preset.hasSavedFilters ? preset.initialFilters : viewModel.appliedFilters
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: preset.query, applying: filters))
@@ -1661,58 +1597,108 @@ struct GalleryListView: View {
         downloadSetup?(DownloadSetupRequest(galleries: [gallery]))
     }
 
-    private func openAdvancedSearch() {
-        viewModel.loadSearchHistory()
-        #if os(iOS)
-        if onSearchSubmit != nil {
-            browseAdvancedQuery = viewModel.queryDraft.submittedQuery
-            isSearchFocused = false
-            restoreAppliedSearchField()
-            showBrowseAdvancedSearch = true
+    /// The SearchBar's +: STATE_SEARCH, the field without the keyboard over the SearchLayout
+    /// (GLS onClickRightIcon; SearchBar.setState only requests focus).
+    private func openSearchPanel() {
+        guard browsePageVisible && workspaceIsActive else { return }
+        isFabExpanded = false
+        if workspaceRoute?.origin.cloudSlot != nil {
+            EhToast.failure("收藏夹搜索仅支持标题和标签等关键词")
             return
         }
+        if searchPanelDraft == nil { searchPanelDraft = searchPanelSeed }
+        searchPanelShown = true
+        #if os(iOS)
+        isSearchFocused = true
+        searchFieldHasFocus = false
         #endif
-        showAdvancedSearch = true
     }
 
-    #if os(iOS)
-    private var browseAdvancedSearchPage: some View {
-        GalleryAdvancedSearchSheet(initialState: .init(filters: initialSavedSearch?.initialFilters
-                                          ?? (searchesSubscriptions ? .subscriptionSearch : .init())),
-                                   validatingQuery: browseAdvancedQuery, editsQuery: true, historyModel: viewModel,
-                                   linkDestination: galleryDestination) { applied, query in
-            viewModel.addSearchToHistory(query)
-            onSearchSubmit?(GalleryBrowseSearch(query: query, applying: applied.appliedListFilters))
+    /// What the panel shows before it is edited: the applied request (GLS:589-592 presets the
+    /// mode from it). A browse source opens a separate results list, so it starts from its scope.
+    private var searchPanelSeed: AdvancedSearchState {
+        if workspaceRoute != nil { return .init(filters: viewModel.appliedFilters) }
+        if onSearchSubmit != nil {
+            return .init(filters: initialSavedSearch?.initialFilters
+                         ?? (searchesSubscriptions ? .subscriptionSearch : .init()))
         }
+        return advancedSearch
+    }
+
+    private var searchPanelDraftBinding: Binding<AdvancedSearchState> {
+        Binding(get: { searchPanelDraft ?? searchPanelSeed }, set: { searchPanelDraft = $0 })
+    }
+
+    /// onApplySearch in STATE_SEARCH: the request is formatted from the panel and the keyword
+    /// (SearchLayout.formatListUrlBuilder), then the scene returns to NORMAL.
+    private func applySearchPanel() {
+        let draft = searchPanelDraft ?? searchPanelSeed
+        let query = ListUrlBuilder.sanitizeKeyword(viewModel.queryDraft.submittedQuery)
+        let search = GalleryBrowseSearch(query: query, applying: draft.appliedListFilters)
+        searchPanelDraft = nil
+        searchPanelShown = false
+        isSearchFocused = false
+        viewModel.addSearchToHistory(query)
+        if workspaceRoute != nil {
+            viewModel.applyQuickSearchSnapshot(search)
+        } else if let onSearchSubmit {
+            restoreAppliedSearchField()
+            onSearchSubmit(search)
+        } else {
+            drawerTag = nil
+            standalonePreset = nil
+            advancedSearch = draft
+            viewModel.performSearch(query: query, filters: search.initialFilters)
+        }
+    }
+
+    /// TagSelectorActivity's result replaces the search text and is applied at once (GLS:503-521).
+    private func applyTagSelection(_ tags: [String]) {
+        guard !tags.isEmpty else { return }
+        if searchPanelShown {
+            viewModel.editQuery(.init(tokens: [], text: tags.joined(separator: " ")))
+            applySearchPanel()
+        } else {
+            tags.forEach(pickSearchTag)
+        }
+    }
+
+    /// Android switches the panel to ImageSearchLayout (pick an image, similarity / cover-only /
+    /// expunged options). iOS has no image search from a picked file yet, only from a gallery's
+    /// cover in detail.
+    private func showImageSearchUnavailable() {
+        EhToast.info("iOS 版暂不支持图片搜索")
+    }
+
+    private var searchPresentations: SearchPresentations<AnyView> {
+        SearchPresentations(showsTagSelector: $showTagSelector, showsPanelSheet: $searchPanelShown,
+                            onTags: applyTagSelection) {
+            #if os(macOS)
+            AnyView(macSearchPanel)
+            #else
+            AnyView(EmptyView())
+            #endif
+        }
+    }
+
+    #if os(macOS)
+    /// macOS has no SearchBar card to search in place, so the panel is a sheet there.
+    private var macSearchPanel: some View {
+        NavigationStack {
+            SearchLayout(state: searchPanelDraftBinding, onImageSearch: showImageSearchUnavailable,
+                         onTagSelector: { showTagSelector = true })
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { searchPanelShown = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("搜索") { applySearchPanel() }
+                    }
+                }
+        }
+        .frame(minWidth: 420, minHeight: 520)
     }
     #endif
-
-    @ViewBuilder private var advancedSearchSheet: some View {
-        let query = viewModel.queryDraft.submittedQuery
-        if workspaceRoute != nil {
-            GalleryAdvancedSearchSheet(initialState: .init(filters: viewModel.appliedFilters),
-                                       validatingQuery: query) { applied, _ in
-                let filters = applied.appliedListFilters
-                isSearchFocused = false
-                viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: filters))
-            }
-        } else if let onSearchSubmit {
-            GalleryAdvancedSearchSheet(initialState: .init(filters: initialSavedSearch?.initialFilters
-                                             ?? (searchesSubscriptions ? .subscriptionSearch : .init())),
-                                       validatingQuery: query) { applied, _ in
-                let filters = applied.appliedListFilters
-                isSearchFocused = false
-                restoreAppliedSearchField()
-                onSearchSubmit(GalleryBrowseSearch(query: query, applying: filters))
-            }
-        } else {
-            GalleryAdvancedSearchSheet(initialState: advancedSearch) { applied, _ in
-                advancedSearch = applied
-                // Standalone settings stay draft until a search is submitted.
-                // Paging must continue with the previously applied options.
-            }
-        }
-    }
 
     /// Only already-applied saved options cross the browse route. Ordinary
     /// searches keep their previous behavior and advanced-form rules.
@@ -1741,6 +1727,7 @@ struct GalleryListView: View {
 
     private func submitSearch(_ query: String, fullSite: Bool = false) {
         isSearchFocused = false
+        searchPanelDraft = nil
         viewModel.addSearchToHistory(query)
         if workspaceRoute != nil {
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: viewModel.appliedFilters))
@@ -1780,6 +1767,7 @@ struct GalleryListView: View {
                 drawerTag = tag
                 standalonePreset = nil
                 advancedSearch = .init()
+                searchPanelDraft = nil
                 isSearchFocused = false
                 viewModel.applyDrawerTag(tag)
                 showQuickSearch = false
@@ -1801,7 +1789,7 @@ struct GalleryListView: View {
                    isPushed || isEmbedded || isRegularWidth,
                    workspaceRoute?.origin.cloudSlot == nil {
                     Button {
-                        openAdvancedSearch()
+                        openSearchPanel()
                     } label: {
                         Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
                             .labelStyle(.iconOnly)
@@ -1864,13 +1852,7 @@ struct GalleryListView: View {
                 onRemoveHistory: { viewModel.removeSearchHistory($0) },
                 onPickHistory: { viewModel.editQuery(.init(tokens: [], text: $0)) },
                 onOpenTagSelector: { showTagSelector = true },
-                onOpenAdvancedSearch: {
-                    if workspaceRoute?.origin.cloudSlot != nil {
-                        EhToast.failure("收藏夹搜索仅支持标题和标签等关键词")
-                    } else {
-                        openAdvancedSearch()
-                    }
-                },
+                onOpenAdvancedSearch: { openSearchPanel() },
                 onOpenQuickSearch: { showQuickSearch = true },
                 isAdvancedActive: advancedSearch.isEnabled,
                 onSearchFullSite: searchesSubscriptions && onSearchSubmit != nil && !viewModel.queryDraft.submittedQuery.isEmpty
@@ -2326,37 +2308,47 @@ private extension AdvancedSearchState {
     }
 }
 
-/// Each presentation owns a value snapshot. Cancel and interactive dismissal
-/// drop it without mutating the search form or the active request.
-private struct GalleryAdvancedSearchSheet: View {
-    @State private var draft: AdvancedSearchState
-    @State private var draftQuery: String
-    private let validatesQuery: Bool
-    private let editsQuery: Bool
-    private let historyModel: GalleryListViewModel?
-    private let linkDestination: ((GalleryInfo) -> WorkspaceGalleryDestination)?
-    let onApply: (AdvancedSearchState, String) -> Void
+/// The tag selector (TagSelectorActivity) and, on macOS, the search panel's sheet.
+private struct SearchPresentations<Panel: View>: ViewModifier {
+    @Binding var showsTagSelector: Bool
+    @Binding var showsPanelSheet: Bool
+    let onTags: ([String]) -> Void
+    @ViewBuilder let panel: () -> Panel
 
-    init(initialState: AdvancedSearchState, validatingQuery: String? = nil, editsQuery: Bool = false,
-         historyModel: GalleryListViewModel? = nil,
-         linkDestination: ((GalleryInfo) -> WorkspaceGalleryDestination)? = nil, onApply: @escaping (AdvancedSearchState, String) -> Void) {
-        _draft = State(initialValue: initialState)
-        _draftQuery = State(initialValue: validatingQuery ?? "")
-        validatesQuery = validatingQuery != nil
-        self.editsQuery = editsQuery
-        self.historyModel = historyModel
-        self.linkDestination = linkDestination
-        self.onApply = onApply
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showsTagSelector) {
+                TagSelectorView(confirmLabel: "搜索", onConfirm: onTags)
+            }
+            #if os(macOS)
+            .sheet(isPresented: $showsPanelSheet, content: panel)
+            #endif
     }
+}
 
-    var body: some View {
-        let needsKeyword = draft.searchMode == .uploader || draft.searchMode == .tag
-        let sanitizedQuery = ListUrlBuilder.sanitizeKeyword(draftQuery)
-        AdvancedSearchView(state: $draft, allowsApply: !needsKeyword || !validatesQuery || !sanitizedQuery.isEmpty,
-                           query: editsQuery ? $draftQuery : nil, queryHistory: historyModel?.searchHistory ?? [],
-                           onRemoveHistory: historyModel?.removeSearchHistory, linkDestination: linkDestination) { applied in
-            onApply(applied, sanitizedQuery)
+/// A Done key over the keyboard: it only hides the keyboard (the page-range fields have no
+/// return key); the SearchBar keeps its search state. Only while this list is searching: a
+/// retained list under another scene would otherwise put 完成 over every keyboard in the
+/// window (dialogs included).
+private struct KeyboardDoneToolbar: ViewModifier {
+    let isShown: Bool
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbar {
+            if isShown {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
+                    }
+                }
+            }
         }
+        #else
+        content
+        #endif
     }
 }
 

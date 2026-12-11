@@ -17,14 +17,8 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
 
         app.openListSearchPanel()
-        let options = app.navigationBars["搜索选项"]
-        XCTAssertTrue(options.waitForExistence(timeout: 6), app.debugDescription)
-        app.buttons["advanced-search-query-open"].tap()
-        let field = app.textFields["advanced-search-query-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        field.typeText(keyword)
-        app.buttons["advanced-search-return-to-options"].tap()
-        options.buttons["应用"].tap()
+        app.typeInListSearchField(keyword)
+        app.runListSearch()
         XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 8))
 
         openDrawer(in: app)

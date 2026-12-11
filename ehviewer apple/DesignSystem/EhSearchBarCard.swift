@@ -95,7 +95,8 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     @ViewBuilder
     private var leading: some View {
         if isEditing {
-            iconButton("arrow.left", label: "退出搜索", identifier: "search-bar-exit", action: onExitEditing)
+            iconButton(Image("v_arrow_left_dark_x24"), label: "退出搜索", identifier: "search-bar-exit",
+                       action: onExitEditing)
         } else {
             #if os(iOS)
             EhSceneNavigationButton(drawerDisabled: navigationDisabled)
@@ -109,23 +110,23 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     private var trailing: some View {
         if isEditing {
             if let editingAction, let onEditingAction {
-                iconButton(editingAction.symbol, label: editingAction.label,
+                iconButton(Image(systemName: editingAction.symbol), label: editingAction.label,
                            identifier: editingAction.identifier, action: onEditingAction)
             } else {
-                iconButton("xmark", label: "清除", identifier: "search-bar-clear", action: onClear)
+                iconButton(Image("v_close_dark_x24"), label: "清除", identifier: "search-bar-clear", action: onClear)
             }
         } else {
             if let restingAccessory { restingAccessory }
-            iconButton(restingAction.symbol, label: restingAction.label,
+            iconButton(Image(systemName: restingAction.symbol), label: restingAction.label,
                        identifier: restingAction.identifier, action: onRestingAction)
                 .disabled(navigationDisabled)
         }
     }
 
-    private func iconButton(_ symbol: String, label: String, identifier: String,
+    private func iconButton(_ icon: Image, label: String, identifier: String,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
+            icon
                 .font(.title3)
                 .frame(width: 48, height: 48)
                 .contentShape(Rectangle())

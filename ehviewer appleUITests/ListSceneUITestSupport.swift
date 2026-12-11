@@ -2,7 +2,7 @@ import XCTest
 
 /// Gallery lists follow Android GalleryListScene (docs/android-spec/gallery-list.md): the
 /// header is a SearchBar card showing the list's title; tapping the title turns it into the
-/// search field, and its + opens the search panel. Go to, refresh and random live in the
+/// search field, and its + opens the search panel in place of the list. Go to, refresh and random live in the
 /// FAB cluster in the bottom-right corner. The right drawer opens from the right edge.
 extension XCUIApplication {
     /// The search field of the top scene's SearchBar, entering search first when the bar
@@ -33,10 +33,35 @@ extension XCUIApplication {
     }
 
     /// Opens the search panel (categories, search mode, advanced options) with the SearchBar's +.
-    @MainActor func openListSearchPanel(file: StaticString = #filePath, line: UInt = #line) {
+    /// Android's STATE_SEARCH: the panel replaces the list under the SearchBar, which turns into
+    /// the search field, and the search FAB takes the corner.
+    @MainActor @discardableResult
+    func openListSearchPanel(file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let action = topScene.buttons["search-bar-action"].firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 8), debugDescription, file: file, line: line)
         action.tap()
+        let panel = topScene.descendants(matching: .any)["search-layout"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        return panel
+    }
+
+    /// Runs the search from the search FAB (GalleryListScene `search_fab`).
+    @MainActor func runListSearch(file: StaticString = #filePath, line: UInt = #line) {
+        let fab = topScene.buttons["search-fab"].firstMatch
+        XCTAssertTrue(fab.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        fab.tap()
+    }
+
+    /// Types into the SearchBar's field while the panel is open (STATE_SEARCH_SHOW_LIST).
+    @MainActor func typeInListSearchField(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let field = topScene.textFields["browse-query-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        }
+        let focused = topScene.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
+        XCTAssertTrue(focused.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        focused.typeText(text)
     }
 
     /// Runs one of the list's FAB actions (`go-to`, `refresh`, `random`): expands the

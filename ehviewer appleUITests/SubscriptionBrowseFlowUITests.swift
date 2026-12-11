@@ -50,34 +50,23 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         let anchorLabel = anchor.label
         let anchorY = anchor.frame.midY
 
-        app.openListSearchPanel()
-        let optionsBar = app.navigationBars["搜索选项"]
-        XCTAssertTrue(optionsBar.waitForExistence(timeout: 6))
+        // Android STATE_SEARCH: the panel takes the list's place under the SearchBar.
+        let panel = app.openListSearchPanel()
         let enable = app.switches["advanced-search-enable"].firstMatch
         let initialFilter = enable.value as? String
         enable.tap()
         let draftFilter = enable.value as? String
         XCTAssertNotEqual(draftFilter, initialFilter)
-        let queryEntry = app.buttons["advanced-search-query-open"].firstMatch
-        queryEntry.tap()
-        let draft = app.textFields["advanced-search-query-field"].firstMatch
-        XCTAssertTrue(draft.waitForExistence(timeout: 5))
-        draft.typeText("fixtureflow")
+        app.typeInListSearchField("fixtureflow")
         let suggestions = XCTAttachment(screenshot: app.screenshot())
-        suggestions.name = "Compact advanced search — editing"
+        suggestions.name = "Compact search panel — editing"
         suggestions.lifetime = .keepAlways
         add(suggestions)
-        app.buttons["advanced-search-return-to-options"].tap()
-        XCTAssertEqual(queryEntry.label, "fixtureflow")
+        XCTAssertEqual(app.topScene.textFields["browse-query-field"].firstMatch.value as? String, "fixtureflow")
         XCTAssertEqual(enable.value as? String, draftFilter)
-        let form = XCTAttachment(screenshot: app.screenshot())
-        form.name = "Compact advanced search — form and retained draft"
-        form.lifetime = .keepAlways
-        add(form)
-        queryEntry.tap()
-        XCTAssertTrue(draft.waitForExistence(timeout: 5))
-        optionsBar.buttons["advanced-search-back"].tap()
-        XCTAssertTrue(optionsBar.waitForNonExistence(timeout: 6))
+        // ← leaves search without applying the panel or the typed keyword.
+        app.exitListSearch()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 6))
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.midY, anchorY, accuracy: 2)
         XCTAssertFalse(app.staticTexts["Watched flow first result"].exists, "Cancel must not apply the draft.")
@@ -94,8 +83,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         _ = try focusWatchedField(applied: "fixtureflow")
         app.exitListSearch()
         app.openListSearchPanel()
-        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
-        XCTAssertEqual(app.buttons["advanced-search-query-open"].label, "fixtureflow")
+        XCTAssertEqual(app.topScene.textFields["browse-query-field"].firstMatch.value as? String, "fixtureflow")
         app.switches["advanced-search-enable"].firstMatch.tap()
         let rating = app.buttons["advanced-search-minimum-rating"].firstMatch
         if !rating.isHittable { app.swipeUp() }
@@ -105,13 +93,12 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         if !stars.isHittable { app.swipeUp() }
         stars.tap()
         app.advancedRating(4).tap()
-        app.buttons["应用"].firstMatch.tap()
+        app.runListSearch()
         // Android's empty tip offers no relaxing action; the search panel undoes the filter.
         XCTAssertTrue(app.staticTexts["什么都没有找到"].firstMatch.waitForExistence(timeout: 8))
         app.openListSearchPanel()
-        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
         app.switches["advanced-search-enable"].firstMatch.tap()
-        app.buttons["应用"].firstMatch.tap()
+        app.runListSearch()
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         XCTAssertTrue(cursor.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Unexpected global flow result"].exists)
@@ -121,7 +108,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         let visibleAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: restored)
         XCTAssertEqual(XCTWaiter.wait(for: [visibleAgain], timeout: 7), .completed,
                        "Expected \(anchorLabel) at \(anchorY), got \(restored.frame). \(app.debugDescription)")
-        XCTAssertEqual(restored.frame.midY, anchorY, accuracy: 2)
+        XCTAssertEqual(restored.frame.midY, anchorY, accuracy: 2, app.debugDescription)
         XCTAssertFalse(app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch.exists,
                        "Returning to the retained source must not focus its restored search field.")
     }
@@ -173,11 +160,9 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
     }
 
     @MainActor private func openAndCloseAdvanced(in app: XCUIApplication) throws {
-        app.openListSearchPanel()
-        let bar = app.navigationBars["搜索选项"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        bar.buttons["advanced-search-back"].tap()
-        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        let panel = app.openListSearchPanel()
+        app.exitListSearch()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
     }
 
     @MainActor private func submitScopedQuery(in app: XCUIApplication) throws {

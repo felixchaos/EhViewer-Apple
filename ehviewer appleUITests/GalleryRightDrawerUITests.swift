@@ -50,9 +50,9 @@ final class GalleryRightDrawerUITests: XCTestCase {
         XCTAssertEqual(anchor.frame.minY, frame.minY, accuracy: 2)
 
         app.openListSearchPanel()
-        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 5))
         XCTAssertFalse(close.exists)
-        app.buttons["取消"].tap()
+        app.exitListSearch()
+        XCTAssertTrue(anchor.waitForExistence(timeout: 5))
         XCTAssertTrue(anchor.isHittable)
 
         app.openListRightDrawer()
@@ -158,6 +158,7 @@ final class GalleryRightDrawerUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         pull(105, at: 0.38)
         XCTAssertFalse(close.exists)
+        XCTAssertTrue(search.waitForExistence(timeout: 2), app.debugDescription)
         XCTAssertEqual(search.value as? String, "neutral draft")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
 

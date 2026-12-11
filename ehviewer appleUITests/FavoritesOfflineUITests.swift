@@ -1521,10 +1521,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
         app.launch()
 
-        func openOptions() {
-            app.openListSearchPanel()
-            XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 5))
-        }
+        func openOptions() { app.openListSearchPanel() }
         func chooseRating(_ current: Int, _ next: Int) {
             let currentRating = app.advancedRating(current)
             if !currentRating.isHittable { app.swipeUp() }
@@ -1532,10 +1529,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             currentRating.tap()
             app.advancedRating(next).tap()
         }
-        func apply() {
-            let apply = app.buttons["应用"].firstMatch
-            if apply.exists { apply.tap() } else { app.buttons["完成"].firstMatch.tap() }
-        }
+        func apply() { app.runListSearch() }
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openOptions()
         app.switches["advanced-search-enable"].firstMatch.tap()
@@ -1552,11 +1546,9 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         openOptions()
         chooseRating(4, 5)
-        app.navigationBars["搜索选项"].buttons["取消"].tap()
-        XCTAssertFalse(app.navigationBars["搜索选项"].exists)
-        // Leave any search editing without submitting another query.
-        let exit = app.topScene.buttons["search-bar-exit"].firstMatch
-        if exit.isHittable { exit.tap() }
+        // ← leaves the panel without submitting another query.
+        app.exitListSearch()
+        XCTAssertFalse(app.topScene.descendants(matching: .any)["search-layout"].exists)
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: four)
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
         XCTAssertFalse(five.exists)
