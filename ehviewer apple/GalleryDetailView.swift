@@ -276,10 +276,14 @@ struct GalleryDetailView: View {
         gallery.title?.isEmpty == false || gallery.titleJpn?.isEmpty == false || gallery.thumb?.isEmpty == false
     }
 
+    /// iOS keeps a header it already has: a failed load under a list row's header shows the
+    /// tip below the header instead of over the page (Android shows STATE_FAILED either way),
+    /// so a gallery read before stays readable offline.
     private var pageState: PageState {
         if vm.detail != nil { return vm.isRefreshing ? .refreshing : .content }
+        if hasListInfo { return .content }
         if let error = vm.errorMessage { return .failed(error) }
-        return hasListInfo ? .content : .refreshing
+        return .refreshing
     }
 
     var body: some View {
@@ -407,6 +411,10 @@ struct GalleryDetailView: View {
                     }
                 if let detail = vm.detail {
                     belowHeader(detail)
+                } else if let error = vm.errorMessage, !vm.isLoading {
+                    failureTip(error)
+                        .padding(.vertical, keyline)
+                        .frame(maxWidth: .infinity)
                 } else {
                     // gallery_detail_progress: the spinner below the header.
                     ProgressView()

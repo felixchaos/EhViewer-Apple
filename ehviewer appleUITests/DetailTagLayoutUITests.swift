@@ -110,7 +110,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))
         XCTAssertTrue(compose.isHittable)
         XCTAssertTrue(app.staticTexts["暂时没有评论"].exists)
-        XCTAssertFalse(detail.isHittable)
+        XCTAssertFalse(app.topScene.buttons["gallery-detail-comments"].exists, "Back only closed the panel.")
 
         compose.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
@@ -554,7 +554,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(torrent.isHittable)
         XCTAssertTrue(archive.isHittable)
         let actions = app.scrollViews["gallery-detail-actions"].firstMatch
-        for _ in 0..<3 where !hath.isHittable && actions.exists { actions.swipeLeft() }
+        for _ in 0..<3 where actions.exists && hath.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         XCTAssertTrue(hath.isHittable, app.debugDescription)
         XCTAssertLessThan(share.frame.minX, torrent.frame.minX)
         XCTAssertLessThan(torrent.frame.minX, archive.frame.minX)
@@ -580,7 +580,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["24 MB · 12 GP"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["1280 px · 14 MB"].exists)
         app.buttons["gallery-archive-close"].firstMatch.tap()
-        for _ in 0..<3 where !hath.isHittable && actions.exists { actions.swipeLeft() }
+        for _ in 0..<3 where actions.exists && hath.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         XCTAssertTrue(hath.isHittable)
 
         hath.tap()
@@ -588,7 +588,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1280 px · 14 MB"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["24 MB · 12 GP"].exists)
         app.buttons["gallery-archive-close"].firstMatch.tap()
-        for _ in 0..<3 where !share.isHittable && actions.exists { actions.swipeRight() }
+        for _ in 0..<3 where actions.exists && share.frame.minX < app.frame.minX { actions.swipeRight() }
         XCTAssertTrue(torrent.isHittable)
         XCTAssertEqual(torrent.frame.minY, anchor, accuracy: 3)
 
@@ -639,7 +639,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["归档下载"].exists)
         XCTAssertTrue(login.waitForNonExistence(timeout: 5))
         let actions = app.scrollViews["gallery-detail-actions"].firstMatch
-        for _ in 0..<3 where !hath.isHittable && actions.exists { actions.swipeLeft() }
+        for _ in 0..<3 where actions.exists && hath.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         hath.tap()
         XCTAssertTrue(login.waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["H@H 下载"].exists)
@@ -844,8 +844,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.tapToPushScene(home)
         let entry = app.buttons["gallery-detail-cover-search"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        let scroll = app.scrollViews.firstMatch
-        for _ in 0..<6 where !entry.isHittable { scroll.swipeUp() }
+        // 搜索封面 is the last action; a phone scrolls the action row sideways (A.6).
+        let actions = app.scrollViews["gallery-detail-actions"].firstMatch
+        // isHittable throws for an element scrolled outside the window: compare frames.
+        for _ in 0..<4 where actions.exists && entry.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         XCTAssertTrue(entry.isHittable, app.debugDescription)
         waitForCoverSearchEnablement(entry)
         return entry
@@ -886,7 +888,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         second.tap()
         waitForLabel(title, fragment: "Atlas Field Edition")
-        XCTAssertFalse(entry.isHittable)
+        XCTAssertFalse(app.topScene.buttons["gallery-detail-new-versions"].exists)
         XCTAssertTrue(app.topScene.buttons["gallery-detail-read"].firstMatch.isHittable)
         app.popScene()
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
@@ -912,7 +914,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         row.tap()
         let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         waitForLabel(title, fragment: "Atlas Revised")
-        XCTAssertFalse(entry.exists)
+        XCTAssertFalse(app.topScene.buttons["gallery-detail-new-versions"].exists)
         app.popScene()
         XCTAssertTrue(entry.isHittable)
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")

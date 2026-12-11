@@ -49,17 +49,19 @@ final class ReaderPageDirectoryUITests: XCTestCase {
             app.tapToPushScene(gallery)
             let all = app.buttons["gallery-detail-all-previews"].firstMatch
             let detailFirst = app.buttons["gallery-detail-preview-1"].firstMatch
-            // Short held drags: a swipe's momentum carries tall previews past the link above them.
-            for _ in 0..<16 where !detailFirst.isHittable || !all.isHittable {
-                let up = !all.exists || all.frame.minY > app.frame.midY
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.7 : 0.4))
+            // Short held drags. Android's only 查看更多预览 is the footer under the grid
+            // (gallery_detail_previews.xml), so measure the first cell before reaching it.
+            func drag() {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
                     .press(forDuration: 0.05,
-                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.5 : 0.6)),
+                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
                            withVelocity: .slow, thenHoldForDuration: 0.1)
             }
+            for _ in 0..<8 where !detailFirst.isHittable { drag() }
             XCTAssertTrue(detailFirst.isHittable, app.debugDescription)
-            XCTAssertTrue(all.isHittable)
             let detailWidth = detailFirst.frame.width
+            for _ in 0..<16 where !all.isHittable { drag() }
+            XCTAssertTrue(all.isHittable, app.debugDescription)
             app.tapToPushScene(all)
             let fullFirst = app.buttons["gallery-preview-image-1"]
             XCTAssertTrue(fullFirst.waitForExistence(timeout: 6))
@@ -216,7 +218,9 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         apply.tap()
         let page33 = app.buttons["gallery-preview-image-33"]
         XCTAssertTrue(page33.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(page33.isHittable)
+        // The jump scrolls with an animation once the batch arrives.
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: page33)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, app.debugDescription)
         XCTAssertFalse(first.exists)
         open.tap()
         XCTAssertTrue(slider.waitForExistence(timeout: 5))

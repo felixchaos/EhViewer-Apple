@@ -95,15 +95,17 @@ struct GalleryDetailActionsBlock: View {
     let ratingCount: Int
     let showsRating: Bool
     let keyline: CGFloat
+    @State private var scrollWidth: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            // HorizontalScrollView, centred while the row fits.
-            ViewThatFits(in: .horizontal) {
-                row
-                ScrollView(.horizontal, showsIndicators: false) { row }
-                    .accessibilityIdentifier("gallery-detail-actions")
+            // HorizontalScrollView, centred while the row fits (layout_gravity=center_horizontal).
+            ScrollView(.horizontal, showsIndicators: false) {
+                row.frame(minWidth: scrollWidth)
             }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollWidth = $0 }
+            .accessibilityIdentifier("gallery-detail-actions")
             ratingBar
         }
         .padding(.vertical, keyline)
