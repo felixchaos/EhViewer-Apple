@@ -31,7 +31,7 @@ struct GalleryVersionPicker: View {
             }
             .padding(20)
             .frame(maxWidth: 400)
-            .background(EhColor.background, in: RoundedRectangle(cornerRadius: 16))
+            .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 16))
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
             .accessibilityElement(children: .contain)
@@ -48,11 +48,11 @@ struct GalleryVersionPicker: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: version.name)
-                            .foregroundStyle(EhColor.label)
+                            .foregroundStyle(EhColor.textPrimary)
                         if !version.posted.isEmpty {
                             Text(verbatim: version.posted)
                                 .font(.caption)
-                                .foregroundStyle(EhColor.secondaryLabel)
+                                .foregroundStyle(EhColor.textSecondary)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)

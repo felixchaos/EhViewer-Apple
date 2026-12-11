@@ -189,10 +189,8 @@ struct RootView: View {
         } message: {
             Text("已清除失效的 igneous Cookie。重新登录以恢复 ExHentai 访问，或切换至 E-Hentai。")
         }
+        // Also sets the widget tint, so onboarding (site choice, warning, login) gets it too.
         .ehAppAppearance()
-        // 强调色提到根视图：引导流程（站点选择、18+ 警告、登录）在
-        // MainTabView 之外，此前不受它的 .tint 影响，第一屏还是系统蓝
-        .tint(EhColor.accent)
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             // 记录进入后台的时间

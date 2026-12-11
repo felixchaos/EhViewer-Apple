@@ -490,7 +490,7 @@ struct FavoritesView: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: selectedGids.contains(record.gid) ? "checkmark.circle.fill" : "circle")
                                         .font(.title3)
-                                        .foregroundStyle(selectedGids.contains(record.gid) ? Color.accentColor : .secondary)
+                                        .foregroundStyle(selectedGids.contains(record.gid) ? EhColor.accent : EhColor.textSecondary)
                                     localFavoriteRow(record)
                                 }
                             }
@@ -516,8 +516,9 @@ struct FavoritesView: View {
                     .overlay {
                         ProgressView("处理中...")
                             .padding()
-                            .background(.regularMaterial)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            // An Android progress dialog: a flat floating surface.
+                            .background(EhColor.windowBackground)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
             }
         }
@@ -562,7 +563,7 @@ struct FavoritesView: View {
                         } label: {
                             Text("查看全部 \(localFavorites.count) 个本地收藏")
                                 .font(.subheadline)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(EhColor.textThemeAccent)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
                         }
@@ -775,13 +776,13 @@ struct FavoritesView: View {
                 if count > 0 {
                     Text("\(count)")
                         .font(EhFont.mono(11))
-                        .foregroundStyle(isSelected ? EhColor.onAccentFill.opacity(0.7) : EhColor.tertiaryLabel)
+                        .foregroundStyle(isSelected ? EhColor.onPrimary.opacity(0.7) : EhColor.textTertiary)
                 }
             }
-            .foregroundStyle(isSelected ? EhColor.onAccentFill : EhColor.secondaryLabel)
+            .foregroundStyle(isSelected ? EhColor.onPrimary : EhColor.textSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background { Capsule().fill(isSelected ? EhColor.accentFill : EhColor.fill) }
+            .background { Capsule().fill(isSelected ? EhColor.accent : EhColor.controlHighlight) }
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("favorites-slot-\(slot)")

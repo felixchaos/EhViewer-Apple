@@ -120,7 +120,7 @@ struct DownloadArchivePresentation: ViewModifier {
                             .accessibilityIdentifier("downloads-cancel-archive")
                     }
                     .padding(20)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
             .alert("分享失败", isPresented: Binding(

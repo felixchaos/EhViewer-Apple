@@ -1804,7 +1804,7 @@ struct ImageReaderView: View {
         ) { editing in
             if !editing { finishReaderSeek(isSeeking ? Int(seekValue.rounded()) : vm.currentPage) }
         }
-        .tint(EhColor.accentFill)
+        .tint(EhReaderChrome.accent)
         .accessibilityIdentifier("reader-seek-slider")
     }
 
@@ -1821,12 +1821,12 @@ struct ImageReaderView: View {
         } label: {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isOn ? EhColor.onAccentFill : EhReaderChrome.label)
+                .foregroundStyle(isOn ? Color.white : EhReaderChrome.label)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .background {
                     RoundedRectangle(cornerRadius: EhRadius.smallControl, style: .continuous)
-                        .fill(isOn ? EhColor.accentFill : EhReaderChrome.fill)
+                        .fill(isOn ? EhReaderChrome.accent : EhReaderChrome.fill)
                 }
         }
         .buttonStyle(.plain)

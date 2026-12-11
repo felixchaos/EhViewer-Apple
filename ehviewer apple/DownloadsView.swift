@@ -87,7 +87,6 @@ struct DownloadsView: View {
                        notification: notification)
     }
     #else
-    @Environment(\.ehAppearance) private var appearance
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
@@ -498,32 +497,33 @@ struct DownloadsView: View {
             if active.isEmpty {
                 Image(systemName: "internaldrive")
                     .font(.system(size: 11))
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
                 if storage.isScanning {
                     ProgressView().controlSize(.mini)
                 } else {
                     Text("共 \(vm.tasks.count) 本 · \(Self.formatFileSize(storage.total))")
                         .accessibilityIdentifier("downloads-storage-total")
                         .font(EhFont.mono(11))
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 }
             } else {
+                // Download state text is `textColorThemeAccent`.
                 Text("正在下载 \(active.count) 本")
                     .font(EhFont.mono(11, weight: .medium))
-                    .foregroundStyle(EhColor.accent)
+                    .foregroundStyle(EhColor.textThemeAccent)
                 if speed > 0 {
                     Text("· \(DownloadTaskRow.formatSpeed(speed))")
                         .font(EhFont.mono(11))
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                     if remainingBytes > 0 {
                         Text("· 剩余约 \(Self.formatDuration(seconds: Double(remainingBytes) / Double(speed)))")
                             .font(EhFont.mono(11))
-                            .foregroundStyle(EhColor.secondaryLabel)
+                            .foregroundStyle(EhColor.textSecondary)
                     }
                 }
                 Text("· \(NetworkReachability.isConstrainedOrCellular ? "蜂窝" : "Wi-Fi")")
                     .font(EhFont.mono(11))
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
             }
 
             Spacer(minLength: 8)
@@ -542,7 +542,7 @@ struct DownloadsView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12))
-                        .foregroundStyle(EhColor.tertiaryLabel)
+                        .foregroundStyle(EhColor.textTertiary)
                 }
                 .buttonStyle(.plain)
             }
@@ -597,7 +597,8 @@ struct DownloadsView: View {
             }
         }
         .frame(height: EhSize.tabBarHeight)
-        .ehGlass(cornerRadius: EhSize.tabBarRadius)
+        .background(EhColor.card, in: RoundedRectangle(cornerRadius: EhSize.tabBarRadius, style: .continuous))
+        .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
         .padding(.horizontal, EhSize.tabBarSideInset)
         .padding(.bottom, EhSize.tabBarBottomInset)
         .accessibilityElement(children: .contain)
@@ -606,7 +607,7 @@ struct DownloadsView: View {
 
     private func batchButton(
         symbol: String, title: String, enabled: Bool,
-        tint: Color = EhColor.accent, action: @escaping () -> Void
+        tint: EhRole = EhColor.accent, action: @escaping () -> Void
     ) -> some View {
         Button {
             Haptics.tap()
@@ -618,7 +619,7 @@ struct DownloadsView: View {
                 Text(title)
                     .font(EhFont.tiny)
             }
-            .foregroundStyle(enabled ? tint : EhColor.tertiaryLabel)
+            .foregroundStyle(enabled ? tint : EhColor.textTertiary)
             .frame(maxWidth: .infinity)
             .frame(height: EhSize.tabBarHeight)
             .contentShape(Rectangle())
@@ -819,7 +820,7 @@ struct DownloadsView: View {
 
                 if !labels.isEmpty || selectedLabel != nil {
                     Rectangle()
-                        .fill(EhColor.hairline)
+                        .fill(EhColor.divider)
                         .frame(width: 1, height: 18)
                         .padding(.horizontal, 2)
                 }
@@ -860,14 +861,14 @@ struct DownloadsView: View {
                     Text("\(count)")
                         .font(EhFont.mono(11))
                         .foregroundStyle(
-                            isSelected ? EhColor.onAccentFill.opacity(0.7) : EhColor.tertiaryLabel
+                            isSelected ? EhColor.onPrimary.opacity(0.7) : EhColor.textTertiary
                         )
                 }
             }
-            .foregroundStyle(isSelected ? EhColor.onAccentFill : EhColor.secondaryLabel)
+            .foregroundStyle(isSelected ? EhColor.onPrimary : EhColor.textSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background { Capsule().fill(isSelected ? EhColor.accentFill : EhColor.fill) }
+            .background { Capsule().fill(isSelected ? EhColor.accent : EhColor.controlHighlight) }
         }
         .buttonStyle(.plain)
     }
@@ -879,10 +880,10 @@ struct DownloadsView: View {
         } label: {
             Text(title)
                 .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? EhColor.onAccentFill : EhColor.secondaryLabel)
+                .foregroundStyle(isSelected ? EhColor.onPrimary : EhColor.textSecondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background { Capsule().fill(isSelected ? EhColor.accentFill : EhColor.fill) }
+                .background { Capsule().fill(isSelected ? EhColor.accent : EhColor.controlHighlight) }
         }
         .buttonStyle(.plain)
     }
@@ -1207,7 +1208,7 @@ struct DownloadsView: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, EhSpacing.page)
         .padding(.vertical, 2)
-        .background(appearance.windowBackground)
+        .background(EhColor.windowBackground)
     }
 
     private func downloadPageButtons(_ page: DownloadPagination) -> some View {
@@ -1230,8 +1231,9 @@ struct DownloadsView: View {
                         .frame(minWidth: 30, minHeight: 44)
                         .background {
                             if current {
+                                // The current page is `drawableColorThemePrimary`.
                                 RoundedRectangle(cornerRadius: 6)
-                                    .fill(EhColor.accent.opacity(0.15))
+                                    .fill(EhColor.drawableThemePrimary.opacity(0.15))
                                     .padding(.vertical, 8)
                             }
                         }
@@ -1355,7 +1357,7 @@ struct DownloadsView: View {
                 HStack(spacing: 12) {
                     Image(systemName: selectedGids.contains(gid) ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(selectedGids.contains(gid) ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(selectedGids.contains(gid) ? EhColor.accent : EhColor.textSecondary)
                     DownloadTaskRow(task: task, storageSize: storage.sizes[gid])
                 }
                 .contentShape(Rectangle())
@@ -1489,13 +1491,13 @@ struct DownloadsView: View {
             List {
                 if let labelManagementError {
                     Text(labelManagementError)
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                         .accessibilityIdentifier("download-label-management-error")
                 }
                 if labels.isEmpty {
                     Text("无下载标签。可新建标签以分组下载。")
                         .font(EhFont.caption)
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 } else {
                     ForEach(labels, id: \.id) { record in
                         Button {
@@ -1506,12 +1508,12 @@ struct DownloadsView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "tag")
-                                    .foregroundStyle(EhColor.accent)
-                                Text(record.label).foregroundStyle(EhColor.label)
+                                    .foregroundStyle(EhColor.drawablePrimary)
+                                Text(record.label).foregroundStyle(EhColor.textPrimary)
                                 Spacer()
                                 Text("\(taskCount(for: record.label))")
                                     .font(EhFont.mono(12))
-                                    .foregroundStyle(EhColor.tertiaryLabel)
+                                    .foregroundStyle(EhColor.textTertiary)
                             }
                         }
                         .accessibilityIdentifier("manage-download-label-\(record.label)")
@@ -1746,13 +1748,13 @@ struct DownloadTaskRow: View {
         let airDrop: () -> Void
     }
 
-    /// 状态色：完成绿 / 下载中琥珀 / 失败红 / 其余次级
-    private var statusColor: Color {
+    /// 状态色：完成绿 / 下载中 `textColorThemeAccent` / 失败红 / 其余次级
+    private var statusColor: EhRole {
         switch task.state {
         case DownloadManager.stateFinish:   return EhColor.success
-        case DownloadManager.stateDownload: return EhColor.accent
+        case DownloadManager.stateDownload: return EhColor.textThemeAccent
         case DownloadManager.stateFailed:   return EhColor.danger
-        default:                            return EhColor.secondaryLabel
+        default:                            return EhColor.textSecondary
         }
     }
 
@@ -1763,9 +1765,9 @@ struct DownloadTaskRow: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.drawablePrimary)
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(EhColor.fill))
+                .background(Circle().fill(EhColor.controlHighlight))
         }
         .buttonStyle(.plain)
     }
@@ -1885,7 +1887,7 @@ struct DownloadTaskRow: View {
             } label: {
                 Label("暂停", systemImage: "pause")
             }
-            .tint(.orange)
+            .tint(EhColor.warning)
         } else if task.state != DownloadManager.stateFinish {
             Button {
                 actions.resume()
@@ -1910,13 +1912,13 @@ struct DownloadTaskRow: View {
             .init(statusText, color: statusColor, isMonospaced: false),
         ]
         if let size = storageSize, size > 0 {
-            items.append(.init(DownloadsView.formatFileSize(size), color: EhColor.tertiaryLabel))
+            items.append(.init(DownloadsView.formatFileSize(size), color: EhColor.textTertiary))
         }
         if isActive {
             // 下载中显示「已完成/总页数」。这条已经含总页数了，
             // 组件那边的「N 页」会重复，所以下面用 hidesPageCount 关掉它。
             items.append(.init("\(task.downloadedPages)/\(task.gallery.pages)",
-                               color: EhColor.tertiaryLabel))
+                               color: EhColor.textTertiary))
             if task.speed > 0 {
                 items.append(.init(Self.formatSpeed(task.speed), color: EhColor.info))
             }
@@ -1930,16 +1932,16 @@ struct DownloadTaskRow: View {
             switch task.state {
             case DownloadManager.stateDownload:
                 Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(EhColor.textThemeAccent)
             case DownloadManager.stateWait:
                 Image(systemName: "clock.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(EhColor.warning)
             case DownloadManager.stateFinish:
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(EhColor.success)
             case DownloadManager.stateFailed:
                 Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(EhColor.danger)
             default:
                 Image(systemName: "pause.circle.fill")
                     .foregroundStyle(.secondary)

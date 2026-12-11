@@ -60,8 +60,9 @@ struct EhSceneNavigationButton: View {
                 .frame(width: 44, height: 48)
                 .contentShape(Rectangle())
         }
+        // No colour of its own: the Toolbar draws it white, the SearchBar card
+        // in `drawableColorPrimary`.
         .buttonStyle(.plain)
-        .foregroundStyle(EhColor.accent)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }

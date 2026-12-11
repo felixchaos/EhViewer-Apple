@@ -23,7 +23,7 @@ struct SelectSiteView: View {
 
                 Text("ExHentai 需要具备访问权限的账号。以访客身份浏览将使用 E-Hentai。")
                     .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if showsSelectionError {
@@ -53,9 +53,9 @@ struct SelectSiteView: View {
                 .padding(.vertical, 8)
             }
             .frame(maxWidth: .infinity)
-            .background(EhColor.background)
+            .background(EhColor.windowBackground)
         }
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
     }
 
     private func option(_ site: EhSite, title: String, identifier: String) -> some View {
@@ -66,7 +66,7 @@ struct SelectSiteView: View {
             Haptics.tap()
         } label: {
             Label(title, systemImage: selected ? "largecircle.fill.circle" : "circle")
-                .foregroundStyle(selected ? EhColor.accent : EhColor.label)
+                .foregroundStyle(selected ? EhColor.accent : EhColor.textPrimary)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }

@@ -30,7 +30,7 @@ struct HostsView: View {
                     .frame(width: 7, height: 7)
                 Text(latency.milliseconds.map { "\($0) ms" } ?? "不可达")
                     .font(EhFont.mono(11))
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
             }
         } else if isProbing {
             ProgressView().controlSize(.mini)
@@ -39,7 +39,7 @@ struct HostsView: View {
         }
     }
 
-    private func color(for grade: HostLatency.Grade) -> Color {
+    private func color(for grade: HostLatency.Grade) -> EhRole {
         switch grade {
         case .good:        return EhColor.success
         case .fair:        return EhColor.warning
@@ -68,10 +68,10 @@ struct HostsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(entry.host)
                                     .font(.system(size: 14, design: .monospaced))
-                                    .foregroundStyle(EhColor.label)
+                                    .foregroundStyle(EhColor.textPrimary)
                                 Text(entry.ips.joined(separator: ", "))
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(EhColor.secondaryLabel)
+                                    .foregroundStyle(EhColor.textSecondary)
                             }
                             Spacer(minLength: 8)
                             // 一条早已失效的记录和一条正常记录此前长得一模一样，

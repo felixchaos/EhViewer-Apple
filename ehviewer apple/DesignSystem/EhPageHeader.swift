@@ -42,8 +42,9 @@ struct EhPageHeader<Trailing: View>: View {
         #endif
     }
 
-    // 对齐 Android Toolbar（docs/android-spec/shell.md §7）：一行 56pt，
-    // 左侧导航按钮，标题 20pt，动作按钮靠右。页面只画这一行，外壳不再加行。
+    // Android Toolbar (scene_toolbar.xml, docs/android-spec/theme.md §5): one 56pt row on
+    // `toolbarColor`, white navigation icon, 20pt medium title and white actions
+    // (ThemeOverlay.AppCompat.Dark.ActionBar). The page draws only this row.
     var body: some View {
         HStack(spacing: 0) {
             #if os(iOS)
@@ -52,8 +53,7 @@ struct EhPageHeader<Trailing: View>: View {
             #endif
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(EhColor.label)
+                    .font(.system(size: 20, weight: .medium))
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("scene-title")
@@ -67,7 +67,7 @@ struct EhPageHeader<Trailing: View>: View {
                         if let subtitle { Text(subtitle) }
                     }
                     .font(EhFont.footnote)
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.onToolbar.opacity(0.7))
                     .lineLimit(1)
                 }
             }
@@ -79,10 +79,21 @@ struct EhPageHeader<Trailing: View>: View {
                 trailing()
             }
             .font(.system(size: 17))
-            .foregroundStyle(EhColor.accent)
             .padding(.trailing, EhSpacing.page)
         }
+        .foregroundStyle(EhColor.onToolbar)
+        .tint(EhColor.onToolbar)
         .frame(minHeight: 56)
+        .background(EhColor.toolbar)
+        // No elevation: `shadow_bottom`, an 8dp #38000000 gradient, lies over the content below.
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 8)
+                .offset(y: 8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .zIndex(1)
     }
 }
 
@@ -104,6 +115,18 @@ extension View {
     func ehCompactHeader() -> some View {
         #if os(iOS)
         self.toolbar(.hidden, for: .navigationBar)
+        #else
+        self
+        #endif
+    }
+
+    /// A system navigation bar dressed as the Android Toolbar: `toolbarColor`
+    /// with a white title (pages that keep a NavigationStack, such as Settings).
+    func ehToolbarNavigationBar() -> some View {
+        #if os(iOS)
+        self.toolbarBackground(EhColor.toolbar, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
         #else
         self
         #endif

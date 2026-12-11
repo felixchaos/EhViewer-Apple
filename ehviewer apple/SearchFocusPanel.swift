@@ -46,7 +46,7 @@ struct SearchFocusPanel: View {
                         : "line.3.horizontal.decrease.circle",
                     title: "高级搜索",
                     subtitle: isAdvancedActive ? "已设置筛选条件" : "分类、评分、页数范围",
-                    tint: isAdvancedActive ? EhColor.accent : EhColor.secondaryLabel,
+                    tint: isAdvancedActive ? EhColor.accent : EhColor.textSecondary,
                     action: onOpenAdvancedSearch
                 )
                 .accessibilityIdentifier("gallery-advanced-focus-entry")
@@ -54,7 +54,7 @@ struct SearchFocusPanel: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.never)
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
     }
 
     // MARK: - 组件
@@ -69,7 +69,7 @@ struct SearchFocusPanel: View {
             if let trailing {
                 Text(trailing)
                     .font(EhFont.footnote)
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
             }
             if let action {
                 Button(action.title, action: action.run)
@@ -84,7 +84,7 @@ struct SearchFocusPanel: View {
 
     private func entryRow(
         symbol: String, title: String, subtitle: String,
-        tint: Color = EhColor.secondaryLabel,
+        tint: EhRole = EhColor.textSecondary,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -94,13 +94,13 @@ struct SearchFocusPanel: View {
                     .foregroundStyle(tint)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(EhFont.body).foregroundStyle(EhColor.label)
-                    Text(subtitle).font(EhFont.footnote).foregroundStyle(EhColor.secondaryLabel)
+                    Text(title).font(EhFont.body).foregroundStyle(EhColor.textPrimary)
+                    Text(subtitle).font(EhFont.footnote).foregroundStyle(EhColor.textSecondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
             }
             .padding(.horizontal, EhSpacing.page)
             // 整行 52pt 高，远高于 44pt 的最小点按目标——

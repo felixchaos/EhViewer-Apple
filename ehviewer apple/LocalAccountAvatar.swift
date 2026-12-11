@@ -22,11 +22,12 @@ struct LocalAccountAvatar: View {
             if let image {
                 image.resizable().scaledToFill()
             } else {
+                // Android's default avatar: a white figure on `colorPrimary`.
                 Image(systemName: "person.fill")
                     .font(.system(size: size * 0.43))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(EhColor.onPrimary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.quaternary)
+                    .background(EhColor.primary)
             }
         }
         .frame(width: size, height: size)

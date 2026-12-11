@@ -78,25 +78,25 @@ struct TagSelectorView: View {
                     HStack(spacing: EhSpacing.row) {
                         Text("已选 \(picked.count) 个")
                             .font(EhFont.caption)
-                            .foregroundStyle(EhColor.secondaryLabel)
+                            .foregroundStyle(EhColor.textSecondary)
                         Spacer()
                         Button("清空") { picked.removeAll() }
                             .font(EhFont.caption)
-                            .foregroundStyle(EhColor.secondaryLabel)
+                            .foregroundStyle(EhColor.textSecondary)
                         Button(confirmLabel) {
                             onConfirm(picked)
                             dismiss()
                         }
                         .font(EhFont.button)
-                        .foregroundStyle(EhColor.onAccentFill)
+                        .foregroundStyle(EhColor.onPrimary)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(EhColor.accentFill))
+                        .background(Capsule().fill(EhColor.primary))
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, EhSpacing.page)
                     .padding(.vertical, 10)
-                    .background(.regularMaterial)
+                    .background(EhColor.card)
                 }
             }
             .task { await loadNamespaces() }
@@ -120,10 +120,10 @@ struct TagSelectorView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(
-                                isSelected ? Color.accentColor : Color.secondary.opacity(0.15),
+                                isSelected ? EhColor.tagGroupBackground : EhColor.controlHighlight,
                                 in: Capsule()
                             )
-                            .foregroundStyle(isSelected ? .white : .primary)
+                            .foregroundStyle(isSelected ? EhColor.onPrimary : EhColor.textPrimary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -181,12 +181,12 @@ struct TagSelectorView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(
-                isPicked ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.1),
+                isPicked ? EhColor.accent.opacity(0.18) : EhColor.controlHighlight,
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isPicked ? Color.accentColor : .clear, lineWidth: 1.5)
+                    .strokeBorder(isPicked ? EhColor.accent : EhColor.accent.opacity(0), lineWidth: 1.5)
             )
         }
         .buttonStyle(.plain)

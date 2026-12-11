@@ -68,7 +68,7 @@ struct DownloadsLabelsScene: View {
                 ForEach(records, id: \.id) { record in
                     row(record)
                         .listRowInsets(EdgeInsets())
-                        .listRowBackground(EhColor.background)
+                        .ehPlainListRow()
                 }
                 // The drag handle reorders (RecyclerViewDragDropManager).
                 .onMove { source, destination in
@@ -89,7 +89,7 @@ struct DownloadsLabelsScene: View {
             Button { deleting = record } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 18))
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
             }
@@ -102,7 +102,7 @@ struct DownloadsLabelsScene: View {
             } label: {
                 Text(record.label)
                     .font(.system(size: 16))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .lineLimit(1)
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -113,7 +113,7 @@ struct DownloadsLabelsScene: View {
             .accessibilityIdentifier("manage-download-label-\(record.label)")
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 18))
-                .foregroundStyle(EhColor.tertiaryLabel)
+                .foregroundStyle(EhColor.textTertiary)
                 .frame(width: 48, height: 48)
                 .accessibilityHidden(true)
         }

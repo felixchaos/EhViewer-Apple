@@ -49,13 +49,8 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
                 .allowsHitTesting(!isChromeHidden)
                 .accessibilityHidden(isChromeHidden)
         }
-        // Android's status bar is solid: rows and the hidden card pass under it.
-        .overlay(alignment: .top) {
-            EhColor.background
-                .frame(height: 0)
-                .background(EhColor.background, ignoresSafeAreaEdges: .top)
-                .accessibilityHidden(true)
-        }
+        // Android's status bar is solid `colorPrimaryDark`: rows and the hidden card pass under it.
+        .overlay(alignment: .top) { EhStatusBarStrip() }
         .overlay(alignment: .bottomTrailing) {
             if showsFab {
                 EhFabLayout(isExpanded: $isFabExpanded, items: fabItems,

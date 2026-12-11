@@ -51,7 +51,7 @@ struct ProfileHomeView: View {
                 .padding(.top, 4)
             }
             .contentMargins(.bottom, 24 + floatingTabBarClearance, for: .scrollContent)
-            .background(EhColor.groupedBackground)
+            .background(EhColor.windowBackground)
             #if os(iOS)
             .ehTabBarAutoHide()
             #endif
@@ -100,10 +100,10 @@ struct ProfileHomeView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(profile.displayTitle)
                         .font(EhFont.title)
-                        .foregroundStyle(EhColor.label)
+                        .foregroundStyle(EhColor.textPrimary)
                     Text(siteStatusText)
                         .font(EhFont.meta)
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 }
 
                 Spacer()
@@ -162,15 +162,15 @@ struct ProfileHomeView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(EhFont.footnote)
-                .foregroundStyle(EhColor.tertiaryLabel)
+                .foregroundStyle(EhColor.textTertiary)
             Text(value)
                 .font(EhFont.mono(17, weight: .semibold))
-                .foregroundStyle(EhColor.label)
+                .foregroundStyle(EhColor.textPrimary)
             if let progress {
                 ZStack(alignment: .leading) {
-                    Capsule().fill(EhColor.fill)
+                    Capsule().fill(EhColor.controlHighlight)
                     Capsule()
-                        .fill(progress > 0.85 ? EhColor.danger : EhColor.accentFill)
+                        .fill(progress > 0.85 ? EhColor.danger : EhColor.accent)
                         .frame(width: 62 * max(0, min(1, progress)))
                 }
                 .frame(width: 62, height: 3)
@@ -178,7 +178,7 @@ struct ProfileHomeView: View {
             if let footnote {
                 Text(footnote)
                     .font(EhFont.footnote)
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -212,11 +212,11 @@ struct ProfileHomeView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 19, weight: .regular))
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(EhColor.accent)
+                    .foregroundStyle(EhColor.drawableThemePrimary)
                     .frame(width: 22, height: 22)
                 Text(title)
                     .font(EhFont.footnote)
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
             }
@@ -247,16 +247,16 @@ struct ProfileHomeView: View {
                                 .frame(width: 22)
                             Text(entry.title)
                                 .font(EhFont.body)
-                                .foregroundStyle(EhColor.label)
+                                .foregroundStyle(EhColor.textPrimary)
                             Spacer()
                             if let value = summary {
                                 Text(value)
                                     .font(EhFont.meta)
-                                    .foregroundStyle(EhColor.tertiaryLabel)
+                                    .foregroundStyle(EhColor.textTertiary)
                             }
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(EhColor.tertiaryLabel)
+                                .foregroundStyle(EhColor.textTertiary)
                         }
                         .padding(.horizontal, EhSpacing.page)
                         .frame(height: EhSize.minTapTarget)
@@ -282,14 +282,14 @@ struct ProfileHomeView: View {
     private func capsuleLabel(_ title: String, filled: Bool) -> some View {
         Text(title)
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(filled ? EhColor.onAccentFill : EhColor.accent)
+            .foregroundStyle(filled ? EhColor.onPrimary : EhColor.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background {
                 if filled {
-                    Capsule().fill(EhColor.accentFill)
+                    Capsule().fill(EhColor.primary)
                 } else {
-                    Capsule().strokeBorder(EhColor.accent.opacity(0.5), lineWidth: 1)
+                    Capsule().strokeBorder(EhColor.primary.opacity(0.5), lineWidth: 1)
                 }
             }
     }
@@ -396,7 +396,7 @@ private struct SettingsEntry {
     let route: ProfileRoute
     let symbol: String
     let title: String
-    let tint: Color
+    let tint: EhRole
     let value: () -> String?
 
     static let all: [SettingsEntry] = [
@@ -407,7 +407,7 @@ private struct SettingsEntry {
             ["小", "中", "大"][safe: AppSettings.shared.thumbSize] ?? nil
         },
         .init(route: .downloads, symbol: "arrow.down.circle", title: "下载", tint: EhColor.success) { nil },
-        .init(route: .reading, symbol: "book", title: "阅读", tint: EhColor.accent) { nil },
+        .init(route: .reading, symbol: "book", title: "阅读", tint: EhColor.primary) { nil },
         // 默认收藏夹在这里改：收藏对话框里勾了「记住」之后，
         // 用户需要一个地方能改回「每次询问」
         .init(route: .favorites, symbol: "heart", title: "收藏", tint: EhColor.danger) {
@@ -449,17 +449,17 @@ struct UpdateBanner: View {
         HStack(spacing: EhSpacing.row) {
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 20))
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.primary)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("有新版本 \(info.version)")
                     .font(EhFont.body.weight(.semibold))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                 Text(info.minimumSystemVersionVerified
                      ? AppUpdatePlatform.current.installationHint
                      : "未能确认最低系统版本。")
                     .font(EhFont.footnote)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -470,10 +470,10 @@ struct UpdateBanner: View {
             } label: {
                 Text("查看")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(EhColor.onAccentFill)
+                    .foregroundStyle(EhColor.onPrimary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Capsule().fill(EhColor.accentFill))
+                    .background(Capsule().fill(EhColor.primary))
             }
             .buttonStyle(.plain)
 
@@ -482,7 +482,7 @@ struct UpdateBanner: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
             }
             .buttonStyle(.plain)
         }

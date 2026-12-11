@@ -59,7 +59,7 @@ struct EhSearchBar: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 15))
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
 
                 #if os(iOS)
                 if acceptsInput {
@@ -100,14 +100,14 @@ struct EhSearchBar: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 15))
-                            .foregroundStyle(EhColor.tertiaryLabel)
+                            .foregroundStyle(EhColor.textTertiary)
                     }
                     .buttonStyle(.plain)
                 } else if showsClearForEmpty {
                     Button("清除搜索", systemImage: "xmark.circle.fill") { onClear?() }
                         .labelStyle(.iconOnly)
                         .font(.system(size: 15))
-                        .foregroundStyle(EhColor.tertiaryLabel)
+                        .foregroundStyle(EhColor.textTertiary)
                         .buttonStyle(.plain)
                 }
 
@@ -116,7 +116,7 @@ struct EhSearchBar: View {
                         Button(action: item.action) {
                             Image(systemName: item.symbol)
                                 .font(.system(size: 15))
-                                .foregroundStyle(EhColor.secondaryLabel)
+                                .foregroundStyle(EhColor.textSecondary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -125,13 +125,13 @@ struct EhSearchBar: View {
             .padding(.horizontal, 12)
             .frame(height: 38)
             .background {
-                Capsule().fill(EhColor.fill)
+                Capsule().fill(EhColor.controlHighlight)
             }
             .overlay {
-                // 聚焦时描一圈琥珀，明确「正在输入」——
-                // 深色底上仅靠光标闪烁不够显眼
+                // A focused field is outlined in `colorAccent`, like an activated
+                // Android text field; a blinking caret alone is easy to miss.
                 if isFocused {
-                    Capsule().strokeBorder(EhColor.accentFill.opacity(0.5), lineWidth: 1)
+                    Capsule().strokeBorder(EhColor.accent.opacity(0.5), lineWidth: 1)
                 }
             }
 

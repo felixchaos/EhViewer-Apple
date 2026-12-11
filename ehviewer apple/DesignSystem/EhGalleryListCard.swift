@@ -16,6 +16,8 @@ struct EhGalleryListCard: View {
     var pages: String? = nil
     var isDownloaded = false
     var isFavourited = false
+    /// Checked in a selection: `contentColorReactive` activated.
+    var isActivated = false
 
     /// `gallery_list_thumb_width` / `gallery_list_thumb_height`.
     static let thumbSize = CGSize(width: 80, height: 120)
@@ -29,13 +31,13 @@ struct EhGalleryListCard: View {
                     // CardTitle: 16sp, two lines.
                     Text(gallery.suitableTitle(preferJpn: preferJpnTitle))
                         .font(.system(size: 16))
-                        .foregroundStyle(EhColor.label)
+                        .foregroundStyle(EhColor.textPrimary)
                         .lineLimit(2)
                         .padding(.top, 4)
                     // CardMessage: 14sp, one line.
                     Text(gallery.uploader ?? "")
                         .font(.system(size: 14))
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                         .lineLimit(1)
                         .padding(.top, 2)
                     Spacer(minLength: 0)
@@ -76,19 +78,26 @@ struct EhGalleryListCard: View {
                         .padding(.bottom, 4)
                 }
                 .font(.system(size: 14))
-                .foregroundStyle(EhColor.secondaryLabel)
+                .foregroundStyle(EhColor.textSecondary)
                 .lineLimit(1)
                 .padding(.trailing, 6)
             }
             .frame(height: Self.thumbSize.height)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // CardView.Reactive: card colour, 2dp corners and elevation, 2dp margin.
-        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2))
-        .clipShape(RoundedRectangle(cornerRadius: 2))
-        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
-        .padding(2)
+        .ehReactiveCard(activated: isActivated)
         .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// CardView.Reactive: `contentColorReactive` (its activated colour while checked),
+    /// 2dp corners, 2dp elevation and a 2dp margin.
+    func ehReactiveCard(activated: Bool = false) -> some View {
+        background(activated ? EhColor.cardActivated : EhColor.card, in: RoundedRectangle(cornerRadius: 2))
+            .clipShape(RoundedRectangle(cornerRadius: 2))
+            .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
+            .padding(2)
     }
 }
 
@@ -102,12 +111,12 @@ struct EhContentTip: View {
         VStack(spacing: 16) {
             Image(systemName: symbol)
                 .font(.system(size: 96, weight: .light))
-                .foregroundStyle(EhColor.tertiaryLabel)
+                .foregroundStyle(EhColor.textTertiary)
                 .accessibilityHidden(true)
             // TextAppearance.AppCompat.Medium: 18sp, secondary text.
             Text(text)
                 .font(.system(size: 18))
-                .foregroundStyle(EhColor.secondaryLabel)
+                .foregroundStyle(EhColor.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(width: 228)

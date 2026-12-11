@@ -20,7 +20,7 @@ struct WarningView: View {
 
                 Text("继续即确认已满 18 岁，并符合当地法定年龄要求。本应用是第三方客户端，不托管内容。")
                     .font(EhFont.body)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: 420, alignment: .leading)
@@ -46,9 +46,9 @@ struct WarningView: View {
                 .padding(.vertical, 8)
             }
             .frame(maxWidth: .infinity)
-            .background(EhColor.background)
+            .background(EhColor.windowBackground)
         }
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
     }
 }
 

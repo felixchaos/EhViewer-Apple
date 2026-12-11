@@ -56,24 +56,14 @@ struct DownloadsListCard: View {
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in onLongPress() })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // CardView.Reactive: card colour, 2dp corners and elevation, 2dp margin.
-        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2))
-        .overlay {
-            // The checked state of MyEasyRecyclerView's custom choice.
-            if isSelected {
-                RoundedRectangle(cornerRadius: 2).fill(EhColor.accent.opacity(0.18))
-                    .allowsHitTesting(false)
-            }
-        }
         .overlay {
             if isDropTarget {
                 RoundedRectangle(cornerRadius: 2).strokeBorder(EhColor.accent, lineWidth: 2)
                     .allowsHitTesting(false)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 2))
-        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
-        .padding(2)
+        // MyEasyRecyclerView's checked item is the activated card.
+        .ehReactiveCard(activated: isSelected)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("download-card-\(gid)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -139,14 +129,14 @@ struct DownloadsListCard: View {
                 // CardTitle: 16sp, two lines.
                 Text(title)
                     .font(.system(size: 16))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .lineLimit(2)
                     .padding(.top, 4)
                 if !isDownloading {
                     // CardMessage: 14sp, one line.
                     Text(gallery.uploader ?? "")
                         .font(.system(size: 14))
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                         .lineLimit(1)
                         .padding(.top, 2)
                     // An import has no rating; Android shows five stars.
@@ -163,7 +153,7 @@ struct DownloadsListCard: View {
                             // ReadProgress: 14sp beside the category.
                             Text(readProgress)
                                 .font(.system(size: 14))
-                                .foregroundStyle(EhColor.secondaryLabel)
+                                .foregroundStyle(EhColor.textSecondary)
                                 .lineLimit(1)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
@@ -182,7 +172,7 @@ struct DownloadsListCard: View {
                 } else {
                     Text(stateText)
                         .font(.system(size: 14))
-                        .foregroundStyle(EhColor.accent)
+                        .foregroundStyle(EhColor.textThemeAccent)
                         .lineLimit(1)
                         .padding(.trailing, 16)
                         .padding(.bottom, 4)
@@ -233,7 +223,7 @@ struct DownloadsListCard: View {
                     .padding(.trailing, 8)
             }
             .font(.system(size: 12))
-            .foregroundStyle(EhColor.secondaryLabel)
+            .foregroundStyle(EhColor.textSecondary)
             .lineLimit(1)
             DownloadsProgressBar(fraction: known ? Double(task.downloadedPages) / Double(total) : nil)
                 .padding(.trailing, 8)
@@ -247,7 +237,7 @@ struct DownloadsListCard: View {
         Button(action: isQueued ? onStop : onStart) {
             Image(systemName: isQueued ? "pause.fill" : "play.fill")
                 .font(.system(size: 18))
-                .foregroundStyle(EhColor.secondaryLabel)
+                .foregroundStyle(EhColor.textSecondary)
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())
         }

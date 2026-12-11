@@ -255,7 +255,7 @@ struct GalleryCommentsView: View {
                 HStack(spacing: 8) {
                     Text(comment.user)
                         .font(EhFont.body.weight(.semibold))
-                        .foregroundStyle(EhColor.label)
+                        .foregroundStyle(EhColor.textPrimary)
 
                     // 上传者本人的评论单独标出来：同一串评论里，作者的说明
                     // （补图、修正、致歉）和读者的闲聊分量完全不同。
@@ -263,17 +263,17 @@ struct GalleryCommentsView: View {
                     if comment.id == 0 {
                         Text("上传者")
                             .font(EhFont.footnote.weight(.semibold))
-                            .foregroundStyle(EhColor.onAccentFill)
+                            .foregroundStyle(EhColor.onPrimary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(EhColor.accentFill))
+                            .background(Capsule().fill(EhColor.primary))
                     }
 
                     Spacer(minLength: 4)
 
                     Text(comment.time, style: .date)
                         .font(EhFont.mono(11))
-                        .foregroundStyle(EhColor.tertiaryLabel)
+                        .foregroundStyle(EhColor.textTertiary)
 
                     if comment.score != 0 {
                         Text(comment.score > 0 ? "+\(comment.score)" : "\(comment.score)")
@@ -285,7 +285,7 @@ struct GalleryCommentsView: View {
                 // 评论内容 (HTML 转纯文本，完整显示)
                 Text(comment.comment.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression))
                     .font(EhFont.body)
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
             
                 // 编辑信息
                 if let lastEdited = comment.lastEdited {

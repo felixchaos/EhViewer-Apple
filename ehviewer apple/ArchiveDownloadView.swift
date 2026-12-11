@@ -102,7 +102,7 @@ struct ArchiveDownloadView: View {
                                         ProgressView().controlSize(.small)
                                     } else {
                                         Image(systemName: "arrow.down.circle")
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(EhColor.drawableThemePrimary)
                                     }
                                 }
                             }
@@ -152,7 +152,7 @@ struct ArchiveDownloadView: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "square.and.arrow.down")
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(EhColor.drawableThemePrimary)
                 }
             }
         }

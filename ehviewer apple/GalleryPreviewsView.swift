@@ -224,7 +224,7 @@ struct GalleryPreviewsView: View {
                     .accessibilityIdentifier("gallery-preview-jump-dismiss")
             }
             .padding()
-            .background(.regularMaterial)
+            .background(EhColor.card)
         }
     }
 
@@ -291,19 +291,19 @@ struct GalleryPreviewsView: View {
         } label: {
             VStack(spacing: 6) {
                 GalleryPreviewArtwork(type: preview.type)
-                // 已读的页在底部画一条琥珀线，当前页整格描边。
+                // 已读的页在底部画一条 `colorAccent` 线，当前页整格描边。
                 // 翻到一半退出来再进预览时，能立刻看出读到哪了。
                 .overlay(alignment: .bottom) {
                     if preview.position < readUpTo {
                         Rectangle()
-                            .fill(EhColor.accentFill)
+                            .fill(EhColor.accent)
                             .frame(height: 2)
                     }
                 }
                 .overlay {
                     if preview.position == readUpTo {
                         RoundedRectangle(cornerRadius: EhRadius.thumbnail, style: .continuous)
-                            .strokeBorder(EhColor.accentFill, lineWidth: 1.5)
+                            .strokeBorder(EhColor.accent, lineWidth: 1.5)
                     }
                 }
 
@@ -311,7 +311,7 @@ struct GalleryPreviewsView: View {
                 Text("\(preview.position + 1)")
                     .font(EhFont.mono(11))
                     .foregroundStyle(
-                        preview.position == readUpTo ? EhColor.accent : EhColor.tertiaryLabel
+                        preview.position == readUpTo ? EhColor.accent : EhColor.textTertiary
                     )
             }
         }
@@ -345,7 +345,7 @@ struct GalleryPreviewArtwork: View {
     let type: PreviewItem.PreviewType
 
     var body: some View {
-        EhColor.thumbnailPlaceholder
+        EhColor.controlHighlight
             .aspectRatio(GalleryPreviewGridSurface.artworkAspect, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay { GalleryPreviewThumbnail(type: type, usesAndroidAspect: true) }
@@ -366,13 +366,13 @@ struct GalleryPreviewThumbnail: View {
                                  intrinsicContentMode: GalleryPreviewGridSurface.artworkMode) { image in
                     image.resizable()
                 } placeholder: {
-                    EhColor.thumbnailPlaceholder
+                    EhColor.controlHighlight
                 }
             } else {
                 CachedAsyncImage(url: URL(string: imageUrl), showProgress: false) { image in
                     image.resizable().aspectRatio(contentMode: .fill)
                 } placeholder: {
-                    EhColor.thumbnailPlaceholder
+                    EhColor.controlHighlight
                 }
             }
         case .normal(let preview):

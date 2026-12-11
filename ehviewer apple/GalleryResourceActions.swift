@@ -42,7 +42,7 @@ struct GalleryResourceActions: View {
                 .font(EhFont.caption)
                 .multilineTextAlignment(.center)
         }
-        .foregroundStyle(EhColor.label)
+        .foregroundStyle(EhColor.textPrimary)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 48)
         .contentShape(Rectangle())

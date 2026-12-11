@@ -72,6 +72,10 @@ struct MainTabView: View {
     @AppStorage("show_eh_limits") private var showDrawerQuota = true
     private var accountProfile: AccountProfileStore { .shared }
     private var drawerBackdrop: DrawerBackdrop { .shared }
+    #if os(iOS)
+    /// The status bar height over the drawer: its header picture reaches up under it.
+    @State private var drawerTopInset: CGFloat = 0
+    #endif
     #endif
     private var isDirectReaderPresented: Bool {
         #if os(iOS)
@@ -161,6 +165,7 @@ struct MainTabView: View {
             }
             #endif
             #if os(iOS)
+            .ehLightStatusBar()
             .onChange(of: showDrawerQuota) {
                 if !showDrawerQuota { drawerQuota.invalidate() }
                 else if navigation.isDrawerPresented { refreshDrawerQuota() }
@@ -271,7 +276,7 @@ struct MainTabView: View {
                                          canDeliverClipboard: { canDeliverClipboard(to: workspace) })
                         #endif
                     }
-                    .background(appearance.windowBackground)
+                    .background(EhColor.windowBackground)
                     .offset(x: current ? 0 : -distance * 0.26)
                     .opacity(current || navigation.outgoingLayer == workspace.id ? 1 : 0)
                     .zIndex(Double(navigation.layers.firstIndex { $0.id == workspace.id } ?? 0))
@@ -321,8 +326,7 @@ struct MainTabView: View {
                     .transition(distance > 0 ? .offset(x: distance) : .opacity)
                 }
             }
-            // Scenes slide within the workspace and stop at the status bar, which shows the window
-            // background: solid, as Android's drawer paints it (MainActivity setStatusBarColor).
+            // Scenes slide within the workspace and stop at the status bar.
             // Letting a collapsed list overflow under the bar changed its scroll inset by the bar's
             // height, and covering the list reset that, so rows jumped after a detail or reader.
             .clipped()
@@ -335,6 +339,9 @@ struct MainTabView: View {
                 }
             }
             #if os(iOS)
+            // Android's drawer layout paints `colorPrimaryDark` under the status bar
+            // (MainActivity.setStatusBarColor); the scrim and the drawer go over it.
+            .overlay(alignment: .top) { EhStatusBarStrip() }
             .onChange(of: active.id) { _, _ in setDrawerPresented(false) }
             .onChange(of: downloadSetup != nil) { _, open in
                 if open { setDrawerPresented(false) }
@@ -393,6 +400,8 @@ struct MainTabView: View {
             Color.black.opacity(0.54).ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+                // Spans the window, so its insets are the status bar the drawer reaches under.
+                .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { drawerTopInset = $0 }
             HStack(spacing: 0) {
                 adaptiveSidebar(width: width)
                     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) {
@@ -447,19 +456,22 @@ struct MainTabView: View {
                     }
                 }
             }
+            // The header picture draws above the scroll view, under the status bar.
+            .scrollClipDisabled()
             .accessibilityIdentifier("adaptive-tab-sidebar")
             if showDrawerQuota && accountProfile.isSignedIn {
-                Divider()
                 DrawerImageQuotaView(state: drawerQuota) { refreshDrawerQuota(force: true) }
             }
-            Divider()
+            // The switch-theme strip: centred text in `colorAccent` on the window colour,
+            // at least 48 high (activity_main.xml, MainActivity.java:419-429).
             Button {
                 AppSettings.shared.theme = appearance.drawerSuccessor(visibleScheme: visibleScheme).rawValue
             } label: {
-                Label(appearance.title, systemImage: "circle.lefthalf.filled")
-                    .foregroundStyle(Color.primary)
+                Text(appearance.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(EhColor.accent)
                     .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -467,7 +479,16 @@ struct MainTabView: View {
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        .background(appearance.windowBackground)
+        .background(EhColor.windowBackground)
+        // NavigationView draws under a translucent status bar: the header shows through
+        // the system's dim scrim (insetForeground #44000000), not `colorPrimaryDark`.
+        .overlay(alignment: .top) {
+            Color(white: 0, opacity: 0x44 / 255.0)
+                .frame(height: drawerTopInset)
+                .offset(y: -drawerTopInset)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .onAppear { refreshDrawerQuota() }
     }
 
@@ -493,8 +514,9 @@ struct MainTabView: View {
                     drawerAccountSheet = .login
                 }
             } label: {
+                // nav_header_main.xml: white, `text_small` (14sp).
                 Text(accountProfile.displayTitle)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 14))
                     .foregroundStyle(.white)
                     .lineLimit(1)
             }
@@ -508,16 +530,20 @@ struct MainTabView: View {
         .frame(height: 160, alignment: .bottom)
         .background {
             Button { drawerAccountSheet = .backdrop } label: {
+                // Android's header is an ImageView, centerCrop: `sadpanda_low_poly`
+                // unless the user picked a picture.
                 GeometryReader { geometry in
-                    if let image = drawerBackdrop.image {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .clipped()
-                            .overlay(.black.opacity(0.48))
-                    } else {
-                        LinearGradient(colors: [Color.ehFixed(0x42352D), Color.ehFixed(0x26201C)],
-                                       startPoint: .topTrailing, endPoint: .bottomLeading)
+                    Group {
+                        if let image = drawerBackdrop.image {
+                            Image(uiImage: image).resizable()
+                        } else {
+                            Image("SadpandaLowPoly").resizable()
+                        }
                     }
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height + drawerTopInset)
+                    .clipped()
+                    .offset(y: -drawerTopInset)
                 }
                 .contentShape(Rectangle())
             }
@@ -559,11 +585,17 @@ struct MainTabView: View {
             }
             setDrawerPresented(false)
         } label: {
+            // Material NavigationView: 48 high, 14sp medium; the checked item is `colorPrimary`
+            // on a 12% `colorPrimary` shape inset by 8, the others primary text with 60% icons.
             Label(tab.rawValue, systemImage: tab.icon)
-                .foregroundStyle(selected ? EhColor.accent : Color.primary)
-                .padding(.horizontal, 16)
+                .labelStyle(EhDrawerItemLabelStyle(selected: selected))
+                .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .background(selected ? EhColor.accent.opacity(0.15) : Color.clear)
+                .background {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(EhColor.primary.opacity(selected ? 0.12 : 0))
+                }
+                .padding(.horizontal, 8)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -596,7 +628,7 @@ struct MainTabView: View {
             }
             Divider()
         }
-        .background(appearance.windowBackground)
+        .background(EhColor.windowBackground)
     }
 
     private func popWorkspace() {
@@ -684,12 +716,11 @@ struct MainTabView: View {
             .padding(.trailing, 16)
             Divider()
         }
-        .background(appearance.windowBackground)
+        .background(EhColor.windowBackground)
     }
 }
 
 private struct MainTabWorkspace: View {
-    @Environment(\.ehAppearance) private var appearance
     @Bindable var workspace: WorkspaceLayer
     let clipboardInbox: WindowClipboardInbox?
     let canDeliverClipboard: () -> Bool
@@ -779,9 +810,6 @@ private struct MainTabWorkspace: View {
             mountedMacTabs.insert(tab)
         }
         .focusedSceneValue(\.ehMacTabCommands, macTabCommands)
-        // 全局强调色：链接、开关、选中态一次性统一到琥珀，
-        // 不必逐个视图替换散落的 .blue / .accentColor
-        .tint(EhColor.accent)
         .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
         #else
         // One scene per layer (docs/ios-shell-architecture.md): no tab row,
@@ -800,9 +828,6 @@ private struct MainTabWorkspace: View {
                     .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
             }
         }
-        // 全局强调色：链接、开关、选中态一次性统一到琥珀，
-        // 不必逐个视图替换散落的 .blue / .accentColor
-        .tint(EhColor.accent)
         // A page still pushing inside its own NavigationStack (Profile) owns Back until it
         // returns. Scene pages have no inner stack, so their own signal never applies.
         .onPreferenceChange(EhHidesTabBarKey.self) { nestedNavigation = workspace.page == nil && $0 }
@@ -960,6 +985,29 @@ extension MainTab {
         }
     }
 }
+
+#if os(iOS)
+/// The drawer item: icon and title coloured apart, the icon left out of
+/// accessibility as a plain Label leaves it.
+private struct EhDrawerItemLabelStyle: LabelStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 32) {
+            // Material filled icons; unselected ones take the text colour (itemIconTint).
+            configuration.icon
+                .symbolVariant(.fill)
+                .foregroundStyle(selected ? EhColor.primary : EhColor.textPrimary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            configuration.title
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(selected ? EhColor.primary : EhColor.textPrimary)
+        }
+        .padding(.leading, 8)
+    }
+}
+#endif
 
 #Preview {
     MainTabView()

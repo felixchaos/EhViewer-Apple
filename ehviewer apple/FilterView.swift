@@ -18,7 +18,7 @@ struct FilterView: View {
                 Text("规则适用于首页、搜索、订阅和排行等列表。"
                      + "仅在本机生效，不同步至 E-Hentai。")
                     .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
             }
 
             // 快速屏蔽 (对齐 Android BlackListActivity)
@@ -32,12 +32,12 @@ struct FilterView: View {
                             Image(systemName: blocked
                                   ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(blocked
-                                                 ? EhColor.accent : EhColor.tertiaryLabel)
+                                                 ? EhColor.accent : EhColor.textTertiary)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(preset.displayName).foregroundStyle(EhColor.label)
+                                Text(preset.displayName).foregroundStyle(EhColor.textPrimary)
                                 Text(preset.tag)
                                     .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(EhColor.tertiaryLabel)
+                                    .foregroundStyle(EhColor.textTertiary)
                             }
                             Spacer()
                         }
@@ -72,7 +72,7 @@ struct FilterView: View {
                 Section {
                     Text("无过滤规则。可新增规则，或在画廊详情长按标签并选择「屏蔽这个标签」。")
                         .font(EhFont.caption)
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 }
             }
         }
@@ -153,9 +153,8 @@ struct FilterRow: View {
             // 比例字体下 `l` `1` `I` 这类字符难以核对
             Text(filter.text ?? "")
                 .font(.system(size: 14, design: .monospaced))
-                .foregroundStyle(filter.enable ? EhColor.label : EhColor.tertiaryLabel)
+                .foregroundStyle(filter.enable ? EhColor.textPrimary : EhColor.textTertiary)
         }
-        .tint(EhColor.accentFill)
         .accessibilityIdentifier("gallery-filter-rule-\(filter.text ?? "")")
     }
 }

@@ -23,7 +23,7 @@ struct TabletReaderSeekSlider: UIViewRepresentable {
         let slider = PageStepSlider()
         slider.accessibilityIdentifier = "reader-seek-slider"
         slider.accessibilityLabel = String(localized: "阅读进度")
-        slider.minimumTrackTintColor = UIColor(EhColor.accentFill)
+        slider.minimumTrackTintColor = UIColor(EhReaderChrome.accent)
         slider.addTarget(coordinator, action: #selector(Coordinator.begin(_:)), for: .touchDown)
         slider.addTarget(coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
         slider.addTarget(coordinator, action: #selector(Coordinator.finish(_:)), for: [.touchUpInside, .touchUpOutside])

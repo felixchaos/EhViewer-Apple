@@ -300,7 +300,12 @@ struct FavoritesScene: View {
             VStack(spacing: 0) {
                 GalleryWaterfallView(galleries: rows, thumbnailSize: AppSettings.shared.thumbSize) { gallery, size in
                     GalleryWaterfallCover(gallery: gallery, size: size)
-                        .overlay { checkedOverlay(gallery) }
+                        .overlay {
+                            // tile_background: a checked tile is overlaid with #7F9C27B0.
+                            if model.isChecked(gallery) {
+                                EhColor.tileActivated.allowsHitTesting(false)
+                            }
+                        }
                         .modifier(FavoritesRowInput(model: model, gallery: gallery))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
@@ -320,25 +325,11 @@ struct FavoritesScene: View {
         EhGalleryListCard(gallery: gallery, preferJpnTitle: AppSettings.shared.showJpnTitle,
                           pages: model.pagesText(gallery),
                           isDownloaded: GalleryStatusCache.shared.isDownloaded(gid: gallery.gid),
-                          isFavourited: false)
-            .overlay { checkedOverlay(gallery) }
+                          isFavourited: false, isActivated: model.isChecked(gallery))
             .modifier(FavoritesRowInput(model: model, gallery: gallery))
             .accessibilityElement(children: .contain)
             .modifier(FavoritesRowAccessibility(model: model, gallery: gallery))
     }
-
-    /// CardView.Reactive: a checked card takes content_activated (grey_300 / grey_600).
-    @ViewBuilder
-    private func checkedOverlay(_ gallery: GalleryInfo) -> some View {
-        if model.isChecked(gallery) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Self.activated)
-                .allowsHitTesting(false)
-        }
-    }
-
-    private static let activated = Color.ehDynamic(light: 0x000000, lightAlpha: 0.12,
-                                                   dark: 0xFFFFFF, darkAlpha: 0.2)
 
     /// SwipeRefreshLayout: pull to refresh, shown by the system's own indicator.
     private func pullRefresh() async {
@@ -363,11 +354,12 @@ struct FavoritesScene: View {
 
     private var drawer: some View {
         VStack(spacing: 0) {
-            // Toolbar titled 收藏夹 with one action, the heart box (menu/drawer_favorites.xml).
+            // Toolbar titled 收藏夹 with one action, the heart box (menu/drawer_favorites.xml):
+            // `toolbarColor` with white title and icon (bookmarks_draw.xml).
             HStack(spacing: EhSpacing.meta) {
                 Text("收藏夹")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(EhColor.label)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(EhColor.onToolbar)
                 Spacer()
                 Button { model.dialog = .defaultSlot } label: {
                     Image(systemName: "heart.square")
@@ -376,14 +368,14 @@ struct FavoritesScene: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.onToolbar)
                 .accessibilityLabel("默认收藏夹")
                 .accessibilityIdentifier("favorites-default-slot")
             }
             .padding(.horizontal, EhSpacing.page)
             .padding(.top, 14)
             .padding(.bottom, 10)
-            EhHairline()
+            .background(EhColor.toolbar)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     drawerRow(slot: FavoritesSceneModel.localSlot, count: model.localCount)
@@ -408,7 +400,7 @@ struct FavoritesScene: View {
                     Text("\(count)")
                 }
                 .font(.system(size: 16))
-                .foregroundStyle(EhColor.label)
+                .foregroundStyle(EhColor.textPrimary)
                 .padding(.horizontal, 16)
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
@@ -513,7 +505,7 @@ private struct FavoritesChoiceDialog: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .padding(.horizontal, 24)
                     .padding(.top, 24)
                     .padding(.bottom, 12)
@@ -534,11 +526,11 @@ private struct FavoritesChoiceDialog: View {
                         if let checked {
                             Image(systemName: index == checked ? "largecircle.fill.circle" : "circle")
                                 .font(.system(size: 20))
-                                .foregroundStyle(index == checked ? EhColor.accent : EhColor.secondaryLabel)
+                                .foregroundStyle(index == checked ? EhColor.accent : EhColor.textSecondary)
                         }
                         Text(items[index])
                             .font(.system(size: 16))
-                            .foregroundStyle(EhColor.label)
+                            .foregroundStyle(EhColor.textPrimary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -579,11 +571,11 @@ private struct FavoritesDateJumpDialog: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("跳转选择器")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                 if let resultCount, !resultCount.isEmpty {
                     Text("找到 \(resultCount) 个结果")
                         .font(.system(size: 14))
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 }
                 if picksDate {
                     DatePicker("", selection: $date, in: Self.earliest...Date(), displayedComponents: .date)
@@ -596,9 +588,9 @@ private struct FavoritesDateJumpDialog: View {
                             Button { node = option.value } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: node == option.value ? "largecircle.fill.circle" : "circle")
-                                        .foregroundStyle(node == option.value ? EhColor.accent : EhColor.secondaryLabel)
+                                        .foregroundStyle(node == option.value ? EhColor.accent : EhColor.textSecondary)
                                     Text(option.title)
-                                        .foregroundStyle(node == option.value ? EhColor.accent : EhColor.label)
+                                        .foregroundStyle(node == option.value ? EhColor.accent : EhColor.textPrimary)
                                 }
                                 .font(.system(size: 15))
                                 .frame(minHeight: 40)
@@ -617,8 +609,9 @@ private struct FavoritesDateJumpDialog: View {
                     Button("立即跳转") { onJump(append) }
                         .accessibilityIdentifier("favorites-date-jump-go")
                 }
+                // Dialog buttons are `colorPrimary`.
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.primary)
                 .buttonStyle(.plain)
             }
             .padding(24)
@@ -651,7 +644,7 @@ private struct FavoritesDialogFrame<Content: View>: View {
                 .accessibilityHidden(true)
             content()
                 .frame(maxWidth: 400, alignment: .leading)
-                .background(EhColor.sheetBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 40)

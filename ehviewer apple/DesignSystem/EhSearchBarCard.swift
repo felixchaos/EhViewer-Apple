@@ -60,7 +60,8 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                leading
+                // `v_*_x24` icons are filled with `drawableColorPrimary`.
+                leading.foregroundStyle(EhColor.drawablePrimary)
                 Group {
                     if isEditing {
                         field()
@@ -68,7 +69,7 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
                         Button(action: onTitleTap) {
                             Text(title)
                                 .font(.system(size: 20))
-                                .foregroundStyle(EhColor.secondaryLabel)
+                                .foregroundStyle(EhColor.textSecondary)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
@@ -81,14 +82,14 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                trailing
+                trailing.foregroundStyle(EhColor.drawablePrimary)
             }
             .frame(height: EhSearchBarMetrics.rowHeight)
             below()
         }
+        // CardView.Normal: `contentColorPrimary`, 2dp corners, 2dp elevation.
         .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
-        // CardView.Normal: elevation 2dp.
-        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+        .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
     }
 
     @ViewBuilder
@@ -130,7 +131,6 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(EhColor.accent)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }

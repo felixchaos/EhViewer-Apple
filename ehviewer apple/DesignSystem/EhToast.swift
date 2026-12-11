@@ -8,7 +8,7 @@
 //  「已添加至下载列表」）。iOS 端此前只有一次触感反馈：动作其实执行了，
 //  但屏幕上什么都不变，用起来就是「点了没反应」。
 //
-//  这里补一条浮在底部导航条上方的胶囊提示，2 秒后自动消失。
+//  这里补一条 Android Toast 样式的提示，2 秒后自动消失。
 //
 
 import SwiftUI
@@ -19,6 +19,7 @@ final class EhToastCenter {
     static let shared = EhToastCenter()
 
     struct Toast: Equatable {
+        /// Android's Toast looks the same for every outcome; the kind is kept for callers' checks.
         enum Kind { case success, failure, info }
         let text: String
         let kind: Kind
@@ -63,7 +64,7 @@ enum EhToast {
     }
 
     @MainActor static func info(_ text: String) {
-        EhToastCenter.shared.show(text, kind: .info)
+        EhToastCenter.shared.show(text)
     }
 }
 
@@ -74,45 +75,25 @@ private struct EhToastHost: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let toast = center.current {
-                HStack(spacing: 8) {
-                    if let symbol = symbol(for: toast.kind) {
-                        Image(systemName: symbol)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(tint(for: toast.kind))
-                    }
-                    Text(toast.text)
-                        .font(EhFont.caption)
-                        .foregroundStyle(EhColor.label)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .ehGlass(cornerRadius: 22)
-                .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-                // 让开浮起导航条，否则提示正好压在「下载」「收藏」两个图标上
-                .padding(.bottom, EhSize.tabBarHeight + EhSize.tabBarBottomInset + 14)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .onTapGesture { center.dismiss() }
-                .allowsHitTesting(dismissOnTap)
+                // Android Toast: plain 14sp text on an opaque inverse surface, no icon.
+                Text(toast.text)
+                    .font(.system(size: 14))
+                    .foregroundStyle(EhColor.onSnackbar)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(EhColor.snackbar, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
+                    .padding(.horizontal, 24)
+                    // Toast.getYOffset: 64dp above the bottom; the shell has no bottom bar.
+                    .padding(.bottom, 64)
+                    .transition(.opacity)
+                    .onTapGesture { center.dismiss() }
+                    .allowsHitTesting(dismissOnTap)
             }
         }
         // 提示是纯反馈，不该拦住下面的列表
-        .animation(.spring(response: 0.32, dampingFraction: 0.85), value: center.current)
-    }
-
-    private func symbol(for kind: EhToastCenter.Toast.Kind) -> String? {
-        switch kind {
-        case .success: "checkmark.circle.fill"
-        case .failure: "exclamationmark.triangle.fill"
-        case .info: nil
-        }
-    }
-
-    private func tint(for kind: EhToastCenter.Toast.Kind) -> Color {
-        switch kind {
-        case .success: EhColor.success
-        case .failure: EhColor.danger
-        case .info: EhColor.secondaryLabel
-        }
+        .animation(.easeInOut(duration: 0.2), value: center.current)
     }
 }
 

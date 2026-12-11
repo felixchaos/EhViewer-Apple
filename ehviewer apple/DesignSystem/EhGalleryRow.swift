@@ -29,11 +29,11 @@ struct EhGalleryRow: View {
     /// 元信息行里的一项。颜色可选，用来区分状态（下载完成绿、失败红）。
     struct MetaItem: Identifiable {
         let text: String
-        var color: Color = EhColor.secondaryLabel
+        var color: EhRole = EhColor.textSecondary
         var isMonospaced: Bool = true
         var id: String { text }
 
-        init(_ text: String, color: Color = EhColor.secondaryLabel, isMonospaced: Bool = true) {
+        init(_ text: String, color: EhRole = EhColor.textSecondary, isMonospaced: Bool = true) {
             self.text = text
             self.color = color
             self.isMonospaced = isMonospaced
@@ -122,20 +122,20 @@ struct EhGalleryRow: View {
 
     /// 标签 chip。可点时用 Button 包起来，并把纵向内边距撑到 6pt——
     /// 10pt 的字加 2pt 内边距只有 14pt 高，手指按不中。
+    /// Android rows show no tags; a matched tag takes the detail page's tag
+    /// chip (`tagBackgroundColor`, white text), the rest stay neutral.
     @ViewBuilder
     private func tagChip(_ tag: String) -> some View {
         let hit = isHighlighted(tag)
         let label = Text(Self.tagLabel(tag))
             .font(.system(size: 10, weight: hit ? .semibold : .regular))
-            .foregroundStyle(hit ? EhColor.onAccentFill
-                             : (onTagTap == nil ? EhColor.secondaryLabel : EhColor.accent))
+            .foregroundStyle(hit ? EhColor.onPrimary : EhColor.textSecondary)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.vertical, onTagTap == nil ? 2 : 6)
             .background {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(hit ? EhColor.accentFill
-                          : (onTagTap == nil ? EhColor.fill : EhColor.accentWash))
+                    .fill(hit ? EhColor.tagBackground : EhColor.controlHighlight)
             }
 
         if let onTagTap {
@@ -193,16 +193,17 @@ struct EhGalleryRow: View {
 
     private var metadataContent: some View {
     VStack(alignment: .leading, spacing: 0) {
+        // CardTitle: 16sp primary text; CardMessage: 14sp secondary text.
         Text(title)
-            .font(EhFont.body)
+            .font(.system(size: 16))
             .lineLimit(titleLineLimit)
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(EhColor.label)
+            .foregroundStyle(EhColor.textPrimary)
 
         if let subtitle, !subtitle.isEmpty {
             Text(subtitle)
-                .font(EhFont.meta)
-                .foregroundStyle(EhColor.secondaryLabel)
+                .font(.system(size: 14))
+                .foregroundStyle(EhColor.textSecondary)
                 .lineLimit(1)
                 .padding(.top, 2)
         }
@@ -237,16 +238,17 @@ struct EhGalleryRow: View {
         if hasStatusRow {
             HStack(spacing: EhSpacing.meta) {
                 if isDownloaded {
+                    // The downloaded / favourited marks are filled with secondary text colour.
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(EhColor.success)
+                        .foregroundStyle(EhColor.textSecondary)
                         .accessibilityLabel("有下载记录")
                         .accessibilityIdentifier("gallery-row-download-registration")
                 }
                 if isFavorited {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(EhColor.danger)
+                        .foregroundStyle(EhColor.textSecondary)
                         .accessibilityLabel("已收藏")
                         .accessibilityIdentifier("gallery-row-favorite-membership")
                 }
@@ -264,10 +266,11 @@ struct EhGalleryRow: View {
         if let progress {
             HStack(spacing: EhSpacing.meta) {
                 ZStack(alignment: .leading) {
-                    Capsule().fill(EhColor.fill)
+                    // progressBarStyleHorizontal is tinted `colorAccent`.
+                    Capsule().fill(EhColor.controlHighlight)
                     GeometryReader { geo in
                         Capsule()
-                            .fill(EhColor.accentFill)
+                            .fill(EhColor.accent)
                             .frame(width: geo.size.width * max(0, min(1, progress)))
                     }
                 }
@@ -276,7 +279,7 @@ struct EhGalleryRow: View {
                 if let progressLabel {
                     Text(progressLabel)
                         .font(EhFont.mono(11, weight: .medium))
-                        .foregroundStyle(EhColor.accent)
+                        .foregroundStyle(EhColor.textSecondary)
                         .frame(width: 34, alignment: .trailing)
                 }
             }
@@ -289,7 +292,7 @@ struct EhGalleryRow: View {
         } else if let trailingText, !trailingText.isEmpty {
             Text(trailingText)
                 .font(EhFont.mono(11))
-                .foregroundStyle(EhColor.tertiaryLabel)
+                .foregroundStyle(EhColor.textTertiary)
                 .padding(.top, 5)
         }
     }
@@ -372,7 +375,8 @@ extension EhGalleryRow {
         if settings.showReadProgress, gallery.pages > 0 {
             let index = ReaderProgressStore().savedPage(for: gallery.gid) ?? 0
             if index > 0 {
-                meta.append(.init("读至 \(index + 1)", color: EhColor.accent))
+                // `ReadProgress`: primary text.
+                meta.append(.init("读至 \(index + 1)", color: EhColor.textPrimary))
             }
         }
 
@@ -413,9 +417,9 @@ struct EhRowActionButton: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.37, weight: .bold))
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.drawablePrimary)
                 .frame(width: size, height: size)
-                .background(Circle().fill(EhColor.fill))
+                .background(Circle().fill(EhColor.controlHighlight))
         }
         .buttonStyle(.plain)
     }

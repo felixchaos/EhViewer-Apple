@@ -62,7 +62,7 @@ struct DrawerImageQuotaView: View {
                 } label: {
                     Text(summary)
                         .font(.subheadline)
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(EhColor.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -77,6 +77,7 @@ struct DrawerImageQuotaView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(EhColor.drawablePrimary)
                 .accessibilityLabel("刷新图片配额")
                 .accessibilityIdentifier("android-drawer-quota-refresh")
                 .disabled(state.loading)
@@ -96,7 +97,7 @@ struct DrawerImageQuotaView: View {
                         .accessibilityIdentifier("android-drawer-quota-reset-cost")
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(EhColor.textSecondary)
                 .padding(.bottom, 8)
             }
         }

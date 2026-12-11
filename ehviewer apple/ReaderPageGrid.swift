@@ -71,7 +71,7 @@ struct ReaderPageGrid: View {
             // Bind the initial target to layout rather than issuing a scroll command
             // before the sheet has measured its adaptive grid.
             .scrollPosition(id: $visiblePage, anchor: .center)
-            .background(EhColor.background)
+            .background(EhColor.windowBackground)
             .navigationTitle("跳转到第 \(current + 1) 页")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -115,7 +115,7 @@ private struct ReaderPageGridCell: View {
             VStack(spacing: 4) {
                 Color.clear
                     .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                    .background(EhColor.thumbnailPlaceholder)
+                    .background(EhColor.controlHighlight)
                     .overlay {
                         if let localImage {
                             #if os(iOS)
@@ -127,19 +127,19 @@ private struct ReaderPageGridCell: View {
                             GalleryPreviewThumbnail(type: galleryImage)
                         } else {
                             Image(systemName: "photo")
-                                .foregroundStyle(EhColor.tertiaryLabel)
+                                .foregroundStyle(EhColor.textTertiary)
                         }
                     }
                     .clipShape(.rect(cornerRadius: EhRadius.thumbnail))
                     .overlay {
                         if selected {
                             RoundedRectangle(cornerRadius: EhRadius.thumbnail)
-                                .strokeBorder(EhColor.accentFill, lineWidth: 2)
+                                .strokeBorder(EhColor.accent, lineWidth: 2)
                         }
                     }
                 Text("\(index + 1)")
                     .font(EhFont.mono(13, weight: selected ? .bold : .regular))
-                    .foregroundStyle(selected ? EhColor.accent : EhColor.label)
+                    .foregroundStyle(selected ? EhColor.accent : EhColor.textPrimary)
             }
             .contentShape(Rectangle())
         }

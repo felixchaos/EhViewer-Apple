@@ -62,12 +62,15 @@ struct DownloadSetupView: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("download-setup-back")
                 Text("下载设置")
-                    .font(.headline)
+                    .font(.system(size: 20, weight: .medium))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
             }
             .padding(.horizontal, 12)
-            Divider()
+            // The Android Toolbar: white on `toolbarColor`.
+            .foregroundStyle(EhColor.onToolbar)
+            .frame(minHeight: 56)
+            .background(EhColor.toolbar)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -112,9 +115,8 @@ struct DownloadSetupView: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
         }
-        .tint(EhColor.accent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(EhColor.groupedBackground.ignoresSafeArea())
+        .background(EhColor.windowBackground.ignoresSafeArea())
         .task {
             plan = await GalleryActionService.shared.planDownloadPlacement(for: request.galleries)
         }
@@ -151,9 +153,9 @@ struct DownloadSetupView: View {
         HStack(spacing: 14) {
             Image(systemName: request.galleries.count == 1 ? "arrow.down.to.line" : "tray.full")
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.primary)
                 .frame(width: 54, height: 54)
-                .background(EhColor.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                .background(EhColor.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(request.galleries.count == 1
@@ -168,7 +170,7 @@ struct DownloadSetupView: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .ehCard(cornerRadius: 18)
+        .ehCard()
     }
 
     private var networkWarning: some View {
@@ -200,7 +202,7 @@ struct DownloadSetupView: View {
             labelID = value
         } label: {
             HStack {
-                Text(title).foregroundStyle(EhColor.label)
+                Text(title).foregroundStyle(EhColor.textPrimary)
                 Spacer()
                 if selected {
                     Image(systemName: "checkmark").foregroundStyle(EhColor.accent)
@@ -273,7 +275,7 @@ struct DefaultDownloadQualityView: View {
             .padding(20)
             .frame(maxWidth: .infinity)
         }
-        .background(EhColor.groupedBackground)
+        .background(EhColor.windowBackground)
         .navigationTitle("默认下载清晰度")
     }
 }
@@ -305,14 +307,14 @@ private struct DownloadQualityChoices: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(quality.title)
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(EhColor.label)
+                                .foregroundStyle(EhColor.textPrimary)
                             if let detail = detail(for: quality) {
                                 Text(detail).font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                         Spacer(minLength: 2)
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selected ? EhColor.accent : EhColor.tertiaryLabel)
+                            .foregroundStyle(selected ? EhColor.accent : EhColor.textTertiary)
                             .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 12)
@@ -322,7 +324,7 @@ private struct DownloadQualityChoices: View {
                                 in: RoundedRectangle(cornerRadius: 13))
                     .overlay {
                         RoundedRectangle(cornerRadius: 13)
-                            .strokeBorder(selected ? EhColor.accent.opacity(0.65) : EhColor.cardStroke, lineWidth: 1)
+                            .strokeBorder(selected ? EhColor.accent.opacity(0.65) : EhColor.divider, lineWidth: 1)
                             .allowsHitTesting(false)
                     }
                     .contentShape(Rectangle())

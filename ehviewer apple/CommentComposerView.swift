@@ -61,7 +61,7 @@ struct CommentComposerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.regularMaterial)
+        .background(EhColor.card)
         .task(id: originalRequest) { await prepare() }
         .task(id: submitRequest) {
             guard submitRequest != nil else { return }

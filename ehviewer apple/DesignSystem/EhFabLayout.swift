@@ -117,9 +117,10 @@ struct EhFabLayout: View {
             Image(systemName: "plus")
                 .font(.system(size: 22, weight: .semibold))
                 .rotationEffect(.degrees(isExpanded ? 45 : 0))
-                .foregroundStyle(EhColor.onAccentFill)
+                // `iconColor` on `widgetColorThemePrimary`.
+                .foregroundStyle(EhColor.fabIcon)
                 .frame(width: EhFabMetrics.primarySize, height: EhFabMetrics.primarySize)
-                .background(Circle().fill(EhColor.accentFill))
+                .background(Circle().fill(EhColor.fabMain))
                 .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
                 .contentShape(Circle())
         }
@@ -138,9 +139,10 @@ struct EhFabLayout: View {
             Image(systemName: item.symbol)
                 .font(.system(size: 17, weight: .medium))
                 .scaleEffect(x: item.mirrored ? -1 : 1, y: 1)
-                .foregroundStyle(EhColor.onAccentFill)
+                // `iconColor` on `widgetColorThemeAccent`.
+                .foregroundStyle(EhColor.fabIcon)
                 .frame(width: EhFabMetrics.miniSize, height: EhFabMetrics.miniSize)
-                .background(Circle().fill(EhColor.accentFill))
+                .background(Circle().fill(EhColor.fabMini))
                 .shadow(color: .black.opacity(0.24), radius: 3, y: 1.5)
                 .contentShape(Circle())
         }

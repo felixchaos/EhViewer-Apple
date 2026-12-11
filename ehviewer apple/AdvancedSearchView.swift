@@ -249,11 +249,7 @@ struct AdvancedSearchView: View {
                         }
                         .scrollDismissesKeyboard(.never)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        #if os(iOS)
-                        .background(Color(.systemBackground))
-                        #else
-                        .background(EhColor.background)
-                        #endif
+                        .background(EhColor.windowBackground)
                     }
                 }
             }
@@ -263,7 +259,7 @@ struct AdvancedSearchView: View {
                 }
             }
             .ehWorkspaceGalleryDestination()
-            .background(Color(.systemGroupedBackground))
+            .background(EhColor.windowBackground)
             .navigationTitle("搜索选项")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -352,12 +348,13 @@ struct AdvancedSearchView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.drawablePrimary)
                 .accessibilityIdentifier("advanced-search-return-to-options")
             }
         }
         .padding(.horizontal, 16)
-        .background(Color(.secondarySystemGroupedBackground))
+        // SearchLayout's sections are `contentColorPrimary` cards.
+        .background(EhColor.card)
     }
 
     private func closeQueryEditor() {
@@ -407,7 +404,8 @@ struct AdvancedSearchView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        // SearchLayout's sections are `contentColorPrimary` cards.
+        .background(EhColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -434,7 +432,7 @@ struct AdvancedSearchView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .foregroundStyle(isSelected ? .white : .primary)
-            .background(isSelected ? item.color : Color(.systemGray5))
+            .background { if isSelected { item.color } else { EhColor.controlHighlight } }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
             .onTapGesture { state.toggleCategory(item.category) }
@@ -463,7 +461,7 @@ struct AdvancedSearchView: View {
             HStack(spacing: 6) {
                 Image(systemName: state.searchMode == mode ? "largecircle.fill.circle" : "circle")
                     .font(.body)
-                    .foregroundColor(state.searchMode == mode ? .accentColor : .secondary)
+                    .foregroundStyle(state.searchMode == mode ? EhColor.accent : EhColor.textSecondary)
                 Text(LocalizedStringKey(mode.label))
                     .font(.subheadline)
                     .foregroundStyle(.primary)
@@ -573,7 +571,8 @@ struct AdvancedSearchView: View {
                 .padding(.bottom, 12)
             }
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        // SearchLayout's sections are `contentColorPrimary` cards.
+        .background(EhColor.card)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
@@ -590,7 +589,7 @@ struct AdvancedSearchView: View {
             HStack(spacing: 5) {
                 Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
                     .font(.body)
-                    .foregroundColor(isOn.wrappedValue ? .accentColor : .secondary)
+                    .foregroundStyle(isOn.wrappedValue ? EhColor.accent : EhColor.textSecondary)
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.primary)
@@ -604,15 +603,7 @@ struct AdvancedSearchView: View {
     }
 }
 
-// MARK: - macOS compat
 
-#if os(macOS)
-extension NSColor {
-    static var systemGroupedBackground: NSColor { .windowBackgroundColor }
-    static var secondarySystemGroupedBackground: NSColor { .controlBackgroundColor }
-    static var systemGray5: NSColor { .separatorColor }
-}
-#endif
 
 #Preview {
     AdvancedSearchView(state: .constant(AdvancedSearchState()), onApply: { _ in })

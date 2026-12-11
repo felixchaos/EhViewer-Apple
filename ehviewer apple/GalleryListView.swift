@@ -17,7 +17,6 @@ import UIKit
 #endif
 
 struct GalleryListView: View {
-    @Environment(\.ehAppearance) private var appearance
     let mode: ListMode
 
     typealias ListMode = GalleryListRequest.Source
@@ -871,8 +870,9 @@ struct GalleryListView: View {
                                    onRequestFavorite: toggleFavorite, onTagTap: searchTag,
                                    highlightedTags: activeSearchTags)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
-                        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke).allowsHitTesting(false) }
+                        // CardView.Reactive, as on the phone list.
+                        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2))
+                        .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
                         .contentShape(Rectangle())
                         .onTapGesture { openWideListDetail(gallery, columns: metrics.columns) }
                         .accessibilityElement(children: .contain)
@@ -889,7 +889,7 @@ struct GalleryListView: View {
                 .padding(.vertical, 4)
                 galleryScrollPagination
             }
-            .background(appearance.windowBackground)
+            .background(EhColor.windowBackground)
         }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
             captureListViewport($0, wide: true)
@@ -918,6 +918,7 @@ struct GalleryListView: View {
                     .frame(height: 0)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
+                    .ehPlainListRow()
                     .accessibilityHidden(true)
                     .id(EhCompactHomeScrollOnReselect.topAnchor)
             }
@@ -934,6 +935,7 @@ struct GalleryListView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 40)
                 .listRowSeparator(.hidden)
+                .ehPlainListRow()
             }
 
             if presentation == .grid && !isBatchSelecting {
@@ -959,7 +961,7 @@ struct GalleryListView: View {
                                       ? "checkmark.circle.fill" : "circle")
                                     .font(.system(size: 20))
                                     .foregroundStyle(sel.selected.wrappedValue.contains(gallery.gid)
-                                                     ? EhColor.accent : EhColor.tertiaryLabel)
+                                                     ? EhColor.accent : EhColor.textTertiary)
                                     .padding(.leading, EhSpacing.page)
                                 GalleryRow(
                                     gallery: gallery, showJpnTitle: showJpn,
@@ -996,7 +998,9 @@ struct GalleryListView: View {
                             }
                         }
                     }
-                    .overlay(alignment: .bottom) { EhHairline(inset: EhSpacing.page) }
+                    // item_gallery_list: each row is a card on the window colour, no dividers.
+                    .ehReactiveCard()
+                    .ehPlainListRow()
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !isBatchSelecting {
                             // 下载 (对齐 Android onItemLongClick: Download)
@@ -1005,7 +1009,7 @@ struct GalleryListView: View {
                             } label: {
                                 Label("下载", systemImage: "arrow.down.circle")
                             }
-                            .tint(.blue)
+                            .tint(EhColor.primary)
                             .accessibilityIdentifier("gallery-row-swipe-download")
 
                             // 收藏 / 取消收藏 (对齐 Android onItemLongClick)
@@ -1029,7 +1033,7 @@ struct GalleryListView: View {
 
             // 加载更多
             if allLoadedGalleriesHidden && !viewModel.isLoading {
-                filteredGalleryFooter.listRowSeparator(.hidden)
+                filteredGalleryFooter.listRowSeparator(.hidden).ehPlainListRow()
             } else if viewModel.hasMore && !allLoadedGalleriesHidden {
                 ProgressView()
                     .frame(maxWidth: .infinity)
@@ -1038,10 +1042,11 @@ struct GalleryListView: View {
                         await viewModel.loadMore(mode: effectiveMode)
                     }
                     .listRowSeparator(.hidden)
+                    .ehPlainListRow()
             }
         }
         .listStyle(.plain)
-        .ehThemeListBackground(appearance)
+        .ehThemeListBackground()
         #if os(iOS)
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
@@ -1096,7 +1101,7 @@ struct GalleryListView: View {
             }
             // Gaps between covers are part of the scrolling surface too.
             .contentShape(Rectangle())
-            .background(appearance.windowBackground)
+            .background(EhColor.windowBackground)
             .background {
                 GalleryDrawerContentInput()
                     .allowsHitTesting(false)
@@ -2037,27 +2042,27 @@ struct GalleryListView: View {
                                             // 用户脑子里想的是日期，不是相对天数
                                             Text(Self.targetDateHint(for: node.value))
                                                 .font(EhFont.mono(11))
-                                                .foregroundStyle(EhColor.tertiaryLabel)
+                                                .foregroundStyle(EhColor.textTertiary)
                                         }
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 10)
                                             .background(
                                                 selectedJumpNode == node.value
-                                                    ? EhColor.accentWash
-                                                    : EhColor.fill
+                                                    ? EhColor.accent.opacity(0.14)
+                                                    : EhColor.controlHighlight
                                             )
                                             .foregroundStyle(
                                                 selectedJumpNode == node.value
                                                     ? EhColor.accent
-                                                    : EhColor.label
+                                                    : EhColor.textPrimary
                                             )
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: 8)
                                                     .stroke(
                                                         selectedJumpNode == node.value
-                                                            ? Color.accentColor
-                                                            : Color.clear,
+                                                            ? EhColor.accent
+                                                            : EhColor.accent.opacity(0),
                                                         lineWidth: 1.5
                                                     )
                                             )
@@ -2235,7 +2240,7 @@ struct GalleryListView: View {
                 .foregroundStyle(isIPBanned ? EhColor.warning : EhColor.danger)
             Text(viewModel.errorMessage ?? "加载失败")
                 .font(EhFont.caption)
-                .foregroundStyle(EhColor.secondaryLabel)
+                .foregroundStyle(EhColor.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
 
@@ -2282,7 +2287,7 @@ struct SimpleRatingView: View {
             ForEach(0..<5, id: \.self) { index in
                 starImage(for: index)
                     .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(EhColor.ratingStar)
             }
         }
     }
@@ -2351,7 +2356,7 @@ struct GalleryRow: View {
             .frame(height: 150)
             Text(gallery.suitableTitle(preferJpn: showJpnTitle))
                 .font(EhFont.caption)
-                .foregroundStyle(EhColor.label)
+                .foregroundStyle(EhColor.textPrimary)
                 .lineLimit(2, reservesSpace: true)
             HStack(spacing: 6) {
                 if AppSettings.shared.showGalleryRating {
@@ -2370,11 +2375,11 @@ struct GalleryRow: View {
                 }
             }
             .font(EhFont.tiny)
-            .foregroundStyle(EhColor.secondaryLabel)
+            .foregroundStyle(EhColor.textSecondary)
         }
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(EhColor.fill, in: RoundedRectangle(cornerRadius: EhRadius.thumbnail))
+        .background(EhColor.controlHighlight, in: RoundedRectangle(cornerRadius: EhRadius.thumbnail))
         .contentShape(Rectangle())
     }
 

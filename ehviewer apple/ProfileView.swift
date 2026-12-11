@@ -89,19 +89,19 @@ struct ProfileView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(quota.totalLimit - quota.currentUsed)")
                             .font(EhFont.display)
-                            .foregroundStyle(ratio > 0.9 ? EhColor.danger : EhColor.label)
+                            .foregroundStyle(ratio > 0.9 ? EhColor.danger : EhColor.textPrimary)
                         Text("剩余 / 共 \(quota.totalLimit)")
                             .font(EhFont.meta)
-                            .foregroundStyle(EhColor.tertiaryLabel)
+                            .foregroundStyle(EhColor.textTertiary)
                     }
 
                     ZStack(alignment: .leading) {
-                        Capsule().fill(EhColor.fill)
+                        Capsule().fill(EhColor.controlHighlight)
                         GeometryReader { geo in
                             Capsule()
                                 // 快满了变色 —— 超了就是 509，看不了图
                                 .fill(ratio > 0.9 ? EhColor.danger
-                                      : (ratio > 0.7 ? EhColor.warning : EhColor.accentFill))
+                                      : (ratio > 0.7 ? EhColor.warning : EhColor.accent))
                                 .frame(width: geo.size.width * ratio)
                         }
                     }
@@ -109,7 +109,7 @@ struct ProfileView: View {
 
                     Text("今日已用 \(quota.currentUsed)")
                         .font(EhFont.meta)
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 }
                 .padding(.vertical, 6)
 

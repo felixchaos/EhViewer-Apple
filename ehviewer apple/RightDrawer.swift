@@ -225,8 +225,12 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                 drawerContent()
                 .frame(width: width)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .background(.regularMaterial)
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
+                // EhDrawerView: a flat `windowBackground` panel; the status bar stays
+                // `colorPrimaryDark` above it.
+                .background(EhColor.windowBackground)
+                #if os(iOS)
+                .overlay(alignment: .top) { EhStatusBarStrip() }
+                #endif
                 .shadow(color: .black.opacity(fraction > 1.0 / 6 ? 0.15 : 0), radius: 8, x: -3)
                 .overlay(alignment: .leading) {
                     if isOpen { dragTarget(.drawerLip).frame(width: 12) }

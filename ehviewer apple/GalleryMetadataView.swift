@@ -75,7 +75,7 @@ struct GalleryMetadataView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 columns("键", "值")
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .accessibilityAddTraits(.isHeader)
                 Divider()
                 ForEach(metadata.fields) { field in
@@ -142,7 +142,7 @@ struct GalleryMetadataView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.body)
-        .foregroundStyle(EhColor.label)
+        .foregroundStyle(EhColor.textPrimary)
         .padding(.vertical, 8)
         .frame(minHeight: 44, alignment: .leading)
     }

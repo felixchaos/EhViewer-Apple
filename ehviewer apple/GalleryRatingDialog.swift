@@ -58,7 +58,7 @@ struct GalleryRatingDialog: View {
             }
             .padding(20)
             .frame(maxWidth: 330)
-            .background(EhColor.background, in: RoundedRectangle(cornerRadius: 16))
+            .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 16))
             .padding(.horizontal, 20)
             .accessibilityElement(children: .contain)
             .accessibilityAction(.escape, onCancel)
@@ -71,7 +71,8 @@ struct GalleryRatingDialog: View {
                 ForEach(0..<5) { index in
                     Image(systemName: star(at: index))
                         .font(.system(size: 28))
-                        .foregroundStyle(EhColor.accent)
+                        // RatingBarTheme: yellow_800 stars.
+                        .foregroundStyle(EhColor.ratingStar)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }

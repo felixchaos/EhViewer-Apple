@@ -53,7 +53,7 @@ extension View {
         self.font(EhFont.sectionHeader)
             .tracking(1.1)              // ≈ .1em @ 11px
             .textCase(.uppercase)
-            .foregroundStyle(EhColor.tertiaryLabel)
+            .foregroundStyle(EhColor.textTertiary)
     }
 }
 
@@ -130,31 +130,17 @@ enum EhSize {
     static let progressBarHeight: CGFloat = 2
 }
 
-// MARK: - 玻璃层
+// MARK: - Surfaces
 
 extension View {
-    /// 浮起玻璃：模糊材质 + 设计稿指定的压暗层 + 细描边。
-    ///
-    /// 模糊交给系统材质而不是自绘 `.blur`，因为材质走的是优化过的合成路径；
-    /// 上面再叠一层半透明色把观感压到设计稿的值。
-    func ehGlass(cornerRadius: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return self.background {
-            shape.fill(.ultraThinMaterial)
-                .overlay { shape.fill(EhColor.glass) }
-                .overlay { shape.strokeBorder(EhColor.glassStroke, lineWidth: 0.5) }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
     /// Keep reader controls dark even in Light, without tinting the artwork.
-    /// The explicit Dark and Black modes vary only the material's tint.
+    /// Android's reader is always dark (AppTheme.Gallery): Dark tints the
+    /// material with its window grey, the other themes with black.
     func ehReaderGlass(cornerRadius: CGFloat, appearance: EhAppTheme = .system) -> some View {
         self.background {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
-                let tint = appearance.usesExplicitDarkPalette ? appearance.windowBackground : .black
+                let tint = appearance == .dark ? EhColor.windowBackground.color(.dark) : .black
                 Rectangle().fill(tint.opacity(appearance == .black ? 0.88 : 0.55))
             }
             .environment(\.colorScheme, .dark)
@@ -166,15 +152,12 @@ extension View {
         }
     }
 
-    /// 卡面容器
-    func ehCard(cornerRadius: CGFloat = EhRadius.group) -> some View {
+    /// CardView.Normal: `contentColorPrimary` with a 2dp elevation shadow instead of a stroke.
+    func ehCard(cornerRadius: CGFloat = 2) -> some View {
         self.background {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(EhColor.card)
-                .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(EhColor.cardStroke, lineWidth: 0.5)
-                }
+                .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
         }
     }
 }

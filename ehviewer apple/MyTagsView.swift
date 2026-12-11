@@ -112,18 +112,18 @@ struct MyTagsView: View {
                     if let ns = namespace(of: tag.tagName) {
                         Text(ns)
                             .font(EhFont.footnote.weight(.semibold))
-                            .foregroundStyle(EhColor.accent)
+                            .foregroundStyle(EhColor.textThemeAccent)
                     }
                     Text(bareName(of: tag.tagName))
                         .font(EhFont.body)
-                        .foregroundStyle(EhColor.label)
+                        .foregroundStyle(EhColor.textPrimary)
                 }
                 // 中文翻译能显示就显示 —— 光看英文标签名不好认
                 if let translated = EhTagDatabase.shared.getTranslation(tag.tagName),
                    translated != tag.tagName {
                     Text(translated)
                         .font(EhFont.meta)
-                        .foregroundStyle(EhColor.secondaryLabel)
+                        .foregroundStyle(EhColor.textSecondary)
                 }
             }
 
@@ -135,14 +135,14 @@ struct MyTagsView: View {
                 if tag.hidden {
                     Image(systemName: "eye.slash")
                         .font(.system(size: 11))
-                        .foregroundStyle(EhColor.tertiaryLabel)
+                        .foregroundStyle(EhColor.textTertiary)
                 }
                 if tag.tagWeight != 0 {
                     // 权重条：数字本身不直观，一条相对长度能让「这个比那个更重」
                     // 在一列里横向可比
                     HStack(spacing: 6) {
                         ZStack(alignment: tag.tagWeight > 0 ? .leading : .trailing) {
-                            Capsule().fill(EhColor.fill)
+                            Capsule().fill(EhColor.controlHighlight)
                             Capsule()
                                 .fill(tag.tagWeight > 0 ? EhColor.success : EhColor.danger)
                                 .frame(width: 40 * min(1, abs(Double(tag.tagWeight)) / 10))

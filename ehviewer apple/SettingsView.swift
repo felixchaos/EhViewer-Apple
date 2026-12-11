@@ -23,7 +23,6 @@ import UIKit
 /// A separate settings navigation stack, leaving the browsing stack in place.
 struct DrawerSettingsView: View {
     let onClose: () -> Void
-    @Environment(\.ehAppearance) private var appearance
 
     private enum Page: String, CaseIterable {
         case eh, reading, downloads, privacy, advanced, about
@@ -58,14 +57,16 @@ struct DrawerSettingsView: View {
                     .accessibilityIdentifier("drawer-settings-\(page.rawValue)")
             }
             .listStyle(.insetGrouped)
-            .ehThemeListBackground(appearance)
+            .ehThemeListBackground()
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .ehToolbarNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: onClose) {
                         Image(systemName: "chevron.backward")
                     }
+                    .tint(EhColor.onToolbar)
                     .accessibilityLabel("返回")
                     .accessibilityIdentifier("drawer-settings-back")
                 }
@@ -75,8 +76,7 @@ struct DrawerSettingsView: View {
                 SettingsView(scope: page.scope, title: page.title)
             }
         }
-        .background(appearance.windowBackground.ignoresSafeArea())
-        .tint(EhColor.accent)
+        .background(EhColor.windowBackground.ignoresSafeArea())
     }
 }
 #endif
@@ -284,10 +284,11 @@ struct SettingsView: View {
                 advancedSection
             }
         }
-        .ehThemeListBackground(appearance)
+        .ehThemeListBackground()
         .toggleStyle(EhSettingsSwitchStyle())
         .navigationTitle(titleOverride ?? scope.title)
         .navigationBarTitleDisplayMode(.inline)
+        .ehToolbarNavigationBar()
         .onAppear { profile.synchronize() }
         #endif
     }
@@ -668,7 +669,7 @@ struct SettingsView: View {
                             .scaleEffect(0.8)
                     } else if !vm.diagnosisResult.isEmpty {
                         Image(systemName: vm.diagnosisSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(vm.diagnosisSuccess ? .green : .orange)
+                            .foregroundStyle(vm.diagnosisSuccess ? EhColor.success : EhColor.warning)
                     }
                 }
             }

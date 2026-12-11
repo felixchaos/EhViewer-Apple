@@ -29,7 +29,7 @@ struct LogExportView: View {
                 .font(.caption)
                 .padding(.horizontal)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial)
+                .background(EhColor.card)
 
                 // 日志内容预览
                 ScrollView {

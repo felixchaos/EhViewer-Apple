@@ -186,7 +186,7 @@ struct EhFloatingTabBar<Tab: Hashable>: View {
                         Text(item.title)
                             .font(EhFont.tiny)
                     }
-                    .foregroundStyle(isSelected ? EhColor.accent : EhColor.secondaryLabel)
+                    .foregroundStyle(isSelected ? EhColor.accent : EhColor.textSecondary)
                     .frame(maxWidth: .infinity)
                     .frame(height: EhSize.tabBarHeight)
                     .contentShape(Rectangle())
@@ -197,7 +197,9 @@ struct EhFloatingTabBar<Tab: Hashable>: View {
             }
         }
         .frame(height: EhSize.tabBarHeight)
-        .ehGlass(cornerRadius: EhSize.tabBarRadius)
+        // A flat Android surface, not glass.
+        .background(EhColor.card, in: RoundedRectangle(cornerRadius: EhSize.tabBarRadius, style: .continuous))
+        .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
         .padding(.horizontal, EhSize.tabBarSideInset)
         .padding(.bottom, EhSize.tabBarBottomInset)
         .accessibilityElement(children: .contain)
@@ -571,7 +573,7 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
             // every page from avoiding the keyboard, hiding inputs such as the comment composer.
             .ignoresSafeArea(.keyboard, edges: isEnabled ? .bottom : [])
             .background {
-                EhColor.background.ignoresSafeArea(.container, edges: .bottom)
+                EhColor.windowBackground.ignoresSafeArea(.container, edges: .bottom)
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: shouldHide)
     }

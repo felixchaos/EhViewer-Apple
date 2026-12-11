@@ -41,7 +41,7 @@ struct SecurityView: View {
             VStack(spacing: 14) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 44))
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .accessibilityHidden(true)
 
                 Text("验证身份后继续")
@@ -64,7 +64,7 @@ struct SecurityView: View {
                             .foregroundStyle(EhColor.warning)
                     } else if retryCount > 0 && retryCount < maxRetries {
                         Text("生物识别剩余尝试：\(maxRetries - retryCount)")
-                            .foregroundStyle(EhColor.secondaryLabel)
+                            .foregroundStyle(EhColor.textSecondary)
                     }
                 }
             }
@@ -83,9 +83,9 @@ struct SecurityView: View {
                     .padding(.vertical, 8)
             }
             .frame(maxWidth: .infinity)
-            .background(EhColor.background)
+            .background(EhColor.windowBackground)
         }
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
         .task {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if EhOfflineUIFixture.startupAdmissionFlow { return }

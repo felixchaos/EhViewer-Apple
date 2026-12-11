@@ -147,15 +147,15 @@ struct QuickSearchDrawerContent: View {
     var body: some View {
         let shown = catalog.records
         return VStack(spacing: 0) {
-            // 顶部标题栏 (对齐 Android drawer header)
+            // 顶部标题栏: Android's drawer Toolbar (bookmarks_draw.xml), `toolbarColor` with white text.
             HStack(spacing: EhSpacing.meta) {
                 if let onSubscriptions {
                     GalleryDrawerPageTitle("快速搜索", destination: "订阅标签", id: "gallery-right-quick-search",
                                            action: onSubscriptions)
                 } else {
                     Text("快速搜索")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(EhColor.label)
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(EhColor.onToolbar)
                 }
                 Spacer()
                 #if os(iOS)
@@ -164,6 +164,8 @@ struct QuickSearchDrawerContent: View {
                         editMode = editMode.isEditing ? .inactive : .active
                     }
                     .buttonStyle(.borderless)
+                    .foregroundStyle(EhColor.onToolbar)
+                    .tint(EhColor.onToolbar)
                     .accessibilityIdentifier("quick-search-manage")
                 }
                 #endif
@@ -179,14 +181,10 @@ struct QuickSearchDrawerContent: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(
-                            currentSearch == nil ? EhColor.tertiaryLabel : EhColor.onAccentFill
-                        )
+                        .foregroundStyle(EhColor.onToolbar.opacity(currentSearch == nil ? 0.4 : 1))
                         .frame(width: 30, height: 30)
                         .background {
-                            Circle().fill(
-                                currentSearch == nil ? EhColor.fill : EhColor.accentFill
-                            )
+                            Circle().fill(EhColor.onToolbar.opacity(currentSearch == nil ? 0.08 : 0.2))
                         }
                 }
                 .buttonStyle(.plain)
@@ -197,8 +195,7 @@ struct QuickSearchDrawerContent: View {
             .padding(.horizontal, EhSpacing.page)
             .padding(.top, 14)
             .padding(.bottom, 10)
-
-            EhHairline(inset: EhSpacing.page)
+            .background(EhColor.toolbar)
 
             // 搜索词列表
             if case .failed = catalog.state {
@@ -231,7 +228,7 @@ struct QuickSearchDrawerContent: View {
                                         .font(.body)
                                         .foregroundStyle(.primary)
                                     if let scope = BrowseQuickSearchSnapshot.scopeTitle(search) {
-                                        Text(scope).font(.caption).foregroundStyle(EhColor.secondaryLabel)
+                                        Text(scope).font(.caption).foregroundStyle(EhColor.textSecondary)
                                     }
                                     if let keyword = search.keyword, !keyword.isEmpty, search.name != nil {
                                         Text(QuickSearchTitle.translateKeyword(keyword) ?? keyword)
@@ -281,10 +278,10 @@ struct QuickSearchDrawerContent: View {
         // 抽屉底色与 App 一致，并给左边缘一条细线把它与内容区分开。
         // 此前用的是系统默认底色，深浅模式下都和主界面对不上，
         // 看起来像贴上去的另一个 App 的浮窗。
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
         .overlay(alignment: .leading) {
             Rectangle()
-                .fill(EhColor.hairline)
+                .fill(EhColor.divider)
                 .frame(width: 0.5)
                 .ignoresSafeArea()
         }
@@ -337,6 +334,8 @@ struct GalleryRightDrawerPages: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("gallery-right-drawer-close")
             }
+            .foregroundStyle(EhColor.onToolbar)
+            .background(EhColor.toolbar)
             if allowsSubscriptions {
                 #if os(iOS)
                 TabView(selection: $page) {
@@ -351,7 +350,7 @@ struct GalleryRightDrawerPages: View {
                 quickSearch
             }
         }
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
         .task(id: load) {
             guard load.page == .subscriptions else { return }
             await tagStore.refresh(in: load.scope, force: true)
@@ -382,7 +381,7 @@ struct GalleryRightDrawerPages: View {
             .padding(.horizontal, EhSpacing.page)
             .padding(.top, 14)
             .padding(.bottom, 10)
-            EhHairline(inset: EhSpacing.page)
+            .background(EhColor.toolbar)
             if let errorMessage = snapshot.loadError, snapshot.rows == nil {
                 EhStateView(kind: .error(title: "无法加载订阅标签",
                                         message: errorMessage),
@@ -417,7 +416,7 @@ struct GalleryRightDrawerPages: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
     }
 
     private func switchTo(_ page: Page) {
@@ -442,8 +441,8 @@ private struct GalleryDrawerPageTitle: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(EhColor.label)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(EhColor.onToolbar)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }

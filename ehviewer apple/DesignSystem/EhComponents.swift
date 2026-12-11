@@ -41,7 +41,7 @@ struct EhCoverThumbnail: View {
                          fixCoverLink: AppSettings.shared.fixThumbUrl, onAccepted: onAccepted) { image in
             image.resizable().aspectRatio(contentMode: contentMode)
         } placeholder: {
-            EhColor.thumbnailPlaceholder
+            EhColor.controlHighlight
         }
         .frame(width: size.width, height: size.height)
         .clipped()
@@ -69,7 +69,7 @@ struct EhCoverThumbnail: View {
             if let readProgress {
                 GeometryReader { geo in
                     Rectangle()
-                        .fill(EhColor.accentFill)
+                        .fill(EhColor.accent)
                         .frame(
                             width: geo.size.width * max(0, min(1, readProgress)),
                             height: EhSize.progressBarHeight
@@ -106,7 +106,7 @@ struct EhStarRating: View {
                                 : remain >= 0.25 ? "star.leadinghalf.filled"
                                 : "star")
                     .font(.system(size: starSize))
-                    .foregroundStyle(remain >= 0.25 ? EhColor.accentFill : EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.ratingStar)
             }
         }
     }
@@ -135,13 +135,13 @@ struct EhRatingRow: View {
 
             Text(String(format: "%.2f", rating))
                 .font(EhFont.mono(11, weight: .semibold))
-                .foregroundStyle(EhColor.secondaryLabel)
+                .foregroundStyle(EhColor.textSecondary)
 
             if let trailingText {
                 Spacer(minLength: 4)
                 Text(trailingText)
                     .font(EhFont.mono(11))
-                    .foregroundStyle(EhColor.tertiaryLabel)
+                    .foregroundStyle(EhColor.textTertiary)
             }
         }
     }
@@ -149,7 +149,7 @@ struct EhRatingRow: View {
 
 // MARK: - 顶部横向切页
 
-/// 首页/订阅/热门/排行 的横向切页，选中项带 2px 琥珀下划线。
+/// 首页/订阅/热门/排行 的横向切页。The selected tab carries a 2pt `colorAccent` indicator, like TabLayout.
 ///
 /// 取代原先「更多」标签页里的二级跳转：这四者是同一类内容的不同数据源，
 /// 放在同一层级横向切换比藏进二级菜单更符合它们的关系。
@@ -169,12 +169,12 @@ struct EhTopTabs<T: Hashable>: View {
                         VStack(spacing: 6) {
                             Text(item.title)
                                 .font(.system(size: 15, weight: selection == item.value ? .semibold : .regular))
-                                .foregroundStyle(selection == item.value ? EhColor.label : EhColor.secondaryLabel)
+                                .foregroundStyle(selection == item.value ? EhColor.textPrimary : EhColor.textSecondary)
 
                             Group {
                                 if selection == item.value {
                                     Capsule()
-                                        .fill(EhColor.accentFill)
+                                        .fill(EhColor.accent)
                                         .matchedGeometryEffect(id: "underline", in: underline)
                                 } else {
                                     Color.clear
@@ -210,11 +210,11 @@ struct EhFilterPills<T: Hashable>: View {
                     } label: {
                         Text(item.title)
                             .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? EhColor.onAccentFill : EhColor.secondaryLabel)
+                            .foregroundStyle(isSelected ? EhColor.onPrimary : EhColor.textSecondary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background {
-                                Capsule().fill(isSelected ? EhColor.accentFill : EhColor.fill)
+                                Capsule().fill(isSelected ? EhColor.accent : EhColor.controlHighlight)
                             }
                     }
                     .buttonStyle(.plain)
@@ -228,7 +228,7 @@ struct EhFilterPills<T: Hashable>: View {
 
 // MARK: - 分段控件
 
-/// 琥珀填充的分段控件，用于阅读方向、主题、排行周期等互斥选项
+/// Segmented control filled with `colorAccent` (the checked-control colour), 用于阅读方向、主题、排行周期等互斥选项
 struct EhSegmented<T: Hashable>: View {
     let items: [(value: T, title: String)]
     @Binding var selection: T
@@ -242,12 +242,12 @@ struct EhSegmented<T: Hashable>: View {
                 } label: {
                     Text(item.title)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isSelected ? EhColor.onAccentFill : EhColor.secondaryLabel)
+                        .foregroundStyle(isSelected ? EhColor.onPrimary : EhColor.textSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
                         .background {
                             RoundedRectangle(cornerRadius: EhRadius.smallControl, style: .continuous)
-                                .fill(isSelected ? EhColor.accentFill : EhColor.fill)
+                                .fill(isSelected ? EhColor.accent : EhColor.controlHighlight)
                         }
                 }
                 .buttonStyle(.plain)
@@ -276,15 +276,15 @@ struct EhStateView: View {
         VStack(spacing: 14) {
             Image(systemName: symbolName)
                 .font(.system(size: 44, weight: .light))
-                .foregroundStyle(isError ? EhColor.danger : EhColor.tertiaryLabel)
+                .foregroundStyle(isError ? EhColor.danger : EhColor.textTertiary)
 
             VStack(spacing: 6) {
                 Text(title)
                     .font(EhFont.title)
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                 Text(message)
                     .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .multilineTextAlignment(.center)
             }
 
@@ -330,18 +330,18 @@ struct EhStateView: View {
 
 // MARK: - 按钮样式
 
-/// 琥珀填充的主按钮
+/// Filled button: Material Button on `colorPrimary` with white text.
 struct EhFilledButtonStyle: ButtonStyle {
     var height: CGFloat = 44
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(EhFont.button)
-            .foregroundStyle(EhColor.onAccentFill)
+            .foregroundStyle(EhColor.onPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background {
                 RoundedRectangle(cornerRadius: EhRadius.control, style: .continuous)
-                    .fill(EhColor.accentFill)
+                    .fill(EhColor.primary)
             }
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
@@ -353,12 +353,12 @@ struct EhTintedButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(EhFont.button)
-            .foregroundStyle(EhColor.label)
+            .foregroundStyle(EhColor.textPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background {
                 RoundedRectangle(cornerRadius: EhRadius.control, style: .continuous)
-                    .fill(EhColor.fill)
+                    .fill(EhColor.controlHighlight)
             }
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
@@ -367,7 +367,7 @@ struct EhTintedButtonStyle: ButtonStyle {
 /// 详情页操作区的方形图标按钮
 struct EhSquareIconButton: View {
     let symbol: String
-    var tint: Color = EhColor.label
+    var tint: EhRole = EhColor.textPrimary
     let action: () -> Void
 
     var body: some View {
@@ -378,7 +378,7 @@ struct EhSquareIconButton: View {
                 .frame(width: EhSize.actionSquareButton, height: EhSize.actionSquareButton)
                 .background {
                     RoundedRectangle(cornerRadius: EhRadius.control, style: .continuous)
-                        .fill(EhColor.fill)
+                        .fill(EhColor.controlHighlight)
                 }
         }
         .buttonStyle(.plain)
@@ -393,7 +393,7 @@ struct EhHairline: View {
     var inset: CGFloat = 0
     var body: some View {
         Rectangle()
-            .fill(EhColor.hairline)
+            .fill(EhColor.divider)
             .frame(height: 0.5)
             .padding(.leading, inset)
     }

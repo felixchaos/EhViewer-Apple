@@ -168,7 +168,7 @@ struct LoginView: View {
                         Color.black.opacity(0.16).ignoresSafeArea()
                         ProgressView("正在登录")
                             .padding(16)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4))
                             .accessibilityIdentifier("account-login-progress")
                     }
                 }
@@ -206,7 +206,7 @@ struct LoginView: View {
 
     private func routeButton(_ label: String, method: LoginMethod) -> some View {
         Button(label) { open(method) }
-            .foregroundStyle(EhColor.accent)
+            .foregroundStyle(EhColor.textThemePrimary)
             .accessibilityIdentifier("account-login-method-\(method.rawValue)")
     }
 
@@ -592,12 +592,12 @@ struct CookieLoginView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Image(systemName: "doc.on.clipboard")
                     .font(.system(size: 40))
-                    .foregroundStyle(EhColor.accent)
+                    .foregroundStyle(EhColor.primary)
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
                 Text("填写论坛 Cookie，或从剪贴板导入。igneous 为可选字段。")
                     .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                 VStack(alignment: .leading, spacing: 12) {
                     fieldLabel("ipb_member_id")
                     TextField("ipb_member_id", text: $member)
@@ -623,7 +623,7 @@ struct CookieLoginView: View {
                 if let status {
                     Text(status == .fulfilled ? "Cookie 已填入，尚未保存。" : "未识别到完整的会员 ID 和密码哈希。原有输入未更改。")
                         .font(EhFont.caption)
-                        .foregroundStyle(status == .fulfilled ? EhColor.secondaryLabel : EhColor.danger)
+                        .foregroundStyle(status == .fulfilled ? EhColor.textSecondary : EhColor.danger)
                         .accessibilityIdentifier("cookie-login-import-status")
                 }
 
@@ -635,7 +635,7 @@ struct CookieLoginView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.textThemePrimary)
                 .accessibilityIdentifier("cookie-login-show-text")
                 .accessibilityValue(showsEditor ? "已展开" : "已折叠")
 
@@ -643,7 +643,7 @@ struct CookieLoginView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("支持浏览器导出 JSON、Cookie 请求头和键值对。")
                             .font(EhFont.caption)
-                            .foregroundStyle(EhColor.secondaryLabel)
+                            .foregroundStyle(EhColor.textSecondary)
                         TextEditor(text: $draft)
                             .frame(minHeight: 88)
                             .font(.system(.footnote, design: .monospaced))
@@ -651,7 +651,7 @@ struct CookieLoginView: View {
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             #endif
-                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke).allowsHitTesting(false) }
+                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.divider).allowsHitTesting(false) }
                             .accessibilityIdentifier("cookie-login-text")
                         Button("识别并填入") { fillFields(from: draft) }
                             .accessibilityIdentifier("cookie-login-detect")
@@ -661,7 +661,7 @@ struct CookieLoginView: View {
                 }
                 Text("凭据保存在本机钥匙串，不随备份迁移。")
                     .font(EhFont.caption)
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
             }
             .frame(maxWidth: 420, alignment: .leading)
             .padding(20)
@@ -695,7 +695,7 @@ struct CookieLoginView: View {
     private func fieldLabel(_ title: String) -> some View {
         Text(title)
             .font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(EhColor.secondaryLabel)
+            .foregroundStyle(EhColor.textSecondary)
             .accessibilityHidden(true)
     }
 
@@ -728,7 +728,7 @@ struct CookieLoginView: View {
             .padding(.vertical, 7)
         }
         .frame(maxWidth: .infinity)
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
     }
 
     private func fillFields(from text: String) {

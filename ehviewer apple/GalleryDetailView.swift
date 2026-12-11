@@ -273,9 +273,10 @@ struct GalleryDetailView: View {
                     Button {
                         if workspaceIsActive { navigation.showVersions(versions) }
                     } label: {
+                        // ButtonNewVersion: `textColorThemePrimary2`.
                         Label("新版本", systemImage: "doc.on.doc")
                             .font(EhFont.body)
-                            .foregroundStyle(EhColor.accent)
+                            .foregroundStyle(EhColor.info)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -307,7 +308,7 @@ struct GalleryDetailView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(EhColor.accent)
+                            .foregroundStyle(EhColor.textThemeAccent)
                             .disabled(currentDisplayedCover == nil)
                             .accessibilityIdentifier("gallery-detail-cover-search")
                         }
@@ -510,7 +511,7 @@ struct GalleryDetailView: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .foregroundStyle(floating ? .white : EhColor.label)
+            .foregroundStyle(floating ? EhColor.onToolbar : EhColor.textPrimary)
             .background(floating ? .black.opacity(0.5) : .clear, in: Circle())
             .contentShape(Rectangle())
         }
@@ -574,7 +575,7 @@ struct GalleryDetailView: View {
             VStack(alignment: .leading, spacing: 5) {
                 let title = Text(info.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
                     .font(EhFont.title)
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                 if let regularTitle = vm.detail?.info.title, !regularTitle.isEmpty {
@@ -608,7 +609,7 @@ struct GalleryDetailView: View {
                             ))
                         } label: {
                             Text(uploader)
-                                .foregroundStyle(EhColor.accent)
+                                .foregroundStyle(EhColor.textThemePrimary)
                                 .lineLimit(1)
                                 .padding(.vertical, 5)
                                 .contentShape(Rectangle())
@@ -618,7 +619,7 @@ struct GalleryDetailView: View {
 
                         if let posted = vm.detail?.info.posted ?? gallery.posted {
                             Text("· " + posted)
-                                .foregroundStyle(EhColor.secondaryLabel)
+                                .foregroundStyle(EhColor.textSecondary)
                                 .lineLimit(1)
                         }
                     }
@@ -639,10 +640,10 @@ struct GalleryDetailView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(String(format: "%.2f", vm.detail?.info.rating ?? gallery.rating))
                             .font(EhFont.rating)
-                            .foregroundStyle(EhColor.accent)
+                            .foregroundStyle(EhColor.textPrimary)
                         Text(ratingSuffix)
                             .font(EhFont.meta)
-                            .foregroundStyle(EhColor.tertiaryLabel)
+                            .foregroundStyle(EhColor.textTertiary)
                     }
                 }
                 .buttonStyle(.plain)
@@ -670,7 +671,7 @@ struct GalleryDetailView: View {
                     if vm.detail == nil, info.pages > 0 { Text("\(info.pages) 页") }
                 }
                 .font(EhFont.mono(12))
-                .foregroundStyle(EhColor.secondaryLabel)
+                .foregroundStyle(EhColor.textSecondary)
             }
         }
         .padding(EhSpacing.page)
@@ -754,12 +755,13 @@ struct GalleryDetailView: View {
                     Spacer()
                     Text(verbatim: detail.info.posted ?? "")
                 }
+                // Section links are `textColorThemeAccent`.
                 Text("查看更多信息")
-                    .foregroundStyle(EhColor.accent)
+                    .foregroundStyle(EhColor.textThemeAccent)
                     .padding(.top, 4)
             }
             .font(EhFont.body)
-            .foregroundStyle(EhColor.label)
+            .foregroundStyle(EhColor.textPrimary)
             .padding(EhSpacing.page)
             .contentShape(Rectangle())
         }
@@ -881,7 +883,7 @@ struct GalleryDetailView: View {
 
             EhSquareIconButton(
                 symbol: isFavorited ? "heart.fill" : "heart",
-                tint: isFavorited ? EhColor.danger : EhColor.label
+                tint: isFavorited ? EhColor.danger : EhColor.textPrimary
             ) {
                 toggleFavorite()
             }
@@ -965,7 +967,7 @@ struct GalleryDetailView: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 18, weight: .semibold))
                     .frame(width: EhSize.actionButtonHeight, height: EhSize.actionButtonHeight)
-                    .background(EhColor.fill, in: RoundedRectangle(cornerRadius: 12))
+                    .background(EhColor.controlHighlight, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("管理下载，已下载")
@@ -1013,7 +1015,7 @@ struct GalleryDetailView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(target == nil ? EhColor.secondaryLabel : EhColor.accent)
+        .foregroundStyle(target == nil ? EhColor.textSecondary : EhColor.textThemeAccent)
         .disabled(target == nil)
         .padding(.horizontal, EhSpacing.page - 8)
         .accessibilityIdentifier("gallery-detail-similar")
@@ -1037,9 +1039,15 @@ struct GalleryDetailView: View {
                     // 注意：Android使用 "n:" 前缀表示rows命名空间的翻译
                     let nsKey = "rows:\(group.groupName)"
                     let nsTranslation = showTranslations ? tagDb.getTranslation(nsKey) : nil
+                    // item_gallery_tag on `tagGroupBackgroundColor`: white text, round sides.
                     Text(nsTranslation ?? group.groupName)
                         .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(EhColor.onPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(EhColor.tagGroupBackground))
                         .frame(width: 70, alignment: .trailing)
 
                     FlowLayout(spacing: 4) {
@@ -1059,7 +1067,7 @@ struct GalleryDetailView: View {
             if showTranslations && !tagDb.isLoaded {
                 Text("在设置中更新标签翻译数据库。")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(EhColor.warning)
                     .padding(.horizontal)
             }
         }
@@ -1164,19 +1172,18 @@ struct GalleryDetailView: View {
         }
     }
 
-    /// 标签 chip。形状与配色跟列表行里的 EhGalleryRow.tagChip 保持一致：
-    /// 同一个东西（标签）此前在详情页是胶囊 + tertiarySystemFill、
-    /// 在列表行是 4pt 圆角 + EhColor.fill，看着像两种控件。
+    /// 标签 chip: item_gallery_tag, white text on `tagBackgroundColor` with round sides
+    /// (RoundSideRectDrawable).
     private func tagLabel(_ text: String) -> some View {
         Text(text)
             .font(EhFont.caption)
-            .foregroundStyle(EhColor.label)
+            .foregroundStyle(EhColor.onPrimary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(EhColor.fill)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(EhColor.tagBackground)
             }
     }
 
@@ -1239,7 +1246,7 @@ struct GalleryDetailView: View {
                         .font(.subheadline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(Color(.tertiarySystemFill))
+                        .background(EhColor.controlHighlight)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .padding(.horizontal)
@@ -1894,7 +1901,6 @@ struct FavoriteSlotPicker: View {
                 if purpose.allowsRemember {
                     Section {
                         Toggle("记住这个收藏夹，下次不再询问", isOn: $remember)
-                            .tint(EhColor.accentFill)
                     } footer: {
                         Text("后续收藏将加入所选收藏夹。可在「我的 → 设置 → 收藏」恢复「每次询问」。")
                     }

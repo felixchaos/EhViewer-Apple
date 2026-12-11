@@ -63,11 +63,13 @@ struct TorrentListView: View {
             .task { await load() }
             .overlay(alignment: .bottom) {
                 if copied {
+                    // Android Toast.
                     Text("链接已复制")
-                        .font(.footnote)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .font(.system(size: 14))
+                        .foregroundStyle(EhColor.onSnackbar)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(EhColor.snackbar, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .padding(.bottom, 24)
                         .transition(.opacity)
                 }

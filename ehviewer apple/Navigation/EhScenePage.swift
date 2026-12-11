@@ -137,9 +137,8 @@ private struct EhPushedPageHeader<Actions: View>: ViewModifier {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     EhPageHeader(title: title) { actions }
-                        .background(EhColor.background)
                 }
-                .background(EhColor.background)
+                .background(EhColor.windowBackground)
         } else {
             content
                 .navigationTitle(title)

@@ -37,6 +37,7 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
     @Environment(\.ehFastScrollCapture) private var capture
     @Environment(\.ehWorkspaceIsActive) private var isActive
     @Environment(\.ehSceneIsSettled) private var isSettled
+    @Environment(\.ehPalette) private var palette
     let surface: WorkspaceFastScrollSurface
     let enabled: Bool
 
@@ -45,7 +46,8 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
             // The track finds its scroll view by on-screen geometry, which is final only
             // after a scene slide: attached mid-slide, it missed the list and never returned.
             if isActive && isSettled && enabled {
-                WorkspaceFastScroller(surface: surface, accent: UIColor(EhColor.accent), capture: capture)
+                // HandlerDrawable is tinted `widgetColorThemeAccent`.
+                WorkspaceFastScroller(surface: surface, accent: EhColor.fabMini.uiColor(palette), capture: capture)
             }
         }
     }

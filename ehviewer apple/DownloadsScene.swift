@@ -327,10 +327,12 @@ struct DownloadsScene: View {
                         Text((index + 1).formatted(.number.grouping(.never)))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
-                            .foregroundStyle(current ? EhColor.onAccentFill : EhColor.label)
+                            // PaginationIndicator: selected `drawableColorThemePrimary`,
+                            // unselected `drawableColorSecondary`.
+                            .foregroundStyle(current ? EhColor.windowBackground : EhColor.textPrimary)
                             .frame(width: 30, height: 30)
                             .background(RoundedRectangle(cornerRadius: 2)
-                                .fill(current ? EhColor.accentFill : EhColor.fill))
+                                .fill(current ? EhColor.drawableThemePrimary : EhColor.drawableSecondary.opacity(0.5)))
                             .frame(height: 40)
                             .contentShape(Rectangle())
                     }
@@ -357,10 +359,10 @@ struct DownloadsScene: View {
             .accessibilityIdentifier("downloads-page-size")
         }
         .font(.system(size: 14))
-        .foregroundStyle(EhColor.label)
+        .foregroundStyle(EhColor.textPrimary)
         .padding(.horizontal, 8)
         .frame(height: 40)
-        .background(EhColor.background)
+        .background(EhColor.windowBackground)
         .disabled(model.isSelecting)
     }
 
@@ -373,7 +375,7 @@ struct DownloadsScene: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(enabled ? EhColor.label : EhColor.tertiaryLabel)
+        .foregroundStyle(enabled ? EhColor.textPrimary : EhColor.textTertiary)
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
@@ -420,7 +422,7 @@ struct DownloadsScene: View {
             HStack(spacing: 0) {
                 Text("下载标签")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -436,7 +438,7 @@ struct DownloadsScene: View {
                 .accessibilityIdentifier("downloads-manage-labels")
             }
             .buttonStyle(.plain)
-            .foregroundStyle(EhColor.accent)
+            .foregroundStyle(EhColor.drawablePrimary)
             .font(.system(size: 18))
             .padding(.leading, 16)
             .padding(.trailing, 8)
@@ -479,7 +481,7 @@ struct DownloadsScene: View {
                 Text(count.formatted())
             }
             .font(.system(size: 16))
-            .foregroundStyle(EhColor.label)
+            .foregroundStyle(EhColor.textPrimary)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
@@ -589,21 +591,21 @@ private struct DownloadsRemoveDialog: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("移除下载项")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(EhColor.label)
+                    .foregroundStyle(EhColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 16)
                 Text("从下载列表移除 \(count) 项？")
                     .font(.system(size: 16))
-                    .foregroundStyle(EhColor.secondaryLabel)
+                    .foregroundStyle(EhColor.textSecondary)
                     .padding(.bottom, 12)
                 Button { removesFiles.toggle() } label: {
                     HStack(spacing: 12) {
                         Image(systemName: removesFiles ? "checkmark.square.fill" : "square")
                             .font(.system(size: 20))
-                            .foregroundStyle(removesFiles ? EhColor.accent : EhColor.secondaryLabel)
+                            .foregroundStyle(removesFiles ? EhColor.accent : EhColor.textSecondary)
                         Text("删除图片文件")
                             .font(.system(size: 16))
-                            .foregroundStyle(EhColor.label)
+                            .foregroundStyle(EhColor.textPrimary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -619,8 +621,9 @@ private struct DownloadsRemoveDialog: View {
                     Button("确定", action: onConfirm)
                         .accessibilityIdentifier("downloads-remove-confirm")
                 }
+                // AlertDialog buttons are `colorPrimary`.
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(EhColor.accent)
+                .foregroundStyle(EhColor.primary)
                 .buttonStyle(.borderless)
                 .controlSize(.large)
                 .padding(.top, 8)
