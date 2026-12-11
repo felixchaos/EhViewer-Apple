@@ -29,7 +29,7 @@ final class DetailDownloadManagementUITests: XCTestCase {
         let offline = app.buttons["离线阅读"].firstMatch
         XCTAssertTrue(offline.waitForExistence(timeout: 5))
         offline.tap()
-        XCTAssertTrue(app.buttons["reader-close"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForReader(timeout: 8), app.debugDescription)
     }
 
     @MainActor func testRemovalUpdatesSameDetailAndAfterReopening() {

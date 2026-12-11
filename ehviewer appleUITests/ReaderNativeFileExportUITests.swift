@@ -1,6 +1,7 @@
 import XCTest
 
 final class ReaderNativeFileExportUITests: XCTestCase {
+    /// The page menu's 保存到 … (reader.md D.4) hands the page's original file to Files.
     @MainActor func testJPEGPageFilePickerCancelsThenSavesOriginal() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
                           "Run native Files export explicitly with synthetic offline data.")
@@ -9,9 +10,10 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         let id = try XCTUnwrap(ProcessInfo.processInfo.environment["EH_FIXTURE_EXPORT_DESTINATION"])
         XCTAssertNotNil(UUID(uuidString: id))
         let app = XCUIApplication()
-        // The shared native artwork host must keep the horizontal page's
-        // actual original-file action working, not just the vertical menu.
-        app.launchArguments += ["-reading_direction", "0", "-page_scaling", "3"]
+        app.startsFromReaderDefaults()
+        // Left to right and 匹配屏幕. Plist values: a plain "0" reaches the app as a
+        // string, which the reader settings ignore.
+        app.launchArguments += ["-reading_direction", "<integer>0</integer>", "-page_scaling", "<integer>3</integer>"]
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_ENCODED_EXPORT"] = "1"
@@ -22,15 +24,17 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         app.tapToPushScene(row)
-        let read = app.buttons["阅读"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
-        let close = app.buttons["reader-close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        // Page 1 is the fixture's JPEG.
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.readerImage(1).waitForExistence(timeout: 8))
 
         func showPicker() {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).press(forDuration: 0.85)
-            let save = app.buttons["存储到文件"].firstMatch
+            app.openReaderPageMenu(at: CGVector(dx: 0.55, dy: 0.5))
+            XCTAssertTrue(app.staticTexts["第 1 页"].exists)
+            let save = app.buttons["保存到 …"].firstMatch
             XCTAssertTrue(save.waitForExistence(timeout: 6))
             save.tap()
             let filename = app.descendants(matching: .any).matching(NSPredicate(
@@ -45,7 +49,11 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         NativeFilesPickerRegression.cancel(in: app, picker: picker)
         XCTAssertTrue(picker.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["Fixture Files cancellations: 1"].waitForExistence(timeout: 5))
-        XCTAssertTrue(close.isHittable)
+        // Cancelling hands the taps back to the reader.
+        app.tapReaderRight()
+        XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
+        app.tapReaderLeft()
+        XCTAssertTrue(app.waitForReaderPage("1/3"), app.debugDescription)
         showPicker()
 
         let back = app.buttons["BackButton"].firstMatch
@@ -85,12 +93,24 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 8))
         save.tap()
 
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
-                                                   object: close)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 8), .completed)
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 8))
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        close.tap()
+        XCTAssertTrue(app.staticTexts["Fixture Files cancellations: 1"].exists, "Saving is not a cancellation.")
+        XCTAssertEqual(app.readerProgressText, "1/3")
+        showPanelOnceTheReaderTakesTaps(app)
+        app.closeReader()
         XCTAssertTrue(read.waitForExistence(timeout: 5))
+    }
+
+    /// The export holds the reader's taps until Files reports back; retry the bottom-centre
+    /// tap until the seek panel (and Back with it) shows.
+    @MainActor private func showPanelOnceTheReaderTakesTaps(_ app: XCUIApplication) {
+        let slider = app.sliders["reader-seek-slider"]
+        for _ in 0..<3 where !slider.exists {
+            app.tapReader(0.5, 0.8)
+            _ = slider.waitForExistence(timeout: 2)
+        }
+        XCTAssertTrue(slider.exists, "The reader takes taps again after the export.")
     }
 }
 

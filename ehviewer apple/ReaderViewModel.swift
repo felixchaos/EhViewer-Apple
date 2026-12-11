@@ -49,9 +49,9 @@ enum ReadingDirection: Int, CaseIterable {
 
     var label: String {
         switch self {
-        case .leftToRight: return "从左到右"
-        case .rightToLeft: return "从右到左"
-        case .topToBottom: return "从上到下"
+        case .leftToRight: return "从左至右"
+        case .rightToLeft: return "从右至左"
+        case .topToBottom: return "从上至下"
         }
     }
 
@@ -121,6 +121,8 @@ class ReaderViewModel {
         case seek(Int)
         case horizontalViewport(Int)
         case verticalViewport(Int)
+        /// The iOS reader's pager or strip now shows this page.
+        case viewport(Int)
     }
 
     struct PageTurn {
@@ -261,6 +263,10 @@ class ReaderViewModel {
             target = page
             viewportIsVertical = false
             keepsChrome = false
+        case let .viewport(page):
+            target = page
+            viewportIsVertical = readingDirection == .topToBottom
+            keepsChrome = true
         case let .verticalViewport(page):
             guard readingDirection == .topToBottom else { return nil }
             #if os(iOS)

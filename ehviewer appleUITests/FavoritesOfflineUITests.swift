@@ -233,41 +233,33 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
-        app.launchArguments = ["-gallery_show_progress", "NO"]
         app.launch()
         openSynthetic(app)
         let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
-        let pages = app.buttons["reader-pages"].firstMatch
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        app.buttons["2"].firstMatch.tap()
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        // The seek bar jumps on release; the middle of three is page 2 in any direction.
+        app.seekReader(to: 0.5)
+        XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
 
-        func assertPageTwo() {
-            if !pages.isHittable {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-            }
-            XCTAssertTrue(pages.isHittable)
-            pages.tap()
-            XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
-            app.buttons["完成"].firstMatch.tap()
+        // Android recreates the reader on rotation and keeps the page.
+        func rotate(to orientation: UIDeviceOrientation, landscape: Bool) {
+            XCUIDevice.shared.orientation = orientation
+            let rotated = NSPredicate { _, _ in (app.frame.width > app.frame.height) == landscape }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)],
+                                          timeout: 8), .completed)
+            XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
+            XCTAssertTrue(app.readerImage(2).waitForExistence(timeout: 5))
         }
-        assertPageTwo()
-        XCUIDevice.shared.orientation = .landscapeLeft
-        assertPageTwo()
-        XCUIDevice.shared.orientation = .portrait
-        assertPageTwo()
-        app.buttons["reader-close"].firstMatch.tap()
+        rotate(to: .landscapeLeft, landscape: true)
+        rotate(to: .portrait, landscape: false)
+        app.closeReader()
         let resume = app.buttons["继续阅读"].firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
         resume.tap()
-        // The detail stays mounted under the reader and the progress HUD
-        // is disabled; the page directory confirms a successful resume.
-        assertPageTwo()
-        XCTAssertFalse(app.staticTexts["reader-hud-progress"].exists)
-        app.buttons["reader-close"].firstMatch.tap()
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), "Detail's 继续阅读 resumes on the saved page.")
+        app.closeReader()
     }
 
     @MainActor func testWideHistoryFastScrollAndBackKeepTheReachedCard() {
@@ -577,7 +569,7 @@ final class FavoritesOfflineUITests: XCTestCase {
                                      timeout: 7), .completed, app.debugDescription)
         XCTAssertFalse(hidden.exists)
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
-        XCTAssertFalse(app.buttons["reader-close"].exists)
+        XCTAssertFalse(app.readerProgress.exists)
         XCTAssertFalse(app.buttons["gallery-detail-read"].exists)
 
         app.terminate()
@@ -619,7 +611,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         let plain = app.staticTexts["Pagination fixture 51"].firstMatch
         let cover = app.buttons["download-cover-900030000051"].firstMatch
         let local = app.buttons["download-cover--900030000052"].firstMatch
-        let readerBack = app.buttons["reader-close"].firstMatch
+        // The reader's N/M header shows whenever a reader is open.
+        let reader = app.readerProgress
         let detailRead = app.topScene.buttons["gallery-detail-read"].firstMatch
         func tapPosition(of element: XCUIElement) {
             XCTAssertTrue(element.isHittable)
@@ -632,7 +625,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         let coverFrame = cover.frame
         tapPosition(of: cover)
         XCTAssertTrue(detailRead.waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertFalse(readerBack.exists)
+        XCTAssertFalse(reader.exists)
         let detailBack = app.sceneBackButton
         if detailBack.isHittable { detailBack.tap() }
         else { app.navigationBars.firstMatch.buttons.firstMatch.tap() }
@@ -645,14 +638,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(info.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(info.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Local cover fixture")).firstMatch.exists)
         XCTAssertFalse(detailRead.exists)
-        XCTAssertFalse(readerBack.exists)
+        XCTAssertFalse(reader.exists)
         info.buttons["好"].tap()
 
         tapPosition(of: plain)
-        XCTAssertTrue(readerBack.waitForExistence(timeout: 6))
-        let page = app.buttons["reader-pages"].firstMatch
-        XCTAssertTrue(page.isHittable)
-        readerBack.tap()
+        XCTAssertTrue(app.waitForReader(timeout: 6), app.debugDescription)
+        app.closeReader()
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
         XCTAssertEqual(plain.frame.minY, anchor.minY, accuracy: 3)
 
@@ -666,7 +657,7 @@ final class FavoritesOfflineUITests: XCTestCase {
                 .withOffset(CGVector(dx: coverFrame.midX + 24 - app.frame.minX, dy: coverFrame.midY - app.frame.minY)).tap()
             XCTAssertTrue(bar.buttons["删除"].firstMatch.isEnabled)
             XCTAssertFalse(detailRead.exists)
-            XCTAssertFalse(readerBack.exists)
+            XCTAssertFalse(reader.exists)
             bar.buttons["完成"].firstMatch.tap()
             XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
         }
@@ -707,7 +698,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         pause.tap()
         XCTAssertTrue(card(52).buttons["download-row-accessory-resume"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertFalse(card(51).buttons["download-row-accessory-resume"].exists)
-        XCTAssertFalse(app.buttons["reader-close"].exists, "The status button must not also open the reader.")
+        XCTAssertFalse(app.readerProgress.exists, "The status button must not also open the reader.")
 
         let select = app.buttons["downloads-select-wide"].firstMatch
         XCTAssertTrue(select.isHittable, app.debugDescription)
@@ -1290,7 +1281,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["Crown Match"].exists)
         title.tap()
-        XCTAssertTrue(app.buttons["reader-close"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForReader(timeout: 8), app.debugDescription)
     }
 
     @MainActor func testNestedDownloadTagsPreserveSearchLabelAndReturn() {
@@ -1522,13 +1513,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         let downloaded = app.collectionViews["downloads-active-list"].firstMatch.staticTexts["Progress reset fixture"].firstMatch
         XCTAssertTrue(downloaded.waitForExistence(timeout: 8), app.debugDescription)
         downloaded.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let current = app.staticTexts["reader-seek-current-page"].firstMatch
-        if !current.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap() }
-        XCTAssertTrue(current.waitForExistence(timeout: 6))
-        XCTAssertEqual(current.label, "1")
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 6), app.debugDescription)
+        app.showReaderPanel()
+        XCTAssertEqual(app.staticTexts["reader-seek-current-page"].firstMatch.label, "1")
         XCTAssertEqual(app.staticTexts["reader-seek-last-page"].firstMatch.label, "3")
-        // The first offline fixture page is red. Check pixels well outside
-        // the number and HUD, so a black placeholder cannot pass as a read.
+        // The first offline fixture page is red. Check pixels well outside the
+        // number, header and seek panel, so a placeholder cannot pass as a read.
         let image = try XCTUnwrap(app.screenshot().image.cgImage)
         let pixel = CGRect(x: Int(Double(image.width) * 0.65), y: Int(Double(image.height) * 0.43),
                            width: 1, height: 1)
@@ -1544,8 +1534,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[1]) + 60)
         XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[2]) + 60)
 
-        app.buttons["reader-close"].tap()
-        XCTAssertTrue(app.buttons["reader-close"].waitForNonExistence(timeout: 6))
+        app.closeReader()
     }
 
     @MainActor private func checkMountedImport(nativePicker: Bool, clearResume: Bool = false, verifyPersistence: Bool = false) {
@@ -2621,10 +2610,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(a.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(b.exists)
         a.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let current = app.staticTexts["reader-seek-current-page"].firstMatch
-        if !current.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap() }
-        XCTAssertTrue(current.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertEqual(current.label, "1")
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        app.showReaderPanel()
+        XCTAssertEqual(app.staticTexts["reader-seek-current-page"].firstMatch.label, "1")
         XCTAssertEqual(app.staticTexts["reader-seek-last-page"].firstMatch.label, "3")
         func firstPageIsRed() -> Bool {
             guard let image = app.screenshot().image.cgImage,
@@ -2643,7 +2631,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             return Int(rgba[0]) > Int(rgba[1]) + 60 && Int(rgba[0]) > Int(rgba[2]) + 60
         }
         XCTAssertTrue(firstPageIsRed(), "The original offline page must render after relaunch.")
-        app.buttons["reader-close"].tap()
+        app.closeReader()
         XCTAssertTrue(a.waitForExistence(timeout: 8))
     }
 
@@ -2718,20 +2706,15 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_BATCH_DELETE"] = runID
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        // Left to right, so the right third is the next page. A plain "0" reaches the
+        // app as a string, which the reader settings ignore.
+        app.launchArguments += ["-reading_direction", "<integer>0</integer>"]
         app.launch()
 
         let first = app.staticTexts["Batch deletion First"].firstMatch
         let second = app.staticTexts["Batch deletion Second"].firstMatch
         let keep = app.staticTexts["Batch deletion Keep"].firstMatch
-        let pages = app.buttons["reader-pages"].firstMatch
-        let close = app.buttons["reader-close"].firstMatch
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
 
-        func showPageDirectory() {
-            if !pages.isHittable { center.tap() }
-            XCTAssertTrue(pages.waitForExistence(timeout: 6), app.debugDescription)
-            pages.tap()
-        }
         func showsBlueOriginal() -> Bool {
             guard let image = app.screenshot().image.cgImage,
                   let sample = image.cropping(to: CGRect(
@@ -2752,16 +2735,13 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(second.isHittable)
         XCTAssertTrue(keep.isHittable)
         keep.tap()
-        showPageDirectory()
-        let pageTwo = app.buttons["2"].firstMatch
-        XCTAssertTrue(pageTwo.waitForExistence(timeout: 6), app.debugDescription)
-        pageTwo.tap()
+        XCTAssertTrue(app.waitForReaderPage("1/2", timeout: 8), app.debugDescription)
+        app.tapReaderRight()
+        XCTAssertTrue(app.waitForReaderPage("2/2"), app.debugDescription)
         let bluePage = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in showsBlueOriginal() }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [bluePage], timeout: 8), .completed,
                        "The retained item must display its actual second offline image before deletion.")
-        if !close.isHittable { center.tap() }
-        XCTAssertTrue(close.waitForExistence(timeout: 6), app.debugDescription)
-        close.tap()
+        app.closeReader()
         XCTAssertTrue(keep.waitForExistence(timeout: 8))
 
         app.buttons["downloads-actions"].firstMatch.tap()
@@ -2801,8 +2781,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         let reopenedBlue = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in showsBlueOriginal() }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [reopenedBlue], timeout: 8), .completed,
                        "The original second page must still render after relaunch without reseeding.")
-        showPageDirectory()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.waitForReaderPage("2/2"), app.debugDescription)
     }
 
     @MainActor func testSingleDownloadDeletionKeepsOtherFixtureAndCanCancel() {
@@ -2984,36 +2963,19 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
 
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        app.buttons["2"].tap()
-
-        // Reopening the grid proves the logical reading position changed.
-        if !pages.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-        }
-        XCTAssertTrue(pages.waitForExistence(timeout: 5))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
-        app.buttons["完成"].tap()
-        app.buttons["reader-close"].tap()
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        // The seek bar jumps on release; the middle of three is page 2 in any direction.
+        app.seekReader(to: 0.5)
+        XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
+        app.closeReader()
         back(app)
         openSynthetic(app)
 
         let resume = app.buttons["继续阅读"].firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
         resume.tap()
-        if !pages.waitForExistence(timeout: 3) {
-            let hud = app.staticTexts["2 / 3"].firstMatch
-            if !hud.waitForExistence(timeout: 4) { attachHierarchy(app, note: "Reader reopen did not show page 2") }
-            XCTAssertTrue(hud.exists)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-        }
-        XCTAssertTrue(pages.waitForExistence(timeout: 5))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
+        if !app.waitForReaderPage("2/3", timeout: 8) { attachHierarchy(app, note: "Reader reopen did not show page 2") }
+        XCTAssertEqual(app.readerProgressText, "2/3")
     }
 
     @MainActor func testSuccessfulEmptyCloudAndLocalFavoriteReopen() { checkFlow(cloud: "empty") }

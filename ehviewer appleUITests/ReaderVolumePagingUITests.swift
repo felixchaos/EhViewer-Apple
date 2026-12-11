@@ -49,6 +49,7 @@ final class ReaderVolumePagingUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_VOLUME_PAGING"] == "1")
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
@@ -68,6 +69,7 @@ final class ReaderVolumePagingUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_VOLUME_PAGING"] == "1")
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
@@ -108,6 +110,7 @@ final class ReaderVolumePagingUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_VOLUME_PAGING"] == "1")
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
@@ -142,6 +145,7 @@ final class ReaderVolumePagingUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_VOLUME_PAGING"] == "1")
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_VOLUME_PAGING"] = "1"
@@ -168,6 +172,8 @@ final class ReaderVolumePagingUITests: XCTestCase {
         XCTAssertNotNil(waitForOffset(scroll) { abs($0 - start) < 30 })
         setPaging(false, in: app)
 
+        // Page Up / Down and the up / down arrows step like the volume keys (reader.md D.5).
+        // The probes send each key through the responder chain.
         for (down, up) in [("Fixture PgDn", "Fixture PgUp"), ("Fixture Down", "Fixture Up")] {
             app.buttons[down].tap()
             let offset = try XCTUnwrap(waitForOffset(scroll) { $0 - start > 450 },
@@ -200,29 +206,11 @@ final class ReaderVolumePagingUITests: XCTestCase {
         return nil
     }
 
+    /// Turns 使用音量键翻页 on or off in 菜单 and applies it with 确定 (reader.md G row 11).
     @MainActor private func setPaging(_ enabled: Bool, in app: XCUIApplication) {
-        let settings = app.buttons["reader-settings"]
-        if !settings.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.42)).tap()
-        }
-        XCTAssertTrue(settings.waitForExistence(timeout: 4))
-        settings.tap()
-
-        let toggle = app.switches["音量键翻页"].firstMatch
-        let visible = (app.frame.height * 0.18)...(app.frame.height * 0.82)
-        for _ in 0..<8 {
-            if toggle.exists && visible.contains(toggle.frame.midY) { break }
-            if toggle.exists && toggle.frame.midY < visible.lowerBound { app.swipeDown() }
-            else { app.swipeUp() }
-        }
-        XCTAssertTrue(toggle.exists && visible.contains(toggle.frame.midY))
-        XCTAssertEqual(toggle.value as? String, enabled ? "0" : "1")
-        // In a Form this element can span the entire row; tap the trailing switch.
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"),
-                                              object: toggle)
-        XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 4), .completed)
-        app.buttons["完成"].tap()
-        XCTAssertTrue(app.navigationBars["阅读设置"].waitForNonExistence(timeout: 5))
+        app.openReaderMenu()
+        // The fixture probes hide while 菜单 is open, so the switch only needs scrolling into view.
+        app.setReaderMenuSwitch("volume-page", enabled)
+        app.applyReaderMenu()
     }
 }

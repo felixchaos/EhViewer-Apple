@@ -249,7 +249,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(exit.waitForNonExistence(timeout: 6))
         XCTAssertTrue(cover.isHittable)
         XCTAssertEqual(cover.frame.minY, anchor.minY, accuracy: 2)
-        XCTAssertFalse(app.buttons["reader-close"].exists)
+        XCTAssertFalse(app.readerProgress.exists)
         #else
         throw XCTSkip("Requires iOS")
         #endif

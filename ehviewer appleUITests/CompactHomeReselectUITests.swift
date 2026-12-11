@@ -104,18 +104,23 @@ final class CompactHomeReselectUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
 
+        // The reader opens with nothing over the page; Back shows with the seek panel.
+        XCTAssertTrue(app.waitForReader(timeout: 8), app.debugDescription)
         let close = app.buttons["reader-close"]
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(close.waitForExistence(timeout: 8))
-        waitUntil(pages, isHittable: true)
+        let slider = app.sliders["reader-seek-slider"]
+        XCTAssertFalse(close.exists)
         waitUntilAny(menu, isHittable: false, description: "Drawer button under the reader")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
-        center.tap()
-        waitUntil(pages, isHittable: false)
-        waitUntilAny(menu, isHittable: false, description: "Drawer button under the chromeless reader")
-        center.tap()
+        let bottomCentre = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        bottomCentre.tap()
+        XCTAssertTrue(slider.waitForExistence(timeout: 3))
         waitUntil(close, isHittable: true)
-        close.tap()
+        waitUntilAny(menu, isHittable: false, description: "Drawer button under the reader's seek panel")
+        // The tap hides the panel; if the checks above outlasted its 3 s timer it is already gone
+        // and the tap shows it again for another 3 s.
+        if slider.exists { bottomCentre.tap() }
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 4.5))
+        waitUntilAny(menu, isHittable: false, description: "Drawer button under the chromeless reader")
+        app.closeReader()
         XCTAssertTrue(read.waitForExistence(timeout: 8))
 
         let back = app.sceneBackButton

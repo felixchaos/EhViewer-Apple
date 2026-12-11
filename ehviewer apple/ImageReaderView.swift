@@ -20,6 +20,10 @@ import UniformTypeIdentifiers
 import UIKit
 #endif
 
+// The iOS reader is Reader/ReaderScreen.swift, ported from Android GalleryActivity.
+// This older reader remains for macOS only.
+#if os(macOS)
+
 // MARK: - 跨平台图片 → Image 辅助
 
 #if os(iOS)
@@ -2152,3 +2156,4 @@ private struct ReaderNativeWidthChange: ViewModifier {
     }
 }
 #endif
+#endif // os(macOS)

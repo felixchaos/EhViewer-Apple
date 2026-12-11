@@ -41,7 +41,7 @@ final class BrowseScrollPerformanceUITests: XCTestCase {
             XCTAssertTrue(!first.isHittable || abs(first.frame.midY - initialY) > 40,
                           "The list must actually move; a swallowed swipe cannot be a performance pass.")
             XCTAssertFalse(app.buttons["gallery-right-drawer-close"].firstMatch.isHittable)
-            XCTAssertFalse(app.buttons["reader-close"].exists)
+            XCTAssertFalse(app.readerProgress.exists)
         }
     }
 }

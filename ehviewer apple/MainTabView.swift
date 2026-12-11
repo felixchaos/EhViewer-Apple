@@ -388,8 +388,9 @@ struct MainTabView: View {
 
     #if os(iOS)
     private var edgeBackAvailable: Bool {
+        // A reader opened from a scene covers it; Back then belongs to the reader.
         navigation.backTarget != nil && downloadSetup == nil && !isDirectReaderPresented
-            && !isDrawerSettingsPresented && drawerAccountSheet == nil
+            && !isDrawerSettingsPresented && drawerAccountSheet == nil && !ReaderPresence.shared.isAnyOpen
     }
 
     private func navigationDrawer(width: CGFloat) -> some View {

@@ -2,13 +2,19 @@ import XCTest
 import UIKit
 
 final class GalleryDirectReadUITests: XCTestCase {
+    /// The reader's page background, grey_850 (#323232) in the Light theme (reader.md B.2),
+    /// reaches every screen edge over the light app.
     @MainActor func testDirectReadCoversTopAndBottomInLightAppearance() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
-        app.launchArguments += ["-theme", "1"]
+        // 匹配屏幕 leaves bands above and below the page; 全屏 hides the status bar; no
+        // brightness mask. Plist values, since a plain "true" reaches the app as a string.
+        app.launchArguments += ["-theme", "1", "-page_scaling", "<integer>3</integer>",
+                                "-reading_fullscreen", "<true/>", "-custom_screen_lightness", "<false/>"]
         app.launch()
         let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
@@ -16,14 +22,14 @@ final class GalleryDirectReadUITests: XCTestCase {
         let read = app.buttons["直接阅读"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
         let screenshot = app.screenshot()
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = "Direct reader screen edges"
         attachment.lifetime = .keepAlways
         add(attachment)
         let image = try XCTUnwrap(screenshot.image.cgImage)
-        // Outside the fitted artwork and reader HUD. Check both ends on both
+        // Outside the fitted page and the info header. Check both ends on both
         // sides so a white edge or an accidental placement cannot pass.
         for (x, y) in [(0.16, 0.025), (0.84, 0.025), (0.16, 0.985), (0.84, 0.985)] {
             let rect = CGRect(x: Double(image.width) * x, y: Double(image.height) * y, width: 1, height: 1).integral
@@ -35,13 +41,16 @@ final class GalleryDirectReadUITests: XCTestCase {
                                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
                 context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
-            XCTAssertLessThanOrEqual(rgba.prefix(3).max() ?? 255, 30, "Reader edge at (\(x), \(y)): \(rgba)")
+            for channel in rgba.prefix(3) {
+                XCTAssertEqual(Int(channel), 0x32, accuracy: 14, "Reader edge at (\(x), \(y)): \(rgba)")
+            }
         }
     }
 
     @MainActor func testDirectReadRestoresSecondPageAndReturnsToTheSameRow() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
@@ -53,29 +62,16 @@ final class GalleryDirectReadUITests: XCTestCase {
 
         let read = app.buttons["直接阅读"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
-        let close = app.buttons["reader-close"]
-        XCTAssertFalse(close.exists, "Long press alone must not open the reader.")
+        XCTAssertFalse(app.readerProgress.exists, "Long press alone must not open the reader.")
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        // The HUD may be hidden independently of the selected page.
-        // Reopen the actual page directory to verify the committed position.
-        if !close.waitForExistence(timeout: 3) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
-        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
         XCTAssertFalse(app.sceneDrawerButton.isHittable, "The reader must cover the scene header.")
-
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
-        app.buttons["完成"].firstMatch.tap()
-        XCTAssertTrue(close.isHittable)
-        close.tap()
+        app.closeReader()
 
         let menu = app.sceneDrawerButton
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed)
-        XCTAssertFalse(close.exists)
+        XCTAssertFalse(app.readerProgress.exists)
         XCTAssertTrue(row.exists)
         XCTAssertEqual(row.frame.midY, originalY, accuracy: 2)
         // A retained accessibility node is not enough: the actual row must
@@ -84,11 +80,14 @@ final class GalleryDirectReadUITests: XCTestCase {
         let detailRead = app.buttons["gallery-detail-read"]
         XCTAssertTrue(detailRead.waitForExistence(timeout: 8))
         XCTAssertTrue(detailRead.isHittable)
-        XCTAssertFalse(close.exists, "A normal row tap must open the detail, not the reader.")
+        XCTAssertFalse(app.readerProgress.exists, "A normal row tap must open the detail, not the reader.")
     }
-    @MainActor func testFirstUncachedReadPersistsHistoryAndResumeAfterRelaunch() {
+    /// Android's reader writes no history (only detail does, reader.md A.2), but it saves
+    /// the page: reading again after a relaunch resumes there.
+    @MainActor func testFirstUncachedReadWritesNoHistoryAndResumesAfterRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
@@ -99,42 +98,38 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
 
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        app.buttons["2"].tap()
-        showReaderControls(app)
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
-        app.buttons["完成"].firstMatch.tap()
-        app.buttons["reader-close"].tap()
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        // The seek bar jumps on release; the middle of three is page 2 in any direction.
+        app.seekReader(to: 0.5)
+        XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
+        app.closeReader()
 
         let menu = app.sceneDrawerButton
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
         app.openDrawerDestination("history")
         XCTAssertTrue(app.staticTexts["历史"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
+        // The fixture's seeded row shows the list has loaded.
+        XCTAssertTrue(app.topScene.staticTexts["Previous visit fixture"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.topScene.staticTexts["First visit fixture"].firstMatch.exists,
+                       "Reading straight from the list adds no History row.")
 
         app.terminate()
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "keep"
         app.launch()
-        // Android's list has no resume card: History, newest first, resumes the read.
-        app.openDrawerDestination("history")
-        XCTAssertTrue(app.topScene.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
-        let resume = app.topScene.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history-resume-")).firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
-        resume.tap()
-        showReaderControls(app)
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
+        let listRow = app.galleryRow(titled: "First visit fixture")
+        XCTAssertTrue(listRow.waitForExistence(timeout: 8))
+        listRow.press(forDuration: 0.8)
+        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
     }
 
     @MainActor func testHistoryResumeReturnsToTheSameHistoryRow() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
@@ -143,13 +138,8 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
         let anchor = entry.frame.minY
         entry.tap()
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        app.buttons["完成"].tap()
-        showReaderControls(app)
-        app.buttons["reader-close"].tap()
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        app.closeReader()
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         XCTAssertTrue(entry.isHittable)
         XCTAssertEqual(entry.frame.minY, anchor, accuracy: 3)
@@ -159,6 +149,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
@@ -167,36 +158,21 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
         resume.tap()
 
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        let nextThumbnail = app.buttons["reader-directory-page-2"].firstMatch
-        XCTAssertTrue(nextThumbnail.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(nextThumbnail.isHittable, app.debugDescription)
-        nextThumbnail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(nextThumbnail.waitForNonExistence(timeout: 5), app.debugDescription)
-        let progress = app.staticTexts["reader-hud-progress"].firstMatch
-        let committed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2 / 3"),
-                                                   object: progress)
-        XCTAssertEqual(XCTWaiter.wait(for: [committed], timeout: 5), .completed, app.debugDescription)
-        showReaderControls(app)
-        app.buttons["reader-close"].tap()
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
-                                                object: app.buttons["reader-close"])
-        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed)
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
+        // The seek bar jumps on release; the middle of three is page 2 in any direction.
+        app.seekReader(to: 0.5)
+        XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
+        app.closeReader()
         XCTAssertTrue(resume.exists)
         resume.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.50)).tap()
-        showReaderControls(app)
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
-        app.buttons["完成"].tap()
-        app.buttons["reader-close"].tap()
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
+        app.closeReader()
     }
 
     @MainActor func testNewDirectReadKeepsTheScrolledRow() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
         app.launch()
@@ -213,38 +189,37 @@ final class GalleryDirectReadUITests: XCTestCase {
         let read = app.buttons["直接阅读"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        let close = app.buttons["reader-close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 8))
-        close.tap()
+        XCTAssertTrue(app.waitForReader(timeout: 8), app.debugDescription)
+        app.closeReader()
         // Downward browsing can leave the list header collapsed. Verify the
         // actual destination restored, rather than requiring the header's drawer button.
-        XCTAssertTrue(close.waitForNonExistence(timeout: 8), app.debugDescription)
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(row.frame.midY, originalY, accuracy: 2)
     }
 
-    @MainActor func testMissingMetadataAllowsRetry() {
+    /// With no page count the reader asks the gallery page. Android shows a failure as red
+    /// text with no retry (reader.md E.1); opening the reader again asks again.
+    @MainActor func testMissingMetadataShowsErrorAndReopeningAsksAgain() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "missing-reset"
         app.launch()
         openMissingCount(app)
-        XCTAssertTrue(app.staticTexts["无法加载画廊"].waitForExistence(timeout: 8))
-        app.buttons["reader-close"].tap()
+        let error = app.staticTexts["奇怪的错误"]
+        XCTAssertTrue(error.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["重试"].exists, "Android offers no retry.")
+        XCTAssertFalse(app.readerProgress.exists, "No page count, no N/M.")
+        // Without pages there is no seek panel, so no Back arrow: the edge swipe closes.
+        app.swipeReaderClosed()
+        XCTAssertTrue(error.waitForNonExistence(timeout: 6))
 
-        app.terminate()
-        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "missing-keep"
-        app.launch()
+        // The fixture's first answer was an HTTP error whose body reads "99 pages";
+        // the second answers three pages.
         openMissingCount(app)
-        let retry = app.buttons["重试"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 8))
-        retry.tap()
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
     }
 
     @MainActor private func openMissingCount(_ app: XCUIApplication) {
@@ -255,14 +230,4 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
     }
-
-    @MainActor private func showReaderControls(_ app: XCUIApplication) {
-        let pages = app.buttons["reader-pages"]
-        if !pages.waitForExistence(timeout: 3) {
-            XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 4))
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-        }
-        XCTAssertTrue(pages.waitForExistence(timeout: 5))
-    }
-
 }

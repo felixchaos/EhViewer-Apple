@@ -405,7 +405,7 @@ public final class AppSettings: @unchecked Sendable {
 
     // MARK: - 阅读器
     public var readingDirection: Int {
-        get { readPreference(\.readingDirection) { _defaults.object(forKey: "reading_direction") as? Int ?? 2 } }
+        get { readPreference(\.readingDirection) { _defaults.object(forKey: "reading_direction") as? Int ?? 1 } }
         set { updatePreference(\.readingDirection) { _defaults.set(newValue, forKey: "reading_direction") } }
     }
 
@@ -415,7 +415,7 @@ public final class AppSettings: @unchecked Sendable {
     }
 
     public var startPosition: Int {
-        get { readPreference(\.startPosition) { _defaults.integer(forKey: "start_position") } }
+        get { readPreference(\.startPosition) { _defaults.object(forKey: "start_position") as? Int ?? 1 } }
         set { updatePreference(\.startPosition) { _defaults.set(newValue, forKey: "start_position") } }
     }
 
@@ -483,7 +483,7 @@ public final class AppSettings: @unchecked Sendable {
 
     /// 显示页面间距
     public var showPageInterval: Bool {
-        get { readPreference(\.showPageInterval) { _defaults.bool(forKey: "show_page_interval") } }
+        get { readPreference(\.showPageInterval) { _defaults.object(forKey: "show_page_interval") as? Bool ?? true } }
         set { updatePreference(\.showPageInterval) { _defaults.set(newValue, forKey: "show_page_interval") } }
     }
 
@@ -494,7 +494,7 @@ public final class AppSettings: @unchecked Sendable {
     }
 
     // Preserve intervals from existing Apple installs and backup archives.
-    public static let autoPageIntervalRange = 1...60
+    public static let autoPageIntervalRange = 0...15
     public static let autoPageSliderRange = 1...15
     public static let defaultAutoPageInterval = 2
     static let autoPageIntervalKey = "auto_page_interval"

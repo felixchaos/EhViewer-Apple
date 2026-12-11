@@ -130,8 +130,11 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
     }
 }
 
+/// Marks the leading-edge Back gesture, so a page drag can let Back go first.
+protocol LeadingEdgeBackGesture: UIGestureRecognizer {}
+
 @MainActor
-private final class InwardEdgeGesture: UIGestureRecognizer {
+private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGesture {
     private weak var tracked: UITouch?
     private var start: CGPoint = .zero
     private(set) var distance: CGFloat = 0

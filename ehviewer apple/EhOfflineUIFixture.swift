@@ -763,6 +763,18 @@ enum EhOfflineUIFixture {
         // Every synthetic session starts unlocked so a failed rotation UI
         // assertion cannot leave the next test stuck in the previous lock.
         UserDefaults.standard.set(0, forKey: "screen_rotation")
+        // A test passes a fresh EH_FIXTURE_READER_DEFAULTS token: its first launch starts from the
+        // reader's defaults, and relaunches with the same token keep what the test changed.
+        if let token = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_DEFAULTS"],
+           UserDefaults.standard.string(forKey: "eh_fixture_reader_defaults_token") != token {
+            for key in ["reading_direction", "page_scaling", "start_position", "reading_fullscreen",
+                        "gallery_show_clock", "gallery_show_progress", "gallery_show_battery",
+                        "show_page_interval", "volume_page", "reverse_volume_page", "keep_screen_on",
+                        "custom_screen_lightness", "screen_lightness", "color_filter", "auto_page_interval"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            UserDefaults.standard.set(token, forKey: "eh_fixture_reader_defaults_token")
+        }
         seedStartupSite()
         seedGalleryFilterFlow()
         if reauthenticationFlow {

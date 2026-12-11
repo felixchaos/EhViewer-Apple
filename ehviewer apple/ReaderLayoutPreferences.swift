@@ -15,10 +15,10 @@ enum ScaleMode: Int, CaseIterable {
 
     var label: String {
         switch self {
-        case .origin: return "原始大小"
-        case .fitWidth: return "适应宽度"
-        case .fitHeight: return "适应高度"
-        case .fit: return "适应屏幕"
+        case .origin: return "原始尺寸"
+        case .fitWidth: return "匹配宽度"
+        case .fitHeight: return "匹配长度"
+        case .fit: return "匹配屏幕"
         case .fixed: return "固定缩放"
         }
     }
@@ -41,11 +41,11 @@ enum StartPosition: Int, CaseIterable {
 
     var label: String {
         switch self {
-        case .topLeft: return "左上"
-        case .topRight: return "右上"
-        case .bottomLeft: return "左下"
-        case .bottomRight: return "右下"
-        case .center: return "居中"
+        case .topLeft: return "左上角"
+        case .topRight: return "右上角"
+        case .bottomLeft: return "左下角"
+        case .bottomRight: return "右下角"
+        case .center: return "中心"
         }
     }
 }

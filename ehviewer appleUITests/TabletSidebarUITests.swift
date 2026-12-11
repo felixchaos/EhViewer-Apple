@@ -910,7 +910,7 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
-    @MainActor func testWideHistoryUsesDetailSizeAndReturnsToSameCard() {
+    @MainActor func testWideHistoryUsesDetailSizeAndPutsTheOpenedGalleryFirst() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -935,26 +935,24 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(title(1).frame.minY, title(0).frame.minY, accuracy: 3)
         XCTAssertTrue(app.staticTexts["Neutral Uploader 0"].firstMatch.isHittable)
 
-        let anchor = title(1).frame
+        let firstCard = title(0).frame
         title(1).tap()
         let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.topScene.buttons["gallery-detail-copy-title"].firstMatch.label.contains("fixture 1"))
         app.popScene()
+        // Detail records history when it loads, and Android requeries History when the scene
+        // comes back (HistoryScene.onCreateView3), so the opened gallery is now the first card.
         XCTAssertTrue(title(1).isHittable)
-        XCTAssertEqual(title(1).frame.minX, anchor.minX, accuracy: 3)
-        XCTAssertEqual(title(1).frame.minY, anchor.minY, accuracy: 3)
+        XCTAssertEqual(title(1).frame.minX, firstCard.minX, accuracy: 3)
+        XCTAssertEqual(title(1).frame.minY, firstCard.minY, accuracy: 3)
 
         let resume = app.buttons["history-resume-900010019001"].firstMatch
         XCTAssertTrue(resume.isHittable)
         resume.tap()
-        let closeReader = app.buttons["reader-close"].firstMatch
-        XCTAssertTrue(closeReader.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.waitForReader(), app.debugDescription)
         XCTAssertFalse(detailBack.exists, "Resume must not also navigate to detail.")
-        for _ in 0..<2 where !closeReader.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
-        }
-        closeReader.tap()
+        app.closeReader()
         XCTAssertTrue(title(1).waitForExistence(timeout: 8))
         XCTAssertFalse(detailBack.exists)
 
@@ -985,13 +983,17 @@ final class TabletSidebarUITests: XCTestCase {
             return
         }
         let laterCard = title(cardID)
-        let scrolled = laterCard.frame
         laterCard.tap()
         XCTAssertTrue(detailBack.waitForExistence(timeout: 8))
         app.popScene()
-        XCTAssertTrue(laterCard.isHittable)
-        XCTAssertEqual(laterCard.frame.minY, scrolled.minY, accuracy: 4)
-        XCTAssertFalse(title(0).isHittable)
+        // Opening detail records history, so on return the gallery heads the list (Android
+        // requeries History when it comes back to the front).
+        for _ in 0..<6 where !laterCard.isHittable { grid.swipeDown(velocity: .fast) }
+        XCTAssertTrue(laterCard.isHittable, app.debugDescription)
+        // Ahead of the old first card: a row above it, or the same row to its left.
+        let opened = laterCard.frame, former = title(0).frame
+        XCTAssertTrue(opened.minY < former.minY - 1 || (abs(opened.minY - former.minY) <= 1 && opened.minX < former.minX),
+                      "\(opened) should precede \(former)")
     }
 
     @MainActor func testCompactMenuExitsSearchThenOpensDownloadsAndReturnsToBrowse() throws {

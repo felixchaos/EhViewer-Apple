@@ -28,8 +28,10 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
         XCTAssertEqual(digest.label, "70cc490d3b9e1da3e6eeb02d4c0a872f9769f22f645507b87d90467b2291ad6e")
     }
 
-    @MainActor func testLegacyLargePageSwipesAndZoomAtOriginalDecodeSize() throws {
-        let (app, read) = try makeReader(legacyGestures: true)
+    /// Drags past the page gap turn large pages both ways, and a pinch zooms the page
+    /// without turning it or replacing its full-size bitmap (reader.md C.5, D.3).
+    @MainActor func testLargePageSwipesAndZoomAtOriginalDecodeSize() throws {
+        let (app, read) = try makeReader(fitted: true)
         let pixels = app.staticTexts["fixture-reader-budget"]
         func waitForPage(_ page: Int, phase: String, after action: () -> Void) {
             let clock = ContinuousClock()
@@ -54,57 +56,29 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
         waitForPage(3, phase: "forward") { drag(from: forwardStart, to: forwardEnd) }
         waitForPage(2, phase: "warm-reverse") { drag(from: forwardEnd, to: forwardStart) }
 
-        let page = app.staticTexts["reader-zoom-page-2"].firstMatch
-        let zoomed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label == %@", "Zoomed"), object: page
-        )
+        let page = app.readerImage(2)
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已加载"), object: page)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 6), .completed)
+        let fit = page.frame
         app.pinch(withScale: 1.8, velocity: 0.8)
-        XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 6), .completed)
+        let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            page.exists && page.frame.width > fit.width * 5 / 4
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 6), .completed, "Pinch zooms page 2.")
         XCTAssertEqual(pixels.value as? String, "2|4000|6000", "Zoom must not turn the page or replace the image.")
+        XCTAssertEqual(app.readerProgressText, "2/6")
 
-        let controls = app.buttons["reader-close"]
-        if !controls.exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.63)).tap()
-        }
-        XCTAssertTrue(controls.waitForExistence(timeout: 5))
-        controls.tap()
+        app.closeReader()
         XCTAssertTrue(read.waitForExistence(timeout: 5))
     }
 
-    @MainActor func testLargePairUsesTwoFullResolutionSourcesThroughZoomAndToggle() throws {
-        let (app, read) = try makeReader(pair: true)
-        defer { XCUIDevice.shared.orientation = .portrait }
-        read.tap()
-        let next = app.buttons["Fixture Reader Next"]
-        XCTAssertTrue(next.waitForExistence(timeout: 8))
-        next.tap()
-        let spread = app.descendants(matching: .any)["reader-fixture-active-spread"].firstMatch
-        func waitForSpread(_ suffix: String) {
-            let expected = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "value == %@", "4000x6000|4000x6000|\(suffix)"), object: spread
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed, app.debugDescription)
-        }
-        waitForSpread("fit")
-        app.pinch(withScale: 2.1, velocity: 0.8)
-        waitForSpread("zoomed")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
-        center.doubleTap()
-        waitForSpread("fit")
-        let toggle = app.buttons["双页"].firstMatch
-        if !toggle.isHittable { center.tap() }
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        toggle.tap()
-        XCTAssertTrue(spread.waitForNonExistence(timeout: 5))
-        let pixels = app.staticTexts["fixture-reader-budget"]
-        XCTAssertEqual(pixels.value as? String, "2|4000|6000")
-    }
-
-    @MainActor private func makeReader(legacyGestures: Bool = false, pair: Bool = false) throws -> (XCUIApplication, XCUIElement) {
+    /// `fitted` pins 页面缩放 to 匹配屏幕 for this launch.
+    @MainActor private func makeReader(fitted: Bool = false) throws -> (XCUIApplication, XCUIElement) {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_DECODE_BUDGET"] == "1")
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = pair ? .landscapeLeft : .portrait
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_LARGE_READER"] = "1"
@@ -114,15 +88,7 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
         if let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_CACHE_VARIANT"] {
             app.launchEnvironment["EH_FIXTURE_READER_CACHE_VARIANT"] = mode
         }
-        if pair {
-            app.launchEnvironment["EH_FIXTURE_LARGE_READER_PAIR"] = "1"
-            app.launchArguments = ["-page_scaling", "3"]
-        }
-        if legacyGestures {
-            app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1"
-            app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
-            app.launchArguments = ["-page_scaling", "3"]
-        }
+        if fitted { app.launchArguments = ["-page_scaling", "<integer>3</integer>"] }
         app.launch()
         let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 9))
@@ -132,5 +98,4 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
 
         return (app, read)
     }
-
 }

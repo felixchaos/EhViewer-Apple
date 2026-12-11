@@ -1,0 +1,825 @@
+//
+//  ReaderScreen.swift
+//  ehviewer apple
+//
+//  The iOS reader, ported from Android GalleryActivity (docs/android-spec/reader.md).
+//  It opens with nothing over the page. The info header (battery, N/M, clock) is always
+//  on screen. The bottom-centre tap zone toggles the flat seek panel and the auto-turn
+//  button, which hide again after 3 s; the top-centre zone opens the 菜单 dialog; the
+//  side zones turn pages. Long press opens the page menu.
+//
+//  iOS substitutes for Android system UI: Back is the leading-edge swipe (and Escape);
+//  the back arrow appears with the seek panel, where Android shows the navigation bar.
+//
+
+#if os(iOS)
+import SwiftUI
+import UIKit
+import EhModels
+import EhSettings
+import EhDownload
+#if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+import CryptoKit
+#endif
+
+struct ImageReaderView: View {
+    let gid: Int64
+    let token: String
+    let pages: Int
+    let previewSet: PreviewSet?
+    let previewHandoff: ReaderPreviewHandoff?
+    let galleryHint: GalleryInfo?
+    let onRequestClose: (() -> Void)?
+    /// 0-based start page; nil resumes (GalleryActivity KEY_PAGE).
+    let initialPage: Int?
+
+    @Environment(\.ehAppearance) private var appearance
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var vm: ReaderViewModel
+    @State private var failedToOpen = false
+    /// The gallery opened and has no pages (an imported folder without images).
+    @State private var openedEmpty = false
+    @State private var viewport = ReaderViewportController()
+    /// 固定缩放: the last pinch or double-tap scale of this reader (PLM mScaleValue).
+    @State private var fixedScale: CGFloat = 1
+
+    @State private var showsPanel = false
+    @State private var panelCycle = UUID()
+    @State private var seekPage: Int?
+    @State private var showsMenu = false
+    @State private var autoPageEnabled = false
+    @State private var pressedPage: Int?
+    @State private var pageExports = ReaderPageExportSession()
+    @AppStorage("guide_gallery") private var showsGuide = true
+    @State private var guideStep = 0
+
+    @State private var readerInstanceID = UUID()
+    @State private var readerWindow = WorkspaceNativeWindowSource()
+    @State private var isReaderVisible = false
+    @State private var keyboardRestoration: UInt64 = 0
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @State private var fixtureInactive = false
+    @State private var fixtureQueuedVolume: (() -> Void)?
+    @State private var fixtureDigest = ""
+    @State private var fixtureFileCancellations = 0
+    #endif
+
+    init(gid: Int64, token: String, pages: Int, previewSet: PreviewSet? = nil,
+         previewHandoff: ReaderPreviewHandoff? = nil, initialPage: Int? = nil,
+         galleryHint: GalleryInfo? = nil, onRequestClose: (() -> Void)? = nil) {
+        self.gid = gid
+        self.token = token
+        self.pages = pages
+        self.previewSet = previewSet
+        self.previewHandoff = previewHandoff
+        self.initialPage = initialPage
+        self.galleryHint = galleryHint
+        self.onRequestClose = onRequestClose
+        let viewModel = ReaderViewModel(readingDirection: Self.initialDirection,
+                                        saveReadingDirection: { $0.saveAsDefault() })
+        viewModel.gid = gid
+        viewModel.token = token
+        _vm = State(initialValue: viewModel)
+    }
+
+    private var settings: AppSettings { .shared }
+    private var direction: ReadingDirection { vm.readingDirection }
+    private var isBlackTheme: Bool { appearance == .black }
+
+    private var isSceneActive: Bool {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if fixtureInactive { return false }
+        #endif
+        return scenePhase == .active
+    }
+
+    private static var initialDirection: ReadingDirection {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if let fixture = EhOfflineUIFixture.readerLoadingMode {
+            return fixture == "vertical" ? .topToBottom : (fixture.hasPrefix("spread-error") ? .rightToLeft : .leftToRight)
+        }
+        if EhOfflineUIFixture.readerGestureFixture {
+            return EhOfflineUIFixture.verticalGestureFixture ? .topToBottom : .leftToRight
+        }
+        if EhOfflineUIFixture.tallVolumeFixture { return .topToBottom }
+        if EhOfflineUIFixture.largeReaderPages || EhOfflineUIFixture.volumePagingFixture
+            || EhOfflineUIFixture.autoPageFixture { return .leftToRight }
+        #endif
+        return .preferred
+    }
+
+    private var acceptsInput: Bool {
+        isReaderVisible && isSceneActive && !showsMenu && pressedPage == nil && !showsGuide &&
+            pageExports.file == nil && pageExports.share == nil
+    }
+
+    var body: some View {
+        ZStack {
+            (isBlackTheme ? Color.black : Color(ReaderPalette.background))
+                .ignoresSafeArea()
+
+            pagesLayer
+                .ignoresSafeArea()
+
+            ReaderInfoHeader(page: vm.currentPage, total: vm.totalPages)
+
+            bottomControls
+
+            if showsPanel { backButton }
+
+            brightnessMask
+
+            if showsGuide && vm.totalPages > 0 { guideOverlay }
+
+            if showsMenu {
+                ReaderMenuDialog(isBlackTheme: isBlackTheme, direction: direction,
+                                 onApply: applyMenu, onDismiss: { showsMenu = false })
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsPanel)
+        .statusBarHidden(settings.readingFullscreen && !showsPanel)
+        .persistentSystemOverlays(settings.readingFullscreen && !showsPanel ? .hidden : .automatic)
+        .toolbar(.hidden, for: .navigationBar)
+        .preferredColorScheme(.dark)
+        .background {
+            WorkspaceNativeWindowProbe { window in
+                readerWindow.window = window
+                updateSystemOwnership()
+            }
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+        .background {
+            KeyCommandCatcher(enabled: acceptsInput, restoration: keyboardRestoration, onKey: handleKey)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
+        .onReceive(WorkspaceNativeWindowSource.updates) { _ in updateSystemOwnership() }
+        .onChange(of: systemRequests) { _, _ in updateSystemOwnership() }
+        .onAppear(perform: setUp)
+        .onDisappear(perform: tearDown)
+        .task {
+            await vm.openGallery(gid: gid, token: token, pageCount: pages,
+                                 previewSet: previewSet, previewHandoff: previewHandoff,
+                                 initialPage: initialPage, galleryHint: galleryHint)
+            guard !Task.isCancelled else { return }
+            failedToOpen = vm.totalPages == 0
+            openedEmpty = failedToOpen && OfflineGallery.isImported(gid: gid, token: token)
+        }
+        .task(id: autoPageRun) { await runAutoPage() }
+        .task(id: panelDeadline) {
+            guard panelDeadline != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled else { return }
+            showsPanel = false
+        }
+        .confirmationDialog(pressedPage.map { "第 \($0 + 1) 页" } ?? "",
+                            isPresented: Binding(get: { pressedPage != nil },
+                                                 set: { if !$0 { pressedPage = nil } }),
+                            titleVisibility: .visible, presenting: pressedPage) { page in
+            pageMenu(page)
+        }
+        .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            fixtureFileCancellations += 1
+            #endif
+        }))
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        // The probes step aside while 菜单 is open so they never cover its rows.
+        .overlay(alignment: .trailing) { if !showsMenu { fixtureOverlay } }
+        #endif
+        .accessibilityAction(.escape, close)
+        .modifier(ReaderInteractiveBack(enabled: !showsMenu && pressedPage == nil, onDismiss: close))
+    }
+
+    // MARK: - Pages
+
+    @ViewBuilder
+    private var pagesLayer: some View {
+        if vm.totalPages > 0 {
+            ZStack {
+                ReaderViewport(
+                    controller: viewport,
+                    page: vm.currentPage,
+                    pageCount: vm.totalPages,
+                    direction: direction,
+                    interval: settings.showPageInterval,
+                    scaleMode: settings.readerScaleMode,
+                    startPosition: settings.readerStartPosition,
+                    fixedScale: fixedScale,
+                    contents: boundContents,
+                    acceptsTouches: !showsMenu && pressedPage == nil && !showsGuide,
+                    onPageChanged: { vm.navigate(.viewport($0)) },
+                    onTap: handleTap,
+                    onLongPress: { pressedPage = $0 },
+                    onRetry: { page in Task { await vm.retryLoadPage(page) } },
+                    onFixedScaleChanged: { fixedScale = $0 })
+                pageLoadTasks
+            }
+        } else if failedToOpen {
+            // Android shows the provider error in red, with no retry, or 空 for no pages (reader.md E.1).
+            Text(openedEmpty ? "空" : "奇怪的错误")
+                .font(.system(size: 24))
+                .foregroundStyle(Color(ReaderPalette.error))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { location in tapWithoutPages(location) }
+        } else {
+            ProgressView()
+                .controlSize(.large)
+                .tint(Color(ReaderPalette.ring))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("reader-gallery-loading")
+        }
+    }
+
+    /// The pages the viewport may show: around the current page, more in scroll mode.
+    private var boundRange: ClosedRange<Int> {
+        let radius = direction == .topToBottom ? 4 : 1
+        let lower = max(0, vm.currentPage - radius)
+        let upper = max(lower, min(vm.totalPages - 1, vm.currentPage + radius))
+        return lower...upper
+    }
+
+    private var boundContents: [Int: ReaderPageContent] {
+        var contents: [Int: ReaderPageContent] = [:]
+        for index in boundRange {
+            if let image = vm.image(at: index) {
+                contents[index] = .image(image)
+            } else if vm.errorPages.contains(index) {
+                contents[index] = .failed(vm.errorMessages[index] ?? "加载失败")
+            } else {
+                let progress = vm.downloadProgress[index].flatMap { $0.isFinite && $0 > 0 ? min(1, $0) : nil }
+                contents[index] = .waiting(progress: progress)
+            }
+        }
+        return contents
+    }
+
+    /// Each bound page keeps a loader alive until it shows an image or an error.
+    private var pageLoadTasks: some View {
+        ForEach(Array(boundRange), id: \.self) { page in
+            Color.clear
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .task(id: "\(vm.imageURLs[page] ?? "")_\(vm.retryGeneration[page, default: 0])") {
+                    await vm.superviseLoading(of: page)
+                }
+        }
+    }
+
+    // MARK: - Taps, keys, auto-turn
+
+    private func handleTap(_ zone: ReaderTapZone) {
+        guard acceptsInput else { return }
+        switch zone {
+        case .left: viewport.pageLeft()
+        case .right: viewport.pageRight()
+        case .menu: showsMenu = true
+        case .slider: togglePanel()
+        }
+    }
+
+    private func tapWithoutPages(_ location: CGPoint) {
+        // Tap zones still run without pages; the slider needs a page count (GA:1367).
+        let bounds = readerWindow.window?.bounds.size ?? UIScreen.main.bounds.size
+        if ReaderTapZone.at(location, in: bounds) == .menu { showsMenu = true }
+    }
+
+    private func togglePanel() {
+        guard vm.totalPages > 0 else { return }
+        showsPanel.toggle()
+        panelCycle = UUID()
+    }
+
+    /// The panel hides 3 s after it shows or after the seek bar is released (GA:131, 770-777).
+    private var panelDeadline: UUID? {
+        guard showsPanel, seekPage == nil, isSceneActive else { return nil }
+        return panelCycle
+    }
+
+    private func handleKey(_ action: ReaderKeyAction) {
+        guard acceptsInput else { return }
+        switch action {
+        case .pageUp, .arrowUp: viewport.previous()
+        case .pageDown, .arrowDown: viewport.next()
+        case .arrowLeft: viewport.pageLeft()
+        case .arrowRight: viewport.pageRight()
+        // Space opens 菜单 on Android (GA:575-650), it does not turn the page.
+        case .nextPage: showsMenu = true
+        case .dismiss: close()
+        case .firstPage, .lastPage: break
+        }
+    }
+
+    private struct AutoPageRun: Equatable {
+        let enabled: Bool
+        let active: Bool
+    }
+
+    private var autoPageRun: AutoPageRun {
+        AutoPageRun(enabled: autoPageEnabled && vm.totalPages > 0, active: isSceneActive)
+    }
+
+    /// First turn after t s, then every 2t s; stops at the end (reader.md D.6).
+    @MainActor
+    private func runAutoPage() async {
+        guard autoPageRun.enabled, autoPageRun.active else { return }
+        let interval = settings.autoPageInterval
+        // An interval of 0 shows the pause icon but never turns, as on Android.
+        guard interval > 0 else { return }
+        var delay = Double(interval)
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, autoPageEnabled else { return }
+            if !viewport.next() {
+                autoPageEnabled = false
+                return
+            }
+            delay = Double(interval) * 2
+        }
+    }
+
+    // MARK: - Seek panel and auto-turn button (reader.md B.4)
+
+    private var bottomControls: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if showsPanel {
+                autoPageButton
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                seekPanel
+                    .transition(.move(edge: .bottom))
+            }
+        }
+    }
+
+    private var autoPageButton: some View {
+        Button {
+            autoPageEnabled.toggle()
+            panelCycle = UUID()
+        } label: {
+            Image(systemName: autoPageEnabled ? "pause.circle" : "play.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(.white)
+                .frame(width: 45, height: 45)
+                .background(Circle().fill(panelColor))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader-auto-page-toggle")
+        .accessibilityLabel(autoPageEnabled ? "暂停自动翻页" : "自动翻页")
+    }
+
+    private var panelColor: Color {
+        isBlackTheme ? Color(white: 0x21 / 255) : Color(white: 0x42 / 255)
+    }
+
+    private var seekPanel: some View {
+        let total = max(1, vm.totalPages)
+        let shown = (seekPage ?? vm.currentPage) + 1
+        let rtl = direction == .rightToLeft
+        return HStack(spacing: 0) {
+            Text(verbatim: "\(rtl ? total : shown)")
+                .frame(width: 32)
+                .accessibilityIdentifier(rtl ? "reader-seek-last-page" : "reader-seek-current-page")
+            Slider(value: Binding(
+                get: { Double(seekPage ?? vm.currentPage) },
+                set: { seekPage = Int($0.rounded()) }),
+                   in: 0...Double(max(1, total - 1)), step: 1) { editing in
+                if editing {
+                    seekPage = seekPage ?? vm.currentPage
+                } else {
+                    // The page changes on release, with no slide (GA:775-782).
+                    if let target = seekPage { jump(to: target) }
+                    seekPage = nil
+                    panelCycle = UUID()
+                }
+            }
+            .tint(Color(ReaderPalette.ring))
+            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+            .frame(height: 48)
+            .accessibilityIdentifier("reader-seek-slider")
+            Text(verbatim: "\(rtl ? shown : total)")
+                .frame(width: 32)
+                .accessibilityIdentifier(rtl ? "reader-seek-current-page" : "reader-seek-last-page")
+        }
+        .font(.system(size: 14).monospacedDigit())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .background(panelColor.ignoresSafeArea(edges: .bottom))
+    }
+
+    private func jump(to page: Int) {
+        guard vm.totalPages > 0 else { return }
+        vm.navigate(.seek(min(max(0, page), vm.totalPages - 1)))
+    }
+
+    /// Android shows the navigation bar, with Back, together with the seek panel.
+    private var backButton: some View {
+        VStack {
+            HStack {
+                Button(action: close) {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(panelColor.opacity(0.85)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("reader-close")
+                Spacer()
+            }
+            Spacer()
+        }
+        .padding(.leading, 12)
+        // Below the info row (12 + one 14 pt line), so the arrow never covers the battery
+        // and a tap on it never reaches the page's left third.
+        .padding(.top, 36)
+        .transition(.opacity)
+    }
+
+    // MARK: - Brightness (reader.md B.7)
+
+    /// At 100 or below, Android drops the backlight to its minimum and darkens with a
+    /// black mask; above 100 it raises the backlight.
+    @ViewBuilder
+    private var brightnessMask: some View {
+        if settings.customScreenLightness, settings.screenLightness <= 100 {
+            let value = Double(max(0, settings.screenLightness)) / 100
+            Color.black
+                .opacity((1 - value) * Double(0xDE) / 255)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var requestedBrightnessPercent: Int? {
+        guard isReaderVisible, isSceneActive, settings.customScreenLightness else { return nil }
+        let value = settings.screenLightness
+        return value > 100 ? max(1, value - 100) : 1
+    }
+
+    // MARK: - Page menu (reader.md D.4)
+
+    @ViewBuilder
+    private func pageMenu(_ page: Int) -> some View {
+        Button("刷新") { Task { await vm.retryLoadPage(page) } }
+        Button("分享") { export(page, to: .share) }
+        Button("保存") { export(page, to: .photos) }
+        Button("保存到 …") { export(page, to: .file) }
+    }
+
+    private func export(_ page: Int, to destination: ReaderPageExportSession.Destination) {
+        pageExports.begin(page: page, destination: destination) { [vm] index in
+            await vm.pageExport(index)
+        }
+    }
+
+    // MARK: - Menu dialog
+
+    private func applyMenu(_ draft: ReaderMenuDraft) {
+        draft.apply(to: settings)
+        if draft.readingDirection != direction {
+            vm.selectReadingDirection(draft.readingDirection)
+        }
+        showsMenu = false
+        keyboardRestoration &+= 1
+    }
+
+    // MARK: - Guide (reader.md B.8)
+
+    private var guideOverlay: some View {
+        ReaderGuideOverlay(step: guideStep, isBlackTheme: isBlackTheme) {
+            if guideStep == 0 { guideStep = 1 } else { showsGuide = false }
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    private struct SystemRequests: Equatable {
+        let keepsScreenOn: Bool
+        let monitorsBattery: Bool
+        let brightness: Int?
+        let volumePaging: Bool
+        let isOpen: Bool
+    }
+
+    private var systemRequests: SystemRequests {
+        let visible = isReaderVisible && isSceneActive
+        return SystemRequests(keepsScreenOn: visible && settings.keepScreenOn,
+                              monitorsBattery: visible && settings.showBattery,
+                              brightness: requestedBrightnessPercent,
+                              volumePaging: acceptsInput && settings.volumePage,
+                              isOpen: isReaderVisible)
+    }
+
+    private func updateSystemOwnership() {
+        let requests = systemRequests
+        ReaderSystemFlagOwnership.idleTimer.update(readerInstanceID, requested: requests.keepsScreenOn)
+        ReaderBatteryStatus.shared.update(readerInstanceID, requested: requests.monitorsBattery)
+        ReaderBrightnessOwnership.shared.update(
+            readerInstanceID,
+            endpoint: ReaderBrightnessOwnership.endpoint(for: readerWindow.window?.windowScene?.screen),
+            percent: requests.brightness)
+        VolumeKeyPageTurner.shared.update(readerInstanceID, host: readerWindow, enabled: requests.volumePaging) { forward in
+            if forward { viewport.next() } else { viewport.previous() }
+        }
+        ReaderPresence.shared.setOpen(readerInstanceID, requests.isOpen)
+    }
+
+    private func setUp() {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        // UI tests see the first-run guide only when they ask for it.
+        if EhOfflineUIFixture.enabled {
+            showsGuide = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_GUIDE"] == "1"
+        }
+        #endif
+        vm.startPageInput()
+        isReaderVisible = true
+        updateSystemOwnership()
+    }
+
+    private func tearDown() {
+        pageExports.retire()
+        isReaderVisible = false
+        ReaderSystemFlagOwnership.idleTimer.remove(readerInstanceID)
+        ReaderBrightnessOwnership.shared.remove(readerInstanceID)
+        ReaderBatteryStatus.shared.remove(readerInstanceID)
+        VolumeKeyPageTurner.shared.remove(readerInstanceID)
+        ReaderPresence.shared.setOpen(readerInstanceID, false)
+        vm.stopPageInput()
+    }
+
+    private func close() {
+        if let onRequestClose { onRequestClose() } else { dismiss() }
+    }
+}
+
+#if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+extension ImageReaderView {
+    /// Probes for the reader data-layer UI tests (decode budget, disk cache, volume keys, export).
+    @ViewBuilder var fixtureOverlay: some View {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] == "1" {
+            Text("Fixture Files cancellations: \(fixtureFileCancellations)").font(.caption2)
+                .padding(4).background(.black).foregroundStyle(.white).allowsHitTesting(false)
+        } else if EhOfflineUIFixture.autoPageFixture {
+            Text("Fixture page \(vm.currentPage + 1)")
+                .padding(6).background(.black).foregroundStyle(.white).allowsHitTesting(false)
+        } else if EhOfflineUIFixture.diskReaderMode != nil {
+            Text(verbatim: "\(EhOfflineUIFixture.diskReaderTrace.metadataRequests)")
+                .accessibilityIdentifier("fixture-disk-metadata-requests")
+                .padding(4).foregroundStyle(.white).background(.black).allowsHitTesting(false)
+        } else if EhOfflineUIFixture.largeReaderPages {
+            VStack {
+                let index = vm.currentPage
+                let bitmap = vm.image(at: index)?.cgImage
+                Text("Fixture Reader Budget")
+                    .accessibilityIdentifier("fixture-reader-budget")
+                    .accessibilityValue(Text(verbatim: "\(index + 1)|\(bitmap?.width ?? 0)|\(bitmap?.height ?? 0)"))
+                Button("Fixture Reader Next") { viewport.next() }
+                Button("Fixture Reader Previous") { viewport.previous() }
+                Button("Fixture Reader Digest") {
+                    Task {
+                        if let page = await vm.pageExport(index) {
+                            fixtureDigest = SHA256.hash(data: page.bytes).map { String(format: "%02x", $0) }.joined()
+                        }
+                    }
+                }
+                Text(verbatim: fixtureDigest).accessibilityIdentifier("fixture-reader-digest")
+            }
+            .padding(8).foregroundStyle(.white).background(.black)
+        } else if EhOfflineUIFixture.volumePagingFixture {
+            VStack {
+                Button("Fixture volume down") { VolumeKeyPageTurner.shared.sendFixtureVolume(0.4, owner: readerInstanceID) }
+                Button("Fixture volume up") { VolumeKeyPageTurner.shared.sendFixtureVolume(0.6, owner: readerInstanceID) }
+                Text("Fixture page \(vm.currentPage + 1)")
+                if EhOfflineUIFixture.readerPhaseFixture {
+                    Button(fixtureInactive ? "Fixture activate" : "Fixture deactivate") { fixtureInactive.toggle() }
+                    Button("Fixture auto page") { autoPageEnabled.toggle() }
+                    Button("Fixture queue volume") {
+                        fixtureQueuedVolume = VolumeKeyPageTurner.shared.fixtureDelivery(0.4, owner: readerInstanceID)
+                    }
+                    Button("Fixture deliver queued") {
+                        fixtureQueuedVolume?()
+                        fixtureQueuedVolume = nil
+                    }
+                    let saved = ReaderProgressStore().savedPage(for: gid).map(String.init) ?? "none"
+                    Text("Fixture saved").accessibilityValue(saved)
+                }
+                if EhOfflineUIFixture.tallVolumeFixture {
+                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        Text("Fixture scroll").accessibilityValue(String(Int(viewport.strip?.scrollOffsetY ?? 0)))
+                    }
+                    if environment["EH_FIXTURE_KEY_COMMANDS"] == "1" {
+                        Button("Fixture PgDn") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputPageDown) }
+                        Button("Fixture PgUp") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputPageUp) }
+                        Button("Fixture Down") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputDownArrow) }
+                        Button("Fixture Up") { KeyCommandView.sendToCurrentResponder(UIKeyCommand.inputUpArrow) }
+                    }
+                }
+            }
+            .padding(8).foregroundStyle(.white).background(.black)
+        }
+    }
+}
+#endif
+
+// MARK: - Viewport
+
+/// Lets the reader send tap, key and auto-turn commands to whichever viewport is shown.
+@MainActor
+final class ReaderViewportController {
+    weak var pager: ReaderPagerView?
+    weak var strip: ReaderScrollModeView?
+    var direction: ReadingDirection = .rightToLeft
+
+    /// The left tap zone (reader.md C.1).
+    @discardableResult func pageLeft() -> Bool {
+        if direction == .topToBottom { return strip?.pageUp() ?? false }
+        return pager?.turnLeft() ?? false
+    }
+
+    @discardableResult func pageRight() -> Bool {
+        if direction == .topToBottom { return strip?.pageDown() ?? false }
+        return pager?.turnRight() ?? false
+    }
+
+    /// The next page in reading order (keys, volume down, auto-turn).
+    @discardableResult func next() -> Bool {
+        direction == .rightToLeft ? pageLeft() : pageRight()
+    }
+
+    @discardableResult func previous() -> Bool {
+        direction == .rightToLeft ? pageRight() : pageLeft()
+    }
+}
+
+private struct ReaderViewport: UIViewRepresentable {
+    let controller: ReaderViewportController
+    let page: Int
+    let pageCount: Int
+    let direction: ReadingDirection
+    let interval: Bool
+    let scaleMode: ScaleMode
+    let startPosition: StartPosition
+    let fixedScale: CGFloat
+    let contents: [Int: ReaderPageContent]
+    /// Off while 菜单, the page menu or the guide is up: those dialogs are modal on Android, and
+    /// a touch that starts on their scrim must not reach the pager (its single tap fires after
+    /// the double-tap window, once the dialog is already gone).
+    let acceptsTouches: Bool
+    let onPageChanged: (Int) -> Void
+    let onTap: (ReaderTapZone) -> Void
+    let onLongPress: (Int) -> Void
+    let onRetry: (Int) -> Void
+    let onFixedScaleChanged: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.backgroundColor = .clear
+        return host
+    }
+
+    func updateUIView(_ host: UIView, context: Context) {
+        host.isUserInteractionEnabled = acceptsTouches
+        controller.direction = direction
+        if direction == .topToBottom {
+            controller.pager?.removeFromSuperview()
+            controller.pager = nil
+            let strip = controller.strip ?? install(ReaderScrollModeView(), in: host)
+            controller.strip = strip
+            strip.onPageChanged = onPageChanged
+            strip.onTap = onTap
+            strip.onLongPress = onLongPress
+            strip.onRetry = onRetry
+            strip.configure(pageCount: pageCount, interval: interval ? 28 : 0)
+            strip.setContents(contents)
+            if strip.currentIndex != page { strip.show(page: page) }
+        } else {
+            controller.strip?.removeFromSuperview()
+            controller.strip = nil
+            let pager = controller.pager ?? install(ReaderPagerView(), in: host)
+            controller.pager = pager
+            pager.onPageChanged = onPageChanged
+            pager.onTap = onTap
+            pager.onLongPress = onLongPress
+            pager.onRetry = onRetry
+            pager.onFixedScaleChanged = onFixedScaleChanged
+            pager.configure(pageCount: pageCount, rightToLeft: direction == .rightToLeft,
+                            interval: interval ? 48 : 0, scaleMode: scaleMode,
+                            startPosition: startPosition, fixedScale: fixedScale)
+            if pager.currentIndex != page { pager.show(page: page) }
+            pager.setContents(contents)
+        }
+    }
+
+    private func install<V: UIView>(_ view: V, in host: UIView) -> V {
+        view.frame = host.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(view)
+        return view
+    }
+}
+
+// MARK: - Info header (reader.md B.3)
+
+private struct ReaderInfoHeader: View {
+    let page: Int
+    let total: Int
+
+    private var settings: AppSettings { .shared }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            HStack(alignment: .top) {
+                if settings.showBattery { battery }
+                Spacer(minLength: 0)
+                if settings.showClock {
+                    TimelineView(.everyMinute) { context in
+                        Text(context.date, format: .dateTime.hour().minute())
+                            .accessibilityIdentifier("reader-hud-clock")
+                    }
+                }
+            }
+            if settings.showProgress, total > 0 {
+                Text(verbatim: "\(page + 1)/\(total)")
+                    .shadow(color: .black, radius: 0.5)
+                    .shadow(color: .black, radius: 0.5)
+                    .accessibilityIdentifier("reader-hud-progress")
+            }
+        }
+        .font(.system(size: 14).monospacedDigit())
+        .foregroundStyle(Color(ReaderPalette.secondaryText))
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var battery: some View {
+        if let sample = ReaderBatteryStatus.shared.sample {
+            let low = sample.percentage <= 15 && !sample.charging
+            HStack(spacing: 4) {
+                Image(systemName: sample.charging ? "battery.100percent.bolt"
+                      : "battery.\(min(100, (sample.percentage + 12) / 25 * 25))percent")
+                    .accessibilityHidden(true)
+                Text(verbatim: "\(sample.percentage)%")
+            }
+            .foregroundStyle(low ? Color(ReaderPalette.error) : Color(ReaderPalette.secondaryText))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("reader-hud-battery")
+        }
+    }
+}
+
+// MARK: - Guide (reader.md B.8)
+
+private struct ReaderGuideOverlay: View {
+    let step: Int
+    let isBlackTheme: Bool
+    let advance: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let w = geometry.size.width, h = geometry.size.height
+            ZStack {
+                (isBlackTheme ? Color.black : Color(white: 0x30 / 255)).opacity(0xE5 / 255)
+                if step == 0 {
+                    Path { path in
+                        path.move(to: CGPoint(x: w / 3, y: 0)); path.addLine(to: CGPoint(x: w / 3, y: h))
+                        path.move(to: CGPoint(x: w * 2 / 3, y: 0)); path.addLine(to: CGPoint(x: w * 2 / 3, y: h))
+                        path.move(to: CGPoint(x: w / 3, y: h / 2)); path.addLine(to: CGPoint(x: w * 2 / 3, y: h / 2))
+                    }
+                    .stroke(.white, lineWidth: 3)
+                    guideLabel("翻页").position(x: w / 6, y: h / 2)
+                    guideLabel("翻页").position(x: w * 5 / 6, y: h / 2)
+                    guideLabel("菜单").position(x: w / 2, y: h / 4)
+                    guideLabel("进度条").position(x: w / 2, y: h * 3 / 4)
+                } else {
+                    guideLabel("长按打开页面菜单").position(x: w / 2, y: h / 2)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: advance)
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("reader-guide")
+    }
+
+    private func guideLabel(_ text: String) -> some View {
+        Text(text).font(.system(size: 20, weight: .medium)).foregroundStyle(.white)
+    }
+}
+#endif

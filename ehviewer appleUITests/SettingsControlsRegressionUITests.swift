@@ -1,10 +1,12 @@
 import XCTest
 
 final class SettingsControlsRegressionUITests: XCTestCase {
-    @MainActor func testRestoreAndSettingsPickerUpdateTheSameWindowGeometry() throws {
+    /// Android's 屏幕方向 belongs to the reader activity (reader.md B.6, G row 1): a restored
+    /// or picked value turns the reader, while the rest of the app follows the device.
+    @MainActor func testRestoredAndPickedScreenRotationApplyOnlyInTheReader() throws {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launch(rotationFixture: true)
+        let app = launch(localReader: true, rotationFixture: true)
         func waitForLandscape(_ landscape: Bool) {
             let geometry = NSPredicate { _, _ in
                 (app.frame.width > app.frame.height) == landscape
@@ -12,25 +14,48 @@ final class SettingsControlsRegressionUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: geometry, object: nil)],
                                          timeout: 8), .completed, app.debugDescription)
         }
+        func openRotationPicker() -> XCUIElement {
+            open("reading", in: app)
+            let rotation = picker("screen-rotation", in: app)
+            for _ in 0..<6 where !rotation.isHittable { app.swipeUp(velocity: .slow) }
+            XCTAssertTrue(rotation.isHittable, app.debugDescription)
+            return rotation
+        }
         waitForLandscape(false)
         let restore = app.buttons["fixture-restore-rotation"].firstMatch
         XCTAssertTrue(restore.waitForExistence(timeout: 5))
         restore.tap()
-        waitForLandscape(true)
 
-        open("reading", in: app)
-        let rotation = picker("screen-rotation", in: app)
-        for _ in 0..<6 where !rotation.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(rotation.isHittable, app.debugDescription)
+        var rotation = openRotationPicker()
         XCTAssertTrue(reads(rotation, as: "横屏锁定"))
+        XCTAssertLessThan(app.frame.width, app.frame.height, "Outside the reader the app follows the device.")
+        back(in: app)
+        app.closeSettings()
+        readDirectly(app)
+        waitForLandscape(true)
+        app.closeReader()
+        waitForLandscape(false)
+
+        app.openDrawerDestination("settings")
+        rotation = openRotationPicker()
         rotation.tap()
         choose("竖屏锁定", in: app)
-        waitForLandscape(false)
         XCTAssertTrue(reads(rotation, as: "竖屏锁定"))
-        rotation.tap()
-        choose("跟随系统", in: app)
+        back(in: app)
+        app.closeSettings()
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForLandscape(true)
+        readDirectly(app)
+        waitForLandscape(false)
+        app.closeReader()
+        waitForLandscape(true)
+
+        // Leave the shared simulator's preference neutral for other tests.
+        app.openDrawerDestination("settings")
+        rotation = openRotationPicker()
+        rotation.tap()
+        choose("跟随系统", in: app)
+        XCTAssertTrue(reads(rotation, as: "跟随系统"))
     }
 
     @MainActor func testAppearancePickerChangesAndPersistsAfterReopening() {
@@ -54,13 +79,17 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         let scale = picker("page-scaling", in: app)
         XCTAssertTrue(scale.waitForExistence(timeout: 5))
         let original = (scale.value as? String) ?? scale.label
-        let option = original.contains("适应宽度") ? "适应高度" : "适应宽度"
+        let option = original.contains("匹配宽度") ? "匹配长度" : "匹配宽度"
         scale.tap()
         choose(option, in: app)
         XCTAssertTrue(reads(scale, as: option))
         back(in: app)
         open("reading", in: app)
         XCTAssertTrue(reads(scale, as: option))
+        // Back to Android's default for the other tests on this simulator.
+        scale.tap()
+        choose("匹配屏幕", in: app)
+        XCTAssertTrue(reads(scale, as: "匹配屏幕"))
     }
 
     @MainActor func testAutomaticPageIntervalSliderPersistsInReadingSettings() {
@@ -222,37 +251,44 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertEqual(privacy.value as? String, before)
     }
 
+    /// Settings and the reader's 菜单 share 页面缩放 and 开页位置, and the page is laid out by them.
     @MainActor func testReadingScaleAndCenterMatchActualReaderAfterOpening() {
         let app = launch(localReader: true)
         open("reading", in: app)
         let scale = picker("page-scaling", in: app)
         scale.tap()
-        choose("原始大小", in: app)
-        XCTAssertTrue(reads(scale, as: "原始大小"))
+        choose("原始尺寸", in: app)
+        XCTAssertTrue(reads(scale, as: "原始尺寸"))
         let position = picker("start-position", in: app)
         position.tap()
-        choose("居中", in: app)
-        XCTAssertTrue(reads(position, as: "居中"))
+        choose("中心", in: app)
+        XCTAssertTrue(reads(position, as: "中心"))
         back(in: app)
         // Settings covered the Browse list it was opened from.
         app.closeSettings()
-        let row = app.galleryRow(titled: "Synthetic Gallery")
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.press(forDuration: 0.8)
-        let direct = app.buttons["直接阅读"].firstMatch
-        XCTAssertTrue(direct.waitForExistence(timeout: 6))
-        direct.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        let settings = app.buttons["reader-settings"].firstMatch
-        if !settings.waitForExistence(timeout: 4) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+        readDirectly(app)
+
+        // 原始尺寸 shows one image pixel per screen pixel: the 360×540 px fixture page is
+        // 120 pt wide, in the middle of the screen.
+        let image = app.readerImage(1)
+        XCTAssertTrue(image.waitForExistence(timeout: 8), app.debugDescription)
+        func waitForWidth(_ condition: @escaping (CGFloat) -> Bool) -> Bool {
+            let match = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition(image.frame.width) },
+                                                  object: nil)
+            return XCTWaiter.wait(for: [match], timeout: 5) == .completed
         }
-        XCTAssertTrue(settings.waitForExistence(timeout: 6))
-        settings.tap()
-        let readerScale = app.descendants(matching: .any)["reader-picker-page-scaling"].firstMatch
-        let readerPosition = app.descendants(matching: .any)["reader-picker-start-position"].firstMatch
-        XCTAssertTrue(readerScale.waitForExistence(timeout: 5))
-        XCTAssertTrue(reads(readerScale, as: "原始大小"))
-        XCTAssertTrue(reads(readerPosition, as: "居中"))
+        XCTAssertTrue(waitForWidth { abs($0 - 120) < 2 }, "\(image.frame)")
+        XCTAssertEqual(image.frame.midX, app.frame.midX, accuracy: 3)
+        XCTAssertEqual(image.frame.midY, app.frame.midY, accuracy: 3)
+
+        app.openReaderMenu()
+        XCTAssertTrue(app.buttons["reader-menu-page-scaling"].firstMatch.label.contains("原始尺寸"))
+        XCTAssertTrue(app.buttons["reader-menu-start-position"].firstMatch.label.contains("中心"))
+        // Back to Android's defaults, 匹配屏幕 and 右上角, for the other tests on this simulator.
+        app.pickReaderMenu("page-scaling", "匹配屏幕")
+        app.pickReaderMenu("start-position", "右上角")
+        app.applyReaderMenu()
+        XCTAssertTrue(waitForWidth { $0 > app.frame.width - 2 }, "匹配屏幕 fits the page's width: \(image.frame)")
     }
 
     @MainActor func testGalleryLayoutPickerChangesActualBrowseGeometry() {
@@ -345,12 +381,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        let close = app.buttons["reader-close"].firstMatch
-        if !close.waitForExistence(timeout: 4) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-        }
-        XCTAssertTrue(close.waitForExistence(timeout: 6))
-        close.tap()
+        XCTAssertTrue(app.waitForReader(timeout: 6), app.debugDescription)
+        app.closeReader()
         confirmGridAnchor()
         XCTAssertEqual(firstCard.frame.midY, secondCard.frame.midY, accuracy: 6)
 
@@ -538,6 +570,17 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         app.launch()
         app.openDrawerDestination("settings")
         return app
+    }
+
+    /// Opens the reader on the fixture gallery with its row's long-press 直接阅读.
+    @MainActor private func readDirectly(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let row = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(row.waitForExistence(timeout: 8), file: file, line: line)
+        row.press(forDuration: 0.8)
+        let direct = app.buttons["gallery-row-read-directly"].firstMatch
+        XCTAssertTrue(direct.waitForExistence(timeout: 6), file: file, line: line)
+        direct.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        XCTAssertTrue(app.waitForReader(), app.debugDescription, file: file, line: line)
     }
 
     @MainActor private func picker(_ key: String, in app: XCUIApplication) -> XCUIElement {

@@ -42,10 +42,11 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
-        app.launchArguments += ["-reading_direction", "0"]
+        app.launchArguments += ["-reading_direction", "<integer>0</integer>"]
 
         func open(_ mode: String) {
             app.launchEnvironment["EH_FIXTURE_DISK_READER"] = mode
@@ -59,8 +60,11 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         }
 
         func visible(_ page: Int) {
-            let rendered = app.staticTexts["reader-zoom-page-\(page)"].firstMatch
-            let shown = NSPredicate { _, _ in rendered.exists && rendered.isHittable }
+            let rendered = app.readerImage(page)
+            let shown = NSPredicate { _, _ in
+                app.readerProgressText == "\(page)/3" && rendered.exists
+                    && (rendered.value as? String) == "已加载" && rendered.isHittable
+            }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)],
                                           timeout: 8), .completed, "Page \(page) must render from encoded cache bytes.")
         }
@@ -94,6 +98,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
     @MainActor private func openCacheSettings(failure: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment[failure ? "EH_FIXTURE_READ_CACHE_CLEAR_FAILURE" : "EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
@@ -108,6 +113,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
     @MainActor func testLoweringCapacityAppliesWithoutRestart() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()

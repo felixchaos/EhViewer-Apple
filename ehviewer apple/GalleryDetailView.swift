@@ -1492,6 +1492,10 @@ class GalleryDetailViewModel {
             loadedDetailScope = scope
             preprocessComments(self.detail?.comments.comments ?? result.comments.comments)
             checkReadingProgress(gid: gid)
+            // Android records history when the detail loads (GalleryDetailScene
+            // onGetGalleryDetailSuccess → EhDB.putHistoryInfo); its reader records none.
+            let loaded = self.detail?.info ?? result.info
+            Task { try? await ReadingHistoryStore.noteDetailLoaded(loaded) }
         } catch {
             guard isCurrent() else { return }
             if forceReload, detail != nil {

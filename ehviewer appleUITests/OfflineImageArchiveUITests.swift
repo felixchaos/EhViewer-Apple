@@ -74,13 +74,17 @@ final class OfflineImageArchiveUITests: XCTestCase {
                        "Import must apply the new capacity to disk without restarting; observed: \(usage.label)")
     }
 
-    @MainActor func testNativeCBZPickerRevealsAndMeasuresImportThenHistoryResumes() throws {
+    /// Android's reader writes no history, so the imported gallery resumes from Downloads.
+    @MainActor func testNativeCBZPickerRevealsAndMeasuresImportThenReopenResumes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
                           "Run the real Files picker as a separate native smoke test.")
         continueAfterFailure = false
         let id = UUID().uuidString
         let name = "image-fixture-" + id
         let app = XCUIApplication()
+        // Left to right, so the right third is the next page. A plain "0" reaches the
+        // app as a string, which the reader settings ignore.
+        app.launchArguments += ["-reading_direction", "<integer>0</integer>"]
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE"] = id
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
@@ -151,26 +155,15 @@ final class OfflineImageArchiveUITests: XCTestCase {
         XCTAssertTrue(measuredImport.waitForExistence(timeout: 8), "Imported row must receive a size without manual refresh")
         for _ in 0..<3 where gallery.frame.midY > app.frame.height * 0.82 { app.swipeUp() }
         gallery.tap()
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        app.buttons["2"].tap()
-        revealToolsOnPageTwo(app)
-        let close = app.buttons["reader-close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
+        XCTAssertTrue(app.waitForReaderPage("1/2", timeout: 8), app.debugDescription)
+        app.tapReaderRight()
+        XCTAssertTrue(app.waitForReaderPage("2/2"), app.debugDescription)
+        app.closeReader()
 
-        // History is pushed over Downloads.
-        app.openDrawerDestination("history")
-        let historyGallery = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
-                                                               name, "本地图片")).firstMatch
-        XCTAssertTrue(historyGallery.waitForExistence(timeout: 8))
-        historyGallery.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.34)).tap()
-        revealToolsOnPageTwo(app)
-        XCTAssertTrue(pages.waitForExistence(timeout: 5))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
+        gallery.tap()
+        XCTAssertTrue(app.waitForReaderPage("2/2", timeout: 8), "The reader resumes on the saved page.")
+        app.closeReader()
     }
     @MainActor func testNeutralSixPageArchiveImportsAndResumesAfterRelaunch() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -191,7 +184,9 @@ final class OfflineImageArchiveUITests: XCTestCase {
         }
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
-        app.launchArguments += ["-gallery_show_progress", "true"]
+        // 显示进度 on: the pages are checked in the reader's N/M header. A plist value,
+        // since a plain "true" reaches the app as a string.
+        app.launchArguments += ["-gallery_show_progress", "<true/>"]
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
         XCUIDevice.shared.orientation = .portrait
@@ -215,68 +210,44 @@ final class OfflineImageArchiveUITests: XCTestCase {
 
         let gallery = app.staticTexts[name].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8), app.debugDescription)
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.62))
-        let pages = app.buttons["reader-pages"].firstMatch
-        let close = app.buttons["reader-close"].firstMatch
-
-        func showToolbar() {
-            if !pages.isHittable { center.tap() }
-            XCTAssertTrue(pages.waitForExistence(timeout: 6))
-        }
 
         func expectPage(_ number: Int) {
-            let zoom = app.staticTexts["reader-zoom-page-\(number)"].firstMatch
-            let draw = app.descendants(matching: .any)["reader-drawn-page-\(number)"].firstMatch
-            let predicate = NSPredicate { _, _ in
-                (zoom.exists && zoom.isHittable) ||
-                    (draw.exists && draw.frame.contains(CGPoint(x: app.frame.midX, y: app.frame.midY)))
-            }
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 8),
-                           .completed, "Expected page \(number) to render.")
+            XCTAssertTrue(app.waitForReaderPage("\(number)/6", timeout: 8), "Expected page \(number) of six.")
+            XCTAssertTrue(app.readerImage(number).waitForExistence(timeout: 8), "Expected page \(number) to render.")
         }
 
+        // The gesture fixture reads left to right: the right third is the next page.
         gallery.tap()
         expectPage(1)
-        showToolbar()
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["6"].waitForExistence(timeout: 6), "All six real archive pages must be registered.")
-        app.buttons["3"].tap()
+        app.tapReaderRight()
+        expectPage(2)
+        app.tapReaderRight()
         expectPage(3)
 
-        // Panning within the tall page must remain on page 3.
-        if close.isHittable { center.tap() }
-        let tall = app.staticTexts["reader-zoom-page-3"].firstMatch
+        // A pinch zooms the tall page; vertical drags pan it and never turn the page.
+        let tall = app.readerImage(3)
+        let fitted = tall.frame
         app.pinch(withScale: 1.85, velocity: 0.8)
-        func pan() -> (Int, Int)? {
-            guard let value = tall.value as? String else { return nil }
-            let parts = value.split(separator: "|").compactMap { Int($0) }
-            return parts.count == 2 ? (parts[0], parts[1]) : nil
-        }
-        func waitForPan(_ matches: @escaping ((Int, Int)) -> Bool) {
-            let predicate = NSPredicate { _, _ in pan().map(matches) ?? false }
+        func waitForFrame(_ matches: @escaping (CGRect) -> Bool) {
+            let predicate = NSPredicate { _, _ in matches(tall.frame) }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)],
-                                          timeout: 6), .completed)
+                                          timeout: 6), .completed, "\(tall.frame)")
         }
-        waitForPan { $0.0 > 1250 }
-        let start = try XCTUnwrap(pan())
+        waitForFrame { $0.height > fitted.height * 1.4 && $0.height > app.frame.height + 60 }
+        let start = tall.frame
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.76))
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: 0.24))
         bottom.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0)
-        waitForPan { $0.1 < start.1 - 60 }
-        let moved = try XCTUnwrap(pan())
+        waitForFrame { $0.minY < start.minY - 60 }
+        let moved = tall.frame
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0)
-        waitForPan { $0.1 > moved.1 + 60 }
+        waitForFrame { $0.minY > moved.minY + 60 }
         expectPage(3)
 
-        showToolbar()
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 3 页"].waitForExistence(timeout: 5))
-        app.buttons["4"].tap()
+        app.tapReaderRight()
         expectPage(4)
         XCUIDevice.shared.orientation = .landscapeLeft
-        // Native spread canvases can expose several prefetched accessibility
-        // elements during rotation. Verify pixels in the visible viewport.
+        // Check the screen's pixels: the wide page fills the middle of the rotated viewport.
         let wideArtwork = NSPredicate { _, _ in
             Self.hasNeutralWidePagePixels(XCUIScreen.main.screenshot().pngRepresentation)
         }
@@ -285,10 +256,10 @@ final class OfflineImageArchiveUITests: XCTestCase {
             add(XCTAttachment(screenshot: XCUIScreen.main.screenshot()))
         }
         XCTAssertEqual(orientationResult, .completed, "Rotated viewport must display the violet wide page.")
+        XCTAssertEqual(app.readerProgressText, "4/6", "Rotation keeps the page.")
         XCUIDevice.shared.orientation = .portrait
         expectPage(4)
-        showToolbar()
-        close.tap()
+        app.closeReader()
         XCTAssertTrue(gallery.waitForExistence(timeout: 6))
 
         app.terminate()
@@ -301,7 +272,6 @@ final class OfflineImageArchiveUITests: XCTestCase {
         gallery.tap()
         expectPage(4)
     }
-
 
     private static func hasNeutralWidePagePixels(_ screenshot: Data) -> Bool {
         let options = [
@@ -394,18 +364,8 @@ final class OfflineImageArchiveUITests: XCTestCase {
         }
         XCTAssertTrue(gallery.staticTexts["已完成"].exists)
         gallery.staticTexts[name].firstMatch.tap()
-        let pages = app.buttons["reader-pages"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 8))
-        pages.tap()
-        XCTAssertTrue(app.navigationBars["跳转到第 1 页"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["2"].exists)
+        // Both images are pages of the gallery.
+        XCTAssertTrue(app.waitForReaderPage("1/2", timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.readerImage(1).waitForExistence(timeout: 8))
     }
-
-    @MainActor private func revealToolsOnPageTwo(_ app: XCUIApplication) {
-        if !app.buttons["reader-pages"].waitForExistence(timeout: 3) {
-            XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5))
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
-        }
-    }
-
 }

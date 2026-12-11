@@ -49,7 +49,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        ScreenRotationPolicy.mask(for: AppSettings.shared.screenRotation,
+        ScreenRotationPolicy.mask(for: ReaderPresence.shared.effectiveRotation,
                                   on: window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom)
     }
 }

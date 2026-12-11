@@ -15,6 +15,24 @@ enum ScreenRotationPolicy {
     }
 }
 
+/// The readers on screen. Android's reader is its own activity: while it is open,
+/// 屏幕方向 applies (the rest of the app follows the device, reader.md G row 1, K)
+/// and Back belongs to the reader, not to the scene underneath.
+@MainActor @Observable
+final class ReaderPresence {
+    static let shared = ReaderPresence()
+    private(set) var openReaders: Set<UUID> = []
+
+    func setOpen(_ reader: UUID, _ open: Bool) {
+        if open { if !openReaders.contains(reader) { openReaders.insert(reader) } }
+        else if openReaders.contains(reader) { openReaders.remove(reader) }
+    }
+
+    var isAnyOpen: Bool { !openReaders.isEmpty }
+
+    var effectiveRotation: Int { isAnyOpen ? AppSettings.shared.screenRotation : 0 }
+}
+
 @MainActor
 struct ScreenRotationRequestGate {
     struct Ticket: Equatable {
@@ -41,7 +59,7 @@ struct ScreenRotationSceneBridge: ViewModifier {
     @State private var windowSource = WorkspaceNativeWindowSource()
     @State private var requests = ScreenRotationRequestGate()
 
-    private var mode: Int { AppSettings.shared.screenRotation }
+    private var mode: Int { ReaderPresence.shared.effectiveRotation }
 
     func body(content: Content) -> some View {
         content

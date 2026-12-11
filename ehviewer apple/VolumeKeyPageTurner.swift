@@ -22,7 +22,8 @@ final class VolumeKeyPageTurner {
         install: { [weak self] window, receiver in self?.install(in: window, receive: receiver) ?? false },
         stop: { [weak self] in self?.stopTransport() },
         recenter: { [weak self] in self?.resetVolume() },
-        reverse: { AppSettings.shared.reverseVolumePage }
+        // 反转音量键翻页方向 only flips them in 从右至左 (GA:580-597).
+        reverse: { AppSettings.shared.reverseVolumePage && ReadingDirection.preferred == .rightToLeft }
     )
 
     private init() {}

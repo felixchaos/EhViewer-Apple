@@ -22,6 +22,12 @@ actor ReadingHistoryStore {
         try await shared.recordOpen(gid: gid, token: token, pages: pages, detail: detail, browseHint: browseHint, limit: limit)
     }
 
+    @MainActor static func noteDetailLoaded(_ info: GalleryInfo) async throws {
+        let limit = AppSettings.shared.historyInfoSize
+        try await shared.recordOpen(gid: info.gid, token: info.token, pages: info.pages,
+                                    detail: info, browseHint: nil, limit: limit)
+    }
+
     func recordOpen(
         gid: Int64, token: String, pages: Int, detail: GalleryInfo?, browseHint: GalleryInfo?, limit: Int
     ) throws {
