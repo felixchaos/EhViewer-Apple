@@ -604,6 +604,7 @@ struct SettingsView: View {
                         TextField("127.0.0.1", text: $vm.proxyHost)
                             .multilineTextAlignment(.trailing)
                             .autocorrectionDisabled()
+                            .accessibilityIdentifier("settings-proxy-host")
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             #endif
@@ -612,6 +613,7 @@ struct SettingsView: View {
                         Text("端口")
                         TextField("7890", text: $vm.proxyPortText)
                             .multilineTextAlignment(.trailing)
+                            .accessibilityIdentifier("settings-proxy-port")
                             #if os(iOS)
                             .keyboardType(.numberPad)
                             #endif

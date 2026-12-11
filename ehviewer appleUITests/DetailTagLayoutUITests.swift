@@ -7,7 +7,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let app = launchGalleryInformation("detail-session")
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         let comments = app.buttons["gallery-detail-comments"].firstMatch
         let detailScroll = app.scrollViews.firstMatch
         for _ in 0..<5 where !comments.isHittable { detailScroll.swipeUp() }
@@ -19,9 +19,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(ended.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.staticTexts["Old comments only"].exists)
         XCTAssertFalse(app.buttons["gallery-comments-compose"].exists)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.popScene()
 
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         waitForLabel(title, fragment: "Atlas in the New Session")
         for _ in 0..<5 where !comments.isHittable { detailScroll.swipeUp() }
         XCTAssertTrue(comments.isHittable, app.debugDescription)
@@ -42,7 +42,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         func openComments() {
             let home = app.buttons["gallery-grid-900010019001"].firstMatch
             XCTAssertTrue(home.waitForExistence(timeout: 8))
-            home.tap()
+            app.tapToPushScene(home)
             let comments = app.buttons["gallery-detail-comments"].firstMatch
             let scroll = app.scrollViews.firstMatch
             for _ in 0..<5 where !comments.isHittable { scroll.swipeUp() }
@@ -86,9 +86,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.launchArguments += ["-show_gallery_comment", "YES", "-list_mode", "0"]
         app.launch()
 
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
-        gallery.tap()
+        app.tapToPushScene(gallery)
         let detail = app.buttons["gallery-detail-comments"].firstMatch
         for _ in 0..<4 where !detail.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(detail.isHittable, app.debugDescription)
@@ -96,7 +96,8 @@ final class DetailTagLayoutUITests: XCTestCase {
         detail.tap()
 
         let compose = app.buttons["gallery-comments-compose"].firstMatch
-        let composerBack = app.buttons["gallery-comments-composer-back"].firstMatch
+        // Back closes the composer first (Android GalleryCommentsScene.onBackPressed).
+        let composerBack = app.sceneBackButton
         let input = app.textViews["gallery-comment-input"].firstMatch
         XCTAssertTrue(compose.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(app.staticTexts["暂无评论"].exists)
@@ -105,7 +106,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
         input.typeText("Discarded neutral draft")
-        composerBack.tap()
+        app.popScene()
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))
         XCTAssertTrue(compose.isHittable)
         XCTAssertTrue(app.staticTexts["暂无评论"].exists)
@@ -131,14 +132,14 @@ final class DetailTagLayoutUITests: XCTestCase {
         let original = NSPredicate { _, _ in (input.value as? String) == "[b]Fixture original[/b]" }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: original, object: nil)], timeout: 6), .completed)
         XCTAssertTrue(posted.exists, "Editing remains in the comments screen rather than opening a sheet.")
-        composerBack.tap()
+        app.popScene()
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))
         XCTAssertTrue(posted.exists)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
         XCTAssertTrue(detail.isHittable)
         XCTAssertTrue(detail.label.contains("Fixture posted comment"))
-        XCTAssertTrue(app.buttons["gallery-detail-back"].firstMatch.isHittable)
+        XCTAssertTrue(app.sceneBackButton.isHittable)
     }
 
     @MainActor func testCommentMenuVoteAndLoadAllKeepDetailInSync() {
@@ -151,9 +152,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.launchArguments += ["-show_gallery_comment", "YES", "-list_mode", "0"]
         app.launch()
 
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
-        gallery.tap()
+        app.tapToPushScene(gallery)
         let detail = app.buttons["gallery-detail-comments"].firstMatch
         for _ in 0..<4 where !detail.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(detail.isHittable)
@@ -176,7 +177,7 @@ final class DetailTagLayoutUITests: XCTestCase {
 
         let scored = NSPredicate { _, _ in first.label.contains("+4") }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: scored, object: nil)], timeout: 6), .completed)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
         XCTAssertTrue(detail.label.contains("Fixture newly loaded reply"))
         XCTAssertTrue(detail.label.contains("+4"))
@@ -191,7 +192,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         undo.tap()
         let scoreCleared = NSPredicate { _, _ in first.exists && !first.label.contains("+4") }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: scoreCleared, object: nil)], timeout: 6), .completed)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
         XCTAssertTrue(detail.label.contains("Fixture newly loaded reply"))
         XCTAssertFalse(detail.label.contains("+4"))
@@ -267,7 +268,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let home = app.buttons["gallery-grid-\(id)"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
         let anchor = home.frame
-        home.tap()
+        app.tapToPushScene(home)
 
         let similar = app.buttons["gallery-detail-similar"]
         XCTAssertTrue(similar.waitForExistence(timeout: 8), app.debugDescription)
@@ -277,23 +278,23 @@ final class DetailTagLayoutUITests: XCTestCase {
             title.tap()
             XCTAssertTrue(app.staticTexts["已复制标题"].waitForExistence(timeout: 2))
         }
-        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        let detailBack = app.sceneBackButton
         if resultIDs.isEmpty {
             XCTAssertFalse(similar.isEnabled, "No unrelated list should open when metadata is missing.")
         } else {
             for _ in 0..<3 where !similar.isHittable { app.swipeUp(velocity: .slow) }
             XCTAssertTrue(similar.isHittable, app.debugDescription)
             similar.tap()
-            let results = app.navigationBars["相似画廊"]
-            XCTAssertTrue(results.waitForExistence(timeout: 8), app.debugDescription)
+            // The results are a pushed list scene over the detail.
+            XCTAssertTrue(app.topScene.buttons["scene-back"].waitForExistence(timeout: 8), app.debugDescription)
             for resultID in resultIDs {
                 XCTAssertTrue(app.buttons["gallery-grid-\(resultID)"].firstMatch.waitForExistence(timeout: 8),
                               "Each page must use the expected typed request.")
             }
-            results.buttons.firstMatch.tap()
+            app.popScene()
             XCTAssertTrue(similar.waitForExistence(timeout: 8))
         }
-        detailBack.tap()
+        app.popScene()
         XCTAssertTrue(home.isHittable)
         XCTAssertEqual(home.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(home.frame.minY, anchor.minY, accuracy: 2)
@@ -323,14 +324,13 @@ final class DetailTagLayoutUITests: XCTestCase {
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
         let homeAnchor = home.frame
-        home.tap()
+        app.tapToPushScene(home)
         let more = app.buttons["gallery-detail-more-information"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         let detailAnchor = more.frame
         more.tap()
 
-        let bar = app.navigationBars["画廊信息"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.waitForScene(titled: "画廊信息", timeout: 8), app.debugDescription)
         let scroll = app.scrollViews["gallery-info-scroll"].firstMatch
         XCTAssertTrue(scroll.exists)
         let gid = app.buttons["gallery-info-gid"].firstMatch
@@ -354,17 +354,17 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(parent.isHittable, app.debugDescription)
         let parentAnchor = parent.frame.minY
         parent.tap()
-        let original = app.buttons["gallery-detail-copy-title"].firstMatch
+        let original = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         let originalTitle = NSPredicate(format: "label == %@", "Original Atlas")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: originalTitle, object: original)], timeout: 8), .completed,
                        app.debugDescription)
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(parent.isHittable, app.debugDescription)
         XCTAssertEqual(parent.frame.minY, parentAnchor, accuracy: 3)
-        bar.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(more.isHittable)
         XCTAssertEqual(more.frame.minY, detailAnchor.minY, accuracy: 3)
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(home.isHittable)
         XCTAssertEqual(home.frame.minY, homeAnchor.minY, accuracy: 3)
         #else
@@ -381,12 +381,11 @@ final class DetailTagLayoutUITests: XCTestCase {
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        home.tap()
+        app.tapToPushScene(home)
         let more = app.buttons["gallery-detail-more-information"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         more.tap()
-        let bar = app.navigationBars["画廊信息"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForScene(titled: "画廊信息", timeout: 8))
         let scroll = app.scrollViews["gallery-info-scroll"].firstMatch
         for _ in 0..<6 where !app.descendants(matching: .any)["gallery-info-parent"].firstMatch.isHittable {
             scroll.swipeUp()
@@ -401,7 +400,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertEqual(app.buttons["gallery-info-rating-count"].firstMatch.value as? String, "17")
         tail.tap()
         XCTAssertEqual(app.staticTexts["gallery-info-fixture-copied"].firstMatch.label, "Field Notes")
-        bar.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(more.isHittable)
         #else
         throw XCTSkip("Requires iOS")
@@ -415,7 +414,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let app = launchGalleryInformation("rating-retry")
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         let rate = app.buttons["gallery-detail-rate"].firstMatch
         let draft = app.staticTexts["gallery-rating-draft"].firstMatch
         let stars = app.descendants(matching: .any)["gallery-rating-stars"].firstMatch
@@ -448,17 +447,16 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(rate.label.contains("18"))
         let more = app.buttons["gallery-detail-more-information"].firstMatch
         more.tap()
-        let bar = app.navigationBars["画廊信息"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForScene(titled: "画廊信息", timeout: 8))
         let scroll = app.scrollViews["gallery-info-scroll"].firstMatch
         let row = app.buttons["gallery-info-rating"].firstMatch
         for _ in 0..<6 where !row.isHittable { scroll.swipeUp() }
         XCTAssertEqual(row.value as? String, "4.18")
         XCTAssertEqual(app.buttons["gallery-info-rating-count"].firstMatch.value as? String, "18")
-        bar.buttons.firstMatch.tap()
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
+        app.popScene()
         XCTAssertTrue(home.isHittable)
-        home.tap()
+        app.tapToPushScene(home)
         waitForLabel(rate, fragment: "4.18")
         XCTAssertTrue(rate.label.contains("18"))
         #else
@@ -475,7 +473,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        home.tap()
+        app.tapToPushScene(home)
         let rate = app.buttons["gallery-detail-rate"].firstMatch
         let draft = app.staticTexts["gallery-rating-draft"].firstMatch
         XCTAssertTrue(rate.waitForExistence(timeout: 8))
@@ -487,7 +485,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_GALLERY_INFO"] = "rating-wide"
         app.launch()
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         XCTAssertTrue(rate.waitForExistence(timeout: 8))
         rate.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
@@ -510,7 +508,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let app = launchGalleryInformation("rating-session")
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         let rate = app.buttons["gallery-detail-rate"].firstMatch
         waitForLabel(rate, fragment: "4.25")
         rate.tap()
@@ -542,9 +540,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launchGalleryInformation("resource-signed")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         let share = app.buttons["gallery-detail-share"].firstMatch
         let torrent = app.buttons["gallery-detail-torrents"].firstMatch
         let archive = app.buttons["gallery-detail-archive"].firstMatch
@@ -556,7 +554,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertLessThan(share.frame.minX, torrent.frame.minX)
         XCTAssertLessThan(torrent.frame.minX, archive.frame.minX)
         XCTAssertLessThan(archive.frame.minX, hath.frame.minX)
-        XCTAssertTrue(app.buttons["gallery-detail-read"].firstMatch.isHittable)
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-read"].firstMatch.isHittable)
         XCTAssertTrue(app.buttons["gallery-detail-download"].firstMatch.isHittable)
         let anchor = torrent.frame.minY
 
@@ -611,10 +609,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchGalleryInformation("resource-empty")
-        let home = app.staticTexts["Field Atlas [Spring] & Sky+"].firstMatch
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        home.tap()
+        app.tapToPushScene(home)
         let torrent = app.buttons["gallery-detail-torrents"].firstMatch
         let archive = app.buttons["gallery-detail-archive"].firstMatch
         let hath = app.buttons["gallery-detail-hath"].firstMatch
@@ -648,9 +646,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         let app = launchGalleryInformation("refresh-retry")
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
-        let menu = app.buttons["gallery-detail-menu-compact"].firstMatch
+        app.tapToPushScene(home)
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
+        let menu = app.topScene.buttons["gallery-detail-menu-compact"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertTrue(menu.isHittable)
         let y = title.frame.minY
@@ -672,16 +670,18 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertEqual(title.frame.minY, y, accuracy: 3)
         XCTAssertTrue(app.staticTexts["32 页"].firstMatch.exists)
 
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(home.isHittable)
-        home.tap()
+        app.tapToPushScene(home)
         waitForLabel(title, fragment: "Fresh Atlas & Sky+")
         #else
         throw XCTSkip("Requires iOS")
         #endif
     }
 
-    @MainActor func testRegularGalleryMenuRefreshesFromNativeToolbar() throws {
+    /// Detail is a scene with no navigation bar (Android has no toolbar on GalleryDetailScene):
+    /// wide or compact, its menu floats over the header block.
+    @MainActor func testWideGalleryMenuRefreshesFromFloatingChrome() throws {
         #if os(iOS)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -690,17 +690,18 @@ final class DetailTagLayoutUITests: XCTestCase {
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        home.tap()
-        let menu = app.buttons["gallery-detail-menu-regular"].firstMatch
+        app.tapToPushScene(home)
+        let menu = app.topScene.buttons["gallery-detail-menu-compact"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(menu.isHittable)
-        XCTAssertFalse(app.buttons["gallery-detail-menu-compact"].exists)
+        XCTAssertFalse(app.buttons["gallery-detail-menu-regular"].exists)
+        XCTAssertFalse(app.navigationBars.firstMatch.exists, "One header per scene: no system bar over detail.")
         menu.tap()
         let refresh = app.buttons["gallery-detail-refresh"].firstMatch
         XCTAssertTrue(refresh.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["gallery-detail-browser"].firstMatch.exists)
         refresh.tap()
-        waitForLabel(app.buttons["gallery-detail-copy-title"].firstMatch, fragment: "Fresh Atlas & Sky+")
+        waitForLabel(app.topScene.buttons["gallery-detail-copy-title"].firstMatch, fragment: "Fresh Atlas & Sky+")
         XCTAssertTrue(menu.isHittable)
         #else
         throw XCTSkip("Requires iOS")
@@ -715,8 +716,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let entry = try openCoverSearchDetail(app)
         let anchor = entry.frame.minY
         entry.tap()
-        let bar = app.navigationBars["封面搜索"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForScene(titled: "封面搜索", timeout: 8))
         let retry = app.buttons["cover-search-retry"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.staticTexts["封面搜索失败"].exists)
@@ -736,16 +736,16 @@ final class DetailTagLayoutUITests: XCTestCase {
 
         let resultAnchor = second.frame.minY
         second.tap()
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(title.label, "Second botanical match")
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(second.isHittable)
         XCTAssertEqual(second.frame.minY, resultAnchor, accuracy: 3)
-        bar.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(entry.isHittable)
         XCTAssertEqual(entry.frame.minY, anchor, accuracy: 3)
-        XCTAssertEqual(app.buttons["gallery-detail-copy-title"].firstMatch.label, "Field Atlas [Spring] & Sky+")
+        XCTAssertEqual(app.topScene.buttons["gallery-detail-copy-title"].firstMatch.label, "Field Atlas [Spring] & Sky+")
         #else
         throw XCTSkip("Requires iOS")
         #endif
@@ -760,7 +760,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         entry.tap()
         let match = app.buttons["cover-search-result-900010019003"].firstMatch
         XCTAssertTrue(match.waitForExistence(timeout: 8), app.debugDescription)
-        app.navigationBars["封面搜索"].buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(entry.isHittable)
         #else
         throw XCTSkip("Requires iOS")
@@ -788,7 +788,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertFalse(next.exists)
         XCTAssertTrue(ended.isHittable)
 
-        app.navigationBars["封面搜索"].buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(entry.isHittable)
         waitForCoverSearchEnablement(entry)
         entry.tap()
@@ -807,11 +807,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         let selectedAnchor = entry.frame.minY
         entry.tap()
-        let bar = app.navigationBars["封面搜索"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForScene(titled: "封面搜索", timeout: 8))
         XCTAssertTrue(app.buttons["cover-search-result-900010019003"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["cover-search-next"].exists)
-        bar.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(entry.isHittable, app.debugDescription)
         XCTAssertEqual(entry.frame.minY, selectedAnchor, accuracy: 3)
 
@@ -820,10 +819,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.launch()
         entry = try openCoverSearchDetail(app)
         entry.tap()
-        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.waitForScene(titled: "封面搜索", timeout: 8))
         XCTAssertTrue(app.staticTexts["封面缓存不可用"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.buttons["cover-search-next"].exists)
-        bar.buttons.firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(entry.isHittable, app.debugDescription)
         #else
         throw XCTSkip("Requires iOS")
@@ -833,7 +832,7 @@ final class DetailTagLayoutUITests: XCTestCase {
     @MainActor private func openCoverSearchDetail(_ app: XCUIApplication) throws -> XCUIElement {
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         let entry = app.buttons["gallery-detail-cover-search"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         let scroll = app.scrollViews.firstMatch
@@ -870,7 +869,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "gallery-version-900010019006").count, 1)
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
         XCTAssertEqual(entry.frame.minY, entryY, accuracy: 3)
 
@@ -879,8 +878,8 @@ final class DetailTagLayoutUITests: XCTestCase {
         second.tap()
         waitForLabel(title, fragment: "Atlas Field Edition")
         XCTAssertFalse(entry.isHittable)
-        XCTAssertTrue(app.buttons["gallery-detail-read"].firstMatch.isHittable)
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-read"].firstMatch.isHittable)
+        app.popScene()
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
         XCTAssertTrue(entry.isHittable)
         XCTAssertEqual(entry.frame.minY, entryY, accuracy: 3)
@@ -902,10 +901,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.isHittable)
         row.tap()
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         waitForLabel(title, fragment: "Atlas Revised")
         XCTAssertFalse(entry.exists)
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(entry.isHittable)
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
         #else
@@ -916,7 +915,7 @@ final class DetailTagLayoutUITests: XCTestCase {
     @MainActor private func openGalleryVersionDetail(_ app: XCUIApplication) -> XCUIElement {
         let home = app.buttons["gallery-grid-900010019001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
-        home.tap()
+        app.tapToPushScene(home)
         let entry = app.buttons["gallery-detail-new-versions"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
         let scroll = app.scrollViews.firstMatch
@@ -948,30 +947,30 @@ final class DetailTagLayoutUITests: XCTestCase {
         let home = app.buttons["gallery-grid-900010000001"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         let anchor = home.frame
-        home.tap()
+        app.tapToPushScene(home)
 
         let uploader = app.buttons["gallery-detail-uploader"].firstMatch
         let category = app.buttons["gallery-detail-category"].firstMatch
         XCTAssertTrue(uploader.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(category.isHittable)
         uploader.tap()
-        let uploaderList = app.navigationBars["Fixture Artist"]
-        XCTAssertTrue(uploaderList.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.topScene.buttons["scene-back"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["gallery-grid-900010012001"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["gallery-grid-900010012002"].firstMatch.waitForExistence(timeout: 8),
                       "Pagination must keep the same uploader endpoint.")
-        uploaderList.buttons.firstMatch.tap()
+        app.popScene()
+        XCTAssertTrue(uploader.waitForExistence(timeout: 8))
         XCTAssertTrue(uploader.isHittable)
 
         category.tap()
-        let categoryList = app.navigationBars["Misc"]
-        XCTAssertTrue(categoryList.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.topScene.buttons["scene-back"].waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["gallery-grid-900010012003"].firstMatch.waitForExistence(timeout: 8),
                       "A category-only search must remain valid without a keyword.")
         XCTAssertFalse(app.buttons["gallery-grid-900010012001"].firstMatch.isHittable)
-        categoryList.buttons.firstMatch.tap()
+        app.popScene()
+        XCTAssertTrue(category.waitForExistence(timeout: 8))
         XCTAssertTrue(category.isHittable)
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(home.isHittable)
         XCTAssertEqual(home.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(home.frame.minY, anchor.minY, accuracy: 2)
@@ -993,7 +992,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(atlas.waitForExistence(timeout: 8))
         XCTAssertTrue(trail.exists)
         atlas.tap()
-        let back = app.buttons["gallery-detail-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         let chip = app.buttons["field map fixture"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 8))
@@ -1002,15 +1001,14 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(block.waitForExistence(timeout: 6), app.debugDescription)
         block.tap()
         XCTAssertTrue(block.waitForNonExistence(timeout: 5))
-        back.tap()
+        app.popScene()
         XCTAssertTrue(trail.waitForExistence(timeout: 6))
         XCTAssertTrue(atlas.waitForNonExistence(timeout: 6), "The loaded list must immediately reflect the stored rule.")
 
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 6))
-        profile.tap()
-        let filters = app.buttons["过滤器"].firstMatch
-        XCTAssertTrue(filters.waitForExistence(timeout: 6), app.debugDescription)
+        // Settings > EH > 标签过滤 is the profile page's former 过滤器 entry (FilterView).
+        app.openSettingsPage("eh")
+        let filters = app.buttons["标签过滤"].firstMatch
+        app.scrollUntilHittable(filters)
         filters.tap()
         let rule = app.switches["gallery-filter-rule-artist:field map fixture"].firstMatch
         XCTAssertTrue(rule.waitForExistence(timeout: 6), app.debugDescription)
@@ -1022,7 +1020,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: rule)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
         app.navigationBars["过滤器"].firstMatch.buttons.firstMatch.tap()
-        app.buttons["首页"].firstMatch.tap()
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        // Settings covered the mounted Browse list.
+        app.closeSettings()
         XCTAssertTrue(atlas.waitForExistence(timeout: 6))
         XCTAssertTrue(trail.exists)
     }
@@ -1051,9 +1051,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LONG_DETAIL_TAGS"] = "1"
         app.launch()
 
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
-        gallery.tap()
+        app.tapToPushScene(gallery)
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["gallery-detail-open-cover"].exists, "Missing cover URLs must not open an empty preview.")
 

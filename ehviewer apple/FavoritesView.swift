@@ -13,6 +13,9 @@ import EhDownload
 
 struct FavoritesView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -135,7 +138,7 @@ struct FavoritesView: View {
             }
             .navigationTitle("收藏")
         } else {
-            NavigationStack(path: $detailPath) {
+            EhPageNavigationStack(path: $detailPath, ownsStack: !opensScenes) {
                 VStack(spacing: 0) {
                     if isEditingQuery {
                         favoriteQueryBar
@@ -725,9 +728,22 @@ struct FavoritesView: View {
         if let externalSelection {
             selectedOrigin?(destination)
             externalSelection.wrappedValue = destination.gallery
+        } else if opensScenes {
+            #if os(iOS)
+            sceneNavigation?.openGallery(destination)
+            #endif
         } else if detailPath.isEmpty {
             detailPath.append(destination)
         }
+    }
+
+    /// In the iOS shell detail opens as a scene page (docs/ios-shell-architecture.md).
+    private var opensScenes: Bool {
+        #if os(iOS)
+        sceneNavigation != nil
+        #else
+        false
+        #endif
     }
 
     #if os(iOS)
@@ -1038,3 +1054,4 @@ private struct FavoritesCategoryDrawerHost<Drawer: View>: ViewModifier {
         }
     }
 }
+

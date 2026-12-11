@@ -52,9 +52,9 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         let submit = app.buttons["download-setup-submit"]
         submit.tap()
         XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
-        let back = app.buttons["gallery-detail-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 6))
-        back.tap()
+        app.popScene()
 
         let other = app.staticTexts["Group fixture history entry"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 6))
@@ -66,7 +66,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         submit.tap()
         XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
 
-        app.buttons["下载"].firstMatch.tap()
+        app.openDrawerDestination("downloads")
         let actions = app.buttons["downloads-actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 8))
         app.buttons["downloads-label-open"].firstMatch.tap()
@@ -84,19 +84,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchHistory(metered: false)
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        let download = app.buttons["下载"].firstMatch
-        XCTAssertTrue(download.waitForExistence(timeout: 6))
-        // The row also shares its name with the floating tab. Require the
-        // settings destination rather than converting an AX tap into evidence.
-        let rows = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
-        guard let settingsRow = rows.first(where: { $0.isHittable && $0.frame.midY < app.frame.maxY * 0.83 }) else {
-            XCTFail("未找到下载设置入口")
-            return
-        }
-        settingsRow.tap()
+        app.openSettingsPage("downloads")
         let defaultEntry = app.buttons["download-default-quality-entry"].firstMatch
         XCTAssertTrue(defaultEntry.waitForExistence(timeout: 6))
         defaultEntry.tap()
@@ -107,10 +95,9 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         XCTAssertTrue(defaultEntry.exists)
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        // Settings covered History, the launch page.
+        app.closeSettings()
 
-        let historyTab = app.buttons["历史"].firstMatch
-        XCTAssertTrue(historyTab.waitForExistence(timeout: 6))
-        historyTab.tap()
         let history = app.staticTexts["Synthetic tag history item"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 8))
         openHistoryDownload(in: app, history: history)
@@ -176,13 +163,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         app.buttons["download-setup-back"].tap()
 
-        app.buttons["我的"].firstMatch.tap()
-        let rows = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
-        guard let settingsRow = rows.first(where: { $0.isHittable && $0.frame.midY < app.frame.maxY * 0.83 }) else {
-            XCTFail("未找到下载设置入口")
-            return
-        }
-        settingsRow.tap()
+        app.openSettingsPage("downloads")
         let entry = app.buttons["download-default-quality-entry"]
         XCTAssertTrue(entry.waitForExistence(timeout: 6))
         let restore = app.buttons["恢复下载项目"]
@@ -192,16 +173,13 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 6))
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let downloadTabs = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
-        guard let tab = downloadTabs.last(where: { $0.isHittable && $0.frame.midY > app.frame.maxY * 0.83 }) else {
-            XCTFail("未找到下载底栏")
-            return
-        }
-        tab.tap()
+        app.closeSettings()
+        app.openDrawerDestination("downloads")
         XCTAssertTrue(app.staticTexts["Retained quality fixture"].firstMatch.waitForExistence(timeout: 8))
-        let historyTab = app.buttons["历史"].firstMatch
-        XCTAssertTrue(historyTab.isHittable)
-        historyTab.tap()
+        // Downloads was pushed over History; Back returns to the mounted History page.
+        let back = app.sceneBackButton
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        app.popScene()
         XCTAssertTrue(history.waitForExistence(timeout: 8))
         XCTAssertTrue(badge.waitForExistence(timeout: 5),
                       "Restoring registration must update the already mounted History row.")
@@ -217,13 +195,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_MAINTENANCE"] = id
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
         app.launch()
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { app.swipeUp() }
-        XCTAssertTrue(entry.isHittable)
-        entry.tap()
+        app.openSettingsPage("downloads")
         let clean = app.buttons["清除下载冗余数据"].firstMatch
         for _ in 0..<6 where !clean.isHittable { app.swipeUp() }
         XCTAssertTrue(clean.isHittable)
@@ -250,9 +222,8 @@ final class DownloadNetworkPromptUITests: XCTestCase {
             .firstMatch.waitForExistence(timeout: 6))
 
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
-        let downloadTab = try XCTUnwrap(tabs.last(where: { $0.isHittable && $0.frame.midY > app.frame.maxY * 0.83 }))
-        downloadTab.tap()
+        app.closeSettings()
+        app.openDrawerDestination("downloads")
         // The restoration does not change the user's last group filter.
         // Select All so prior workflows cannot conceal this restored row.
         let groups = app.buttons["downloads-label-open"].firstMatch
@@ -320,7 +291,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 6))
         XCTAssertTrue(back.isHittable)
         XCTAssertFalse(app.alerts["下载网络确认"].exists)
-        XCTAssertFalse(app.otherElements["workspace-floating-tabs"].isHittable)
+        XCTAssertFalse(app.sceneDrawerButton.exists, "The download editor must cover the scene header.")
         if metered {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "Download settings with inline network consent"
@@ -331,7 +302,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         if metered {
             XCTAssertTrue(app.staticTexts["当前使用蜂窝网络或受限网络。"].exists)
         }
-        back.tap()
+        app.popScene()
         XCTAssertTrue(back.waitForNonExistence(timeout: 6))
     }
 }

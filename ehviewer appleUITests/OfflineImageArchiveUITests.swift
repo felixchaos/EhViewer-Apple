@@ -88,11 +88,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
 
-        func selectTab(_ title: String) throws {
-            let candidates = app.buttons.matching(NSPredicate(format: "label == %@", title))
-            try XCTUnwrap(candidates.allElementsBoundByIndex.first(where: \.isHittable)).tap()
-        }
-        try selectTab("下载")
+        app.openDrawerDestination("downloads")
         let actions = app.buttons["downloads-actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 6))
         func tapMenu(_ name: String) {
@@ -165,7 +161,8 @@ final class OfflineImageArchiveUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
 
-        try selectTab("历史")
+        // History is pushed over Downloads.
+        app.openDrawerDestination("history")
         let historyGallery = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                                                name, "本地图片")).firstMatch
         XCTAssertTrue(historyGallery.waitForExistence(timeout: 8))
@@ -346,8 +343,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_IMAGE_FOLDER"] = id
         app.launch()
-        try XCTUnwrap(app.buttons.matching(NSPredicate(format: "label == %@", "下载"))
-            .allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openDrawerDestination("downloads")
         let actions = app.buttons["downloads-actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 6))
         func showPicker() {

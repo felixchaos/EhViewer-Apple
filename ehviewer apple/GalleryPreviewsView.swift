@@ -121,32 +121,24 @@ struct GalleryPreviewsView: View {
             previousPageRequest = nil
             vm.cancelPageRequest()
         }
-        .navigationTitle("预览 (\(galleryPages)张)")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    batchDraft = vm.batchForPosition(scrollPosition) + 1
-                    showBatchPicker = true
-                } label: {
-                    Image(systemName: "arrow.right.to.line")
-                }
-                .disabled(totalPages <= 1)
-                .accessibilityLabel("跳转预览批次")
-                .accessibilityIdentifier("gallery-preview-batch-open")
+        .ehPushedPageHeader("预览 (\(galleryPages)张)") {
+            Button {
+                batchDraft = vm.batchForPosition(scrollPosition) + 1
+                showBatchPicker = true
+            } label: {
+                Image(systemName: "arrow.right.to.line")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    jumpText = ""
-                    showJumpSheet = true
-                } label: {
-                    Image(systemName: "number")
-                }
-                .accessibilityLabel("跳转到图片页码")
-                .accessibilityIdentifier("gallery-preview-image-open")
+            .disabled(totalPages <= 1)
+            .accessibilityLabel("跳转预览批次")
+            .accessibilityIdentifier("gallery-preview-batch-open")
+            Button {
+                jumpText = ""
+                showJumpSheet = true
+            } label: {
+                Image(systemName: "number")
             }
+            .accessibilityLabel("跳转到图片页码")
+            .accessibilityIdentifier("gallery-preview-image-open")
         }
         .sheet(isPresented: $showBatchPicker) {
             NavigationStack {

@@ -15,8 +15,7 @@ final class BrowseScrollPerformanceUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_SUBSCRIPTION_FLOW"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        let controls = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
-        try XCTUnwrap(controls.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openDrawerDestination("subscription")
         let first = app.staticTexts["Watched origin row 1"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
 

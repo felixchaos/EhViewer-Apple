@@ -2,15 +2,24 @@ import XCTest
 
 final class AccountProfileUITests: XCTestCase {
     @MainActor func testGuestProfileOffersLoginWithoutImplyingSignedIn() {
-        let app = openProfile(signedIn: false)
-        XCTAssertTrue(app.staticTexts["未登录"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["登录"].firstMatch.isHittable)
+        // A guest has no account page: the drawer's account header names no
+        // account and opens login instead (Android).
+        let app = launch(signedIn: false)
+        app.openNavigationDrawer()
+        let account = app.buttons["android-drawer-account-name"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        XCTAssertEqual(account.label, "未登录")
+        XCTAssertEqual(app.buttons["android-drawer-account-avatar"].firstMatch.label, "登录")
         XCTAssertFalse(app.staticTexts["已登录"].exists)
+        account.tap()
+        XCTAssertTrue(app.textFields["account-login-username"].firstMatch.waitForExistence(timeout: 6),
+                      app.debugDescription)
         XCTAssertFalse(app.buttons["账号"].firstMatch.isHittable)
     }
 
     @MainActor func testAccountNameAndLocalAvatarControlsAppearInProfile() {
-        let app = openProfile(signedIn: true)
+        let app = launch(signedIn: true)
+        app.openProfile()
         let name = app.staticTexts["Synthetic account"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 6))
         let account = app.buttons["账号"].firstMatch
@@ -53,11 +62,11 @@ final class AccountProfileUITests: XCTestCase {
 
         func openEditor() {
             app.launch()
-            let tab = app.buttons["我的"].firstMatch
-            XCTAssertTrue(tab.waitForExistence(timeout: 8))
-            tab.tap()
-            let account = app.buttons["账号"].firstMatch
-            XCTAssertTrue(account.waitForExistence(timeout: 6))
+            // Settings > EH > 账号资料与配额 opens the same account page as the
+            // profile's 账号 capsule (Android GetProfileScene).
+            app.openSettingsPage("eh")
+            let account = app.buttons["账号资料与配额"].firstMatch
+            app.scrollUntilHittable(account)
             account.tap()
             XCTAssertTrue(name.waitForExistence(timeout: 6))
             XCTAssertTrue(edit.isHittable)
@@ -129,15 +138,12 @@ final class AccountProfileUITests: XCTestCase {
         XCTAssertFalse(remove.exists || avatarIsPink(), "Removal must also survive a cold launch.")
     }
 
-    @MainActor private func openProfile(signedIn: Bool) -> XCUIApplication {
+    @MainActor private func launch(signedIn: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         if signedIn { app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = "1" }
         app.launch()
-        let tab = app.buttons["我的"].firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 8))
-        tab.tap()
         return app
     }
 }

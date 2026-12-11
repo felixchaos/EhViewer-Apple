@@ -7,7 +7,7 @@ final class AboutUpdatesUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_PUBLIC_UPDATES"] = "1"
         app.launch()
-        openAbout(in: app)
+        app.openSettingsPage("about")
 
         let highlights = app.buttons["about-whats-new"]
         XCTAssertTrue(highlights.waitForExistence(timeout: 8))
@@ -32,7 +32,7 @@ final class AboutUpdatesUITests: XCTestCase {
         // Keep the first attempted fetch attributable to the visible manual button.
         app.launchArguments += ["-last_update_check_time", "2147483647"]
         app.launch()
-        openAbout(in: app)
+        app.openSettingsPage("about")
 
         let check = app.buttons["about-check-for-updates"]
         let error = app.staticTexts["无法检查更新。请检查网络后重试。"]
@@ -69,18 +69,5 @@ final class AboutUpdatesUITests: XCTestCase {
         highlights.tap()
         XCTAssertTrue(app.staticTexts["Synthetic installed-release highlights"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Synthetic next release"].exists)
-    }
-
-    @MainActor private func openAbout(in app: XCUIApplication) {
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        let about = app.buttons["关于与更新"].firstMatch
-        for _ in 0..<4 {
-            if about.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(about.isHittable)
-        about.tap()
     }
 }

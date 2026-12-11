@@ -59,6 +59,7 @@ struct GalleryListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.galleryViewportSize) private var galleryViewport
     @Environment(\.ehSceneChrome) private var sceneChrome
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
@@ -539,7 +540,7 @@ struct GalleryListView: View {
 
     // iPhone 布局
     private var compactContent: some View {
-        NavigationStack {
+        Group {
             VStack(spacing: 0) {
                 // 搜索栏 (全宽，置于内容顶部)
                 if !hidesOwnSearchBar && !hidesBrowseChrome {
@@ -549,7 +550,13 @@ struct GalleryListView: View {
                 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                 if browseSource != nil, browseOriginIsCurrent,
                    EhOfflineUIFixture.enabled, StandaloneListFixture.enabled {
-                    NavigationLink("Fixture standalone list", value: StandaloneListFixture.route)
+                    if opensScenes {
+                        Button("Fixture standalone list") {
+                            sceneNavigation?.open(EhScenePage { AnyView(StandaloneListFixture.page) })
+                        }
+                    } else {
+                        NavigationLink("Fixture standalone list", value: StandaloneListFixture.route)
+                    }
                 }
                 #endif
                 withSearchFocusPanel { compactListBody }
@@ -558,16 +565,7 @@ struct GalleryListView: View {
             .animation(reduceBrowseMotion ? nil : .easeInOut(duration: 0.22), value: hidesBrowseChrome)
             #endif
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            .navigationDestination(for: StandaloneListFixture.self) { _ in
-                let mode: GalleryListRequest.Source = ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_JUMP"] == "1"
-                    ? .search(keyword: "neutral route") : .home
-                GalleryListView(mode: mode, isPushed: true)
-                    .task {
-                        AppSettings.shared.defaultFavSlot = -2
-                        AppSettings.shared.hasDefaultDownloadLabel = false
-                        try? EhDatabase.shared.insertDownloadLabel("Fixture download label")
-                    }
-            }
+            .navigationDestination(for: StandaloneListFixture.self) { _ in StandaloneListFixture.page }
             #endif
             .ehTopAlignedPage()
             // ★ navigationDestination 只在 NavigationStack 顶层注册一次，避免 pushedContent 重复注册导致未定义行为
@@ -619,6 +617,7 @@ struct GalleryListView: View {
                 }
             }
         }
+        .ehNavigationStackUnlessScene(opensScenes)
         // ★ 已移除 compactContent 级 .task — 避免与 body .task 重复加载，由 body .task 统一管理
         .sheet(isPresented: $viewModel.showJumpDialog) {
             jumpSheet
@@ -741,7 +740,40 @@ struct GalleryListView: View {
             standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)
             #endif
         }
-        .navigationDestination(item: $selectedGridDestination) { $0.view() }
+        .ehGalleryDestination(item: $selectedGridDestination)
+    }
+
+    /// In the iOS shell this list's pushes are scene pages (docs/ios-shell-architecture.md).
+    private var opensScenes: Bool {
+        #if os(iOS)
+        sceneNavigation != nil
+        #else
+        false
+        #endif
+    }
+
+    /// Detail opens as a scene page in the shell (Android startScene); elsewhere in this list's stack.
+    private func showGallery(_ destination: WorkspaceGalleryDestination) {
+        #if os(iOS)
+        if let sceneNavigation {
+            sceneNavigation.openGallery(destination)
+            return
+        }
+        #endif
+        selectedGridDestination = destination
+    }
+
+    private func openSearchLink(_ link: GallerySearchLink) {
+        #if os(iOS)
+        if let sceneNavigation {
+            let destination = galleryDestination
+            sceneNavigation.open(EhScenePage {
+                AnyView(GallerySearchLinkPage(link: link, destination: destination))
+            })
+            return
+        }
+        #endif
+        selectedSearchLink = link
     }
 
     #if os(iOS)
@@ -782,6 +814,17 @@ struct GalleryListView: View {
                 pendingListRestoration = nil
                 listReflow.clearFallback()
             }
+            .onChange(of: workspaceIsActive) { wasActive, isActive in
+                // A detail scene covering this list closed (the scene stack's counterpart
+                // of the stack destination below being cleared).
+                guard opensScenes, !wasActive, isActive, var anchor = wideListDetail,
+                      anchor.dismissedAt == nil else { return }
+                anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
+                wideListDetail = anchor
+                if metrics.columns != anchor.originalColumns {
+                    retainListPosition(wasWide: true)
+                }
+            }
             .onChange(of: selectedGridDestination?.gallery.gid) { old, current in
                 guard current == nil, let old, var anchor = wideListDetail, anchor.gid == old else { return }
                 anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
@@ -812,7 +855,7 @@ struct GalleryListView: View {
 
     private func openWideListDetail(_ gallery: GalleryInfo, columns: Int) {
         wideListDetail = .init(gid: gallery.gid, originalColumns: columns)
-        selectedGridDestination = galleryDestination(gallery)
+        showGallery(galleryDestination(gallery))
     }
 
     private func captureListViewport(_ viewport: CGRect, wide: Bool) {
@@ -918,7 +961,7 @@ struct GalleryListView: View {
                 galleryGridRows { gallery in
                     // Two value-based links in one native row can both push.
                     // Route explicitly from this card's own hit region instead.
-                    Button { selectedGridDestination = galleryDestination(gallery) } label: {
+                    Button { showGallery(galleryDestination(gallery)) } label: {
                         makeGridCard(gallery)
                     }
                     .buttonStyle(.plain)
@@ -955,8 +998,10 @@ struct GalleryListView: View {
                             }
                         } else {
                             ZStack {
-                                NavigationLink(value: galleryDestination(gallery)) { EmptyView() }
-                                    .opacity(0)
+                                if !opensScenes {
+                                    NavigationLink(value: galleryDestination(gallery)) { EmptyView() }
+                                        .opacity(0)
+                                }
                                 GalleryRow(
                                     gallery: gallery, showJpnTitle: showJpn,
                                     presentation: presentation,
@@ -966,6 +1011,9 @@ struct GalleryListView: View {
                                     onTagTap: searchTag,
                                     highlightedTags: activeSearchTags
                                 )
+                            }
+                            .ehOpenOnTap(enabled: opensScenes, identifier: "gallery-row-\(gallery.gid)") {
+                                showGallery(galleryDestination(gallery))
                             }
                         }
                     }
@@ -1059,7 +1107,7 @@ struct GalleryListView: View {
                     .padding(.vertical, 40)
                 }
                 GalleryWaterfallView(galleries: viewModel.galleries, thumbnailSize: thumbnailSize) { gallery, size in
-                    Button { selectedGridDestination = galleryDestination(gallery) } label: {
+                    Button { showGallery(galleryDestination(gallery)) } label: {
                         GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
                                    presentation: .grid, onRequestRead: onRequestDirectRead,
                                    onRequestDownload: requestDownload, onRequestFavorite: toggleFavorite,
@@ -1275,8 +1323,8 @@ struct GalleryListView: View {
         #if os(iOS)
         // Only the list that is the layer's own page carries the layer's back/drawer
         // buttons. Lists pushed inside a page or embedded in Favorites do not.
-        sceneChrome != nil && browsePageVisible && workspaceIsActive && !isPushed && !embeddedFavorites
-            && (browseSource != nil || workspaceRoute != nil)
+        sceneChrome != nil && browsePageVisible && workspaceIsActive && !embeddedFavorites
+            && (browseSource != nil || workspaceRoute != nil || isPushed)
         #else
         false
         #endif
@@ -1357,17 +1405,34 @@ struct GalleryListView: View {
                 }
                 .accessibilityIdentifier("toplist-period-menu")
             }
-            if browseSource != nil, !isSearchFocused {
-                Button {
-                    openAdvancedSearch()
-                } label: {
-                    Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+            if browseSource != nil || usesBrowseRowNavigation, !isSearchFocused {
+                if workspaceRoute?.origin.cloudSlot == nil {
+                    Button {
+                        openAdvancedSearch()
+                    } label: {
+                        Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("gallery-advanced-options")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("gallery-advanced-options")
+                // Tag and related lists lost their navigation bar, which held page jump.
+                // (Android keeps it in the FAB; ported with the list page.)
+                if browseSource == nil {
+                    Button {
+                        viewModel.showJumpDialog = true
+                    } label: {
+                        Label("跳页", systemImage: "arrow.up.arrow.down")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.galleries.isEmpty || workspaceRoute?.origin.isLocal == true)
+                    .accessibilityIdentifier("gallery-list-jump")
+                }
                 Button {
                     showQuickSearch = true
                 } label: {
@@ -1720,7 +1785,7 @@ struct GalleryListView: View {
                 .ehSuspendTabBarDriver(showing)
             if showing { searchSuggestionsOverlay }
         }
-        .navigationDestination(item: $selectedSearchLink) { link in
+        .ehStackDestination(item: $selectedSearchLink) { link in
             GallerySearchLinkPage(link: link, destination: galleryDestination)
         }
     }
@@ -1754,7 +1819,7 @@ struct GalleryListView: View {
                 onOpenLink: { link in
                     isSearchFocused = false
                     restoreAppliedSearchField()
-                    selectedSearchLink = link
+                    openSearchLink(link)
                 }
             )
             .transition(.opacity)
@@ -2299,6 +2364,17 @@ private enum StandaloneListFixture: Hashable {
     case route
 
     static let enabled = ProcessInfo.processInfo.environment["EH_FIXTURE_STANDALONE_LIST"] == "1"
+
+    @MainActor static var page: some View {
+        let mode: GalleryListRequest.Source = ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_JUMP"] == "1"
+            ? .search(keyword: "neutral route") : .home
+        return GalleryListView(mode: mode, isPushed: true)
+            .task {
+                AppSettings.shared.defaultFavSlot = -2
+                AppSettings.shared.hasDefaultDownloadLabel = false
+                try? EhDatabase.shared.insertDownloadLabel("Fixture download label")
+            }
+    }
 }
 #endif
 
@@ -2832,3 +2908,4 @@ extension NSColor {
 #Preview {
     GalleryListView(mode: .home)
 }
+

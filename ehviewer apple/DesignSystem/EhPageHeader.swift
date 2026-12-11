@@ -55,6 +55,8 @@ struct EhPageHeader<Trailing: View>: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(EhColor.label)
                     .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("scene-title")
                 if !scopeTags.isEmpty || subtitle != nil {
                     HStack(spacing: 6) {
                         // A pushed tag search names its scope here, in the page's one header.

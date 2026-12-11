@@ -10,10 +10,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_AUTO_PAGE"] = "seek-direction"
         app.launchEnvironment["EH_FIXTURE_READER_RESPONDER"] = "1"
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
 
@@ -457,7 +457,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.25))
         let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.67))
         let close = app.buttons["reader-close"]
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         let page = app.staticTexts["Fixture page 2"]
         XCTAssertTrue(page.waitForExistence(timeout: 6))
         hideReaderChrome(in: app)
@@ -568,10 +568,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 4))
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
-        let detailBack = app.buttons["gallery-detail-back"]
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.isHittable)
-        detailBack.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+        app.popScene()
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").isHittable)
     }
 
     @MainActor func testLandscapeEdgeBackWorksWithHiddenChromeAndPendingArtwork() throws {
@@ -604,7 +604,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(loading.exists)
         XCTAssertFalse(close.isHittable, "A cancelled swipe cannot toggle the toolbar.")
         start.press(forDuration: 0.05, thenDragTo: full, withVelocity: .fast, thenHoldForDuration: 0)
-        let detail = app.buttons["gallery-detail-read"].firstMatch
+        let detail = app.topScene.buttons["gallery-detail-read"].firstMatch
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: detail)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 6), .completed,
                        "A full edge swipe must close the reader without needing the toolbar or a decoded image.")
@@ -876,7 +876,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let done = app.buttons["reader-settings-done"].firstMatch
         let seek = app.sliders["reader-seek-slider"].firstMatch
         let preference = app.staticTexts["Fixture direction preference"]
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
 
         func current(_ page: Int) {
             XCTAssertTrue(app.staticTexts["Fixture page \(page)"].waitForExistence(timeout: 6))
@@ -1084,10 +1084,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
-        let detailBack = app.buttons["gallery-detail-back"]
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.isHittable)
-        detailBack.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+        app.popScene()
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").isHittable)
     }
 
     @MainActor func testCenterTapRestoresCloseOnLoadedWideSpread() throws {
@@ -1226,7 +1226,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         if !close.isHittable { center.tap() }
         XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
         close.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.tap()
         expectCenter(wide)
@@ -1247,7 +1247,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         close.tap()
 
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.tap()
         XCTAssertTrue(indicator.waitForExistence(timeout: 5))
@@ -1342,7 +1342,7 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         let spread = app.descendants(matching: .any)["reader-drawn-spread"].firstMatch
         XCTAssertTrue(spread.waitForExistence(timeout: 16))
 
-        let detail = app.buttons["gallery-detail-read"].firstMatch
+        let detail = app.topScene.buttons["gallery-detail-read"].firstMatch
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.021, dy: 0.31))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.31))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
@@ -1366,9 +1366,9 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_STATIC_PREVIEWS"] = "1"
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
+        app.tapToPushScene(row)
         let first = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@", "第 1 页预览")).firstMatch
         for _ in 0..<4 {
@@ -1427,10 +1427,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
             app.launchEnvironment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] = "1"
         }
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
         return app

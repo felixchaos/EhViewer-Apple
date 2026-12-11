@@ -24,6 +24,10 @@ struct GalleryCommentsView: View {
     @State private var loadRequest: UUID?
 
     @State private var composing: CommentComposeTarget?
+    #if os(iOS)
+    @Environment(\.ehWorkspaceBackRequest) private var backRequest
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    #endif
     @State private var actionCommentID: Int64?
     @State private var voteRequest: CommentVoteRequest?
 
@@ -108,11 +112,30 @@ struct GalleryCommentsView: View {
                 }
             }
         }
-        .navigationTitle("评论 (\(vm.comments.count)\(vm.hasMore ? "+" : ""))")
+        .ehPushedPageHeader("评论 (\(vm.comments.count)\(vm.hasMore ? "+" : ""))") {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if sessionIsCurrent && EhOfflineUIFixture.detailSessionFixture {
+                Button("切换测试会话") { EhOfflineUIFixture.rotateDetailSession(gid: gid, token: token) }
+                    .accessibilityIdentifier("gallery-comments-fixture-switch-session")
+            }
+            #endif
+            if canComment && composing == nil {
+                Button {
+                    composing = CommentComposeTarget(comment: nil)
+                } label: {
+                    Label("发表评论", systemImage: "square.and.pencil")
+                }
+                .accessibilityIdentifier("gallery-comments-compose")
+            }
+        }
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
         .ehHidesTabBar()
+        // Back closes the composer first (Android GalleryCommentsScene.onBackPressed).
+        .ehWorkspaceLocalBack(composing != nil)
+        .onChange(of: backRequest) { _, _ in
+            guard workspaceIsActive else { return }
+            composing = nil
+        }
         #endif
         .task(id: loadRequest) {
             guard sessionIsCurrent, loadRequest != nil else { return }
@@ -163,14 +186,7 @@ struct GalleryCommentsView: View {
         }
         .navigationBarBackButtonHidden(composing != nil)
         .toolbar {
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if sessionIsCurrent && EhOfflineUIFixture.detailSessionFixture {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("切换测试会话") { EhOfflineUIFixture.rotateDetailSession(gid: gid, token: token) }
-                        .accessibilityIdentifier("gallery-comments-fixture-switch-session")
-                }
-            }
-            #endif
+            // Outside the shell the stack's back button is hidden while composing.
             if composing != nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -180,16 +196,6 @@ struct GalleryCommentsView: View {
                     }
                     .accessibilityIdentifier("gallery-comments-composer-back")
                     .keyboardShortcut(.cancelAction)
-                }
-            }
-            if canComment && composing == nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        composing = CommentComposeTarget(comment: nil)
-                    } label: {
-                        Label("发表评论", systemImage: "square.and.pencil")
-                    }
-                    .accessibilityIdentifier("gallery-comments-compose")
                 }
             }
         }

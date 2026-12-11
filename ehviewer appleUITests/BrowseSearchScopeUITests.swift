@@ -4,7 +4,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
     @MainActor func testSubscriptionKeywordUsesWatchedEndpoint() {
         continueAfterFailure = false
         let app = launch(listMode: 2)
-        app.buttons["订阅"].firstMatch.tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
         typeKeyword(in: app, submit: true, placeholder: "搜索订阅")
         XCTAssertTrue(gallery(named: "Scoped fixture result", in: app).waitForExistence(timeout: 8),
@@ -15,7 +15,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
     @MainActor func testExplicitFullSiteSearchFromSubscriptionUsesGlobalEndpoint() {
         continueAfterFailure = false
         let app = launch(listMode: 2)
-        app.buttons["订阅"].firstMatch.tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
         typeKeyword(in: app, submit: false, placeholder: "搜索订阅")
         let global = app.buttons["浏览-搜全站"]
@@ -40,8 +40,8 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let field = app.textFields["browse-query-field"].firstMatch
         let advanced = app.buttons["gallery-advanced-options"].firstMatch
         let drawer = app.buttons["gallery-right-drawer-open"].firstMatch
-        let bottomBar = app.otherElements["workspace-floating-tabs"].firstMatch
-        XCTAssertTrue(field.isHittable && advanced.isHittable && drawer.isHittable && bottomBar.isHittable,
+        let menu = app.sceneDrawerButton
+        XCTAssertTrue(field.isHittable && advanced.isHittable && drawer.isHittable && menu.isHittable,
                       app.debugDescription)
         XCTAssertLessThanOrEqual(drawer.frame.maxX - field.frame.minX, 320)
         XCTAssertEqual(field.placeholderValue, "搜索")
@@ -66,9 +66,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide iPhone layout")
         let field = app.textFields["browse-query-field"].firstMatch
         XCTAssertEqual(field.placeholderValue, "搜索标签或标题")
-        let subscription = app.buttons.matching(identifier: "订阅").allElementsBoundByIndex
-            .first(where: \.isHittable) ?? app.buttons["订阅"].firstMatch
-        subscription.tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
         typeKeyword(in: app, submit: true, placeholder: "搜索订阅")
         XCTAssertTrue(gallery(named: "Scoped fixture result", in: app).waitForExistence(timeout: 8))
@@ -139,7 +137,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
     @MainActor func testChineseAdvancedWatchedSearchUsesOnePageBoundWithoutKeyword() {
         continueAfterFailure = false
         let app = launch(chinese: true)
-        app.buttons["订阅"].firstMatch.tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
         XCTAssertEqual(app.staticTexts["advanced-search-normal-title"].label, "搜索范围")
@@ -171,8 +169,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_ADVANCED_DRAFT"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
-        try XCTUnwrap(tabs.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
         app.switches["advanced-search-enable"].firstMatch.tap()
@@ -261,8 +258,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_ADVANCED_LINK"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
-        try XCTUnwrap(tabs.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
         app.switches["advanced-search-enable"].firstMatch.tap()
@@ -286,7 +282,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         link.tap()
         XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
             .matching(NSPredicate(format: "label == %@", "Direct link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
-        app.buttons["gallery-detail-back"].tap()
+        app.popScene()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertEqual(entry.label, direct)
         XCTAssertEqual(from.value as? String, "17")
@@ -304,7 +300,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
             .matching(NSPredicate(format: "label == %@", "Resolved link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
         XCTAssertFalse(retry.exists)
-        app.buttons["gallery-detail-back"].tap()
+        app.popScene()
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertEqual(entry.label, image)
         XCTAssertEqual(from.value as? String, "17")
@@ -336,7 +332,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         link.tap()
         XCTAssertTrue(app.buttons.matching(identifier: "gallery-detail-copy-title")
             .matching(NSPredicate(format: "label == %@", "Direct link fixture")).firstMatch.waitForExistence(timeout: 7), app.debugDescription)
-        app.buttons["gallery-detail-back"].tap()
+        app.popScene()
         XCTAssertTrue(origin.waitForExistence(timeout: 6))
         XCTAssertTrue(origin.isHittable)
         XCTAssertFalse(link.exists)

@@ -49,10 +49,10 @@ final class TabletGalleryGridUITests: XCTestCase {
         XCTAssertTrue(appended.isHittable, "Paging must append a new hittable cover. \(app.debugDescription)")
         let anchor = appended.frame
         appended.tap()
-        let back = app.buttons["gallery-detail-back"]
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["Waterfall fixture 20"].firstMatch.isHittable)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(back.waitForNonExistence(timeout: 6))
         XCTAssertTrue(appended.isHittable)
         XCTAssertEqual(appended.frame.minX, anchor.minX, accuracy: 2)
@@ -143,13 +143,8 @@ final class TabletGalleryGridUITests: XCTestCase {
         XCTAssertTrue(card(0).waitForExistence(timeout: 8))
 
         func chooseCoverSize(_ title: String) {
-            let profile = app.buttons["我的"].firstMatch
-            XCTAssertTrue(profile.waitForExistence(timeout: 6))
-            profile.tap()
-            let lists = app.buttons["列表与缩略图"].firstMatch
-            XCTAssertTrue(lists.waitForExistence(timeout: 5))
-            if !lists.isHittable { app.scrollViews.firstMatch.swipeUp() }
-            lists.tap()
+            // 列表与缩略图 is a section of Settings > EH.
+            app.openSettingsPage("eh")
             let size = app.descendants(matching: .any)["settings-picker-thumbnail-size"].firstMatch
             let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.82))
             let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.31))
@@ -162,9 +157,8 @@ final class TabletGalleryGridUITests: XCTestCase {
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             option.tap()
             app.navigationBars.firstMatch.buttons.firstMatch.tap()
-            let home = app.buttons["首页"].firstMatch
-            XCTAssertTrue(home.waitForExistence(timeout: 5))
-            home.tap()
+            // Settings covered the mounted Browse grid.
+            app.closeSettings()
             XCTAssertTrue(card(0).waitForExistence(timeout: 6))
         }
 
@@ -186,11 +180,11 @@ final class TabletGalleryGridUITests: XCTestCase {
         let tapped = card(2)
         let position = tapped.frame
         tapped.tap()
-        let back = app.buttons["gallery-detail-back"]
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts.matching(identifier: "Resume list filler 2")
             .allElementsBoundByIndex.contains(where: \.isHittable))
-        back.tap()
+        app.popScene()
         XCTAssertTrue(tapped.waitForExistence(timeout: 5))
         XCTAssertEqual(tapped.frame.minX, position.minX, accuracy: 2)
         XCTAssertEqual(tapped.frame.minY, position.minY, accuracy: 2)
@@ -228,13 +222,13 @@ final class TabletGalleryGridUITests: XCTestCase {
         let title = app.staticTexts["Resume list filler 11"].firstMatch
         XCTAssertTrue(title.isHittable)
         title.tap()
-        let back = app.buttons["gallery-detail-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts.matching(identifier: "Resume list filler 11")
             .allElementsBoundByIndex.contains(where: \.isHittable))
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(back.isHittable)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(list.waitForNonExistence(timeout: 6))
         let restored = NSPredicate { _, _ in
             app.staticTexts["Resume list filler 11"].firstMatch.isHittable
@@ -271,10 +265,10 @@ final class TabletGalleryGridUITests: XCTestCase {
         }
         let anchor = cards[2].frame
         cards[2].tap()
-        XCTAssertTrue(app.buttons["gallery-detail-back"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.sceneBackButton.waitForExistence(timeout: 6))
         let title = app.staticTexts.matching(identifier: "Resume list filler 2")
         XCTAssertTrue(title.allElementsBoundByIndex.contains(where: \.isHittable))
-        app.buttons["gallery-detail-back"].tap()
+        app.popScene()
         XCTAssertTrue(cards[2].waitForExistence(timeout: 5))
         XCTAssertEqual(cards[2].frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(cards[2].frame.minY, anchor.minY, accuracy: 2)

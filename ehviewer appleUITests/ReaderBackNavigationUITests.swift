@@ -12,7 +12,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(row.exists && visible.contains(row.frame.midY))
         let rowY = row.frame.midY
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let detailBack = app.buttons["gallery-detail-back"]
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
         XCTAssertTrue(detailBack.isHittable)
 
@@ -25,7 +25,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
 
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(waitForHit(detailBack))
-        detailBack.tap()
+        app.popScene()
         XCTAssertTrue(detailBack.waitForNonExistence(timeout: 6))
         XCTAssertEqual(row.frame.midY, rowY, accuracy: 4)
     }
@@ -92,7 +92,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         edgeDrag(in: app, to: 0.78, atY: 0.30, fromX: 0.021, velocity: .fast, hold: 0)
         XCTAssertTrue(artwork.waitForNonExistence(timeout: 6),
                       "The legacy left edge must exit independently of toolbar state.")
-        XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
+        XCTAssertTrue(waitForHit(app.sceneBackButton))
     }
 
     @MainActor func testLandscapeReaderBackAcceptsTheUsableLeadingEdge() throws {
@@ -113,7 +113,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(artwork.exists, "A short held drag from the usable edge must cancel.")
         edgeDrag(in: app, to: 0.78, atY: 0.38, fromX: fromX, velocity: .fast, hold: 0)
         XCTAssertTrue(artwork.waitForNonExistence(timeout: 6), "The same usable edge must commit a deliberate drag.")
-        XCTAssertTrue(waitForHit(app.buttons["gallery-detail-back"]))
+        XCTAssertTrue(waitForHit(app.sceneBackButton))
     }
 
     @MainActor func testLeftEdgeStillScrollsVerticallyWithControlsVisible() throws {
@@ -151,8 +151,9 @@ final class ReaderBackNavigationUITests: XCTestCase {
         }
         XCTAssertTrue(row.exists && visible.contains(row.frame.midY))
         let rowY = row.frame.midY
-        let profile = app.buttons["我的"].firstMatch
-        let startedWithChrome = profile.isHittable
+        // The list header (and its drawer button) collapses while the list scrolls.
+        let menu = app.sceneDrawerButton
+        let startedWithChrome = menu.isHittable
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
         let read = app.buttons["直接阅读"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
@@ -163,15 +164,15 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
         XCTAssertTrue(waitForHit(row))
         XCTAssertEqual(row.frame.midY, rowY, accuracy: 4)
-        XCTAssertFalse(app.buttons["gallery-detail-back"].exists, "Direct entry goes straight back to the list.")
+        XCTAssertFalse(app.sceneBackButton.exists, "Direct entry goes straight back to the list.")
         if startedWithChrome {
-            XCTAssertTrue(waitForHit(profile))
+            XCTAssertTrue(waitForHit(menu))
         } else {
-            XCTAssertFalse(profile.isHittable, "Returning should preserve the pre-reader immersive state.")
+            XCTAssertFalse(menu.isHittable, "Returning should preserve the pre-reader immersive state.")
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.43))
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.58))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
-            XCTAssertTrue(waitForHit(profile), "A downward drag must still reveal navigation after returning.")
+            XCTAssertTrue(waitForHit(menu), "A downward drag must still reveal navigation after returning.")
         }
     }
 
@@ -192,9 +193,9 @@ final class ReaderBackNavigationUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
-        XCTAssertTrue(waitForHit(app.buttons["我的"].firstMatch))
+        XCTAssertTrue(waitForHit(app.sceneDrawerButton))
         XCTAssertTrue(resume.label.contains("Previous visit fixture") || resume.staticTexts["Previous visit fixture"].exists)
-        XCTAssertFalse(app.buttons["gallery-detail-back"].exists)
+        XCTAssertFalse(app.sceneBackButton.exists)
     }
 
     @MainActor private func verticalOffset(_ trace: XCUIElement) throws -> Int {
@@ -212,11 +213,11 @@ final class ReaderBackNavigationUITests: XCTestCase {
     }
 
     @MainActor private func assertDetailCanReturnToList(_ app: XCUIApplication) {
-        let back = app.buttons["gallery-detail-back"]
+        let back = app.sceneBackButton
         XCTAssertTrue(waitForHit(back), "The original detail's back button must be real and interactive.")
         XCTAssertGreaterThanOrEqual(back.frame.width, 44)
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
-        back.tap()
+        app.popScene()
         let popped = back.waitForNonExistence(timeout: 6)
         if !popped {
             XCTContext.runActivity(named: "Back failure screenshot") { activity in
@@ -227,7 +228,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         }
         XCTAssertTrue(popped, "The detail Back tap should return to its list.")
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(waitForHit(app.buttons["我的"].firstMatch))
+        XCTAssertTrue(waitForHit(app.sceneDrawerButton))
     }
 
     @MainActor private func launch(scrolled: Bool = false, vertical: Bool = false, legacy: Bool = false) throws -> XCUIApplication {
@@ -247,10 +248,10 @@ final class ReaderBackNavigationUITests: XCTestCase {
     }
 
     @MainActor private func enterDetail(_ app: XCUIApplication) -> XCUIElement {
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let detail = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let detail = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(detail.waitForExistence(timeout: 7))
         return detail
     }

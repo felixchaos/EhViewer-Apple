@@ -47,7 +47,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
 
     @MainActor func testPushedListUsesSharedDownloadAndFavoritePickers() {
         let app = openPushedList()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         let downloadPicker = app.navigationBars["下载到"]
         let favoritePicker = app.navigationBars["选择收藏夹"]
 
@@ -119,7 +119,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
     }
 
     @MainActor private func openOptions(in app: XCUIApplication) {
-        let options = app.buttons["gallery-advanced-options"].firstMatch
+        let options = app.topScene.buttons["gallery-advanced-options"].firstMatch
         XCTAssertTrue(options.waitForExistence(timeout: 5))
         XCTAssertTrue(options.isHittable)
         options.tap()

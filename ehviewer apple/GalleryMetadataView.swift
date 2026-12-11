@@ -86,18 +86,12 @@ struct GalleryMetadataView: View {
             .padding(.horizontal, 16)
         }
         .accessibilityIdentifier("gallery-info-scroll")
-        .navigationTitle("画廊信息")
+        .ehPushedPageHeader("画廊信息")
         #if os(iOS)
         .ehHidesTabBar()
         #endif
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        #endif
-        .navigationDestination(item: $parent) { route in
-            // Break the type recursion: parent detail can open another metadata page.
-            AnyView(route.view())
-        }
+        // Type-erased there: parent detail can open another metadata page.
+        .ehGalleryDestination(item: $parent)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         .safeAreaInset(edge: .bottom) {
             if let clipboardReadback {

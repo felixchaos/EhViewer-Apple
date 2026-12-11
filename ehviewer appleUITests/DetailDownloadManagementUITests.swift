@@ -8,9 +8,9 @@ final class DetailDownloadManagementUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launch()
 
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
+        app.tapToPushScene(row)
         let manage = app.buttons["gallery-detail-download"].firstMatch
         XCTAssertTrue(manage.waitForExistence(timeout: 8))
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "管理下载，已下载"), object: manage)
@@ -40,9 +40,9 @@ final class DetailDownloadManagementUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launch()
 
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
+        app.tapToPushScene(row)
         let manage = app.buttons["gallery-detail-download"].firstMatch
         let finished = "管理下载，已下载"
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", finished), object: manage)
@@ -55,9 +55,9 @@ final class DetailDownloadManagementUITests: XCTestCase {
             object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
         let actionAfterRemoval = manage.label
-        app.buttons["gallery-detail-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(row.isHittable)
-        row.tap()
+        app.tapToPushScene(row)
         let reopened = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label == actionAfterRemoval },
             object: nil)

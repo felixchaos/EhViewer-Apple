@@ -9,9 +9,8 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["settings-reader-cache-usage"].firstMatch.label, "无法读取")
 
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let alternateEntry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !alternateEntry.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(alternateEntry.isHittable)
+        let alternateEntry = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(alternateEntry.waitForExistence(timeout: 5))
         alternateEntry.tap()
         let clear = app.buttons["清空阅读缓存"].firstMatch
         for _ in 0..<7 where !clear.isHittable { app.swipeUp(velocity: .slow) }
@@ -31,9 +30,8 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed)
 
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let downloads = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !downloads.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(downloads.isHittable)
+        let downloads = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 5))
         downloads.tap()
         for _ in 0..<7 where !usage.isHittable { app.swipeUp(velocity: .slow) }
         let reopened = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"), object: usage)
@@ -52,10 +50,10 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         func open(_ mode: String) {
             app.launchEnvironment["EH_FIXTURE_DISK_READER"] = mode
             app.launch()
-            let row = app.staticTexts["Synthetic Gallery"].firstMatch
+            let row = app.galleryRow(titled: "Synthetic Gallery")
             XCTAssertTrue(row.waitForExistence(timeout: 8))
-            row.tap()
-            let read = app.buttons["gallery-detail-read"].firstMatch
+            app.tapToPushScene(row)
+            let read = app.topScene.buttons["gallery-detail-read"].firstMatch
             XCTAssertTrue(read.waitForExistence(timeout: 5))
             read.tap()
         }
@@ -100,13 +98,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.launchEnvironment[failure ? "EH_FIXTURE_READ_CACHE_CLEAR_FAILURE" : "EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        let download = app.buttons.matching(NSPredicate(format: "label == %@", "下载"))
-            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY < app.frame.height * 0.83 }
-        XCTAssertNotNil(download)
-        download?.tap()
+        app.openSettingsPage("downloads")
         let clear = app.buttons["清空阅读缓存"].firstMatch
         for _ in 0..<7 where !clear.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(clear.isHittable)
@@ -120,13 +112,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        let download = app.buttons.matching(NSPredicate(format: "label == %@", "下载"))
-            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.midY < app.frame.height * 0.83 }
-        XCTAssertNotNil(download)
-        download?.tap()
+        app.openSettingsPage("downloads")
         let picker = app.descendants(matching: .any)["settings-reader-cache-capacity"].firstMatch
         for _ in 0..<7 where !picker.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(picker.isHittable)

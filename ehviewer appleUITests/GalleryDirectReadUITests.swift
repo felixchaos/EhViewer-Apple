@@ -10,7 +10,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
         app.launchArguments += ["-theme", "1"]
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 0.8)
         let read = app.buttons["直接阅读"].firstMatch
@@ -46,7 +46,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         let originalY = row.frame.midY
         row.press(forDuration: 0.8)
@@ -62,7 +62,7 @@ final class GalleryDirectReadUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["我的"].firstMatch.isHittable)
+        XCTAssertFalse(app.sceneDrawerButton.isHittable, "The reader must cover the scene header.")
 
         let pages = app.buttons["reader-pages"]
         XCTAssertTrue(pages.waitForExistence(timeout: 8))
@@ -72,8 +72,8 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         close.tap()
 
-        let profile = app.buttons["我的"].firstMatch
-        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: profile)
+        let menu = app.sceneDrawerButton
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed)
         XCTAssertFalse(close.exists)
         XCTAssertTrue(row.exists)
@@ -111,10 +111,10 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.buttons["完成"].firstMatch.tap()
         app.buttons["reader-close"].tap()
 
-        let history = app.buttons["历史"].firstMatch
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: history)
+        let menu = app.sceneDrawerButton
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
-        history.tap()
+        app.openDrawerDestination("history")
         XCTAssertTrue(app.staticTexts["历史"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
 
@@ -142,9 +142,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(resume.label.contains("Previous visit fixture") ||
                       resume.staticTexts["Previous visit fixture"].exists)
 
-        let history = app.buttons["历史"].firstMatch
-        XCTAssertTrue(history.isHittable)
-        history.tap()
+        app.openDrawerDestination("history")
         let row = app.collectionViews["history-compact-list"].firstMatch.staticTexts["Previous visit fixture"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         app.buttons["清空"].firstMatch.tap()
@@ -154,7 +152,10 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(row.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 5))
 
-        app.buttons["首页"].firstMatch.tap()
+        // History was pushed over Home; Back returns to the retained Home list.
+        let back = app.sceneBackButton
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        app.popScene()
         XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(resume.waitForNonExistence(timeout: 5),
                       "A retained Home list must not offer a resume target deleted from History.")
@@ -167,9 +168,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
-        let history = app.buttons["历史"].firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 8))
-        history.tap()
+        app.openDrawerDestination("history")
         let entry = app.buttons["history-resume-900010000031"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
         let anchor = entry.frame.minY
@@ -254,8 +253,8 @@ final class GalleryDirectReadUITests: XCTestCase {
         let close = app.buttons["reader-close"]
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         close.tap()
-        // Downward browsing can leave the floating tabs hidden. Verify the
-        // actual destination restored, rather than requiring the profile tab.
+        // Downward browsing can leave the list header collapsed. Verify the
+        // actual destination restored, rather than requiring the header's drawer button.
         XCTAssertTrue(close.waitForNonExistence(timeout: 8), app.debugDescription)
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed, app.debugDescription)

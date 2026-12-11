@@ -299,6 +299,7 @@ struct AdvancedSearchView: View {
             }
         }
         #if os(iOS)
+        .ehSheetSurface()
         .presentationDetents([.large])
         .presentationDragIndicator(query == nil ? .visible : .hidden)
         #endif
@@ -781,10 +782,7 @@ struct GallerySearchLinkPage: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .navigationTitle("图片链接")
-                    #if os(iOS)
-                    .toolbar(.visible, for: .navigationBar)
-                    #endif
+                    .ehPushedPageHeader("图片链接")
                     .task(id: attempt) { await resolve(gid: gid, token: token, index: index) }
                 }
             }

@@ -29,22 +29,59 @@ or three header rows and hidden lists kept updating in the background.
 3. **Only the back stack is retained.** Layers below the top stay mounted (they are the back stack).
    No hidden tabs, no hidden sources.
 4. **One header per scene, drawn by the page.** The shell draws no header rows. A page gets its
-   leading button from `\.ehSceneChrome`: hamburger (opens the left drawer) at the root of the stack,
-   back arrow when the layer can go back.
+   leading buttons from `\.ehSceneChrome` (`EhSceneNavigationButton`): the hamburger (opens the left
+   drawer) on every scene, as on Android, and on a pushed scene a back arrow before it.
    - Gallery lists and favorites: Android `SearchBar` card (shell.md §4).
-   - Downloads and history: Android toolbar row (shell.md §7).
-   - iOS difference: Android search-bar scenes always show the hamburger and rely on the system
-     Back key. iOS has no Back key, so on a layer that can go back the leading button is a back
-     arrow; the left-edge swipe (`LeadingEdgeBackBridge`) also goes back.
+   - Downloads, history and detail's pages: Android toolbar row (shell.md §7), `EhPageHeader`;
+     pushed pages use `ehPushedPageHeader(title) { actions }`.
+   - Gallery detail: back, hamburger and menu float over the cover.
+   - iOS difference: Android relies on the system Back key. iOS has no Back key, so a pushed scene
+     shows "← ☰"; the left-edge swipe (`LeadingEdgeBackBridge`) also goes back. Back first undoes
+     page-local state (selection, search editing, the comment composer) through
+     `ehWorkspaceLocalBack` / `\.ehWorkspaceBackRequest`, as Android's `onBackPressed` does.
 5. **Drawers belong to the shell.** Left drawer = `MainTabView.navigationDrawer` (shell.md §2).
    Right drawer content is supplied by the page (`RightDrawerModifier`), as Android's
    `onCreateDrawerView` (shell.md §3).
 6. **No bottom tab bar on iOS.** Android has none.
+   Covered layers stay mounted and are hidden from VoiceOver (`accessibilityHidden`). XCTest on
+   iOS 27 still lists accessibility-hidden SwiftUI elements, so each layer is labelled `scene-top`
+   or `scene-covered` and UI tests scope their queries to `XCUIApplication.topScene`.
+7. **Pages push scenes, not stack destinations.** In the shell a page opens gallery detail and
+   detail's pages (gallery info, previews, comments, related search, cover search, parent gallery,
+   pasted links) through `\.ehSceneNavigation`, which pushes an `EhScenePage` as a new layer
+   (Android `startScene`). Pages in the shell own no `NavigationStack`:
+   - `ehNavigationStackUnlessScene` / `EhPageNavigationStack` keep a page's stack only outside the
+     shell (macOS, previews).
+   - `ehGalleryDestination(item:)` shows a gallery as a scene in the shell and as a stack push
+     elsewhere; `ehStackDestination(item:)` registers a stack push only outside the shell.
+   - Rows open by tap (`ehOpenOnTap`) instead of hidden `NavigationLink`s.
+   One navigation system per window: back, the drawer and the left-edge swipe all act on the same
+   stack, with no page-owned stack that the shell cannot see.
+   The reader stays a full-screen cover (Android opens it as a separate activity). Settings pages and
+   the signed-in account hub (`ProfileHomeView`) still push inside their own stacks; they move with
+   phase 3, when Settings is ported to Android's layout.
+8. **A sheet is its own surface.** A sheet with its own `NavigationStack` (advanced search) applies
+   `ehSheetSurface()`, which clears the scene environment: what it pushes stays in the sheet, on its
+   stack, instead of opening scenes behind it. While a shell-wide surface (download editor, direct
+   reader) covers the stack, no layer is `scene-top`.
+9. **Geometry is final only once the stack settles.** Push and pop slide layers; the shell sets
+   `ehSceneIsSettled` to false until every slide, removals included, ends. UIKit attachments that
+   find their target by on-screen geometry (the fast scroller) attach only when settled. Attached
+   mid-slide, the scroller missed the list and never came back after Back.
+
+### Testing the stack
+
+XCTest on iOS 27 lists accessibility-hidden SwiftUI elements, so covered layers stay queryable.
+UI tests scope queries to `app.topScene` (the layer marked `scene-top`) and push through
+`app.tapToPushScene(_:)` and pop through `app.popScene()`, which wait for the SwiftUI slide that
+XCTest's idle wait does not cover. Helpers live in
+`ehviewer appleUITests/DrawerNavigationUITestSupport.swift`. Simulator screen recordings can freeze
+mid-slide while the app has moved on; trust screenshots and the accessibility tree instead.
 
 ## Migration phases
 
-1. Shell: rules 1-6 above (this change).
-2. Move gallery detail, previews, comments and reader onto the scene stack, and remove the
-   per-page `NavigationStack`s.
+1. Shell: rules 1-6 above. Done.
+2. Gallery detail and its pages onto the scene stack, per-page `NavigationStack`s removed in the
+   shell (rule 7). Done.
 3. Port each page's layout to its Android spec (search-bar card, FAB cluster, item layouts).
    Page logic moves out of view files into view models as each page is ported.

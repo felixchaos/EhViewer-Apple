@@ -19,9 +19,9 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_EXPORT_DESTINATION"] = id
         app.launch()
         XCTAssertLessThan(app.frame.width, app.frame.height)
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
+        app.tapToPushScene(row)
         let read = app.buttons["阅读"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
@@ -149,6 +149,8 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         let cancellation = NSPredicate(format: "label IN %@", ["取消", "Cancel"])
         let browseCancel = picker.navigationBars.buttons.matching(cancellation).firstMatch
         let shellCancel = app.buttons.matching(cancellation).firstMatch
+        // iOS 27 exposes the picker's Cancel as a plain element, not a button.
+        let elementCancel = app.otherElements.matching(cancellation).firstMatch
         let back = picker.buttons["BackButton"].firstMatch
         let historyBack = picker.buttons["DOC.navBarButton.backInHistory"].firstMatch
         func usable(_ button: XCUIElement) -> Bool {
@@ -157,6 +159,7 @@ final class ReaderNativeFileExportUITests: XCTestCase {
         let accessibleControl = NSPredicate { _, _ in
             (browseCancel.exists && browseCancel.isEnabled)
                 || [shellCancel, back, historyBack].contains(where: usable)
+                || (elementCancel.exists && !elementCancel.frame.isEmpty)
         }
         for _ in 0..<6 {
             // Folder transitions may expose the next Back button in the tree
@@ -171,8 +174,23 @@ final class ReaderNativeFileExportUITests: XCTestCase {
                 shellCancel.tap()
                 return
             }
+            if elementCancel.exists, !elementCancel.frame.isEmpty {
+                // It lives in the picker's remote view, which XCTest cannot hit-test.
+                elementCancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                return
+            }
             guard let previous = [back, historyBack].first(where: usable) else { break }
             previous.tap()
+        }
+        if elementCancel.exists, !elementCancel.frame.isEmpty {
+            elementCancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            return
+        }
+        if picker.exists {
+            // Swiping the sheet away cancels the picker the same way its Cancel does.
+            let top = picker.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+            top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+            if picker.waitForNonExistence(timeout: 4) { return }
         }
         XCTFail("No native Files Cancel action: \(app.debugDescription)")
     }

@@ -70,23 +70,18 @@ struct GalleryCoverSearchPage: View {
                 }
             }
         }
-        .navigationTitle("封面搜索")
+        .ehPushedPageHeader("封面搜索") {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.coverSearchSessionFixture && resultsSession.appending {
+                Button("切换测试会话") { EhOfflineUIFixture.rotateCoverSearchSession() }
+                    .accessibilityIdentifier("cover-search-fixture-switch-session")
+            }
+            #endif
+        }
         #if os(iOS)
         .ehHidesTabBar()
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
         #endif
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        .toolbar {
-            if EhOfflineUIFixture.coverSearchSessionFixture && resultsSession.appending {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("切换测试会话") { EhOfflineUIFixture.rotateCoverSearchSession() }
-                        .accessibilityIdentifier("cover-search-fixture-switch-session")
-                }
-            }
-        }
-        #endif
-        .navigationDestination(item: $selectedGallery) { AnyView($0.view()) }
+        .ehGalleryDestination(item: $selectedGallery)
         .task(id: attempt) {
             await resultsSession.loadInitial(site: route.site, isCurrent: { sessionIsCurrent }, fetch: loadFirstPage)
         }

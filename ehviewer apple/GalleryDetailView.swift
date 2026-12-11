@@ -211,14 +211,32 @@ struct GalleryDetailView: View {
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
     @Environment(\.ehSceneChrome) private var sceneChrome
-    #endif
-    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// As a scene page detail has no navigation bar at any width: its back, drawer and
+    /// menu buttons float over the cover, like Android's detail scene.
     private var usesCompactDetailToolbar: Bool {
+        if sceneNavigation != nil { return true }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.usesRegularDetailToolbar { return false }
         #endif
         return horizontalSizeClass == .compact
+    }
+
+    private func goBack() {
+        if let sceneChrome { sceneChrome.goBack() } else { dismiss() }
+    }
+
+    /// Detail's pages are scenes of their own (Android GalleryInfoScene, GalleryCommentsScene,
+    /// GalleryPreviewsScene). The detail model still decides when a child may open.
+    private func openChildScene(_ child: GalleryDetailNavigation.Destination?) {
+        guard let child, let sceneNavigation else { return }
+        navigation.childPopped()
+        if case .version(let target) = child {
+            sceneNavigation.openGallery(target)
+        } else {
+            sceneNavigation.open(EhScenePage { AnyView(detailChild(child)) })
+        }
     }
     #endif
 
@@ -346,9 +364,10 @@ struct GalleryDetailView: View {
             versionPicker(picker)
         }
         #endif
-        .navigationDestination(item: childDestination) { destination in
-            detailChild(destination)
-        }
+        .ehStackDestination(item: childDestination) { detailChild($0) }
+        #if os(iOS)
+        .onChange(of: navigation.child) { _, child in openChildScene(child) }
+        #endif
         #if os(iOS)
         // 详情是沉浸式页面：底部浮条会盖住预览网格，且这一屏没有平级切换的需要
         .ehHidesTabBar()
@@ -363,7 +382,7 @@ struct GalleryDetailView: View {
             // iPhone: 自定义返回按钮 (导航栏隐藏后)
             if usesCompactDetailToolbar {
                 HStack(spacing: 4) {
-                    AppBackButton(action: { dismiss() }, style: .dark)
+                    AppBackButton(action: goBack, style: .dark)
                         .accessibilityIdentifier("gallery-detail-back")
                     // Android opens the drawer from every scene, detail included.
                     if let sceneChrome {
@@ -383,7 +402,7 @@ struct GalleryDetailView: View {
                     .padding(.trailing, 12)
             }
         }
-        .enableEdgeSwipeBack(usesCompactDetailToolbar)
+        .enableEdgeSwipeBack(usesCompactDetailToolbar && sceneNavigation == nil)
         #else
         .toolbar {
             ToolbarItem(placement: .primaryAction) { detailMenu(floating: false) }
@@ -1922,3 +1941,4 @@ private extension GalleryDetailDownloadAction {
         }
     }
 }
+

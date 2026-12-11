@@ -163,17 +163,14 @@ final class GalleryRightDrawerUITests: XCTestCase {
 
         // Switch to the already-applied adjacent source, then come back. A
         // retained editor/viewport must not consume the new drawer gesture.
-        let subscribed = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
-        let home = app.buttons.matching(NSPredicate(format: "label == %@", "首页"))
         let exit = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                       "scene-drawer", "退出搜索编辑")).firstMatch
         XCTAssertTrue(exit.isHittable, app.debugDescription)
         exit.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        try XCTUnwrap(subscribed.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openDrawerDestination("subscription")
         XCTAssertFalse(close.exists)
-        let visibleHome = home.allElementsBoundByIndex.filter(\.isHittable)
-        try XCTUnwrap(visibleHome.min(by: { $0.frame.minY < $1.frame.minY })).tap()
+        app.openDrawerDestination("home")
         XCTAssertTrue(anchor.waitForExistence(timeout: 8))
         let y = min(0.6, (anchor.frame.midY - app.frame.minY) / app.frame.height)
         let before = anchor.frame

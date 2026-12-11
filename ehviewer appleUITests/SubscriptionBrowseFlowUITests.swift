@@ -11,9 +11,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
 
         func selectSubscriptions() throws {
-            let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
-            let button = try XCTUnwrap(candidates.allElementsBoundByIndex.first(where: \.isHittable))
-            button.tap()
+            app.openDrawerDestination("subscription")
         }
         func focusWatchedField(applied: String? = nil) throws -> XCUIElement {
             let condition = applied.map { NSPredicate(format: "value == %@", $0) }
@@ -163,8 +161,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        let choices = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
-        try XCTUnwrap(choices.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openDrawerDestination("subscription")
         return app
     }
 

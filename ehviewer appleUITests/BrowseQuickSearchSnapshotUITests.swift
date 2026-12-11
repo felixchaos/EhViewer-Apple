@@ -13,7 +13,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_SAVED_SEARCH_KEYWORD"] = keyword
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        app.buttons["订阅"].firstMatch.tap()
+        app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
 
         let advanced = app.buttons.matching(identifier: "gallery-advanced-options")
@@ -43,7 +43,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
             for _ in 0..<14 {
                 if saved.exists {
                     // XCUI's inferred hit point can reject a visible row in
-                    // the former floating-tab inset. Tap its visible content
+                    // the bottom safe-area inset. Tap its visible content
                     // with the same screen coordinate a finger would use.
                     let visible = saved.frame.intersection(list.frame).intersection(app.frame)
                     if visible.width > 44, visible.height > 42 {
@@ -70,9 +70,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         let close = app.buttons["gallery-right-drawer-close"].firstMatch
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        let home = app.buttons.matching(NSPredicate(format: "label == %@", "首页"))
-            .allElementsBoundByIndex.filter(\.isHittable).min(by: { $0.frame.minY < $1.frame.minY })
-        try XCTUnwrap(home).tap()
+        app.openDrawerDestination("home")
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openDrawer(in: app)
         _ = try revealSaved()

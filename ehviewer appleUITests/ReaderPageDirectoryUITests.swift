@@ -14,10 +14,10 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         app.launchArguments += ["-reading_direction", "0"]
         app.launch()
 
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        gallery.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(gallery)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 7))
         read.tap()
 
@@ -54,16 +54,23 @@ final class ReaderPageDirectoryUITests: XCTestCase {
             app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
             app.launchEnvironment["EH_FIXTURE_PREVIEW_ASPECT"] = "1"
             app.launch()
-            let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+            let gallery = app.galleryRow(titled: "Synthetic Gallery")
             XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-            gallery.tap()
+            app.tapToPushScene(gallery)
             let all = app.buttons["gallery-detail-all-previews"].firstMatch
             let detailFirst = app.buttons["gallery-detail-preview-1"].firstMatch
-            for _ in 0..<8 where !detailFirst.isHittable || !all.isHittable { app.swipeUp(velocity: .slow) }
+            // Short held drags: a swipe's momentum carries tall previews past the link above them.
+            for _ in 0..<16 where !detailFirst.isHittable || !all.isHittable {
+                let up = !all.exists || all.frame.minY > app.frame.midY
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.7 : 0.4))
+                    .press(forDuration: 0.05,
+                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.5 : 0.6)),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
             XCTAssertTrue(detailFirst.isHittable, app.debugDescription)
             XCTAssertTrue(all.isHittable)
             let detailWidth = detailFirst.frame.width
-            all.tap()
+            app.tapToPushScene(all)
             let fullFirst = app.buttons["gallery-preview-image-1"]
             XCTAssertTrue(fullFirst.waitForExistence(timeout: 6))
             XCTAssertTrue(fullFirst.isHittable)
@@ -140,13 +147,13 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         app.launchArguments += ["-reading_direction", "0"]
         app.launch()
 
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        gallery.tap()
+        app.tapToPushScene(gallery)
         let all = app.buttons["gallery-detail-all-previews"].firstMatch
         for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(all.isHittable, app.debugDescription)
-        all.tap()
+        app.tapToPushScene(all)
         let first = app.buttons["gallery-preview-image-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 7))
         let anchor = first.frame.minY
@@ -196,14 +203,14 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
         app.launch()
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
-        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        gallery.tap()
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(gallery.waitForExistence(timeout: 10), app.debugDescription)
+        app.tapToPushScene(gallery)
         let all = app.buttons["gallery-detail-all-previews"].firstMatch
         for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(all.isHittable, app.debugDescription)
         let detailAnchor = all.frame.minY
-        all.tap()
+        app.tapToPushScene(all)
         let first = app.buttons["gallery-preview-image-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 7))
         let open = app.buttons["gallery-preview-batch-open"]
@@ -242,12 +249,12 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(page33.waitForExistence(timeout: 5))
         XCTAssertTrue(page33.isHittable)
-        let previewBar = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH %@", "预览")).firstMatch
-        XCTAssertTrue(previewBar.waitForExistence(timeout: 5))
-        previewBar.buttons.firstMatch.tap()
+        XCTAssertTrue(app.sceneTitle.label.hasPrefix("预览"), app.debugDescription)
+        app.popScene()
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(all.isHittable, app.debugDescription)
         XCTAssertEqual(all.frame.minY, detailAnchor, accuracy: 3)
-        all.tap()
+        app.tapToPushScene(all)
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertTrue(first.isHittable)
     }
@@ -261,9 +268,9 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         // Offer the gallery's preview assets too: a real downloaded page must take precedence.
         app.launchEnvironment["EH_FIXTURE_STATIC_PREVIEWS"] = "1"
         app.launch()
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        gallery.tap()
+        app.tapToPushScene(gallery)
         let read = app.buttons["gallery-detail-read"]
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.tap()
@@ -304,9 +311,9 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_STATIC_PREVIEWS"] = "1"
         app.launchEnvironment["EH_FIXTURE_DEEP_READER_DIRECTORY"] = "1"
         app.launch()
-        let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
+        let gallery = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        gallery.tap()
+        app.tapToPushScene(gallery)
         let read = app.buttons["gallery-detail-read"]
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.tap()

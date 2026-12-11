@@ -410,6 +410,20 @@ struct WorkspaceNavigationSessionTests {
         #expect(session.layers.count == 2)
     }
 
+    @Test func singleTaskDestinationsReuseTheLaunchPage() {
+        // Launch page 3 is Favorites (MainTab.fromLaunchPage).
+        let session = WorkspaceNavigationSession(launchPage: { 3 })
+        let root = session.active.id
+        session.openDrawerVisit(.history)
+        session.openDrawerVisit(.downloads)
+        session.openDrawerVisit(.favorites)
+        #expect(session.active.id == root)
+        #expect(session.layers.count == 1)
+        session.openDrawerVisit(.history)
+        session.openDrawerVisit(.history)
+        #expect(session.layers.count == 3)
+    }
+
     @Test func repeatedNotificationsReplaceOnlyTheActiveNotificationVisit() {
         let session = WorkspaceNavigationSession(launchPage: { 0 })
         session.openDrawerVisit(.favorites)

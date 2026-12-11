@@ -124,10 +124,10 @@ final class ReaderDecodeBudgetUITests: XCTestCase {
             app.launchArguments = ["-page_scaling", "3"]
         }
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 9))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 7))
 
         return (app, read)

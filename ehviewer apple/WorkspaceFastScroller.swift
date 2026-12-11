@@ -36,12 +36,15 @@ private extension EnvironmentValues {
 private struct WorkspaceFastScrollModifier: ViewModifier {
     @Environment(\.ehFastScrollCapture) private var capture
     @Environment(\.ehWorkspaceIsActive) private var isActive
+    @Environment(\.ehSceneIsSettled) private var isSettled
     let surface: WorkspaceFastScrollSurface
     let enabled: Bool
 
     func body(content: Content) -> some View {
         content.overlay {
-            if isActive && enabled {
+            // The track finds its scroll view by on-screen geometry, which is final only
+            // after a scene slide: attached mid-slide, it missed the list and never returned.
+            if isActive && isSettled && enabled {
                 WorkspaceFastScroller(surface: surface, accent: UIColor(EhColor.accent), capture: capture)
             }
         }

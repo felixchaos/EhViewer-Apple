@@ -1,0 +1,165 @@
+import XCTest
+
+/// The iOS shell has no bottom tab bar: like Android EhViewer, every top-level page is reached
+/// from the left drawer, which each scene's header opens (`scene-drawer`). Profile is reached
+/// from the drawer's account header. See docs/ios-shell-architecture.md.
+extension XCUIApplication {
+    /// The scene on top of the stack. Covered scenes stay mounted (they are the back stack)
+    /// and XCTest lists their elements even though they are hidden from VoiceOver, so
+    /// neither `exists` nor `isHittable` tells which scene is on top: scope queries to this.
+    @MainActor var topScene: XCUIElement {
+        descendants(matching: .any).matching(identifier: "scene-top").firstMatch
+    }
+
+    /// A gallery list cell in the top scene (row, grid card or wide card) by its title.
+    /// Home's 继续阅读 card repeats a title and opens the reader, so open galleries
+    /// through this, not by title text.
+    @MainActor func galleryRow(titled title: String) -> XCUIElement {
+        topScene.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'gallery-row-' OR identifier BEGINSWITH 'gallery-grid-' OR identifier BEGINSWITH 'gallery-list-card-'"))
+            .containing(NSPredicate(format: "label == %@", title))
+            .firstMatch
+    }
+
+    /// Taps `element` and waits until the scene it pushes has slid into place. The shell
+    /// animates its layers with SwiftUI, which XCTest's idle wait does not cover: a query made
+    /// mid-slide finds the new scene's controls offscreen ("Activation point invalid").
+    @MainActor func tapToPushScene(_ element: XCUIElement, timeout: TimeInterval = 8,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        // The tapped control belongs to the scene being covered; once the new scene is on
+        // top it is no longer found there. (A pop still sliding out may leave an extra
+        // covered layer for a moment, so counting layers is not enough.)
+        let identifier = element.identifier
+        let covered = descendants(matching: .any).matching(identifier: "scene-covered")
+        let before = covered.count
+        element.tap()
+        let pushed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let top = self.topScene
+            let left = identifier.isEmpty
+                ? covered.count > before
+                : !top.descendants(matching: .any).matching(identifier: identifier).firstMatch.exists
+            return left && abs(top.frame.minX) < 0.5
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [pushed], timeout: timeout), .completed,
+                       "No scene was pushed: \(debugDescription)", file: file, line: line)
+    }
+
+    /// Waits until no layer is sliding: the top scene sits at the leading edge and a popped
+    /// scene has finished leaving (it slides out to the right before it is removed).
+    @MainActor func waitForSceneToSettle(timeout: TimeInterval = 8,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        let covered = descendants(matching: .any).matching(identifier: "scene-covered")
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let top = self.topScene
+            guard top.exists, abs(top.frame.minX) < 0.5 else { return false }
+            return !covered.allElementsBoundByIndex.contains { $0.frame.minX > 0.5 }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: timeout), .completed,
+                       "The scene stack did not settle: \(debugDescription)", file: file, line: line)
+    }
+
+    /// Taps the top scene's Back and waits for the pop (or the page-local back) to finish.
+    @MainActor func popScene(file: StaticString = #filePath, line: UInt = #line) {
+        let back = sceneBackButton
+        XCTAssertTrue(back.waitForExistence(timeout: 8), debugDescription, file: file, line: line)
+        back.tap()
+        waitForSceneToSettle(file: file, line: line)
+    }
+
+    /// The title of the scene on top, as its one header shows it (`EhPageHeader`).
+    @MainActor var sceneTitle: XCUIElement {
+        topScene.staticTexts.matching(identifier: "scene-title").firstMatch
+    }
+
+    /// Waits until the scene on top is the page titled `title`.
+    @MainActor func waitForScene(titled title: String, timeout: TimeInterval = 8) -> Bool {
+        let titled = topScene.staticTexts.matching(NSPredicate(format: "identifier == 'scene-title' AND label == %@", title))
+            .firstMatch
+        return titled.waitForExistence(timeout: timeout)
+    }
+
+    /// The drawer button of the scene on top.
+    @MainActor var sceneDrawerButton: XCUIElement {
+        topScene.buttons.matching(identifier: "scene-drawer").firstMatch
+    }
+
+    /// The back button of the scene on top (pushed scenes only; detail floats its own).
+    @MainActor var sceneBackButton: XCUIElement {
+        topScene.buttons.matching(NSPredicate(format: "identifier IN %@", ["scene-back", "gallery-detail-back"]))
+            .firstMatch
+    }
+
+    @MainActor func openNavigationDrawer(file: StaticString = #filePath, line: UInt = #line) {
+        let menu = sceneDrawerButton
+        XCTAssertTrue(menu.waitForExistence(timeout: 8), debugDescription, file: file, line: line)
+        menu.tap()
+        XCTAssertTrue(descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch.waitForExistence(timeout: 5),
+                      debugDescription, file: file, line: line)
+    }
+
+    /// Opens a drawer destination by its `MainTab` case name: home, subscription, popular,
+    /// toplist, favorites, history, downloads, settings.
+    @MainActor func openDrawerDestination(_ destination: String,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        openNavigationDrawer(file: file, line: line)
+        let drawer = descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+        let item = buttons["adaptive-tab-sidebar-item-\(destination)"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        for _ in 0..<3 where !item.isHittable { drawer.swipeUp() }
+        item.tap()
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), debugDescription, file: file, line: line)
+    }
+
+    /// Opens a page of Settings (Android SettingsActivity), reached from the drawer:
+    /// eh, reading, downloads, privacy, advanced, about.
+    ///
+    /// Where the former 我的 tab's entries live now: 账号资料与配额, 我的标签, 标签过滤 and
+    /// 列表与缩略图 are on `eh`; 外观, 网络与容灾 and 自定义 Hosts on `advanced`; 阅读 on
+    /// `reading`; 下载与存储 on `downloads`; 关于与更新 on `about`.
+    @MainActor func openSettingsPage(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
+        openDrawerDestination("settings", file: file, line: line)
+        let entry = buttons["drawer-settings-\(page)"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        entry.tap()
+    }
+
+    /// Closes Settings back to the scene it covered.
+    @MainActor func closeSettings(file: StaticString = #filePath, line: UInt = #line) {
+        let back = buttons["drawer-settings-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        back.tap()
+    }
+
+    /// Scrolls the frontmost list until `element` is hittable. A long Settings page creates its
+    /// rows lazily, so a row below the fold may not exist until it has been scrolled near.
+    @MainActor func scrollUntilHittable(_ element: XCUIElement, maxSwipes: Int = 10,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        // Let a page that is still being pushed settle before scrolling it.
+        _ = element.waitForExistence(timeout: 3)
+        for _ in 0..<maxSwipes where !element.isHittable { swipeUp(velocity: .slow) }
+        XCTAssertTrue(element.isHittable, debugDescription, file: file, line: line)
+    }
+
+    /// Pops pushed scenes (drawer visits such as Favorites, History and Downloads, tag
+    /// searches, detail) until the root scene, which has no back button, is on top. The
+    /// root's list is the one that stayed mounted underneath, like a former bottom tab.
+    @MainActor func popToRootScene(file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<6 {
+            let back = sceneBackButton
+            guard back.waitForExistence(timeout: 2) else { return }
+            back.tap()
+        }
+        XCTAssertFalse(sceneBackButton.waitForExistence(timeout: 2), debugDescription, file: file, line: line)
+    }
+
+    /// Opens the account page (the former 我的 tab) from the drawer's account header.
+    /// Only a signed-in account has one; signed out, the header opens login (Android).
+    @MainActor func openProfile(file: StaticString = #filePath, line: UInt = #line) {
+        openNavigationDrawer(file: file, line: line)
+        let account = buttons["android-drawer-account-name"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        account.tap()
+        XCTAssertTrue(descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch.waitForNonExistence(timeout: 5),
+                      debugDescription, file: file, line: line)
+    }
+}

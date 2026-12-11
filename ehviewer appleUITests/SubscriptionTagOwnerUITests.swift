@@ -26,12 +26,10 @@ final class SubscriptionTagOwnerUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.isHittable)
-        profile.tap()
-        let settings = app.buttons["订阅标签"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(settings.isHittable)
+        // Settings > EH > 我的标签 is the profile page's former 订阅标签 entry (MyTagsView).
+        app.openSettingsPage("eh")
+        let settings = app.buttons["我的标签"].firstMatch
+        app.scrollUntilHittable(settings)
         settings.tap()
         let failRow = app.descendants(matching: .any).matching(identifier: "my-tags-row-fixture-denied").firstMatch
         let otherRow = app.descendants(matching: .any).matching(identifier: "my-tags-row-offline").firstMatch
@@ -57,8 +55,10 @@ final class SubscriptionTagOwnerUITests: XCTestCase {
         XCTAssertTrue(failRow.exists)
 
         app.navigationBars["我的标签"].firstMatch.buttons.firstMatch.tap()
-        let home = app.buttons.matching(NSPredicate(format: "label == %@", "首页"))
-        try XCTUnwrap(home.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        // Settings covered the mounted Browse list.
+        app.closeSettings()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
         XCTAssertTrue(open.isHittable, app.debugDescription)
         open.tap()
         XCTAssertTrue(sub.waitForExistence(timeout: 5))

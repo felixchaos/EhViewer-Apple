@@ -45,13 +45,13 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testColdDownloadNotificationOpensRequestedPageAndTask() {
         let app = launchDownloadNotificationFixture("cold")
         let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 16), app.debugDescription)
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7), app.debugDescription)
         let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 255"].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 7))
         XCTAssertTrue(target.isHittable, app.debugDescription)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(waitForPage(indicator, "第 1 / 11 页", timeout: 5))
     }
 
@@ -70,13 +70,13 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["downloads-page-number-2"].firstMatch.tap()
         XCTAssertEqual(indicator.value as? String, "第 2 / 11 页")
         app.buttons["offline-download-notification-trigger"].firstMatch.tap()
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 7))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7), app.debugDescription)
         let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 294"].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 7))
         XCTAssertTrue(target.isHittable)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
         XCTAssertTrue(app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 51"].firstMatch.isHittable)
     }
@@ -89,7 +89,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["downloads-page-number-2"].firstMatch.tap()
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
         app.buttons["offline-download-notification-trigger"].firstMatch.tap()
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 7))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7))
         func visibleButton(_ identifier: String) -> XCUIElement {
@@ -101,7 +101,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         let close = app.buttons["downloads-label-close"].firstMatch
         open.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        back.tap()
+        app.popScene()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 5))
 
@@ -112,18 +112,18 @@ final class FavoritesOfflineUITests: XCTestCase {
         let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 294"].firstMatch
         XCTAssertTrue(target.isHittable)
         target.tap()
-        back.tap()
+        app.popScene()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         XCTAssertTrue(target.isHittable)
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 5))
-        back.tap()
+        app.popScene()
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
     }
 
     @MainActor func testCompletedAndStaleDownloadNotificationsOpenList() {
         for delivery in ["completed", "removed"] {
             let app = launchDownloadNotificationFixture(delivery)
-            let back = app.buttons["scene-back"].firstMatch
+            let back = app.sceneBackButton
             XCTAssertTrue(back.waitForExistence(timeout: 12), app.debugDescription)
             let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
             XCTAssertTrue(indicator.waitForExistence(timeout: 7))
@@ -207,14 +207,14 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.scrollViews["history-wide-grid"].firstMatch.waitForExistence(timeout: 8))
         assertAnchor("Expanded grid must retain the same end of the list")
         last.tap()
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertTrue(title.label.contains("History route item 23"))
         XCUIDevice.shared.orientation = .portrait
-        let back = app.buttons["gallery-detail-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         XCTAssertTrue(title.label.contains("History route item 23"))
-        back.tap()
+        app.popScene()
         assertAnchor("Back from rotated detail must reveal the same record")
         XCTAssertEqual(field.value as? String, "History route item")
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -236,7 +236,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchArguments = ["-gallery_show_progress", "NO"]
         app.launch()
         openSynthetic(app)
-        let read = app.buttons["阅读"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
         let pages = app.buttons["reader-pages"].firstMatch
@@ -338,18 +338,19 @@ final class FavoritesOfflineUITests: XCTestCase {
         waitForHit(last)
         XCTAssertFalse(first.isHittable)
         let anchor = last.frame
-        last.tap()
-        let back = app.buttons["gallery-detail-back"].firstMatch
+        app.tapToPushScene(last)
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
-        let title = app.buttons["gallery-detail-copy-title"].firstMatch
+        let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         XCTAssertTrue(title.label.contains(prefix + "23"), app.debugDescription)
-        back.tap()
+        app.popScene()
         waitForHit(last)
         XCTAssertEqual(last.frame.minY, anchor.minY, accuracy: 5, "Back must retain the list position.")
         if category == nil {
-            XCTAssertEqual(app.textFields.firstMatch.value as? String, "History route item")
+            XCTAssertEqual(app.topScene.textFields.firstMatch.value as? String, "History route item")
         }
-        XCTAssertTrue(thumb.isHittable)
+        // The scroller belongs to the page on top: it re-attaches once the list is uncovered.
+        waitForHit(thumb)
         drag(to: 0.10)
         waitForHit(first)
     }
@@ -409,9 +410,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.frame.width >= 800)
         assertSame(false)
         anchor.tap()
-        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.waitForExistence(timeout: 8))
-        detailBack.tap()
+        app.popScene()
         assertSame(false)
     }
 
@@ -619,7 +620,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         let cover = app.buttons["download-cover-900030000051"].firstMatch
         let local = app.buttons["download-cover--900030000052"].firstMatch
         let readerBack = app.buttons["reader-close"].firstMatch
-        let detailRead = app.buttons["gallery-detail-read"].firstMatch
+        let detailRead = app.topScene.buttons["gallery-detail-read"].firstMatch
         func tapPosition(of element: XCUIElement) {
             XCTAssertTrue(element.isHittable)
             app.coordinate(withNormalizedOffset: .zero)
@@ -632,7 +633,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         tapPosition(of: cover)
         XCTAssertTrue(detailRead.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertFalse(readerBack.exists)
-        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        let detailBack = app.sceneBackButton
         if detailBack.isHittable { detailBack.tap() }
         else { app.navigationBars.firstMatch.buttons.firstMatch.tap() }
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
@@ -726,12 +727,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
 
         app.buttons["offline-download-notification-trigger"].firstMatch.tap()
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7))
         let target = app.scrollViews["downloads-active-grid"].staticTexts["Pagination fixture 294"].firstMatch
         XCTAssertTrue(target.isHittable, app.debugDescription)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
         XCTAssertTrue(completed.isHittable)
 
@@ -748,7 +749,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
     }
 
-    @MainActor func testDownloadPaginationStaysReachableWhenCompactTabsReturn() {
+    @MainActor func testDownloadPaginationStaysReachableAcrossSelectionAndRotation() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -758,24 +759,22 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
         app.launchArguments = ["-download_list_pagination", "YES"]
         app.launch()
-        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
         let next = app.buttons["downloads-page-next"].firstMatch
         let page = app.staticTexts["downloads-page-indicator"].firstMatch
         let size = app.buttons["downloads-page-size"].firstMatch
 
-        func assertControlsAboveTabs() {
-            XCTAssertTrue(tabs.waitForExistence(timeout: 6), app.debugDescription)
+        func assertControlsReachable() {
             XCTAssertTrue(next.waitForExistence(timeout: 6))
             // Compare the real interactive frames, not just tree presence.
-            let clear = NSPredicate { _, _ in
-                next.isHittable && size.isHittable && next.frame.maxY <= tabs.frame.minY + 2
-                    && size.frame.maxY <= tabs.frame.minY + 2
+            let reachable = NSPredicate { _, _ in
+                next.isHittable && size.isHittable && next.frame.maxY <= app.frame.maxY
+                    && size.frame.maxY <= app.frame.maxY
             }
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)],
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: reachable, object: nil)],
                                           timeout: 5), .completed,
-                           "The floating tab strip must not own taps on the pagination footer.")
+                           "The pagination footer must stay on screen and own its taps.")
         }
-        assertControlsAboveTabs()
+        assertControlsReachable()
         size.tap()
         app.buttons["每页 100 本"].firstMatch.tap()
         XCTAssertEqual(page.value as? String, "第 1 / 6 页")
@@ -787,18 +786,17 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["批量操作"].firstMatch.tap()
         let done = app.buttons["downloads-selection-done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5))
-        XCTAssertTrue(tabs.waitForNonExistence(timeout: 6))
         XCTAssertFalse(next.isEnabled)
         done.tap()
-        assertControlsAboveTabs()
+        assertControlsReachable()
         XCTAssertEqual(page.value as? String, "第 2 / 6 页")
 
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(tabs.waitForNonExistence(timeout: 6))
-        XCTAssertTrue(next.isHittable)
+        let landscapeNext = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: next)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscapeNext], timeout: 6), .completed)
         XCTAssertEqual(page.value as? String, "第 2 / 6 页")
         XCUIDevice.shared.orientation = .portrait
-        assertControlsAboveTabs()
+        assertControlsReachable()
         XCTAssertEqual(page.value as? String, "第 2 / 6 页")
         size.tap()
         app.buttons["每页 50 本"].firstMatch.tap()
@@ -925,7 +923,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(all.isSelected)
         all.tap()
         XCTAssertTrue(close.isHittable)
-        custom.tap()
+        app.popScene()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(query.isHittable)
         XCTAssertTrue(other.isHittable)
@@ -1011,10 +1009,13 @@ final class FavoritesOfflineUITests: XCTestCase {
 
     @MainActor private func selectDownloadGroup(_ button: XCUIElement, in app: XCUIApplication, count: Int? = nil) {
         let close = app.buttons["downloads-label-close"].firstMatch
-        let historyTab = app.buttons["历史"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 6))
-        XCTAssertTrue(historyTab.waitForNonExistence(timeout: 4),
-                      "A covered tab must not receive a tap meant for the drawer.")
+        // The drawer's scrim lies over the scene header, so a tap there closes the drawer.
+        let scrim = app.buttons["gallery-right-drawer-scrim"].firstMatch
+        XCTAssertTrue(scrim.waitForExistence(timeout: 4), app.debugDescription)
+        let header = app.sceneDrawerButton.frame
+        XCTAssertTrue(scrim.frame.contains(CGPoint(x: header.midX, y: header.midY)),
+                      "A covered header must not receive a tap meant for the drawer.")
         let drawer = app.collectionViews.allElementsBoundByIndex.last(where: \.isHittable)
         // Stop the drag when the finger lifts, rather than flinging through
         // a reused fixture's many labels and tapping a still-moving row.
@@ -1028,11 +1029,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         if let count { XCTAssertTrue(button.label.hasSuffix(count.formatted()), app.debugDescription) }
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.46, dy: 0.5)).tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6), app.debugDescription)
-        let downloadsTab = app.buttons.matching(
-            NSPredicate(format: "label == %@ AND selected == true", "下载")).firstMatch
-        XCTAssertTrue(downloadsTab.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(historyTab.waitForExistence(timeout: 4))
-        XCTAssertTrue(historyTab.isHittable)
+        XCTAssertTrue(app.buttons["downloads-label-open"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.sceneDrawerButton.waitForExistence(timeout: 4))
     }
 
     @MainActor func testDownloadLabelDeleteConfirmsAndMovesTaskToDefaultWithoutRemovingDownload() {
@@ -1155,7 +1153,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(pinned.label, updated)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
         XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
-        app.buttons["scene-back"].firstMatch.tap()
+        app.popScene()
         let group = app.staticTexts["downloads-current-label"].firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         XCTAssertEqual(group.label, updated)
@@ -1336,9 +1334,6 @@ final class FavoritesOfflineUITests: XCTestCase {
         apply("language:english")
         XCTAssertTrue(wrongNamespace.isHittable)
         XCTAssertFalse(other.exists)
-        let bar = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
-        XCTAssertTrue(bar.isHittable)
-        let barFrame = bar.frame
         let first = chip("character:ice crown")
         XCTAssertTrue(first.isHittable)
         first.tap()
@@ -1350,22 +1345,19 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(wrongNamespace.exists)
         XCTAssertFalse(missingLanguage.exists)
         XCTAssertFalse(other.exists)
-        XCTAssertEqual(bar.frame.midY, barFrame.midY, accuracy: 1)
-        XCTAssertEqual(bar.frame.minX, barFrame.minX, accuracy: 1)
 
         apply("Crown Match")
         XCTAssertFalse(second.exists)
         let secondTag = chip("language:english")
         XCTAssertTrue(secondTag.isHittable)
         secondTag.tap()
-        let tags = app.staticTexts["workspace-tags"].firstMatch
+        let tags = app.topScene.staticTexts["workspace-tags"].firstMatch
         XCTAssertTrue(tags.waitForExistence(timeout: 5))
         XCTAssertTrue(tags.label.contains("language:english"))
         XCTAssertTrue(match.waitForExistence(timeout: 5))
         XCTAssertTrue(app.frame.intersects(match.frame))
         XCTAssertFalse(second.exists)
         XCTAssertTrue(pinned.exists)
-        XCTAssertEqual(bar.frame.midY, barFrame.midY, accuracy: 1)
 
         actionable("downloads-actions").tap()
         let clear = app.buttons["清空当前已完成"].firstMatch
@@ -1383,27 +1375,19 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         XCTAssertTrue(match.exists)
 
-        let back = app.buttons["scene-back"].firstMatch
-        back.tap()
+        let back = app.sceneBackButton
+        app.popScene()
         let current = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                        "downloads-search-current", "Crown Match")).firstMatch
         XCTAssertTrue(current.waitForExistence(timeout: 5))
         XCTAssertTrue(current.isHittable)
         XCTAssertFalse(second.exists)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(wrongNamespace.waitForExistence(timeout: 6))
         XCTAssertTrue(second.exists)
         XCTAssertFalse(other.exists)
         XCTAssertFalse(back.exists)
         XCTAssertEqual(actionable("downloads-search-current").label, "language:english")
-        XCTAssertEqual(bar.frame.minX, barFrame.minX, accuracy: 1)
-    }
-
-    @MainActor private func tab(_ name: String, in app: XCUIApplication) {
-        // Both the floating tab bar and the expanded sidebar are actual production controls.
-        let button = app.buttons[name].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 8), name)
-        button.tap()
     }
 
     @MainActor private func header(_ app: XCUIApplication) -> XCUIElement {
@@ -1411,13 +1395,13 @@ final class FavoritesOfflineUITests: XCTestCase {
     }
 
     @MainActor private func openSynthetic(_ app: XCUIApplication) {
-        let item = app.staticTexts["Synthetic Gallery"].firstMatch
+        let item = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(item.waitForExistence(timeout: 8))
-        item.tap()
+        app.tapToPushScene(item)
     }
 
     @MainActor private func back(_ app: XCUIApplication) {
-        let custom = app.buttons["gallery-detail-back"]
+        let custom = app.sceneBackButton
         let labeled = app.buttons["返回"]
         if custom.waitForExistence(timeout: 2) { custom.tap() }
         else if labeled.exists { labeled.tap() }
@@ -1450,11 +1434,12 @@ final class FavoritesOfflineUITests: XCTestCase {
 
     @MainActor private func checkFlow(cloud: String) {
         let app = launch(cloud: cloud)
-        tab("收藏", in: app)
+        app.openDrawerDestination("favorites")
         let header = header(app)
         XCTAssertTrue(header.waitForExistence(timeout: 8))
         let emptyY = header.frame.minY
-        tab("首页", in: app)
+        // Favorites was pushed over Home, the root scene.
+        app.popToRootScene()
         openSynthetic(app)
         let heart = app.buttons["gallery-detail-favorite"]
         XCTAssertTrue(heart.waitForExistence(timeout: 8))
@@ -1462,7 +1447,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         heart.tap()
         expectSelection(true, heart: heart)
         back(app)
-        tab("收藏", in: app)
+        app.openDrawerDestination("favorites")
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
         if cloud == "one" {
@@ -1484,11 +1469,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         back(app)
         XCTAssertTrue(localRow.waitForNonExistence(timeout: 5))
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
-        tab("历史", in: app)
+        app.openDrawerDestination("history")
         XCTAssertTrue(app.staticTexts["历史"].waitForExistence(timeout: 6))
-        tab("下载", in: app)
+        app.openDrawerDestination("downloads")
         XCTAssertTrue(app.staticTexts["下载"].firstMatch.waitForExistence(timeout: 6))
-        tab("收藏", in: app)
+        // The open Favorites scene is brought back rather than pushed again.
+        app.openDrawerDestination("favorites")
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
     }
 
@@ -1514,26 +1500,27 @@ final class FavoritesOfflineUITests: XCTestCase {
             app.buttons["重置全部阅读进度"].firstMatch.tap()
             XCTAssertTrue(app.buttons["重置"].firstMatch.waitForExistence(timeout: 5))
         }
-        tab("下载", in: app)
+        app.openDrawerDestination("downloads")
         showResetConfirmation()
         let cancel = app.buttons["取消"].firstMatch
         if cancel.isHittable { cancel.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.2)).tap() }
         XCTAssertTrue(app.buttons["重置"].firstMatch.waitForNonExistence(timeout: 5))
-        tab("首页", in: app)
+        // Downloads was pushed over Home; popping it shows the same mounted Home list.
+        app.popToRootScene()
         XCTAssertTrue(oldPage.exists)
 
-        tab("下载", in: app)
+        app.openDrawerDestination("downloads")
         showResetConfirmation()
         app.buttons["重置"].firstMatch.tap()
-        tab("首页", in: app)
+        app.popToRootScene()
         XCTAssertTrue(resume.exists, "Resetting downloaded pages must keep the recent gallery.")
         XCTAssertTrue(oldPage.waitForNonExistence(timeout: 6))
-        tab("历史", in: app)
+        app.openDrawerDestination("history")
         XCTAssertTrue(app.collectionViews["history-compact-list"].firstMatch.staticTexts["Progress reset fixture"]
             .firstMatch.waitForExistence(timeout: 6))
 
-        tab("下载", in: app)
+        app.openDrawerDestination("downloads")
         app.buttons["downloads-search-open"].firstMatch.tap()
         let query = app.textFields["downloads-search-field"].firstMatch
         XCTAssertTrue(query.waitForExistence(timeout: 5))
@@ -1568,7 +1555,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         // A passive open and close must not recreate the reset resume key.
         app.buttons["reader-close"].tap()
         XCTAssertTrue(app.buttons["reader-close"].waitForNonExistence(timeout: 6))
-        tab("首页", in: app)
+        app.popToRootScene()
         XCTAssertTrue(resume.waitForExistence(timeout: 5))
         XCTAssertFalse(resume.label.contains("1 / 3 页"))
         XCTAssertFalse(resume.staticTexts["1 / 3 页 · 33%"].exists)
@@ -1580,9 +1567,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = launch(cloud: "empty", importID: importID, nativePicker: nativePicker, reimportResume: clearResume)
         XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
-        tab("收藏", in: app)
+        // Home is the root scene; Favorites and History are pushed over it and stay mounted.
+        app.openDrawerDestination("favorites")
         XCTAssertTrue(header(app).waitForExistence(timeout: 8))
-        tab("历史", in: app)
+        app.openDrawerDestination("history")
         XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
         if clearResume {
             app.buttons["清空"].firstMatch.tap()
@@ -1590,18 +1578,14 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(sheet.waitForExistence(timeout: 5))
             sheet.buttons["清空"].tap()
             XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 6))
-            tab("首页", in: app)
+            app.popToRootScene()
             XCTAssertTrue(app.buttons["home-continue-reading"].firstMatch.waitForNonExistence(timeout: 6))
         }
         func openImportSettings() -> XCUIElement {
-            tab("我的", in: app)
-            let entry = app.buttons["settings-favorites-entry"].firstMatch
-            for _ in 0..<3 where !entry.isHittable { app.swipeUp() }
-            XCTAssertTrue(entry.isHittable)
-            entry.tap()
+            // The import control is in the 收藏 section of Settings > EH.
+            app.openSettingsPage("eh")
             let button = app.buttons["settings-android-library-import"].firstMatch
-            if !button.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Missing import control") }
-            XCTAssertTrue(button.isHittable)
+            app.scrollUntilHittable(button, maxSwipes: 12)
             return button
         }
 
@@ -1634,6 +1618,7 @@ final class FavoritesOfflineUITests: XCTestCase {
                 attachHierarchy(app, note: "Missing settings Back after import")
                 XCTFail("Missing settings Back after import")
             }
+            app.closeSettings()
         }
 
         let importButton = openImportSettings()
@@ -1647,7 +1632,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertFalse(app.alerts["导入完成"].exists)
             if verifyPersistence {
                 leaveImportSettings()
-                tab("历史", in: app)
+                app.openDrawerDestination("history")
                 XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 6),
                               "Cancelling preview must not commit imported rows.")
                 selectFile(using: openImportSettings())
@@ -1662,11 +1647,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(success.exists)
         success.buttons["好"].tap()
         leaveImportSettings()
-        tab("收藏", in: app)
+        app.openDrawerDestination("favorites")
         let importedFavorite = app.staticTexts["Imported favorite fixture"].firstMatch
         XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "收藏")).firstMatch.exists)
-        tab("历史", in: app)
+        XCTAssertTrue(header(app).exists)
+        app.openDrawerDestination("history")
         let historyList = app.collectionViews["history-compact-list"].firstMatch
         let importedRead = historyList.staticTexts["Imported reading 54"].firstMatch
         if !clearResume {
@@ -1679,11 +1664,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
         XCTAssertTrue(importedRead.waitForExistence(timeout: 8), app.debugDescription)
         if !clearResume { app.buttons["取消"].firstMatch.tap() }
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "历史")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["历史"].firstMatch.exists)
         if clearResume {
             XCTAssertTrue(app.staticTexts["Reimported previous reading"].firstMatch.exists)
         }
-        tab("首页", in: app)
+        app.popToRootScene()
         if clearResume {
             XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertFalse(app.buttons["home-continue-reading"].firstMatch.exists)
@@ -1700,9 +1685,9 @@ final class FavoritesOfflineUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertFalse(app.buttons["home-continue-reading"].firstMatch.exists)
-            tab("收藏", in: app)
+            app.openDrawerDestination("favorites")
             XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
-            tab("历史", in: app)
+            app.openDrawerDestination("history")
             XCTAssertTrue(importedRead.waitForExistence(timeout: 8))
             selectFile(using: openImportSettings())
             XCTAssertTrue(preview.waitForExistence(timeout: 8))
@@ -1864,9 +1849,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         submit("offlinehome")
         XCTAssertTrue(app.staticTexts["Synthetic home search result"].firstMatch.waitForExistence(timeout: 8))
 
-        let popular = app.buttons["热门"].firstMatch
-        XCTAssertTrue(popular.waitForExistence(timeout: 5))
-        popular.tap()
+        app.openDrawerDestination("popular")
         XCTAssertTrue(app.staticTexts["Synthetic popular launch"].firstMatch.waitForExistence(timeout: 8))
         submit("offlinepopular")
         XCTAssertTrue(app.staticTexts["Synthetic popular search result"].firstMatch.waitForExistence(timeout: 8))
@@ -1884,10 +1867,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         tag.tap()
         // The matching record is in local history, not a remote lookup.
         XCTAssertTrue(result.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["历史"].firstMatch.isHittable)
-        let workspaceBack = app.buttons["scene-back"].firstMatch
+        XCTAssertTrue(app.topScene.staticTexts["历史"].firstMatch.isHittable)
+        let workspaceBack = app.sceneBackButton
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
-        workspaceBack.tap()
+        app.popScene()
         XCTAssertTrue(tag.waitForExistence(timeout: 8))
         back(app)
         XCTAssertTrue(historyItem.waitForExistence(timeout: 8))
@@ -1920,7 +1903,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
         detailTag.tap()
 
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         let matches = app.collectionViews.matching(identifier: "history-compact-list").allElementsBoundByIndex
         guard let scope = matches.last else { return XCTFail("Missing filtered history list") }
@@ -1937,7 +1920,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         remove.tap()
         XCTAssertTrue(other.waitForNonExistence(timeout: 5))
         XCTAssertTrue(tapped.exists)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
         self.back(app)
         XCTAssertTrue(item.waitForExistence(timeout: 8))
@@ -2018,9 +2001,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
         detailTag.tap()
 
-        let workspaceBack = app.buttons["scene-back"].firstMatch
+        let workspaceBack = app.sceneBackButton
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
-        let other = app.staticTexts["Synthetic history tag result"].firstMatch
+        let other = app.topScene.staticTexts["Synthetic history tag result"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 8))
         app.buttons["history-workspace-search-toggle"].firstMatch.tap()
         let childField = app.textFields.matching(identifier: "history-search-field").allElementsBoundByIndex
@@ -2032,7 +2015,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(other.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["无匹配记录"].firstMatch.waitForExistence(timeout: 6))
 
-        workspaceBack.tap()
+        app.popScene()
         XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
         back(app)
         XCTAssertTrue(item.waitForExistence(timeout: 8), "Child cleanup must preserve other parent rows.")
@@ -2161,31 +2144,23 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Incorrect favorites request"].exists)
         XCTAssertFalse(app.staticTexts["Unexpected global workspace request"].exists)
         XCTAssertEqual(app.buttons["favorites-applied-query"].firstMatch.value as? String, "fixture-child-query")
-        app.buttons["scene-back"].firstMatch.tap()
+        app.popScene()
         XCTAssertTrue(parent.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["favorites-applied-query"].firstMatch.exists)
     }
 
-    @MainActor func testCloudTagWorkspacesKeepScopeAndDoNotMoveTabBar() {
+    @MainActor func testCloudTagWorkspacesKeepScopeAcrossDrawerVisit() {
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
         chooseCategory(0, in: app)
         let source = app.staticTexts["Workspace cloud origin"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 8))
         let firstTag = app.buttons["fixture first"].firstMatch
         XCTAssertTrue(firstTag.waitForExistence(timeout: 8))
-        let tabBar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs").firstMatch
-        let compact = tabBar.exists
-        let originalFrame = compact ? tabBar.frame : .zero
         firstTag.tap()
         let layer1 = app.staticTexts["Workspace cloud first layer"].firstMatch
         XCTAssertTrue(layer1.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["favorites-slot-0"].firstMatch.isHittable, "The workspace keeps the native Favorites category controls.")
         XCTAssertFalse(app.staticTexts["Unexpected global workspace request"].exists)
-        if compact {
-            XCTAssertTrue(tabBar.exists)
-            XCTAssertEqual(tabBar.frame.minX, originalFrame.minX, accuracy: 1)
-            XCTAssertEqual(tabBar.frame.midY, originalFrame.midY, accuracy: 1)
-        }
         // The root is still mounted under this workspace. Its same-named
         // chip can be reported hittable even at a different on-screen point.
         let firstLayerCard = app.cells.containing(.staticText, identifier: "Workspace cloud first layer").firstMatch
@@ -2194,26 +2169,30 @@ final class FavoritesOfflineUITests: XCTestCase {
         layer2Tag.tap()
         let layer2 = app.staticTexts["Workspace narrowed both tags"].firstMatch
         XCTAssertTrue(layer2.waitForExistence(timeout: 8), app.debugDescription)
-        if compact {
-            tab("历史", in: app)
-            XCTAssertTrue(app.staticTexts["历史"].firstMatch.waitForExistence(timeout: 8))
-            tab("收藏", in: app)
-            XCTAssertTrue(layer2.waitForExistence(timeout: 8))
-        }
-        let workspaceBackButtons = app.buttons.matching(identifier: "scene-back")
+        // History is pushed over the workspace stack; Back returns to the same top workspace.
+        app.openDrawerDestination("history")
+        XCTAssertTrue(app.staticTexts["历史"].firstMatch.waitForExistence(timeout: 8))
+        let historyBack = app.sceneBackButton
+        XCTAssertTrue(historyBack.waitForExistence(timeout: 5))
+        app.popScene()
+        XCTAssertTrue(layer2.waitForExistence(timeout: 8))
+        let workspaceBackButtons = app.topScene.buttons.matching(identifier: "scene-back")
         let workspaceBack = workspaceBackButtons.firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
         XCTAssertEqual(workspaceBackButtons.count, 1, "A suspended workspace must not advertise Back in accessibility.")
         XCTAssertTrue(workspaceBack.isHittable)
-        let depth = app.staticTexts["workspace-depth"].firstMatch
-        XCTAssertEqual(depth.label, "工作区第 3 层")
+        // iOS scenes carry no depth counter (Android has none): the stack's covered layers tell it.
+        let covered = app.descendants(matching: .any).matching(identifier: "scene-covered")
+        XCTAssertEqual(covered.count, 2, "Favorites and the first workspace stay under the top one.")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.018, dy: 0.51))
         let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.51))
         let long = app.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.51))
         start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.35)
-        XCTAssertEqual(depth.label, "工作区第 3 层", "An incomplete edge swipe must retain the top workspace.")
+        app.waitForSceneToSettle()
+        XCTAssertEqual(covered.count, 2, "An incomplete edge swipe must retain the top workspace.")
+        XCTAssertTrue(layer2.exists)
         start.press(forDuration: 0.05, thenDragTo: long, withVelocity: .fast, thenHoldForDuration: 0)
-        let parentDepth = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "工作区第 2 层"), object: depth)
+        let parentDepth = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in covered.count == 1 }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [parentDepth], timeout: 8), .completed,
                        "Edge Back must pop exactly one workspace.")
         XCTAssertTrue(layer1.waitForExistence(timeout: 8))
@@ -2221,7 +2200,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         if !cursor.exists { app.swipeUp() }
         XCTAssertTrue(cursor.waitForExistence(timeout: 8))
         XCTAssertEqual(workspaceBackButtons.count, 1)
-        workspaceBack.tap()
+        app.popScene()
         XCTAssertTrue(source.waitForExistence(timeout: 8))
         XCTAssertFalse(workspaceBack.exists)
         let opening = app.buttons["favorites-category-open"].firstMatch
@@ -2232,13 +2211,15 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["favorites-category-close"].firstMatch.tap()
     }
 
-    @MainActor func testCloudFavoriteSelectionUsesItsActionsInsteadOfTabSwitching() {
+    @MainActor func testCloudFavoriteSelectionLocksDrawerNavigation() {
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
         chooseCategory(0, in: app)
         let item = app.staticTexts["Workspace cloud origin"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 8))
-        let tabBar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs").firstMatch
-        guard tabBar.exists else { return }
+        // Android locks the navigation drawer while a list is in choice mode.
+        let menu = app.buttons["scene-drawer"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        XCTAssertTrue(menu.isEnabled)
         let actions = app.buttons["cloud-favorite-actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 8))
         actions.tap()
@@ -2248,10 +2229,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         let done = app.buttons["favorites-selection-done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["favorites-category-open"].firstMatch.isEnabled)
-        XCTAssertTrue(tabBar.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(menu.isEnabled)
         XCTAssertTrue(app.buttons["全选"].firstMatch.isHittable)
         done.tap()
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(menu.isEnabled)
     }
 
     @MainActor func testCloudFavoriteBatchSelectionSuppressesSingleRowGestures() {
@@ -2332,12 +2314,14 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(item.isHittable)
     }
 
-    @MainActor func testLocalFavoriteSelectionReplacesFloatingNavigation() {
+    @MainActor func testLocalFavoriteSelectionLocksDrawerNavigation() {
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
         chooseCategory(-2, in: app)
         XCTAssertTrue(app.staticTexts["Workspace local favorite"].firstMatch.waitForExistence(timeout: 8))
-        let tabBar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs").firstMatch
-        guard tabBar.exists else { return }
+        // Android locks the navigation drawer while a list is in choice mode.
+        let menu = app.buttons["scene-drawer"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        XCTAssertTrue(menu.isEnabled)
         let actions = app.buttons["local-favorite-actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 8))
         actions.tap()
@@ -2347,10 +2331,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         let done = app.buttons["favorites-selection-done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["favorites-category-open"].firstMatch.isEnabled)
-        XCTAssertTrue(tabBar.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(menu.isEnabled)
         XCTAssertTrue(app.buttons["全选"].firstMatch.isHittable)
         done.tap()
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(menu.isEnabled)
     }
 
     @MainActor func testLocalFavoriteBatchNamesRetainedConflictAndPreservesSelection() {
@@ -2407,12 +2392,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(batch.waitForExistence(timeout: 8), "Both selected galleries must still be selected.")
     }
 
-    @MainActor func testDownloadSelectionReplacesTabsAndDoesNotPauseCompletedItem() {
+    @MainActor func testDownloadSelectionDoesNotPauseCompletedItem() {
         let app = launch(cloud: "empty", launchPage: 4, localReader: true, downloadSort: true)
         let completed = app.staticTexts["Sort Fixture Zebra"].firstMatch
         XCTAssertTrue(completed.waitForExistence(timeout: 8))
-        let tabBar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs").firstMatch
-        guard tabBar.exists else { return }
         let actions = app.buttons["downloads-actions"].firstMatch
         XCTAssertTrue(actions.waitForExistence(timeout: 8))
         actions.tap()
@@ -2421,12 +2404,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         select.tap()
         let done = app.buttons["downloads-selection-done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 8))
-        XCTAssertTrue(tabBar.waitForNonExistence(timeout: 6))
         completed.tap()
         XCTAssertFalse(app.buttons["暂停"].firstMatch.isEnabled)
         XCTAssertFalse(app.buttons["开始"].firstMatch.isEnabled)
         done.tap()
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 8))
     }
 
     @MainActor func testDownloadBatchSelectionSuppressesCompletedRowContextMenu() {
@@ -2548,8 +2530,6 @@ final class FavoritesOfflineUITests: XCTestCase {
         let airDrop = app.buttons["download-row-airdrop"].firstMatch
         let cancel = app.buttons["downloads-cancel-archive"].firstMatch
         let activity = app.otherElements["ActivityListView"].firstMatch
-        let home = app.buttons["首页"].firstMatch
-        let downloads = app.buttons["下载"].firstMatch
 
         func begin() {
             XCTAssertTrue(completed.waitForExistence(timeout: 6), app.debugDescription)
@@ -2564,11 +2544,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(completed.isHittable)
 
         begin()
-        XCTAssertTrue(home.isHittable)
-        home.tap()
+        // Leave Downloads while it packs: Home replaces the scene stack (Android startSceneFirstly).
+        app.openDrawerDestination("home")
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 3))
         XCTAssertFalse(activity.waitForExistence(timeout: 6.5))
-        downloads.tap()
+        app.openDrawerDestination("downloads")
 
         begin()
         XCTAssertTrue(activity.waitForExistence(timeout: 10), app.debugDescription)
@@ -2739,13 +2719,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(target.waitForNonExistence(timeout: 6))
         XCTAssertTrue(other.isHittable)
 
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 6))
-        profile.tap()
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
-        XCTAssertTrue(entry.isHittable, app.debugDescription)
-        entry.tap()
+        app.openSettingsPage("downloads")
         let restore = app.buttons["恢复下载项目"].firstMatch
         for _ in 0..<7 where !restore.isHittable { app.swipeUp() }
         XCTAssertTrue(restore.isHittable, app.debugDescription)
@@ -2754,9 +2728,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 6), app.debugDescription)
 
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let tabs = app.buttons.matching(NSPredicate(format: "label == %@", "下载")).allElementsBoundByIndex
-        let downloads = try XCTUnwrap(tabs.last(where: { $0.isHittable && $0.frame.midY > app.frame.maxY * 0.83 }))
-        downloads.tap()
+        // Settings covered Downloads, the launch page, which stayed mounted.
+        app.closeSettings()
         XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
         target.tap()
         let drawn = NSPredicate { _, _ in
@@ -2839,9 +2812,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["批量操作"].firstMatch.tap()
         let bar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
         let delete = bar.buttons["删除"].firstMatch
-        let historyTab = app.buttons["历史"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 6))
-        XCTAssertFalse(historyTab.isHittable)
         first.tap()
         second.tap()
 
@@ -2863,8 +2834,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(second.waitForNonExistence(timeout: 8))
         XCTAssertTrue(keep.isHittable)
         XCTAssertTrue(bar.waitForNonExistence(timeout: 6))
-        XCTAssertTrue(historyTab.waitForExistence(timeout: 6))
-        XCTAssertTrue(historyTab.isHittable)
+        XCTAssertTrue(app.sceneDrawerButton.waitForExistence(timeout: 6))
 
         app.terminate()
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_BATCH_REOPEN"] = "1"
@@ -2964,7 +2934,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     // Run only on a dedicated offline simulator with no non-fixture downloads.
     @MainActor func testClearFinishedDownloadsRequiresDestructiveConfirmation() {
         let app = launch(cloud: "empty", localReader: true, clearFinished: true)
-        tab("下载", in: app)
+        app.openDrawerDestination("downloads")
         let completed = app.staticTexts["Synthetic cleared download"].firstMatch
         let paused = app.staticTexts["Synthetic preserved download"].firstMatch
         XCTAssertTrue(completed.waitForExistence(timeout: 8))
@@ -3000,7 +2970,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testDownloadCategoryAndTitleOrderScopeSelectAll() {
         continueAfterFailure = false
         let app = launch(cloud: "empty", localReader: true, downloadSort: true)
-        tab("下载", in: app)
+        app.openDrawerDestination("downloads")
         let zebra = app.staticTexts["Sort Fixture Zebra"].firstMatch
         let apple = app.staticTexts["Sort Fixture Apple"].firstMatch
         XCTAssertTrue(zebra.waitForExistence(timeout: 8))
@@ -3054,7 +3024,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testDownloadedReaderPageJumpAndReopenRetainsProgress() {
         let app = launch(cloud: "empty", localReader: true)
         openSynthetic(app)
-        let read = app.buttons["阅读"].firstMatch
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
 

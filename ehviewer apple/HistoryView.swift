@@ -24,7 +24,8 @@ struct HistoryView: View {
     @State private var gridAnchor: Int64?
     @State private var reflowPosition = LibraryReflowPosition()
     @State private var pendingReflow: LibraryReflowPosition.Restoration?
-    @State private var wideDestination: WorkspaceGalleryDestination?
+    /// The gallery a wide card or (in the shell) a row opened.
+    @State private var openedGallery: WorkspaceGalleryDestination?
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
     @State private var vm = HistoryViewModel()
@@ -43,6 +44,18 @@ struct HistoryView: View {
 
     /// 被推入父导航栈时，不创建自己的 NavigationStack，避免嵌套
     private var isPushed: Bool = false
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
+
+    /// In the iOS shell detail opens as a scene page (docs/ios-shell-architecture.md).
+    private var opensScenes: Bool {
+        #if os(iOS)
+        sceneNavigation != nil
+        #else
+        false
+        #endif
+    }
 
     init(isPushed: Bool = false, workspaceRoute: TagWorkspaceRoute? = nil) {
         self.isPushed = isPushed
@@ -51,7 +64,7 @@ struct HistoryView: View {
 
     var body: some View {
         Group {
-            if isPushed {
+            if isPushed || opensScenes {
                 historyInnerContent
             } else {
                 NavigationStack {
@@ -148,7 +161,7 @@ struct HistoryView: View {
                 }
                 paneWidth = width
             }
-            .navigationDestination(item: $wideDestination) { $0.view() }
+            .ehGalleryDestination(item: $openedGallery)
             #endif
             .confirmationDialog(clearTitle, isPresented: Binding(
                 get: { pendingClear != nil },
@@ -302,12 +315,16 @@ struct HistoryView: View {
                                 }
                                 .buttonStyle(.plain)
                             } else {
+                                let destination = WorkspaceGalleryDestination(gallery: gallery, origin: origin,
+                                    route: route, extra: searchText, filters: filters)
                                 ZStack {
-                                    NavigationLink(value: WorkspaceGalleryDestination(gallery: gallery, origin: origin,
-                                        route: route, extra: searchText, filters: filters)) { EmptyView() }
-                                        .opacity(0)
+                                    if !opensScenes {
+                                        NavigationLink(value: destination) { EmptyView() }
+                                            .opacity(0)
+                                    }
                                     historyRow(record, gallery: gallery, local: false, showsUploader: false, tagTap: tagTap)
                                 }
+                                .ehOpenOnTap(enabled: opensScenes) { openSceneRow(destination) }
                             }
                         }
                         .overlay(alignment: .bottom) { EhHairline() }
@@ -360,9 +377,15 @@ struct HistoryView: View {
 
     private func openWideRecord(_ record: HistoryRecord, destination: WorkspaceGalleryDestination, local: Bool) {
         if local { resumeReading(record) }
-        else { wideDestination = destination }
+        else { openedGallery = destination }
     }
     #endif
+
+    private func openSceneRow(_ destination: WorkspaceGalleryDestination) {
+        #if os(iOS)
+        openedGallery = destination
+        #endif
+    }
 
     private func historyRow(_ record: HistoryRecord, gallery: GalleryInfo, local: Bool,
                             showsUploader: Bool, tagTap: ((String) -> Void)?) -> some View {

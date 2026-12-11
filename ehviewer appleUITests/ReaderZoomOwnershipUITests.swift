@@ -10,10 +10,10 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1"
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
 
@@ -55,10 +55,10 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
 
@@ -210,10 +210,10 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         XCTAssertTrue(close.isHittable)
         close.tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 6))
-        let detailBack = app.buttons["gallery-detail-back"]
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.isHittable)
-        detailBack.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.isHittable)
+        app.popScene()
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").isHittable)
     }
 
     @MainActor func testTabletLegacyVerticalPinchEndsBeforeFreshBidirectionalDrag() throws {
@@ -316,10 +316,10 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
         app.launchEnvironment["EH_FIXTURE_HORIZONTAL_TALL_PAN"] = "1"
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
         let first = app.staticTexts["reader-zoom-page-1"]
@@ -393,10 +393,10 @@ final class ReaderZoomOwnershipUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_VERTICAL_GESTURES"] = "1"
         if legacy { app.launchEnvironment["EH_FIXTURE_LEGACY_READER_GESTURES"] = "1" }
         app.launch()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        row.tap()
-        let read = app.buttons["gallery-detail-read"].firstMatch
+        app.tapToPushScene(row)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8))
         read.tap()
         XCTAssertTrue(app.staticTexts["Fixture vertical zoom"].waitForExistence(timeout: 8))

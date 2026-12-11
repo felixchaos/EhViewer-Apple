@@ -60,6 +60,8 @@ struct MainTabView: View {
     private let notificationInbox = DownloadNotificationInbox.shared
     @State private var notificationWindow = WorkspaceNativeWindowSource()
     @State private var downloadSetup: DownloadSetupRequest?
+    /// Scene slides in flight (push, pop). See `ehSceneIsSettled`.
+    @State private var sceneMotions = 0
     #if os(iOS)
     @State private var directReader: ReaderLaunch?
     @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
@@ -139,7 +141,9 @@ struct MainTabView: View {
                     }
                     .accessibilityIdentifier("offline-download-notification-trigger")
                 }
-                if EhOfflineUIFixture.drawerAccounts {
+                // Only over the open drawer, where tests switch accounts: elsewhere these
+                // would sit on the trailing actions of every page header.
+                if EhOfflineUIFixture.drawerAccounts && navigation.isDrawerPresented {
                     VStack {
                         Button("测试 A") { EhOfflineUIFixture.switchDrawerMember("970021") }
                         Button("测试 B") { EhOfflineUIFixture.switchDrawerMember("970022") }
@@ -274,6 +278,11 @@ struct MainTabView: View {
                     .allowsHitTesting(current && downloadSetup == nil && !isDirectReaderPresented)
                     .accessibilityElement(children: .contain)
                     .accessibilityHidden(!current || downloadSetup != nil || isDirectReaderPresented)
+                    // Names the scene's place in the stack. XCTest lists accessibility-hidden
+                    // SwiftUI elements, so UI tests find the top scene by this, not by visibility.
+                    // A shell-wide surface (download editor, direct reader) covers the top scene too.
+                    .accessibilityIdentifier(current && downloadSetup == nil && !isDirectReaderPresented
+                                             ? "scene-top" : "scene-covered")
                     .ehSuspendTabBarDriver(!current)
                     .environment(\.ehWorkspaceIsActive, current)
                     #if os(macOS)
@@ -283,12 +292,17 @@ struct MainTabView: View {
                     #endif
                     .environment(\.galleryViewportSize, geometry.size)
                     #if os(iOS)
+                    .environment(\.ehSceneIsSettled, sceneMotions == 0)
                     .environment(\.ehSceneChrome, EhSceneChrome(
                         isPushed: navigation.layers.first?.id != workspace.id,
                         canGoBack: current && workspace.hasBackAction,
                         goBack: popWorkspace,
                         openDrawer: openDrawer,
                         scopeTags: workspace.route?.tags ?? []))
+                    .environment(\.ehSceneNavigation, EhSceneNavigation { page in
+                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
+                        moveScenes { navigation.push(page) }
+                    })
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
@@ -530,7 +544,7 @@ struct MainTabView: View {
     private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
         Button {
             // The Android drawer leaves the current route and drawer intact on reselect.
-            guard active.navigation.sidebarSelection != tab else { return }
+            guard active.page != nil || active.navigation.sidebarSelection != tab else { return }
             if tab == .settings {
                 isDrawerSettingsPresented = true
             } else if tab.isAndroidDrawerRoot {
@@ -598,7 +612,7 @@ struct MainTabView: View {
             return
         }
         #endif
-        transition { _ = navigation.commitBack(target) }
+        moveScenes { _ = navigation.commitBack(target) }
     }
 
     private func push(_ route: TagWorkspaceRoute) {
@@ -607,10 +621,24 @@ struct MainTabView: View {
             return
         }
         let departing = active.id
-        withAnimation(.easeInOut(duration: 0.28), completionCriteria: .logicallyComplete) {
+        sceneMotions += 1
+        withAnimation(.easeInOut(duration: 0.28), completionCriteria: .removed) {
             navigation.push(route, keepingDepartureVisible: true)
         } completion: {
             navigation.finishTransition(from: departing)
+            sceneMotions -= 1
+        }
+    }
+
+    /// A push or pop slide. Scenes are settled again once every slide, removals included, ends.
+    private func moveScenes(_ action: () -> Void) {
+        if reduceMotion {
+            action()
+            return
+        }
+        sceneMotions += 1
+        withAnimation(.easeInOut(duration: 0.28), completionCriteria: .removed, action) {
+            sceneMotions -= 1
         }
     }
 
@@ -666,8 +694,9 @@ private struct MainTabWorkspace: View {
     let canDeliverClipboard: () -> Bool
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @State private var isBatchSelecting = false
-    /// 剪贴板打开画廊 (iOS sheet 展示)
-    @State private var clipboardGallery: GalleryInfo?
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
     #if os(macOS)
     @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
     @State private var selectedGalleries: [Tab: GalleryInfo] = [:]
@@ -689,7 +718,7 @@ private struct MainTabWorkspace: View {
     #endif
 
     private var acceptedClipboard: WindowClipboardInbox.Request? {
-        guard workspaceIsActive, canDeliverClipboard(), !isBatchSelecting, clipboardGallery == nil else { return nil }
+        guard workspaceIsActive, canDeliverClipboard(), !isBatchSelecting else { return nil }
         return clipboardInbox?.pending
     }
 
@@ -699,7 +728,8 @@ private struct MainTabWorkspace: View {
         selectedGalleryOrigins[selectedTab] = nil
         selectedGalleries[selectedTab] = gallery
         #else
-        clipboardGallery = gallery
+        // A copied gallery link opens as a detail scene, like any other detail.
+        sceneNavigation?.openGallery(WorkspaceGalleryDestination(gallery: gallery, origin: .browse))
         #endif
     }
 
@@ -757,7 +787,9 @@ private struct MainTabWorkspace: View {
         // no retained hidden tabs, no shell header. The page draws its header.
         Group {
             VStack(spacing: 0) {
-                tabContent(selectedTab)
+                Group {
+                    if let page = workspace.page { page.make() } else { tabContent(selectedTab) }
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .environment(\.ehWorkspaceIsActive, workspaceIsActive)
                     .ehTabBarDriver(active: true)
@@ -766,29 +798,14 @@ private struct MainTabWorkspace: View {
                     .onPreferenceChange(EhWorkspaceLocalBackKey.self) { workspace.hasLocalBack = $0 }
                     .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
             }
-            .allowsHitTesting(clipboardGallery == nil)
-            .accessibilityHidden(clipboardGallery != nil)
-            .ehSuspendTabBarDriver(clipboardGallery != nil)
-            .overlay {
-                if let gallery = clipboardGallery {
-                    NavigationStack {
-                        GalleryDetailView(gallery: gallery)
-                            .id(gallery.gid)
-                            .overlay(alignment: .topTrailing) {
-                                Button("关闭") { clipboardGallery = nil }
-                                    .padding(12)
-                            }
-                            .ehWorkspaceGalleryDestination()
-                    }
-                    .background(appearance.windowBackground)
-                }
-            }
         }
         // 全局强调色：链接、开关、选中态一次性统一到琥珀，
         // 不必逐个视图替换散落的 .blue / .accentColor
         .tint(EhColor.accent)
-        .onPreferenceChange(EhHidesTabBarKey.self) { nestedNavigation = $0 }
-        .onChange(of: !nestedNavigation && !isBatchSelecting && clipboardGallery == nil,
+        // A page still pushing inside its own NavigationStack (Profile) owns Back until it
+        // returns. Scene pages have no inner stack, so their own signal never applies.
+        .onPreferenceChange(EhHidesTabBarKey.self) { nestedNavigation = workspace.page == nil && $0 }
+        .onChange(of: !nestedNavigation && !isBatchSelecting,
                   initial: true) { _, canGoBack in workspace.canGoBack = canGoBack }
         .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
         #endif
@@ -946,3 +963,4 @@ extension MainTab {
 #Preview {
     MainTabView()
 }
+

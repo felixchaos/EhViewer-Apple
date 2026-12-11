@@ -515,7 +515,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertNotEqual(member.value as? String, "970021")
         let back = app.navigationBars["Cookie 登录"].buttons.firstMatch
         XCTAssertTrue(back.exists)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(route.waitForExistence(timeout: 6))
         app.buttons["account-login-close"].firstMatch.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 6))
@@ -848,11 +848,11 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(h0.frame.minX, h1.frame.minX, accuracy: 3)
         h0.tap()
         let cover = app.buttons["gallery-detail-open-cover"].firstMatch
-        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
         let originalCoverWidth = cover.frame.width
         XCTAssertGreaterThanOrEqual(originalCoverWidth, 155, "Legacy large cover remains selected.")
-        detailBack.tap()
+        app.popScene()
 
         try selectDrawerDestination("settings", in: app)
         app.buttons["drawer-settings-eh"].firstMatch.tap()
@@ -940,10 +940,10 @@ final class TabletSidebarUITests: XCTestCase {
 
         let anchor = title(1).frame
         title(1).tap()
-        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.buttons["gallery-detail-copy-title"].firstMatch.label.contains("fixture 1"))
-        detailBack.tap()
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-copy-title"].firstMatch.label.contains("fixture 1"))
+        app.popScene()
         XCTAssertTrue(title(1).isHittable)
         XCTAssertEqual(title(1).frame.minX, anchor.minX, accuracy: 3)
         XCTAssertEqual(title(1).frame.minY, anchor.minY, accuracy: 3)
@@ -991,7 +991,7 @@ final class TabletSidebarUITests: XCTestCase {
         let scrolled = laterCard.frame
         laterCard.tap()
         XCTAssertTrue(detailBack.waitForExistence(timeout: 8))
-        detailBack.tap()
+        app.popScene()
         XCTAssertTrue(laterCard.isHittable)
         XCTAssertEqual(laterCard.frame.minY, scrolled.minY, accuracy: 4)
         XCTAssertFalse(title(0).isHittable)
@@ -1011,10 +1011,8 @@ final class TabletSidebarUITests: XCTestCase {
 
         let menu = app.buttons["scene-drawer"].firstMatch
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
-        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
         let first = app.staticTexts["Resume list filler 0"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 8))
-        XCTAssertFalse(tabs.exists, "Android EhViewer has no bottom tab bar.")
         let scrollStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77))
         let scrollEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
         scrollStart.press(forDuration: 0.1, thenDragTo: scrollEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
@@ -1059,7 +1057,6 @@ final class TabletSidebarUITests: XCTestCase {
         batch.tap()
         let bar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        XCTAssertFalse(tabs.exists)
         let zebra = app.staticTexts["Sort Fixture Zebra"].firstMatch
         XCTAssertTrue(zebra.waitForExistence(timeout: 5))
         zebra.tap()
@@ -1067,13 +1064,12 @@ final class TabletSidebarUITests: XCTestCase {
         bar.buttons["完成"].firstMatch.tap()
         XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
 
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 5))
-        back.tap()
+        app.popScene()
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
-        XCTAssertFalse(tabs.exists)
         #else
         throw XCTSkip("Requires iOS compact navigation.")
         #endif
@@ -1096,7 +1092,7 @@ final class TabletSidebarUITests: XCTestCase {
         try selectDrawerDestination("favorites", in: app)
 
         let menu = app.buttons["scene-drawer"].firstMatch
-        let back = app.buttons["scene-back"].firstMatch
+        let back = app.sceneBackButton
         let right = app.buttons["favorites-category-open"].firstMatch
         let visit = app.staticTexts["Workspace local favorite"].firstMatch
         XCTAssertTrue(visit.waitForExistence(timeout: 7))
@@ -1150,16 +1146,14 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(batch.waitForExistence(timeout: 5))
         batch.tap()
         let done = app.buttons["favorites-selection-done"].firstMatch
-        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCTAssertFalse(menu.isEnabled)
         XCTAssertFalse(right.isEnabled)
-        XCTAssertTrue(tabs.waitForNonExistence(timeout: 5))
-        back.tap()
+        app.popScene()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         XCTAssertTrue(cloud.isHittable)
         XCTAssertTrue(back.isHittable)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(home.waitForExistence(timeout: 6))
         XCTAssertTrue(home.isHittable)
         XCTAssertEqual(home.frame.minY, homeY, accuracy: 3)
@@ -1348,7 +1342,7 @@ final class TabletSidebarUITests: XCTestCase {
         let anchor = card.frame
         card.tap()
 
-        let detailBack = app.buttons["gallery-detail-back"]
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
         let detailTitle = app.staticTexts["Resume list filler 2"].firstMatch
         XCTAssertTrue(detailTitle.exists)
@@ -1373,7 +1367,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(detailBack.isHittable, "The first Back action must leave the same detail open.")
         XCTAssertTrue(detailTitle.isHittable)
 
-        detailBack.tap()
+        app.popScene()
         XCTAssertTrue(detailBack.waitForNonExistence(timeout: 5))
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
@@ -1398,7 +1392,7 @@ final class TabletSidebarUITests: XCTestCase {
         let anchor = card.frame
         try selectDrawerDestination("favorites", in: app)
         let favorites = app.descendants(matching: .any)["favorites-page-header"].firstMatch
-        let sceneBack = app.buttons["scene-back"].firstMatch
+        let sceneBack = app.sceneBackButton
         XCTAssertTrue(favorites.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(sceneBack.isHittable)
 
@@ -1443,7 +1437,7 @@ final class TabletSidebarUITests: XCTestCase {
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
 
         let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
-        let detailBack = app.buttons["gallery-detail-back"].firstMatch
+        let detailBack = app.sceneBackButton
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         gallery.tap()
         XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
@@ -1452,7 +1446,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(popular.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(popular.isHittable)
         XCTAssertFalse(detailBack.exists)
-        XCTAssertFalse(app.buttons["scene-back"].exists)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
         try selectDrawerDestination("home", in: app)
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         XCTAssertTrue(gallery.isHittable, "Reopening Home must show its list, not the old detail.")
@@ -1480,15 +1474,16 @@ final class TabletSidebarUITests: XCTestCase {
         let tag = app.buttons["route fixture"].firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
         tag.tap()
-        let workspaceBack = app.buttons["scene-back"].firstMatch
-        let tags = app.staticTexts["workspace-tags"].firstMatch
+        // XCTest lists covered scenes too: ask whether the tag scene is the one on top.
+        let workspaceBack = app.topScene.buttons["scene-back"].firstMatch
+        let tags = app.topScene.staticTexts["workspace-tags"].firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(tags.exists)
         let originalTags = tags.label
         try selectDrawerDestination("downloads", in: app)
-        XCTAssertFalse(tags.isHittable, app.debugDescription)
+        XCTAssertFalse(tags.exists, app.debugDescription)
         try popDrawerVisit(in: app)
-        XCTAssertTrue(tags.isHittable, "Returning from an ordinary destination must retain the tag workspace.")
+        XCTAssertTrue(tags.waitForExistence(timeout: 5), "Returning from an ordinary destination must retain the tag workspace.")
         XCTAssertEqual(tags.label, originalTags)
         XCTAssertTrue(workspaceBack.isHittable)
         try selectDrawerDestination("toplist", in: app)
@@ -1519,7 +1514,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
-        XCTAssertFalse(app.buttons["scene-back"].exists)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1552,7 +1547,7 @@ final class TabletSidebarUITests: XCTestCase {
         try selectDrawerDestination("downloads", in: app)
         try popDrawerVisit(in: app)
         XCTAssertTrue(card.isHittable, "Reopening an earlier Downloads must trim the overlying History.")
-        XCTAssertFalse(app.buttons["scene-back"].exists)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1613,7 +1608,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(scale.waitForExistence(timeout: 5), app.debugDescription)
         let back = app.navigationBars.firstMatch.buttons.firstMatch
         XCTAssertTrue(back.exists)
-        back.tap()
+        app.popScene()
         XCTAssertTrue(reading.waitForExistence(timeout: 5))
         app.buttons["drawer-settings-back"].tap()
         XCTAssertTrue(card.isHittable)
@@ -1690,12 +1685,7 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READING_FILTER"] = "1"
         app.launch()
 
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        let compactReading = app.buttons["阅读"].firstMatch
-        XCTAssertTrue(compactReading.waitForExistence(timeout: 5))
-        compactReading.tap()
+        app.openSettingsPage("reading")
         let strength = app.descendants(matching: .any)["settings-reading-filter-strength"].firstMatch
 
         func revealStrength(at x: CGFloat) {
@@ -1808,7 +1798,7 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     @MainActor private func popDrawerVisit(in app: XCUIApplication) throws {
-        try tapCenter(of: app.buttons["scene-back"].firstMatch, in: app)
+        try tapCenter(of: app.sceneBackButton, in: app)
     }
 
     @MainActor private func assertCheckedDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
@@ -1820,12 +1810,9 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     @MainActor private func selectDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
-        let menus = app.buttons.matching(identifier: "scene-drawer")
-        XCTAssertTrue(menus.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
-        // A retained root can still appear in XCTest's hierarchy. The top
-        // workspace's header puts its menu below the root's menu.
-        let shown = menus.allElementsBoundByIndex.filter { !$0.frame.isEmpty && app.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
-        let menu = try XCTUnwrap(shown.max { $0.frame.minY < $1.frame.minY })
+        // Covered scenes stay in XCTest's hierarchy; the top scene's menu is the live one.
+        let menu = app.sceneDrawerButton
+        XCTAssertTrue(menu.waitForExistence(timeout: 6), app.debugDescription)
         try tapCenter(of: menu, in: app)
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         XCTAssertTrue(drawer.waitForExistence(timeout: 5), app.debugDescription)

@@ -604,7 +604,9 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
             // 键盘弹出时不要把导航条顶起来——它应该留在原地被键盘盖住。
             // 必须作用在 safeAreaInset 的**结果**上：被键盘推动的是这个容器，
             // 加在内层的浮条自身没有效果。
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+            // Only while there is a bar: without one (the iOS shell has none) this would stop
+            // every page from avoiding the keyboard, hiding inputs such as the comment composer.
+            .ignoresSafeArea(.keyboard, edges: isEnabled ? .bottom : [])
             .background {
                 EhColor.background.ignoresSafeArea(.container, edges: .bottom)
             }

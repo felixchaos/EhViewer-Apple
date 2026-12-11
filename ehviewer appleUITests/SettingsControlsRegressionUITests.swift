@@ -18,7 +18,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         restore.tap()
         waitForLandscape(true)
 
-        open("阅读", in: app)
+        open("reading", in: app)
         let rotation = picker("screen-rotation", in: app)
         for _ in 0..<6 where !rotation.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(rotation.isHittable, app.debugDescription)
@@ -35,7 +35,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testAppearancePickerChangesAndPersistsAfterReopening() {
         let app = launch()
-        open("外观", in: app)
+        open("advanced", in: app)
         let theme = picker("theme", in: app)
         XCTAssertTrue(theme.waitForExistence(timeout: 5))
         let original = (theme.value as? String) ?? theme.label
@@ -44,13 +44,13 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         choose(option, in: app)
         XCTAssertTrue(reads(theme, as: option))
         back(in: app)
-        open("外观", in: app)
+        open("advanced", in: app)
         XCTAssertTrue(reads(theme, as: option))
     }
 
     @MainActor func testReadingPickerPersistsAfterReopening() {
         let app = launch()
-        open("阅读", in: app)
+        open("reading", in: app)
         let scale = picker("page-scaling", in: app)
         XCTAssertTrue(scale.waitForExistence(timeout: 5))
         let original = (scale.value as? String) ?? scale.label
@@ -59,7 +59,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         choose(option, in: app)
         XCTAssertTrue(reads(scale, as: option))
         back(in: app)
-        open("阅读", in: app)
+        open("reading", in: app)
         XCTAssertTrue(reads(scale, as: option))
     }
 
@@ -69,7 +69,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         let slider = app.sliders["settings-auto-page-interval"]
         let value = app.staticTexts["settings-auto-page-interval-label"]
         func reveal() {
-            open("阅读", in: app)
+            open("reading", in: app)
             for _ in 0..<7 where !slider.isHittable { app.swipeUp(velocity: .slow) }
             XCTAssertTrue(slider.isHittable, app.debugDescription)
         }
@@ -86,9 +86,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testDownloadTimeoutChoicesPersistAndCanDisableTheAppLimit() {
         let app = launch()
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(entry.isHittable)
+        let entry = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
         let timeout = picker("download-timeout", in: app)
         for _ in 0..<4 where !timeout.isHittable { app.swipeUp(velocity: .slow) }
@@ -110,9 +109,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
     @MainActor func testMountedDownloadSettingsReflectValidatedRestoreAndRemainEditable() {
         XCUIDevice.shared.orientation = .portrait
         let app = launch(lowMemoryPreload: true, downloadRestoreFixture: true)
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(entry.isHittable)
+        let entry = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
 
         let pages = picker("preload-pages", in: app)
@@ -144,9 +142,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testDownloadsPaginationSettingPersistsAfterReopening() {
         let app = launch()
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(entry.isHittable)
+        let entry = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
         let setting = app.switches["settings-download-pagination"].firstMatch
         for _ in 0..<4 where !setting.isHittable { app.swipeUp(velocity: .slow) }
@@ -166,9 +163,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testBatchDownloadOrderPersistsAfterReopening() {
         let app = launch()
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(entry.isHittable)
+        let entry = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
         let order = app.switches["settings-download-order"].firstMatch
         for _ in 0..<4 where !order.isHittable { app.swipeUp(velocity: .slow) }
@@ -189,9 +185,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testPreloadChangesEffectiveLimitAndPersistsOnLowMemoryDevice() {
         let app = launch(lowMemoryPreload: true)
-        let entry = app.buttons["settings-downloads-entry"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(entry.isHittable)
+        let entry = app.buttons["drawer-settings-downloads"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
         let pages = picker("preload-pages", in: app)
         XCTAssertTrue(pages.isHittable)
@@ -213,7 +208,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testPrivacySwitchChangesImmediatelyAndPersistsAfterReopening() {
         let app = launch()
-        open("隐私与锁定", in: app)
+        open("privacy", in: app)
         let privacy = app.switches["切到后台时隐藏内容"].firstMatch
         XCTAssertTrue(privacy.waitForExistence(timeout: 5))
         let before = privacy.value as? String
@@ -221,7 +216,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         let after = privacy.value as? String
         XCTAssertNotEqual(before, after)
         back(in: app)
-        open("隐私与锁定", in: app)
+        open("privacy", in: app)
         XCTAssertEqual(privacy.value as? String, after)
         privacy.tap()
         XCTAssertEqual(privacy.value as? String, before)
@@ -229,7 +224,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testReadingScaleAndCenterMatchActualReaderAfterOpening() {
         let app = launch(localReader: true)
-        open("阅读", in: app)
+        open("reading", in: app)
         let scale = picker("page-scaling", in: app)
         scale.tap()
         choose("原始大小", in: app)
@@ -239,10 +234,9 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         choose("居中", in: app)
         XCTAssertTrue(reads(position, as: "居中"))
         back(in: app)
-        let home = app.buttons["首页"].firstMatch
-        XCTAssertTrue(home.waitForExistence(timeout: 5))
-        home.tap()
-        let row = app.staticTexts["Synthetic Gallery"].firstMatch
+        // Settings covered the Browse list it was opened from.
+        app.closeSettings()
+        let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 0.8)
         let direct = app.buttons["直接阅读"].firstMatch
@@ -282,19 +276,17 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         }
 
         func setLayout(_ title: String) {
-            open("列表与缩略图", in: app)
+            // 列表与缩略图 is a section of Settings > EH.
+            open("eh", in: app)
             let layout = picker("gallery-list-mode", in: app)
-            XCTAssertTrue(layout.isHittable)
+            app.scrollUntilHittable(layout)
             layout.tap()
             choose(title, in: app)
             XCTAssertTrue(reads(layout, as: title))
             back(in: app)
-            let bar = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
-            XCTAssertTrue(bar.waitForExistence(timeout: 6))
-            let home = activeElement(bar.buttons.matching(NSPredicate(format: "label == %@", "首页")),
-                                     description: "Floating Home tab")
-            home.tap()
-            XCTAssertTrue(home.isSelected)
+            // Settings covered the mounted Browse list.
+            app.closeSettings()
+            XCTAssertTrue(app.sceneDrawerButton.waitForExistence(timeout: 6), app.debugDescription)
         }
 
         func rowSpacing() -> CGFloat {
@@ -316,11 +308,11 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
         setLayout("列表")
         let normalSpacing = rowSpacing()
-        app.buttons["我的"].firstMatch.tap()
+        app.openDrawerDestination("settings")
         setLayout("紧凑")
         XCTAssertLessThan(rowSpacing(), normalSpacing - 15)
 
-        app.buttons["我的"].firstMatch.tap()
+        app.openDrawerDestination("settings")
         setLayout("网格")
         let firstCard = activeElement(app.descendants(matching: .any).matching(identifier: "gallery-grid-900010000001"),
                                       description: "First grid card")
@@ -338,17 +330,12 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         }
 
         secondCard.tap()
-        let detailRead = app.buttons["gallery-detail-read"].firstMatch
+        let detailRead = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(detailRead.waitForExistence(timeout: 8))
-        let secondTitle = app.staticTexts.matching(NSPredicate(format: "label == %@", "Second layout fixture"))
-            .allElementsBoundByIndex.last { $0.isHittable }
-        XCTAssertNotNil(secondTitle, "The second card must open its own gallery, not the first card.")
-        if app.buttons["gallery-detail-back"].firstMatch.isHittable {
-            app.buttons["gallery-detail-back"].firstMatch.tap()
-        } else {
-            back(in: app)
-        }
-        XCTAssertFalse(detailRead.isHittable, "One Back must close the only gallery detail.")
+        XCTAssertEqual(app.topScene.buttons["gallery-detail-copy-title"].firstMatch.label, "Second layout fixture",
+                       "The second card must open its own gallery, not the first card.")
+        app.popScene()
+        XCTAssertTrue(detailRead.waitForNonExistence(timeout: 5), "One Back must close the only gallery detail.")
         _ = activeElement(app.descendants(matching: .any).matching(identifier: "gallery-grid-900010000145"),
                           description: "Second grid card after one Back")
         confirmGridAnchor()
@@ -368,28 +355,30 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertEqual(firstCard.frame.midY, secondCard.frame.midY, accuracy: 6)
 
         // Keep the shared simulator's settings neutral for other tests.
-        app.buttons["我的"].firstMatch.tap()
+        app.openDrawerDestination("settings")
         setLayout("列表")
     }
 
     @MainActor func testThumbnailSizePickerPersistsAfterReopening() {
         let app = launch()
-        open("列表与缩略图", in: app)
+        // 列表与缩略图 is a section of Settings > EH.
+        open("eh", in: app)
         let size = picker("thumbnail-size", in: app)
-        XCTAssertTrue(size.exists)
+        app.scrollUntilHittable(size)
         let original = (size.value as? String) ?? size.label
         let option = original.contains("大") ? "小" : "大"
         size.tap()
         choose(option, in: app)
         XCTAssertTrue(reads(size, as: option))
         back(in: app)
-        open("列表与缩略图", in: app)
+        open("eh", in: app)
+        app.scrollUntilHittable(size)
         XCTAssertTrue(reads(size, as: option))
     }
 
     @MainActor func testBrightnessSwitchRevealsWorkingSliderAndPersists() {
         let app = launch()
-        open("阅读", in: app)
+        open("reading", in: app)
         let custom = app.switches["自定义亮度"].firstMatch
         for _ in 0..<6 where !custom.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(custom.isHittable)
@@ -408,7 +397,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         let saved = slider.value as? String
         XCTAssertNotNil(saved)
         back(in: app)
-        open("阅读", in: app)
+        open("reading", in: app)
         for _ in 0..<6 where !slider.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(slider.isHittable)
         XCTAssertEqual(slider.value as? String, saved)
@@ -418,9 +407,10 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor func testNetworkSegmentAndTextInputProduceUnappliedDraft() {
         let app = launch()
-        open("网络与容灾", in: app)
+        // 网络 is a section of Settings > 高级, below 外观.
+        open("advanced", in: app)
         let mode = app.buttons["手动 HTTP"].firstMatch
-        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        app.scrollUntilHittable(mode)
         mode.tap()
         let address = app.textFields["127.0.0.1"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 5))
@@ -431,31 +421,45 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(apply.exists && apply.isEnabled)
         // This is only a local draft. Never apply a test proxy.
         back(in: app)
-        open("网络与容灾", in: app)
+        open("advanced", in: app)
+        let system = app.buttons["跟随系统"].firstMatch
+        app.scrollUntilHittable(system)
         XCTAssertFalse(address.exists)
-        XCTAssertTrue(app.buttons["跟随系统"].firstMatch.isSelected)
+        XCTAssertTrue(system.isSelected)
     }
 
     @MainActor func testNetworkProxyRejectsBadDraftAndPersistsOnlyExplicitApply() {
         let app = launch()
         let hostValue = "settings-test.invalid"
         let portValue = "8080"
-        open("网络与容灾", in: app)
+        // 网络 is a section of Settings > 高级, below 外观.
+        open("advanced", in: app)
         let manual = app.buttons["手动 HTTP"].firstMatch
         let system = app.buttons["跟随系统"].firstMatch
         let apply = app.buttons["应用代理设置"].firstMatch
         let cancel = app.buttons["取消修改"].firstMatch
-        let host = app.textFields.element(boundBy: 0)
-        let port = app.textFields.element(boundBy: 1)
+        // Settings covers the browse scene, whose search field stays mounted underneath.
+        let host = app.textFields["settings-proxy-host"].firstMatch
+        let port = app.textFields["settings-proxy-port"].firstMatch
 
         func clear(_ field: XCUIElement, placeholder: String) {
+            // The previous field's keyboard can cover this one: scroll it into view first.
+            let keyboard = app.keyboards.firstMatch
+            for _ in 0..<3 where keyboard.exists && field.frame.maxY > keyboard.frame.minY - 8 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.45))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.25)))
+            }
             // The fields are trailing aligned. Tap after the existing text
             // so deletion works even if the previous run left a saved draft.
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-            if let value = field.value as? String, value != placeholder, !value.isEmpty {
+            // iOS 27 reports an empty field as "", so a value equal to the placeholder is real
+            // text left by an earlier run. Older systems report the placeholder; deleting it is a no-op.
+            if let value = field.value as? String, !value.isEmpty {
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
             }
-            XCTAssertEqual(field.value as? String, placeholder)
+            // An empty field reports its placeholder, or nothing (iOS 27).
+            let value = field.value as? String ?? ""
+            XCTAssertTrue(value.isEmpty || value == placeholder, value)
         }
         func enter(_ hostText: String, port portText: String) {
             manual.tap()
@@ -474,6 +478,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
             element.tap()
         }
 
+        app.scrollUntilHittable(manual)
         XCTAssertTrue(system.isSelected)
         enter(hostValue, port: "65536")
         tapVisible(apply)
@@ -494,10 +499,9 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
-        open("网络与容灾", in: app)
+        app.openDrawerDestination("settings")
+        open("advanced", in: app)
+        app.scrollUntilHittable(manual)
         XCTAssertTrue(manual.isSelected)
         XCTAssertEqual(host.value as? String, hostValue)
         XCTAssertEqual(port.value as? String, portValue)
@@ -522,6 +526,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
     @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false, rotationFixture: Bool = false, downloadRestoreFixture: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
+        // A previous test on this simulator may have left it in landscape.
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         if rotationFixture { app.launchEnvironment["EH_FIXTURE_SCREEN_ROTATION"] = "1" }
@@ -530,9 +536,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         if localReader { app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1" }
         if layoutFixture { app.launchEnvironment["EH_FIXTURE_LIST_PRESENTATION"] = "1" }
         app.launch()
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
-        profile.tap()
+        app.openDrawerDestination("settings")
         return app
     }
 
@@ -559,10 +563,11 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         }
     }
 
-    @MainActor private func open(_ title: String, in app: XCUIApplication) {
-        let button = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
-        for _ in 0..<5 where !button.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(button.isHittable, title + " does not open")
+    /// Opens a page of the Settings screen `launch()` presents from the drawer:
+    /// eh, reading, downloads, privacy, advanced or about. `back(in:)` returns to its list.
+    @MainActor private func open(_ page: String, in app: XCUIApplication) {
+        let button = app.buttons["drawer-settings-\(page)"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), page + " does not open")
         button.tap()
     }
 

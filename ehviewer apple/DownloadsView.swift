@@ -234,6 +234,18 @@ struct DownloadsView: View {
     // MARK: - 阅读器 (fullScreenCover 呈现，隐藏导航栏)
     @State private var readerLaunch: ReaderLaunch?
     @State private var coverDetail: WorkspaceGalleryDestination?
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
+
+    /// In the iOS shell detail opens as a scene page (docs/ios-shell-architecture.md).
+    private var opensScenes: Bool {
+        #if os(iOS)
+        sceneNavigation != nil
+        #else
+        false
+        #endif
+    }
     @State private var localCoverInfo: GalleryInfo?
 
     // MARK: - 存储信息
@@ -270,10 +282,10 @@ struct DownloadsView: View {
             : displayGids
         let selected = selectedGids.intersection(visibleGids)
 
-        NavigationStack {
+        EhPageNavigationStack(ownsStack: !opensScenes) {
             VStack(spacing: 0) {
                 // 紧凑页头：标题与动作同一行，避免系统大标题那条空导航栏带
-                EhPageHeader(title: "下载") {
+                EhPageHeader(title: "下载", navigationDisabled: isSelectMode) {
                     Button(action: openDownloadSearch) {
                         Label("搜索下载", systemImage: "magnifyingglass").labelStyle(.iconOnly)
                     }
@@ -471,7 +483,7 @@ struct DownloadsView: View {
                 Button("删除记录和文件", role: .destructive) { deleteSingle(withFiles: true) }
                 Button("取消", role: .cancel) { singleDeletionRequest = nil }
             }
-            .navigationDestination(item: $coverDetail) { $0.view() }
+            .ehGalleryDestination(item: $coverDetail)
             .alert("本地导入信息", isPresented: Binding(
                 get: { localCoverInfo != nil },
                 set: { if !$0 { localCoverInfo = nil } }
