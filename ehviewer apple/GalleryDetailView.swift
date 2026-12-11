@@ -292,7 +292,6 @@ struct GalleryDetailView: View {
             scrollContent
                 .opacity(state == .content ? 1 : 0)
                 .allowsHitTesting(state == .content)
-                .accessibilityHidden(state != .content)
             switch state {
             case .content: EmptyView()
             case .refreshing:

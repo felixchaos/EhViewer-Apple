@@ -849,7 +849,7 @@ final class TabletSidebarUITests: XCTestCase {
         let cover = app.buttons["gallery-detail-open-cover"].firstMatch
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
         let originalCoverWidth = cover.frame.width
-        XCTAssertGreaterThanOrEqual(originalCoverWidth, 155, "Legacy large cover remains selected.")
+        XCTAssertEqual(originalCoverWidth, 128, accuracy: 1, "Android draws the detail cover at 128x192 (gallery_detail_header.xml).")
         app.popScene()
 
         try selectDrawerDestination("settings", in: app)

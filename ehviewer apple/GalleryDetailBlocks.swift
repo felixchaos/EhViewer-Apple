@@ -190,7 +190,6 @@ struct GalleryDetailActionsBlock: View {
                 .accessibilityIdentifier("gallery-detail-rating-text")
         }
         .opacity(showsRating ? 1 : 0)
-        .accessibilityHidden(!showsRating)
     }
 }
 

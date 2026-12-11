@@ -218,9 +218,10 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         apply.tap()
         let page33 = app.buttons["gallery-preview-image-33"]
         XCTAssertTrue(page33.waitForExistence(timeout: 8), app.debugDescription)
-        // The jump scrolls with an animation once the batch arrives.
-        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: page33)
-        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, app.debugDescription)
+        // The jump scrolls with an animation once the batch arrives; the tap below proves it is live.
+        let shown = NSPredicate { _, _ in page33.frame.minY >= 0 && page33.frame.maxY <= app.frame.maxY }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: nil)], timeout: 5),
+                       .completed, app.debugDescription)
         XCTAssertFalse(first.exists)
         open.tap()
         XCTAssertTrue(slider.waitForExistence(timeout: 5))

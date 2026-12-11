@@ -847,6 +847,8 @@ final class DetailTagLayoutUITests: XCTestCase {
         // 搜索封面 is the last action; a phone scrolls the action row sideways (A.6).
         let actions = app.scrollViews["gallery-detail-actions"].firstMatch
         // isHittable throws for an element scrolled outside the window: compare frames.
+        let scroll = app.topScene.scrollViews.firstMatch
+        for _ in 0..<6 where actions.frame.maxY > app.frame.maxY - 20 { scroll.swipeUp(velocity: .slow) }
         for _ in 0..<4 where actions.exists && entry.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         XCTAssertTrue(entry.isHittable, app.debugDescription)
         waitForCoverSearchEnablement(entry)
