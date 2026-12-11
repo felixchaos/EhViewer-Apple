@@ -232,13 +232,6 @@ nonisolated struct GalleryBrowseSearch: Equatable, Hashable {
 
     var hasSavedFilters: Bool { savedCategory != nil || savedMinimumRating != nil || explicitFilters != nil }
     var showsResults: Bool { !query.isEmpty || explicitFilters?.supportsKeywordlessSearch == true }
-    var clearingAppliedFilters: Self {
-        // Clearing advanced options must not silently broaden a subscription search.
-        if !query.isEmpty, initialFilters.mode == .subscription {
-            return .init(query: query, applying: .subscriptionSearch)
-        }
-        return .init(query: query)
-    }
 
     var initialFilters: GalleryListRequest.Filters {
         if let explicitFilters { return explicitFilters }

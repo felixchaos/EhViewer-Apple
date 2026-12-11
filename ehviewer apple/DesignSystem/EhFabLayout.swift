@@ -12,13 +12,39 @@ import SwiftUI
 
 /// One mini FAB above the primary. Hidden items keep no space (Android GONE).
 struct EhFabItem: Identifiable {
+    enum Icon {
+        case symbol(String)
+        /// An asset converted from the Android drawable the FAB shows.
+        case drawable(String)
+    }
+
     let id: String
-    let symbol: String
+    let icon: Icon
     let label: String
     /// Android draws the "random from this page" icon mirrored (scaleX = -1).
     var mirrored = false
     var isHidden = false
     let action: () -> Void
+
+    init(id: String, symbol: String, label: String, mirrored: Bool = false, isHidden: Bool = false,
+         action: @escaping () -> Void) {
+        self.init(id: id, icon: .symbol(symbol), label: label, mirrored: mirrored, isHidden: isHidden, action: action)
+    }
+
+    init(id: String, drawable: String, label: String, mirrored: Bool = false, isHidden: Bool = false,
+         action: @escaping () -> Void) {
+        self.init(id: id, icon: .drawable(drawable), label: label, mirrored: mirrored, isHidden: isHidden, action: action)
+    }
+
+    private init(id: String, icon: Icon, label: String, mirrored: Bool, isHidden: Bool,
+                 action: @escaping () -> Void) {
+        self.id = id
+        self.icon = icon
+        self.label = label
+        self.mirrored = mirrored
+        self.isHidden = isHidden
+        self.action = action
+    }
 }
 
 enum EhFabMetrics {
@@ -32,6 +58,9 @@ enum EhFabMetrics {
     static let miniGap: CGFloat = 16
     /// `ANIMATE_TIME`
     static let animation: Double = 0.3
+    /// A mini's icon: Material's FAB tints it `colorOnSecondary`, black in every
+    /// Android theme (shots light/09, dark/03), whatever the drawable's own fill.
+    static let miniIcon = EhRole(0xFF000000)
     /// Space a list leaves under its last row so the primary FAB never covers it
     /// (`gallery_padding_bottom_fab`).
     static let contentClearance: CGFloat = 80
@@ -136,11 +165,9 @@ struct EhFabLayout: View {
         Button {
             item.action()
         } label: {
-            Image(systemName: item.symbol)
-                .font(.system(size: 17, weight: .medium))
+            miniIcon(item.icon)
                 .scaleEffect(x: item.mirrored ? -1 : 1, y: 1)
-                // `iconColor` on `widgetColorThemeAccent`.
-                .foregroundStyle(EhColor.fabIcon)
+                .foregroundStyle(EhFabMetrics.miniIcon)
                 .frame(width: EhFabMetrics.miniSize, height: EhFabMetrics.miniSize)
                 .background(Circle().fill(EhColor.fabMini))
                 .shadow(color: .black.opacity(0.24), radius: 3, y: 1.5)
@@ -149,6 +176,16 @@ struct EhFabLayout: View {
         .buttonStyle(.plain)
         .accessibilityLabel(item.label)
         .accessibilityIdentifier("\(identifierPrefix)-\(item.id)")
+    }
+
+    @ViewBuilder
+    private func miniIcon(_ icon: EhFabItem.Icon) -> some View {
+        switch icon {
+        case .symbol(let name):
+            Image(systemName: name).font(.system(size: 17, weight: .medium))
+        case .drawable(let name):
+            Image(name).resizable().frame(width: 24, height: 24)
+        }
     }
 
     private func setExpanded(_ expanded: Bool) {

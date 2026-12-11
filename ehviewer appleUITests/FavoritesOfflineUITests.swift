@@ -1579,30 +1579,6 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(five.exists)
     }
 
-    @MainActor func testClearFiltersKeepsTypedQuery() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
-        app.launch()
-        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        // The SearchBar's + opens the search panel, where the keyword and options apply together.
-        app.openListSearchPanel()
-        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 5))
-        app.buttons["advanced-search-query-open"].tap()
-        let query = app.textFields["advanced-search-query-field"]
-        XCTAssertTrue(query.waitForExistence(timeout: 5))
-        query.typeText("offline-filter-reset")
-        app.buttons["advanced-search-return-to-options"].tap()
-        app.switches["advanced-search-enable"].firstMatch.tap()
-        app.buttons["应用"].firstMatch.tap()
-
-        let relax = app.buttons["清除筛选条件"].firstMatch
-        XCTAssertTrue(relax.waitForExistence(timeout: 8))
-        relax.tap()
-        XCTAssertTrue(app.staticTexts["Synthetic same query after clearing filters"].waitForExistence(timeout: 8))
-    }
-
     @MainActor func testHomeAndPopularUseSubmittedSearchQuery() {
         let app = launch(cloud: "empty")
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))

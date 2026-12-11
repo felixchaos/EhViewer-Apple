@@ -1767,11 +1767,6 @@ enum EhOfflineUIFixture {
                     .init(gid: 900010001099, token: "fixture", title: "Watched open-ended page range")
                 ])
             }
-            if value("f_search") == "offline-filter-reset" {
-                if value("advsearch") == "1" { return GalleryListResult() }
-                return GalleryListResult(galleries: [.init(gid: 900010001085, token: "fixture",
-                                                            title: "Synthetic same query after clearing filters")])
-            }
             if value("f_search") == nil, value("advsearch") == "1", value("f_sr") == "on",
                let rating = value("f_srdd"), ["4", "5"].contains(rating) {
                 let gid: Int64 = rating == "4" ? 900010001064 : 900010001065
@@ -1878,6 +1873,21 @@ enum EhOfflineUIFixture {
             }
             if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_PRESENTATION"] == "1" {
                 return GalleryListResult(galleries: [gallery, secondLayoutGallery])
+            }
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_ROWS"] == "1" {
+                // Every field a list card binds, across the category colours.
+                let categories: [EhCategory] = [.doujinshi, .manga, .artistCG, .gameCG, .western,
+                                                .nonH, .imageSet, .cosplay, .asianPorn, .misc]
+                return GalleryListResult(galleries: categories.enumerated().map { index, category in
+                    GalleryInfo(gid: 900010000400 + Int64(index), token: "fixture",
+                                title: "List row fixture \(index) with a title long enough to wrap onto a second line",
+                                thumb: coverPreviewFixtureURL.absoluteString, category: category,
+                                posted: "2026-12-0\(index % 9 + 1) 12:3\(index)", uploader: "Fixture uploader \(index)",
+                                rating: Float(index % 6) * 0.9, pages: 10 + index,
+                                simpleTags: ["female:fixture tag", "language:english"],
+                                simpleLanguage: index % 3 == 0 ? "EN" : nil,
+                                favoriteSlot: index % 4 == 1 ? 0 : -2)
+                })
             }
             if coldReaderMode == "scrolled-reset" {
                 let fillers = (0..<12).map { index in

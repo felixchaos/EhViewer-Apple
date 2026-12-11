@@ -718,12 +718,12 @@ struct GalleryListView: View {
         let thumbnailSize = AppSettings.shared.thumbSize
         Group {
             #if os(iOS)
+            // GalleryAdapterNew: the staggered thumb grid, or list cards in as many columns
+            // as fit. A selection always shows the cards (a checked one is activated).
             if presentation == .grid && !isBatchSelecting {
                 waterfallList(thumbnailSize: thumbnailSize)
-            } else if !isBatchSelecting {
-                responsiveGalleryList(showJpn: showJpn, presentation: presentation)
             } else {
-                standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: true)
+                responsiveGalleryList(showJpn: showJpn, isBatchSelecting: isBatchSelecting)
             }
             #else
             standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: isBatchSelecting)
@@ -772,63 +772,54 @@ struct GalleryListView: View {
             scale: displayScale, detailSize: size)
     }
 
-    private func responsiveGalleryList(showJpn: Bool, presentation: EhSettings.ListMode) -> some View {
+    private func responsiveGalleryList(showJpn: Bool, isBatchSelecting: Bool) -> some View {
         let metrics = detailMetrics(width: listPaneWidth, size: detailCardWidth)
         return ScrollViewReader { proxy in
-            Group {
-                if metrics.columns > 1 {
-                    wideGalleryList(showJpn: showJpn, presentation: presentation, metrics: metrics)
-                } else {
-                    standardGalleryList(showJpn: showJpn, presentation: presentation, isBatchSelecting: false)
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
-                            captureListViewport($0, wide: false)
-                        }
+            cardList(showJpn: showJpn, isBatchSelecting: isBatchSelecting, metrics: metrics)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                    guard width > 0, abs(width - listPaneWidth) >= 1 else { return }
+                    let previous = detailMetrics(width: listPaneWidth, size: detailCardWidth).columns
+                    let next = detailMetrics(width: width, size: detailCardWidth).columns
+                    if listPaneWidth > 0, previous != next {
+                        retainListPosition(wasWide: previous > 1)
+                    }
+                    listPaneWidth = width
                 }
-            }
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
-                guard width > 0, abs(width - listPaneWidth) >= 1 else { return }
-                let previous = detailMetrics(width: listPaneWidth, size: detailCardWidth).columns
-                let next = detailMetrics(width: width, size: detailCardWidth).columns
-                if listPaneWidth > 0, previous != next {
-                    retainListPosition(wasWide: previous > 1)
+                .onChange(of: detailCardWidth) { old, new in
+                    let previous = detailMetrics(width: listPaneWidth, size: old).columns
+                    let next = detailMetrics(width: listPaneWidth, size: new).columns
+                    if previous != next { retainListPosition(wasWide: previous > 1) }
                 }
-                listPaneWidth = width
-            }
-            .onChange(of: detailCardWidth) { old, new in
-                let previous = detailMetrics(width: listPaneWidth, size: old).columns
-                let next = detailMetrics(width: listPaneWidth, size: new).columns
-                if previous != next { retainListPosition(wasWide: previous > 1) }
-            }
-            .onChange(of: viewModel.galleries.first?.gid) { _, _ in
-                pendingListRestoration = nil
-                listReflow.clearFallback()
-            }
-            .onChange(of: workspaceIsActive) { wasActive, isActive in
-                // A detail scene covering this list closed (the scene stack's counterpart
-                // of the stack destination below being cleared).
-                guard opensScenes, !wasActive, isActive, var anchor = wideListDetail,
-                      anchor.dismissedAt == nil else { return }
-                anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
-                wideListDetail = anchor
-                if metrics.columns != anchor.originalColumns {
-                    retainListPosition(wasWide: true)
+                .onChange(of: viewModel.galleries.first?.gid) { _, _ in
+                    pendingListRestoration = nil
+                    listReflow.clearFallback()
                 }
-            }
-            .onChange(of: selectedGridDestination?.gallery.gid) { old, current in
-                guard current == nil, let old, var anchor = wideListDetail, anchor.gid == old else { return }
-                anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
-                wideListDetail = anchor
-                if metrics.columns != anchor.originalColumns {
-                    retainListPosition(wasWide: true)
+                .onChange(of: workspaceIsActive) { wasActive, isActive in
+                    // A detail scene covering this list closed (the scene stack's counterpart
+                    // of the stack destination below being cleared).
+                    guard opensScenes, !wasActive, isActive, var anchor = wideListDetail,
+                          anchor.dismissedAt == nil else { return }
+                    anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
+                    wideListDetail = anchor
+                    if metrics.columns != anchor.originalColumns {
+                        retainListPosition(wasWide: true)
+                    }
                 }
-            }
-            .task(id: selectedGridDestination == nil ? pendingListRestoration?.id : nil) {
-                guard selectedGridDestination == nil, let request = pendingListRestoration else { return }
-                await Task.yield()
-                guard !Task.isCancelled, pendingListRestoration?.id == request.id else { return }
-                proxy.scrollTo(request.gid, anchor: request.anchor)
-                pendingListRestoration = nil
-            }
+                .onChange(of: selectedGridDestination?.gallery.gid) { old, current in
+                    guard current == nil, let old, var anchor = wideListDetail, anchor.gid == old else { return }
+                    anchor.dismissedAt = ProcessInfo.processInfo.systemUptime
+                    wideListDetail = anchor
+                    if metrics.columns != anchor.originalColumns {
+                        retainListPosition(wasWide: true)
+                    }
+                }
+                .task(id: selectedGridDestination == nil ? pendingListRestoration?.id : nil) {
+                    guard selectedGridDestination == nil, let request = pendingListRestoration else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, pendingListRestoration?.id == request.id else { return }
+                    proxy.scrollTo(request.gid, anchor: request.anchor)
+                    pendingListRestoration = nil
+                }
         }
     }
 
@@ -842,18 +833,19 @@ struct GalleryListView: View {
         }
     }
 
-    private func openWideListDetail(_ gallery: GalleryInfo, columns: Int) {
+    private func openListDetail(_ gallery: GalleryInfo, columns: Int) {
         wideListDetail = .init(gid: gallery.gid, originalColumns: columns)
         showGallery(galleryDestination(gallery))
     }
 
-    private func captureListViewport(_ viewport: CGRect, wide: Bool) {
-        guard (detailMetrics(width: viewport.width, size: detailCardWidth).columns > 1) == wide else { return }
+    private func captureListViewport(_ viewport: CGRect) {
+        let wide = detailMetrics(width: viewport.width, size: detailCardWidth).columns > 1
         listReflow.setViewport(viewport, wide: wide, minimumWideWidth: nil)
     }
 
-    private func wideGalleryList(showJpn: Bool, presentation: EhSettings.ListMode,
-                                 metrics: GalleryDetailGridMetrics) -> some View {
+    /// The RecyclerView of `item_gallery_list` cards: 2dp card margins, `gallery_list_margin_*`
+    /// padding and as many `detail_size` columns as fit (GalleryAdapterNew.setType).
+    private func cardList(showJpn: Bool, isBatchSelecting: Bool, metrics: GalleryDetailGridMetrics) -> some View {
         let canReselect = browseSource != nil && !isPushed
         return ScrollView {
             VStack(spacing: 0) {
@@ -862,26 +854,32 @@ struct GalleryListView: View {
                         .accessibilityHidden(true)
                         .id(EhCompactHomeScrollOnReselect.topAnchor)
                 }
+                if viewModel.isLoading && viewModel.galleries.isEmpty {
+                    // ContentLayout's ProgressView while the first page loads.
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
+                        .accessibilityLabel("正在加载…")
+                }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                          count: metrics.columns), alignment: .leading, spacing: metrics.spacing) {
                     ForEach(viewModel.galleries, id: \.gid) { gallery in
-                        GalleryRow(gallery: gallery, showJpnTitle: showJpn, presentation: presentation,
+                        let selected = isBatchSelecting
+                            && selectionBindings?.selected.wrappedValue.contains(gallery.gid) == true
+                        GalleryRow(gallery: gallery, showJpnTitle: showJpn, showsContextMenu: !isBatchSelecting,
+                                   isActivated: selected,
                                    onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
-                                   onRequestFavorite: toggleFavorite, onTagTap: searchTag,
-                                   highlightedTags: activeSearchTags)
+                                   onRequestFavorite: toggleFavorite, onTagTap: searchTag)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        // CardView.Reactive, as on the phone list.
-                        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2))
-                        .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
                         .contentShape(Rectangle())
-                        .onTapGesture { openWideListDetail(gallery, columns: metrics.columns) }
+                        .onTapGesture { tapCard(gallery, columns: metrics.columns, isBatchSelecting: isBatchSelecting) }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("gallery-list-card-\(gallery.gid)")
-                        .accessibilityAction(named: Text("查看详情")) {
-                            openWideListDetail(gallery, columns: metrics.columns)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityAction(named: Text(isBatchSelecting ? "选择" : "查看详情")) {
+                            tapCard(gallery, columns: metrics.columns, isBatchSelecting: isBatchSelecting)
                         }
-                        .padding(2)
-                        .modifier(LibraryReflowSample(gid: gallery.gid, wide: true, position: listReflow))
+                        .modifier(LibraryReflowSample(gid: gallery.gid, wide: metrics.columns > 1, position: listReflow))
                         .id(gallery.gid)
                     }
                 }
@@ -891,15 +889,29 @@ struct GalleryListView: View {
             }
             .background(EhColor.windowBackground)
         }
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
-            captureListViewport($0, wide: true)
-        }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { captureListViewport($0) }
         .accessibilityIdentifier("gallery-responsive-list")
-        .ehTabBarAutoHide(fillsWindow: browseSource != nil)
+        .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
-        .refreshable { await viewModel.refreshAsync(mode: effectiveMode) }
+        .refreshable {
+            guard !isBatchSelecting else { return }
+            await viewModel.refreshAsync(mode: effectiveMode)
+        }
         .modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
+    }
+
+    private func tapCard(_ gallery: GalleryInfo, columns: Int, isBatchSelecting: Bool) {
+        guard isBatchSelecting, let selection = selectionBindings?.selected else {
+            openListDetail(gallery, columns: columns)
+            return
+        }
+        Haptics.tap()
+        if selection.wrappedValue.contains(gallery.gid) {
+            selection.wrappedValue.remove(gallery.gid)
+        } else {
+            selection.wrappedValue.insert(gallery.gid)
+        }
     }
 
     private var canFastScrollFavorites: Bool {
@@ -908,34 +920,16 @@ struct GalleryListView: View {
     }
     #endif
 
+    #if os(macOS)
     @ViewBuilder private func standardGalleryList(showJpn: Bool, presentation: EhSettings.ListMode,
                                                   isBatchSelecting: Bool) -> some View {
-        let list = List {
-            #if os(iOS)
-            if browseSource != nil && !isPushed {
-                // An anchor before the first result.
-                Color.clear
-                    .frame(height: 0)
-                    .listRowInsets(EdgeInsets())
+        List {
+            if viewModel.isLoading && viewModel.galleries.isEmpty {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
                     .listRowSeparator(.hidden)
                     .ehPlainListRow()
-                    .accessibilityHidden(true)
-                    .id(EhCompactHomeScrollOnReselect.topAnchor)
-            }
-            #endif
-
-            // 内联加载指示器 (不阻塞界面，用户可正常操作其他 Tab 和功能)
-            if viewModel.isLoading && viewModel.galleries.isEmpty {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text("正在加载…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
-                .listRowSeparator(.hidden)
-                .ehPlainListRow()
             }
 
             if presentation == .grid && !isBatchSelecting {
@@ -950,88 +944,28 @@ struct GalleryListView: View {
                 }
             } else {
                 ForEach(viewModel.galleries, id: \.gid) { gallery in
-                    // NavigationLink 在 List 里会自动补一个 disclosure 箭头，设计稿没有它，
-                    // 而且每行右侧多出的 20pt 会挤压元信息行。把链接藏成零透明的底层，
-                    // 行本身画在它上面——点按仍由链接接收。
-                    Group {
-                        if isBatchSelecting, let sel = selectionBindings {
-                            // 多选中：整行点按切换选中，不再进详情
-                            HStack(spacing: 0) {
-                                Image(systemName: sel.selected.wrappedValue.contains(gallery.gid)
-                                      ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 20))
-                                    .foregroundStyle(sel.selected.wrappedValue.contains(gallery.gid)
-                                                     ? EhColor.accent : EhColor.textTertiary)
-                                    .padding(.leading, EhSpacing.page)
-                                GalleryRow(
-                                    gallery: gallery, showJpnTitle: showJpn,
-                                    showsContextMenu: false, presentation: presentation == .compact ? .compact : .list
-                                )
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                Haptics.tap()
-                                if sel.selected.wrappedValue.contains(gallery.gid) {
-                                    sel.selected.wrappedValue.remove(gallery.gid)
-                                } else {
-                                    sel.selected.wrappedValue.insert(gallery.gid)
-                                }
-                            }
+                    let selected = isBatchSelecting
+                        && selectionBindings?.selected.wrappedValue.contains(gallery.gid) == true
+                    GalleryRow(gallery: gallery, showJpnTitle: showJpn, showsContextMenu: !isBatchSelecting,
+                               isActivated: selected,
+                               onRequestRead: onRequestDirectRead,
+                               onRequestDownload: requestDownload,
+                               onRequestFavorite: toggleFavorite,
+                               onTagTap: searchTag)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isBatchSelecting, let sel = selectionBindings?.selected {
+                            if selected { sel.wrappedValue.remove(gallery.gid) } else { sel.wrappedValue.insert(gallery.gid) }
                         } else {
-                            ZStack {
-                                if !opensScenes {
-                                    NavigationLink(value: galleryDestination(gallery)) { EmptyView() }
-                                        .opacity(0)
-                                }
-                                GalleryRow(
-                                    gallery: gallery, showJpnTitle: showJpn,
-                                    presentation: presentation,
-                                    onRequestRead: onRequestDirectRead,
-                                    onRequestDownload: requestDownload,
-                                    onRequestFavorite: toggleFavorite,
-                                    onTagTap: searchTag,
-                                    highlightedTags: activeSearchTags
-                                )
-                            }
-                            .ehOpenOnTap(enabled: opensScenes, identifier: "gallery-row-\(gallery.gid)") {
-                                showGallery(galleryDestination(gallery))
-                            }
-                        }
-                    }
-                    // item_gallery_list: each row is a card on the window colour, no dividers.
-                    .ehReactiveCard()
-                    .ehPlainListRow()
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        if !isBatchSelecting {
-                            // 下载 (对齐 Android onItemLongClick: Download)
-                            Button {
-                                requestDownload(gallery)
-                            } label: {
-                                Label("下载", systemImage: "arrow.down.circle")
-                            }
-                            .tint(EhColor.primary)
-                            .accessibilityIdentifier("gallery-row-swipe-download")
-
-                            // 收藏 / 取消收藏 (对齐 Android onItemLongClick)
-                            Button {
-                                toggleFavorite(gallery)
-                            } label: {
-                                Label(isFavorited(gallery) ? "取消收藏" : "收藏",
-                                      systemImage: isFavorited(gallery) ? "heart.slash" : "heart")
-                            }
-                            .tint(isFavorited(gallery) ? .gray : .red)
+                            showGallery(galleryDestination(gallery))
                         }
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                    #if os(iOS)
-                    .modifier(LibraryReflowSample(gid: gallery.gid, wide: false, position: listReflow))
-                    .id(gallery.gid)
-                    #endif
+                    .ehPlainListRow()
                 }
             }
 
-            // 加载更多
             if allLoadedGalleriesHidden && !viewModel.isLoading {
                 filteredGalleryFooter.listRowSeparator(.hidden).ehPlainListRow()
             } else if viewModel.hasMore && !allLoadedGalleriesHidden {
@@ -1047,26 +981,12 @@ struct GalleryListView: View {
         }
         .listStyle(.plain)
         .ehThemeListBackground()
-        #if os(iOS)
-        .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
-        .scrollDismissesKeyboard(.immediately)
-        .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
-        #endif
         .refreshable {
             guard selectionBindings?.isSelecting.wrappedValue != true else { return }
             await viewModel.refreshAsync(mode: effectiveMode)
         }
-        #if os(iOS)
-        if browseSource != nil && !isPushed {
-            list.environment(\.defaultMinListRowHeight, 0)
-                .modifier(EhCompactHomeScrollOnReselect())
-        } else {
-            list
-        }
-        #else
-        list
-        #endif
     }
+    #endif
 
     #if os(iOS)
     private func waterfallList(thumbnailSize: Int) -> some View {
@@ -1214,8 +1134,7 @@ struct GalleryListView: View {
                                            presentation: presentation,
                                            onRequestDownload: requestDownload,
                                            onRequestFavorite: toggleFavorite,
-                                           onTagTap: searchTag,
-                                           highlightedTags: activeSearchTags)
+                                           onTagTap: searchTag)
                                     .tag(gallery)
                             }
                         }
@@ -1286,6 +1205,9 @@ struct GalleryListView: View {
 
     /// 等待选择收藏夹的画廊（没有设默认收藏夹时）
     @State private var pendingFavorite: GalleryInfo?
+    /// The FAB's multi-tag filter (GalleryListScene `filterOpen` / `filterTagList`).
+    @State private var tagFilterOpen = false
+    @State private var tagFilterKeys: [String] = []
     /// 待选下载标签的画廊（对齐 Android 的下载标签对话框）
 
 
@@ -1478,27 +1400,45 @@ struct GalleryListView: View {
         !isSearchFocused && selectionBindings?.isSelecting.wrappedValue != true
     }
 
-    /// FabLayout secondaries, top to bottom: go to, refresh, random (GLS:1468-1490).
+    /// FabLayout secondaries, top to bottom: multi-tag filter, go to, refresh, random
+    /// (scene_gallery_list.xml; GalleryListScene.onClickSecondaryFab). All four always show;
+    /// go to and random do nothing when they cannot act, as on Android.
     private var listFabItems: [EhFabItem] {
         let isToplist: Bool = { if case .toplist = mode { return true }; return false }()
         let canGoTo = !viewModel.galleries.isEmpty && workspaceRoute?.origin.isLocal != true && !isToplist
         return [
-            EhFabItem(id: "go-to", symbol: "arrow.up.arrow.down", label: "跳页", isHidden: !canGoTo) {
+            EhFabItem(id: "tag-filter", drawable: tagFilterDrawable,
+                      label: tagFilterOpen ? "关闭多标签搜索" : "开启多标签搜索") {
                 isFabExpanded = false
-                viewModel.showJumpDialog = true
+                tagFilterOpen.toggle()
+                // onFilter(false): closing forgets the collected tags.
+                if !tagFilterOpen { tagFilterKeys = [] }
             },
-            EhFabItem(id: "refresh", symbol: "arrow.clockwise", label: "刷新") {
+            EhFabItem(id: "go-to", drawable: "v_go_to_dark_x24", label: "跳页") {
+                isFabExpanded = false
+                if canGoTo { viewModel.showJumpDialog = true }
+            },
+            EhFabItem(id: "refresh", drawable: "v_refresh_dark_x24", label: "刷新") {
                 isFabExpanded = false
                 viewModel.refresh(mode: effectiveMode)
             },
-            EhFabItem(id: "random", symbol: "shuffle", label: "随机打开", mirrored: true,
-                      isHidden: viewModel.galleries.isEmpty) {
+            EhFabItem(id: "random", drawable: "v_random_dark_x24", label: "随机打开", mirrored: true) {
                 isFabExpanded = false
                 if let gallery = viewModel.galleries.randomElement() {
                     showGallery(galleryDestination(gallery))
                 }
             },
         ]
+    }
+
+    /// GalleryListScene.onFilter: the icon counts the collected tags while the filter is on.
+    private var tagFilterDrawable: String {
+        guard tagFilterOpen else { return "ic_baseline_filter_none_24" }
+        switch tagFilterKeys.count {
+        case 0: return "ic_baseline_filter_24"
+        case 1...9: return "ic_baseline_filter_\(tagFilterKeys.count)_24"
+        default: return "ic_baseline_filter_9_plus_24"
+        }
     }
     #endif
 
@@ -1606,10 +1546,6 @@ struct GalleryListView: View {
         .onChange(of: isSearchFocused) { _, focused in
             if focused { viewModel.loadSearchHistory() }
         }
-    }
-
-    private var activeSearchTags: Set<String> {
-        Set(viewModel.queryDraft.tokens + (workspaceRoute?.tags.map(GallerySearchQuery.exactTag) ?? []))
     }
 
     private func restoreAppliedSearchField() {
@@ -1734,6 +1670,15 @@ struct GalleryListView: View {
     }
 
     private func searchTag(_ tag: String) {
+        if tagFilterOpen {
+            // GalleryListScene.searchTagBuild: collect the tag's value (the part after a single
+            // namespace colon) and search all collected values, two spaces apart (MODE_FILTER).
+            let parts = tag.components(separatedBy: ":")
+            let key = parts.count == 2 ? parts[1] : parts[0]
+            if !tagFilterKeys.contains(key) { tagFilterKeys.append(key) }
+            submitSearch(tagFilterKeys.joined(separator: "  "), fullSite: true)
+            return
+        }
         guard let workspaceNavigation else { return }
         let destination = inheritedTagRoute?.descending(into: tag, extra: viewModel.searchText,
                                                         filters: viewModel.appliedFilters)
@@ -2159,10 +2104,6 @@ struct GalleryListView: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// 当前错误是不是 IP 封禁 (issue #1: 以前这种情况只显示一片空白)
-    private var isIPBanned: Bool {
-        viewModel.errorMessage?.contains("临时封禁") == true
-    }
 
     private var allLoadedGalleriesHidden: Bool {
         viewModel.galleries.isEmpty && viewModel.filteredOutCount > 0
@@ -2183,96 +2124,28 @@ struct GalleryListView: View {
         .padding()
     }
 
-    /// 空结果态。按当前模式给出对应的下一步，而不是一句笼统的「暂无内容」。
+    /// The empty tip (GalleryListScene.onGetGalleryListSuccess): 什么都没有找到, or the
+    /// subscription hint when the site reports no watched tags. A tap reloads (ContentLayout).
     @ViewBuilder
     private var emptyStateView: some View {
-        switch mode {
-        case .favorites:
+        if case .favorites = mode {
             EhStateView(kind: .empty(
                 symbol: "heart",
                 title: "这个收藏夹是空的",
                 message: "可从画廊详情添加收藏。云端收藏需要登录。"
             ))
-        case .subscription:
-            EhStateView(kind: .empty(
-                symbol: "bell",
-                title: "订阅里还没有内容",
-                message: "在「我的 → 订阅标签」添加标签。此处显示匹配的画廊。"
-            ))
-        case .search, .tag:
-            EhStateView(
-                kind: .empty(
-                    symbol: "magnifyingglass",
-                    title: "没有符合条件的画廊",
-                    message: "更改关键词，或减少筛选条件。"
-                ),
-                primaryAction: advancedSearch.isEnabled
-                    ? ("清除筛选条件", {
-                        if let applied = initialSavedSearch, applied.explicitFilters != nil, let onSearchSubmit {
-                            onSearchSubmit(applied.clearingAppliedFilters)
-                        } else {
-                            standalonePreset = nil
-                            advancedSearch = AdvancedSearchState()
-                            viewModel.performSearch(query: viewModel.searchText, filters: advancedSearch.appliedListFilters)
-                        }
-                    })
-                    : nil
-            )
-        default:
-            EhStateView(
-                kind: .empty(
-                    symbol: "tray",
-                    title: "这里暂时没有内容",
-                    message: "下拉可以重新加载"
-                ),
-                // effectiveMode 而不是 mode：有搜索词时用 mode 会悄悄把搜索丢掉，
-                // 按钮写着「重新加载」，实际做的是「退回首页列表」。
-                // 隔壁 errorView 的「重试」一直是对的，这里漏了。
-                primaryAction: ("重新加载", { viewModel.refresh(mode: effectiveMode) })
-            )
+        } else {
+            EhTip(text: searchesSubscriptions && viewModel.noWatchedTags
+                      ? "请至 设置->EH->我的标签 订阅标签" : "什么都没有找到") {
+                viewModel.refresh(mode: effectiveMode)
+            }
         }
     }
 
+    /// ContentLayout's error tip: the readable error under `big_sad_pandroid`; a tap retries.
     private var errorView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: isIPBanned ? "hand.raised.slash" : "wifi.exclamationmark")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(isIPBanned ? EhColor.warning : EhColor.danger)
-            Text(viewModel.errorMessage ?? "加载失败")
-                .font(EhFont.caption)
-                .foregroundStyle(EhColor.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-
-            // IP 封禁 —— 换节点是唯一有效动作，单独给一组提示
-            if isIPBanned {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("这是 E-Hentai 的限制，与 App 无关", systemImage: "info.circle")
-                    Label("换一个 VPN 节点通常立即恢复", systemImage: "arrow.triangle.2.circlepath")
-                    Label("共用网络出口可能触发限制。", systemImage: "person.2")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 32)
-            }
-
-            // 网络提示
-            if let msg = viewModel.errorMessage, !isIPBanned,
-               msg.contains("超时") || msg.contains("timed out") || msg.contains("连接") || msg.contains("域名") || msg.contains("DNS") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("请确认 VPN / 代理已开启", systemImage: "lock.shield")
-                    Label("可在设置中尝试开启域名前置", systemImage: "server.rack")
-                    Label("检查 DNS 是否被污染", systemImage: "globe")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 32)
-            }
-
-            Button("重试") {
-                viewModel.loadGalleries(mode: effectiveMode)
-            }
-            .buttonStyle(.bordered)
+        EhTip(text: viewModel.errorMessage ?? "奇怪的错误") {
+            viewModel.loadGalleries(mode: effectiveMode)
         }
     }
 }
@@ -2312,6 +2185,8 @@ struct GalleryRow: View {
     let showJpnTitle: Bool
     var showsContextMenu = true
     var presentation: EhSettings.ListMode = .list
+    /// Checked in a selection (`contentColorReactive` activated).
+    var isActivated = false
     /// 由父视图处理：收藏可能需要弹收藏夹选择器，下载需要移动网络确认，
     /// 这些都不是一行自己能决定的。
     var onRequestRead: ((GalleryInfo) -> Void)? = nil
@@ -2319,8 +2194,6 @@ struct GalleryRow: View {
     var onRequestFavorite: (GalleryInfo) -> Void = { _ in }
     /// 点标签直接按这个标签搜
     var onTagTap: ((String) -> Void)? = nil
-    /// 当前搜索用到的标签，命中的 chip 会排前并高亮
-    var highlightedTags: Set<String> = []
     var waterfallCoverSize: CGSize? = nil
 
     @ViewBuilder
@@ -2340,10 +2213,23 @@ struct GalleryRow: View {
         } else if presentation == .grid {
             gridCard
         } else {
-            EhGalleryRow(gallery: gallery, onTagTap: onTagTap,
-                         highlightedTags: highlightedTags, isCompact: presentation == .compact)
-                .contentShape(Rectangle())
+            let settings = AppSettings.shared
+            EhGalleryListCard(gallery: gallery, preferJpnTitle: showJpnTitle,
+                              pages: Self.pagesText(gallery, settings: settings),
+                              isDownloaded: GalleryStatusCache.shared.isDownloaded(gid: gallery.gid),
+                              isFavourited: GalleryStatusCache.shared.isFavorited(gallery),
+                              isActivated: isActivated,
+                              showsRating: settings.showGalleryRating)
         }
+    }
+
+    /// GalleryAdapterNew.onBindViewHolder: "NP" only with `show_gallery_pages`; with
+    /// `show_read_progress` it becomes "page/NP", or "0/NP" before any reading.
+    private static func pagesText(_ gallery: GalleryInfo, settings: AppSettings) -> String? {
+        guard gallery.pages > 0, settings.showGalleryPages else { return nil }
+        guard settings.showReadProgress else { return "\(gallery.pages)P" }
+        let start = ReaderProgressStore().savedPage(for: gallery.gid) ?? 0
+        return "\(start > 0 ? start + 1 : 0)/\(gallery.pages)P"
     }
 
     private var gridCard: some View {
@@ -2394,8 +2280,8 @@ struct GalleryRow: View {
             .accessibilityIdentifier("gallery-row-read-directly")
         }
 
-        if presentation == .grid, let onTagTap,
-           let tags = gallery.simpleTags, !tags.isEmpty {
+        // Android's list thumb pops up the tags; here they sit in the long-press menu.
+        if let onTagTap, let tags = gallery.simpleTags, !tags.isEmpty {
             Menu {
                 ForEach(Array(tags.enumerated()), id: \.offset) { entry in
                     Button(EhGalleryRow.tagLabel(entry.element)) { onTagTap(entry.element) }
@@ -2647,6 +2533,9 @@ class GalleryListViewModel {
 
     var isLoading = false
     var errorMessage: String?
+    /// The site said this account watches no tags (GalleryListParser), which picks
+    /// the subscription empty text (GalleryListScene.onGetGalleryListSuccess).
+    var noWatchedTags = false
     var hasMore = false
     var totalPages = 0 // 总页数 (对齐 Android mHelper.mPages)
     var showGoToDialog = false // 跳页对话框 (页码模式，仅 TopList 使用)
@@ -3029,6 +2918,7 @@ class GalleryListViewModel {
             }
         }
         if case .page(let page) = plan.cursor { currentPage = page }
+        if case .replace = plan.writes { noWatchedTags = result.noWatchedTags }
         totalPages = result.pages
         prevHref = result.prevHref
         hasMore = plan.cursor.allowsNext(result, source: plan.source)

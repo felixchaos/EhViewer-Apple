@@ -201,7 +201,8 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
         let isPresent = isOpen || fraction > 0
         return ZStack(alignment: .trailing) {
             if isPresent {
-                Color.black.opacity(Double(fraction * 0.3))
+                // DrawerLayout DEFAULT_SCRIM_COLOR 0x99000000.
+                Color.black.opacity(Double(fraction * 0.6))
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

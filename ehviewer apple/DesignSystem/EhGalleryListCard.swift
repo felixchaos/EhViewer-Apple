@@ -2,12 +2,23 @@
 //  EhGalleryListCard.swift
 //  ehviewer apple
 //
-//  Android `item_gallery_list.xml`: the CardView row that History, Favorites and
-//  Downloads lay out (History includes it through `item_history.xml`).
+//  Android `item_gallery_list_new.xml` / `item_gallery_list.xml`: the CardView row
+//  of the gallery list (GalleryAdapterNew), History, Favorites and Downloads.
+//  Thumb at the left; title and uploader beside it from the top; rating above
+//  the category chip, both on the thumb's bottom; marks, language and pages
+//  above the posted time at the right edge.
 //
 
 import SwiftUI
 import EhModels
+
+#if canImport(UIKit)
+import UIKit
+private typealias PlatformFont = UIFont
+#else
+import AppKit
+private typealias PlatformFont = NSFont
+#endif
 
 struct EhGalleryListCard: View {
     let gallery: GalleryInfo
@@ -18,13 +29,25 @@ struct EhGalleryListCard: View {
     var isFavourited = false
     /// Checked in a selection: `contentColorReactive` activated.
     var isActivated = false
+    /// `show_gallery_rating` off leaves the rating INVISIBLE (it keeps its space).
+    var showsRating = true
 
-    /// `gallery_list_thumb_width` / `gallery_list_thumb_height`.
-    static let thumbSize = CGSize(width: 80, height: 120)
+    /// The adapters measure `item_gallery_list_thumb_height.xml` (two title lines,
+    /// one uploader line, the rating and the category chip with their margins) and
+    /// use that height with a 2:3 width (GalleryAdapterNew.java:104-107).
+    static let thumbSize: CGSize = {
+        let title = PlatformFont.systemFont(ofSize: 16).lineHeight
+        let message = PlatformFont.systemFont(ofSize: 14).lineHeight
+        let height = (4 + 2 * title) + (2 + message) + (2 + EhSimpleRating.height)
+            + (4 + 2 + message + 2 + 8)
+        let rounded = height.rounded()
+        return CGSize(width: (rounded * 2 / 3).rounded(), height: rounded)
+    }()
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            EhCoverThumbnail(url: gallery.thumb, size: Self.thumbSize, cornerRadius: 0, contentMode: .fit)
+            // FixedThumb: centerCrop while the cover's aspect is within 0.333...1.333.
+            EhCoverThumbnail(url: gallery.thumb, size: Self.thumbSize, cornerRadius: 0, contentMode: .fill)
                 .accessibilityHidden(true)
             ZStack(alignment: .bottomTrailing) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -41,11 +64,12 @@ struct EhGalleryListCard: View {
                         .lineLimit(1)
                         .padding(.top, 2)
                     Spacer(minLength: 0)
-                    EhStarRating(rating: Double(gallery.rating), starSize: 13, spacing: 1)
+                    EhSimpleRating(rating: gallery.rating)
+                        .opacity(showsRating ? 1 : 0)
                         .padding(.bottom, 4)
                         .accessibilityLabel("评分 \(String(format: "%.1f", gallery.rating))")
-                    Text(gallery.category.name)
-                        .textCase(.uppercase)
+                        .accessibilityHidden(!showsRating)
+                    Text(Self.categoryText(gallery.category))
                         .font(.system(size: 14))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -58,14 +82,17 @@ struct EhGalleryListCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(alignment: .trailing, spacing: 0) {
+                    // spacer_x6 between the marks, language and pages; centred vertically.
                     HStack(spacing: 6) {
                         if isDownloaded {
-                            Image(systemName: "arrow.down.circle.fill").font(.system(size: 13))
+                            Image("v_download_x16").resizable().frame(width: 16, height: 16)
                                 .accessibilityLabel("已下载")
+                                .accessibilityIdentifier("gallery-row-download-registration")
                         }
                         if isFavourited {
-                            Image(systemName: "heart.fill").font(.system(size: 13))
+                            Image("v_heart_x16").resizable().frame(width: 16, height: 16)
                                 .accessibilityLabel("已收藏")
+                                .accessibilityIdentifier("gallery-row-favorite-membership")
                         }
                         if let language = gallery.simpleLanguage, !language.isEmpty {
                             Text(language)
@@ -87,6 +114,43 @@ struct EhGalleryListCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .ehReactiveCard(activated: isActivated)
         .contentShape(Rectangle())
+    }
+
+    /// EhUtils.getCategory: the lowercase site name, shown upper-cased (`textAllCaps`).
+    static func categoryText(_ category: EhCategory) -> String {
+        switch category {
+        case .misc: "MISC"
+        case .doujinshi: "DOUJINSHI"
+        case .manga: "MANGA"
+        case .artistCG: "ARTISTCG"
+        case .gameCG: "GAMECG"
+        case .imageSet: "IMAGESET"
+        case .cosplay: "COSPLAY"
+        case .asianPorn: "ASIANPORN"
+        case .nonH: "NON-H"
+        case .western: "WESTERN"
+        default: "UNKNOWN"
+        }
+    }
+}
+
+/// SimpleRatingView: five 16dp stars 1dp apart; ceil(rating × 2) half steps
+/// pick full, half and outline `v_star*_x16` (yellow_800).
+struct EhSimpleRating: View {
+    static let height: CGFloat = 16
+    let rating: Float
+
+    var body: some View {
+        let halves = min(10, max(0, Int((rating * 2).rounded(.up))))
+        HStack(spacing: 1) {
+            ForEach(0..<5, id: \.self) { index in
+                Image(index < halves / 2 ? "v_star_x16"
+                      : index == halves / 2 && halves % 2 == 1 ? "v_star_half_x16" : "v_star_outline_x16")
+                    .resizable()
+                    .frame(width: Self.height, height: Self.height)
+            }
+        }
+        .foregroundStyle(EhColor.ratingStar)
     }
 }
 

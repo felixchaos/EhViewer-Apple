@@ -397,7 +397,8 @@ struct MainTabView: View {
 
     private func navigationDrawer(width: CGFloat) -> some View {
         ZStack {
-            Color.black.opacity(0.54).ignoresSafeArea()
+            // DrawerLayout DEFAULT_SCRIM_COLOR 0x99000000.
+            Color.black.opacity(0.6).ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 // Spans the window, so its insets are the status bar the drawer reaches under.
@@ -451,9 +452,13 @@ struct MainTabView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     drawerAccountHeader
-                    ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
-                        drawerRow(tab, selected: sidebarSelection == tab)
+                    // NavigationView's menu starts 8dp under the header.
+                    VStack(spacing: 0) {
+                        ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
+                            drawerRow(tab, selected: sidebarSelection == tab)
+                        }
                     }
+                    .padding(.top, 8)
                 }
             }
             // The header picture draws above the scroll view, under the status bar.
@@ -462,13 +467,15 @@ struct MainTabView: View {
             if showDrawerQuota && accountProfile.isSignedIn {
                 DrawerImageQuotaView(state: drawerQuota) { refreshDrawerQuota(force: true) }
             }
-            // The switch-theme strip: centred text in `colorAccent` on the window colour,
-            // at least 48 high (activity_main.xml, MainActivity.java:419-429).
+            // The switch-theme strip: a plain TextView (14sp) naming the current theme,
+            // `colorAccent` on white in light and `colorPrimary` on the window colour in dark
+            // and black (both what `accent` resolves to), at least 48 high
+            // (activity_main.xml, MainActivity.java:419-431, getThemeText).
             Button {
                 AppSettings.shared.theme = appearance.drawerSuccessor(visibleScheme: visibleScheme).rawValue
             } label: {
-                Text(appearance.title)
-                    .font(.system(size: 14, weight: .medium))
+                Text(drawerThemeText)
+                    .font(.system(size: 14))
                     .foregroundStyle(EhColor.accent)
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -492,14 +499,31 @@ struct MainTabView: View {
         .onAppear { refreshDrawerQuota() }
     }
 
+    /// MainActivity.getThemeText: 亮色主题 / 暗色主题 / 黑色主题 for the theme on screen.
+    private var drawerThemeText: String {
+        switch appearance {
+        case .light: "亮色主题"
+        case .dark: "暗色主题"
+        case .black: "黑色主题"
+        case .system: visibleScheme == .dark ? "暗色主题" : "亮色主题"
+        }
+    }
+
     private var drawerAccountHeader: some View {
         VStack(alignment: .leading, spacing: 16) {
             Button {
                 drawerAccountSheet = accountProfile.memberID.map(DrawerAccountSheet.avatar) ?? .login
             } label: {
-                LocalAccountAvatar(bytes: accountProfile.avatar, size: 64)
-                    .background(.white.opacity(0.14), in: Circle())
-                    .contentShape(Circle())
+                // MainActivity.updateProfile: `default_avatar` until a picture is set.
+                Group {
+                    if accountProfile.avatar == nil {
+                        Image("default_avatar").resizable()
+                    } else {
+                        LocalAccountAvatar(bytes: accountProfile.avatar, size: 64)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(accountProfile.isSignedIn ? "编辑头像" : "登录")
@@ -527,7 +551,9 @@ struct MainTabView: View {
         .padding(.trailing, 16)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 160, alignment: .bottom)
+        // nav_header_main.xml is 160dp tall including Android's 24dp status bar,
+        // which here is the drawer's own top inset above this frame.
+        .frame(height: 136, alignment: .bottom)
         .background {
             Button { drawerAccountSheet = .backdrop } label: {
                 // Android's header is an ImageView, centerCrop: `sadpanda_low_poly`
@@ -585,17 +611,22 @@ struct MainTabView: View {
             }
             setDrawerPresented(false)
         } label: {
-            // Material NavigationView: 48 high, 14sp medium; the checked item is `colorPrimary`
-            // on a 12% `colorPrimary` shape inset by 8, the others primary text with 60% icons.
-            Label(tab.rawValue, systemImage: tab.icon)
+            // Material NavigationView (nav_drawer_main.xml): 48 high, 14sp medium, icon 22
+            // and title 60 from the edge (shot light/10); the checked item is `colorPrimary`
+            // on a 12% `colorPrimary` shape inset 8 by 4.
+            Label {
+                Text(tab.androidDrawerTitle)
+            } icon: {
+                Image(tab.androidDrawerIcon).resizable().frame(width: 24, height: 24)
+            }
                 .labelStyle(EhDrawerItemLabelStyle(selected: selected))
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                 .background {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(EhColor.primary.opacity(selected ? 0.12 : 0))
                 }
                 .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -957,6 +988,27 @@ private struct MainTabWorkspace: View {
     }
 }
 
+#if os(iOS)
+extension MainTab {
+    /// nav_drawer_main.xml's icon for this item.
+    var androidDrawerIcon: String {
+        switch self {
+        case .home: "v_homepage_black_x24"
+        case .subscription: "v_eh_subscription_black_x24"
+        case .popular: "v_fire_black_x24"
+        case .toplist: "v_top_lists_x24"
+        case .favorites: "v_heart_black_x24"
+        case .history: "v_history_black_x24"
+        case .downloads: "v_download_black_x24"
+        default: "v_settings_black_x24"
+        }
+    }
+
+    /// nav_drawer_main.xml's title (values-zh-rCN): the homepage is 主页 there.
+    var androidDrawerTitle: String { self == .home ? "主页" : rawValue }
+}
+#endif
+
 extension MainTab {
     var icon: String {
         switch self {
@@ -993,18 +1045,16 @@ private struct EhDrawerItemLabelStyle: LabelStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 32) {
-            // Material filled icons; unselected ones take the text colour (itemIconTint).
+        HStack(spacing: 14) {
+            // Unselected icons take the text colour (itemIconTint).
             configuration.icon
-                .symbolVariant(.fill)
                 .foregroundStyle(selected ? EhColor.primary : EhColor.textPrimary)
-                .frame(width: 24)
                 .accessibilityHidden(true)
             configuration.title
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(selected ? EhColor.primary : EhColor.textPrimary)
         }
-        .padding(.leading, 8)
+        .padding(.leading, 14)
     }
 }
 #endif

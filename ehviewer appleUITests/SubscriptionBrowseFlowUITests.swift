@@ -106,9 +106,12 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         stars.tap()
         app.advancedRating(4).tap()
         app.buttons["应用"].firstMatch.tap()
-        let relax = app.buttons["清除筛选条件"].firstMatch
-        XCTAssertTrue(relax.waitForExistence(timeout: 8))
-        relax.tap()
+        // Android's empty tip offers no relaxing action; the search panel undoes the filter.
+        XCTAssertTrue(app.staticTexts["什么都没有找到"].firstMatch.waitForExistence(timeout: 8))
+        app.openListSearchPanel()
+        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
+        app.switches["advanced-search-enable"].firstMatch.tap()
+        app.buttons["应用"].firstMatch.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         XCTAssertTrue(cursor.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Unexpected global flow result"].exists)
@@ -125,11 +128,12 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
 
     @MainActor func testLoadingAndRetryKeepWatchedSearchAvailable() throws {
         let app = try launchShortWatched("retry")
-        let loading = app.staticTexts["正在加载…"].firstMatch
+        let loading = app.descendants(matching: .any)["正在加载…"].firstMatch
         XCTAssertTrue(loading.waitForExistence(timeout: 4))
         XCTAssertTrue(searchTitle(in: app).isHittable, "Loading must not block search.")
         try openAndCloseAdvanced(in: app)
-        let retry = app.buttons["重试"].firstMatch
+        // Android's tip view: a tap on the tip retries (GalleryListScene's ContentHelper).
+        let retry = app.descendants(matching: .any)["eh-tip"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 18))
         XCTAssertTrue(searchTitle(in: app).isHittable, "Error must not block search.")
         retry.tap()
@@ -145,7 +149,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
 
     @MainActor func testEmptyWatchedListKeepsAdvancedAndScopeAvailable() throws {
         let app = try launchShortWatched("empty")
-        XCTAssertTrue(app.staticTexts["订阅里还没有内容"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["什么都没有找到"].firstMatch.waitForExistence(timeout: 6))
         try openAndCloseAdvanced(in: app)
         try submitScopedQuery(in: app)
     }

@@ -235,7 +235,10 @@ final class GalleryRightDrawerUITests: XCTestCase {
         drag(x: insetX, dx: -4, dy: -86)
         XCTAssertFalse(drawer.isHittable)
         XCTAssertTrue(!tile.exists || tile.frame.isEmpty || abs(tile.frame.midY - oldY) > 20)
-        let tappable = try XCTUnwrap(app.collectionViews.cells.allElementsBoundByIndex.first {
+        // Android's RecyclerView rows: the list is a lazy stack of cards, not a table.
+        let cards = app.topScene.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "gallery-list-card-"))
+        let tappable = try XCTUnwrap(cards.allElementsBoundByIndex.first {
             $0.isHittable && $0.frame.midY > 155 && $0.frame.midY < app.frame.maxY - 30
         })
         at(tappable.frame.minX + 100, tappable.frame.midY).tap()

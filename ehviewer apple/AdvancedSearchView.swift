@@ -40,24 +40,13 @@ enum SearchMode: Int, CaseIterable {
 
 // MARK: - 分类定义
 
-private struct CategoryItem: Identifiable {
-    let id = UUID()
-    let category: EhCategory
-    let name: String
-    let color: Color
-}
-
-private let categoryGrid: [[CategoryItem]] = [
-    [CategoryItem(category: .doujinshi, name: "Doujinshi", color: Color(red: 0.957, green: 0.263, blue: 0.212)),
-     CategoryItem(category: .manga,     name: "Manga",     color: Color(red: 1.0,   green: 0.596, blue: 0.0))],
-    [CategoryItem(category: .artistCG,  name: "Artist CG", color: Color(red: 0.984, green: 0.753, blue: 0.176)),
-     CategoryItem(category: .gameCG,    name: "Game CG",   color: Color(red: 0.298, green: 0.686, blue: 0.314))],
-    [CategoryItem(category: .western,   name: "Western",   color: Color(red: 0.545, green: 0.765, blue: 0.290)),
-     CategoryItem(category: .nonH,      name: "Non-H",     color: Color(red: 0.129, green: 0.588, blue: 0.953))],
-    [CategoryItem(category: .imageSet,  name: "Image Set", color: Color(red: 0.247, green: 0.318, blue: 0.710)),
-     CategoryItem(category: .cosplay,   name: "Cosplay",   color: Color(red: 0.612, green: 0.153, blue: 0.690))],
-    [CategoryItem(category: .asianPorn, name: "Asian Porn", color: Color(red: 0.585, green: 0.459, blue: 0.804)),
-     CategoryItem(category: .misc,      name: "Misc",      color: Color(red: 0.941, green: 0.384, blue: 0.573))],
+/// widget_category_table.xml: five rows of two, labels not translated (strings.xml).
+private let categoryGrid: [[(category: EhCategory, name: String)]] = [
+    [(.doujinshi, "DOUJINSHI"), (.manga, "MANGA")],
+    [(.artistCG, "ARTIST CG"), (.gameCG, "GAME CG")],
+    [(.western, "WESTERN"), (.nonH, "NON-H")],
+    [(.imageSet, "IMAGE SET"), (.cosplay, "COSPLAY")],
+    [(.asianPorn, "ASIAN PORN"), (.misc, "MISC")],
 ]
 
 // MARK: - AdvancedSearchState
@@ -378,15 +367,10 @@ struct AdvancedSearchView: View {
 
     private var normalSearchCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Normal Search")
+            cardTitle("普通搜索")
                 .accessibilityIdentifier("advanced-search-normal-title")
-                .font(.subheadline.bold())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
 
-            categoryTable.padding(.horizontal, 8)
+            categoryTable.padding(.horizontal, 16)
 
             Divider().padding(.vertical, 8)
 
@@ -399,44 +383,58 @@ struct AdvancedSearchView: View {
                 Toggle("Enable advanced options", isOn: $state.enableAdvance)
                     .accessibilityIdentifier("advanced-search-enable")
                     .toggleStyle(.switch)
-                    .font(.subheadline)
+                    .tint(EhColor.accent)
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textPrimary)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
         }
-        // SearchLayout's sections are `contentColorPrimary` cards.
+        // SearchLayout's sections are `contentColorPrimary` CardViews (2dp corners).
         .background(EhColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 2))
     }
 
     // MARK: - Category Table
 
     private var categoryTable: some View {
-        VStack(spacing: 4) {
-            ForEach(Array(categoryGrid.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 4) {
-                    ForEach(row) { item in
-                        categoryButton(item)
+        // category_table_item_margin 4 on each side: 8 between buttons.
+        VStack(spacing: 8) {
+            ForEach(categoryGrid.indices, id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(categoryGrid[row], id: \.category) { item in
+                        categoryButton(item.category, name: item.name)
                     }
                 }
             }
         }
     }
 
-    private func categoryButton(_ item: CategoryItem) -> some View {
-        let isSelected = state.isCategorySelected(item.category)
-        return Text(item.name)
-            .font(.caption.bold())
+    /// CategoryText: a 40dp white bold Subhead on the category colour. An excluded
+    /// category keeps its colour under CheckTextView's #8a000000 mask.
+    private func categoryButton(_ category: EhCategory, name: String) -> some View {
+        let isSelected = state.isCategorySelected(category)
+        return Text(name)
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(.white)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .foregroundStyle(isSelected ? .white : .primary)
-            .background { if isSelected { item.color } else { EhColor.controlHighlight } }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(category.color)
+            .overlay { if !isSelected { Color.black.opacity(0x8a / 255.0) } }
             .contentShape(Rectangle())
-            .onTapGesture { state.toggleCategory(item.category) }
-            .onLongPressGesture { state.longPressCategory(item.category) }
+            .onTapGesture { state.toggleCategory(category) }
+            .onLongPressGesture { state.longPressCategory(category) }
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// TextAppearance.CategoryTitle: 14sp bold accent in a 48dp title row.
+    private func cardTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(EhColor.accent)
+            .frame(height: 48)
+            .padding(.horizontal, 16)
     }
 
     // MARK: - Search Mode
@@ -458,15 +456,16 @@ struct AdvancedSearchView: View {
         Button {
             state.searchMode = mode
         } label: {
-            HStack(spacing: 6) {
+            // AppCompatRadioButton: a 48dp row, accent when checked, 16sp body text.
+            HStack(spacing: 8) {
                 Image(systemName: state.searchMode == mode ? "largecircle.fill.circle" : "circle")
-                    .font(.body)
+                    .font(.system(size: 22))
                     .foregroundStyle(state.searchMode == mode ? EhColor.accent : EhColor.textSecondary)
                 Text(LocalizedStringKey(mode.label))
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textPrimary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("advanced-search-mode-\(mode.rawValue)")
@@ -477,12 +476,7 @@ struct AdvancedSearchView: View {
 
     private var advanceOptionsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Advanced Options")
-                .font(.subheadline.bold())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+            cardTitle("高级选项")
 
             VStack(spacing: 0) {
                 advRow {
@@ -571,9 +565,9 @@ struct AdvancedSearchView: View {
                 .padding(.bottom, 12)
             }
         }
-        // SearchLayout's sections are `contentColorPrimary` cards.
+        // SearchLayout's sections are `contentColorPrimary` CardViews (2dp corners).
         .background(EhColor.card)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 2))
     }
 
     // MARK: - Helpers
@@ -586,17 +580,18 @@ struct AdvancedSearchView: View {
 
     private func advCheck(_ title: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
         Button { isOn.wrappedValue.toggle() } label: {
-            HStack(spacing: 5) {
+            // AppCompatCheckBox (widget_advance_search_table.xml): 16sp, wraps to two lines.
+            HStack(spacing: 8) {
                 Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
-                    .font(.body)
+                    .font(.system(size: 22))
                     .foregroundStyle(isOn.wrappedValue ? EhColor.accent : EhColor.textSecondary)
                 Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
