@@ -278,6 +278,11 @@ struct MainTabView: View {
                     .allowsHitTesting(current && downloadSetup == nil && !isDirectReaderPresented)
                     .accessibilityElement(children: .contain)
                     .accessibilityHidden(!current || downloadSetup != nil || isDirectReaderPresented)
+                    // SwiftUI orders accessibility by geometry, not zIndex, and hit-tests the
+                    // later element first: list the scenes in stack order, as drawn, whatever
+                    // size each measures. A departing scene (already off the stack) goes last.
+                    .accessibilitySortPriority(-Double(navigation.layers.firstIndex { $0.id == workspace.id }
+                                                       ?? navigation.layers.count))
                     // Names the scene's place in the stack. XCTest lists accessibility-hidden
                     // SwiftUI elements, so UI tests find the top scene by this, not by visibility.
                     // A shell-wide surface (download editor, direct reader) covers the top scene too.

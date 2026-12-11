@@ -923,7 +923,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(all.isSelected)
         all.tap()
         XCTAssertTrue(close.isHittable)
-        app.popScene()
+        custom.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(query.isHittable)
         XCTAssertTrue(other.isHittable)
@@ -1478,7 +1478,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
     }
 
-    @MainActor func testDownloadResetRefreshesHomeAndKeepsDownloadedReaderAndHistory() throws {
+    @MainActor func testDownloadResetKeepsDownloadedReaderAndHistory() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -1487,11 +1487,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_SAVED_READER_PAGE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] = "1"
         app.launch()
-
-        let resume = app.buttons["home-continue-reading"].firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 10))
-        let oldPage = app.staticTexts["2 / 3 页 · 66%"].firstMatch
-        XCTAssertTrue(oldPage.exists, app.debugDescription)
+        XCTAssertTrue(app.sceneDrawerButton.waitForExistence(timeout: 10))
 
         func showResetConfirmation() {
             let actions = app.buttons["downloads-actions"].firstMatch
@@ -1506,16 +1502,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         if cancel.isHittable { cancel.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.2)).tap() }
         XCTAssertTrue(app.buttons["重置"].firstMatch.waitForNonExistence(timeout: 5))
-        // Downloads was pushed over Home; popping it shows the same mounted Home list.
         app.popToRootScene()
-        XCTAssertTrue(oldPage.exists)
 
         app.openDrawerDestination("downloads")
         showResetConfirmation()
         app.buttons["重置"].firstMatch.tap()
         app.popToRootScene()
-        XCTAssertTrue(resume.exists, "Resetting downloaded pages must keep the recent gallery.")
-        XCTAssertTrue(oldPage.waitForNonExistence(timeout: 6))
         app.openDrawerDestination("history")
         XCTAssertTrue(app.collectionViews["history-compact-list"].firstMatch.staticTexts["Progress reset fixture"]
             .firstMatch.waitForExistence(timeout: 6))
@@ -1552,13 +1544,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[1]) + 60)
         XCTAssertGreaterThan(Int(rgba[0]), Int(rgba[2]) + 60)
 
-        // A passive open and close must not recreate the reset resume key.
         app.buttons["reader-close"].tap()
         XCTAssertTrue(app.buttons["reader-close"].waitForNonExistence(timeout: 6))
-        app.popToRootScene()
-        XCTAssertTrue(resume.waitForExistence(timeout: 5))
-        XCTAssertFalse(resume.label.contains("1 / 3 页"))
-        XCTAssertFalse(resume.staticTexts["1 / 3 页 · 33%"].exists)
     }
 
     @MainActor private func checkMountedImport(nativePicker: Bool, clearResume: Bool = false, verifyPersistence: Bool = false) {
@@ -1566,12 +1553,17 @@ final class FavoritesOfflineUITests: XCTestCase {
         let fileBase = "offline-regression-" + importID
         XCUIDevice.shared.orientation = .portrait
         let app = launch(cloud: "empty", importID: importID, nativePicker: nativePicker, reimportResume: clearResume)
-        XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 8))
         // Home is the root scene; Favorites and History are pushed over it and stay mounted.
         app.openDrawerDestination("favorites")
         XCTAssertTrue(header(app).waitForExistence(timeout: 8))
         app.openDrawerDestination("history")
-        XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
+        // Earlier tests on this simulator leave newer History rows above the fixture.
+        let resumeRow = app.topScene.staticTexts["Apple resume fixture"].firstMatch
+        let resumeList = app.topScene.collectionViews["history-compact-list"].firstMatch
+        XCTAssertTrue(resumeList.waitForExistence(timeout: 8))
+        for _ in 0..<8 where !resumeRow.exists || !resumeRow.isHittable { resumeList.swipeUp(velocity: .slow) }
+        XCTAssertTrue(resumeRow.waitForExistence(timeout: 8), app.debugDescription)
         if clearResume {
             app.buttons["清空"].firstMatch.tap()
             let sheet = app.sheets.firstMatch
@@ -1579,7 +1571,6 @@ final class FavoritesOfflineUITests: XCTestCase {
             sheet.buttons["清空"].tap()
             XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 6))
             app.popToRootScene()
-            XCTAssertTrue(app.buttons["home-continue-reading"].firstMatch.waitForNonExistence(timeout: 6))
         }
         func openImportSettings() -> XCUIElement {
             // The import control is in the 收藏 section of Settings > EH.
@@ -1669,12 +1660,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Reimported previous reading"].firstMatch.exists)
         }
         app.popToRootScene()
-        if clearResume {
-            XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-            XCTAssertFalse(app.buttons["home-continue-reading"].firstMatch.exists)
-        } else {
-            XCTAssertTrue(app.staticTexts["Apple resume fixture"].firstMatch.waitForExistence(timeout: 8))
-        }
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 8))
 
         if verifyPersistence {
             app.terminate()
@@ -1683,8 +1669,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_IMPORT")
             app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_REIMPORT_CLEARED_RESUME")
             app.launch()
-            XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-            XCTAssertFalse(app.buttons["home-continue-reading"].firstMatch.exists)
+            XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 8))
             app.openDrawerDestination("favorites")
             XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
             app.openDrawerDestination("history")
@@ -1699,7 +1684,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
     }
 
-    @MainActor func testImportRefreshesMountedTabsAndKeepsHomeResume() {
+    @MainActor func testImportRefreshesMountedTabsAndKeepsHistory() {
         checkMountedImport(nativePicker: false)
     }
 
@@ -1731,27 +1716,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launch()
 
         func openOptions() {
-            let fields = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题"))
-                .allElementsBoundByIndex.filter(\.isHittable)
-            // On blank filtered results the visible field leaves room for its
-            // Clear affordance; the retained origin can still appear in AX.
-            let field = fields.min(by: { $0.frame.width < $1.frame.width })
-            XCTAssertNotNil(field)
-            field?.tap()
-            openFocusedAdvanced()
+            app.openListSearchPanel()
             XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 5))
-        }
-        func openFocusedAdvanced() {
-            let candidates = app.buttons.matching(identifier: "gallery-advanced-focus-entry")
-            XCTAssertTrue(candidates.firstMatch.waitForExistence(timeout: 5))
-            for _ in 0..<3 where !candidates.allElementsBoundByIndex.contains(where: \.isHittable) {
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.52))
-                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.26))
-                start.press(forDuration: 0.07, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
-            }
-            let visible = candidates.allElementsBoundByIndex.first(where: \.isHittable)
-            XCTAssertNotNil(visible)
-            visible?.tap()
         }
         func chooseRating(_ current: Int, _ next: Int) {
             let currentRating = app.advancedRating(current)
@@ -1782,13 +1748,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         chooseRating(4, 5)
         app.navigationBars["搜索选项"].buttons["取消"].tap()
         XCTAssertFalse(app.navigationBars["搜索选项"].exists)
-        // The advanced form returns to search focus; leave the search panel
-        // separately without submitting another query.
-        if !four.isHittable {
-            let exit = app.buttons.matching(NSPredicate(format: "label == %@", "退出搜索编辑")).firstMatch
-            if exit.isHittable { exit.tap() }
-            else if app.buttons["取消"].firstMatch.isHittable { app.buttons["取消"].firstMatch.tap() }
-        }
+        // Leave any search editing without submitting another query.
+        let exit = app.topScene.buttons["search-bar-exit"].firstMatch
+        if exit.isHittable { exit.tap() }
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: four)
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
         XCTAssertFalse(five.exists)
@@ -1800,7 +1762,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(four.exists)
         XCTAssertFalse(app.staticTexts["Synthetic rating 4 cursor page"].exists)
         XCTAssertTrue(app.staticTexts["Synthetic rating 5 numbered page"].waitForExistence(timeout: 8))
-        app.buttons["清除搜索"].firstMatch.tap()
+        // Android has no clear-search control: 首页 in the drawer reopens the plain list.
+        app.openDrawerDestination("home")
         let home = app.staticTexts["Synthetic Gallery"].firstMatch
         let homeVisible = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: home)
         XCTAssertEqual(XCTWaiter.wait(for: [homeVisible], timeout: 5), .completed)
@@ -1813,13 +1776,15 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
         app.launch()
-        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题")).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        field.tap()
-        field.typeText("offline-filter-reset")
-        let advanced = app.buttons["gallery-advanced-focus-entry"].firstMatch
-        XCTAssertTrue(advanced.waitForExistence(timeout: 5))
-        advanced.tap()
+        XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
+        // The SearchBar's + opens the search panel, where the keyword and options apply together.
+        app.openListSearchPanel()
+        XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 5))
+        app.buttons["advanced-search-query-open"].tap()
+        let query = app.textFields["advanced-search-query-field"]
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        query.typeText("offline-filter-reset")
+        app.buttons["advanced-search-return-to-options"].tap()
         app.switches["advanced-search-enable"].firstMatch.tap()
         app.buttons["应用"].firstMatch.tap()
 
@@ -1834,16 +1799,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
 
         func submit(_ query: String) {
-            // The wide shell keeps Home's submitted search mounted when a
-            // sidebar destination is selected. Target the current empty input,
-            // not Home's retained field that still holds the prior query.
-            let placeholder = "搜索标签或标题"
-            let emptyInput = NSPredicate(format: "placeholderValue == %@ AND (value == %@ OR value == %@ OR value == nil)", placeholder, placeholder, "")
-            let field = app.textFields.matching(emptyInput).firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
-            XCTAssertTrue(field.isHittable)
-            field.tap()
-            field.typeText(query + "\n")
+            app.searchList(query)
         }
 
         submit("offlinehome")

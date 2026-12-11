@@ -11,14 +11,14 @@ final class SubscriptionTagOwnerUITests: XCTestCase {
         app.launchArguments += ["-list_mode", "2"]
         app.launch()
 
-        let open = app.buttons["gallery-right-drawer-open"].firstMatch
+        let title = app.topScene.buttons["search-bar-title"].firstMatch
         let sub = app.buttons["gallery-right-quick-search"].firstMatch
         let close = app.buttons["gallery-right-drawer-close"].firstMatch
         let removed = app.buttons["gallery-right-tag-offline"].firstMatch
         let retained = app.buttons["gallery-right-tag-fixture-denied"].firstMatch
 
-        XCTAssertTrue(open.waitForExistence(timeout: 8))
-        open.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        app.openListRightDrawer()
         XCTAssertTrue(sub.waitForExistence(timeout: 5))
         sub.tap()
         XCTAssertTrue(removed.waitForExistence(timeout: 5))
@@ -58,9 +58,9 @@ final class SubscriptionTagOwnerUITests: XCTestCase {
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         // Settings covered the mounted Browse list.
         app.closeSettings()
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
-        XCTAssertTrue(open.isHittable, app.debugDescription)
-        open.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(title.isHittable, app.debugDescription)
+        app.openListRightDrawer()
         XCTAssertTrue(sub.waitForExistence(timeout: 5))
         sub.tap()
         XCTAssertTrue(retained.waitForExistence(timeout: 5))

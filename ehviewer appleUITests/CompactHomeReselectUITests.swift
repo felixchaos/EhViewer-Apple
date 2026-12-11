@@ -21,15 +21,14 @@ final class CompactHomeReselectUITests: XCTestCase {
             throw XCTSkip("This verifies the compact Browse controls.")
         }
         let menu = app.buttons.matching(identifier: "scene-drawer")
-        let search = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题")).firstMatch
         // A bounce at either boundary of an effectively non-scrollable list
         // must not strand the header in its hidden state.
         app.swipeUp()
         waitUntilAny(menu, isHittable: true, description: "Browse drawer button")
         app.swipeDown()
         waitUntilAny(menu, isHittable: true, description: "Browse drawer button")
-        waitUntil(search, isHittable: true)
-        search.tap()
+        let search = app.beginListSearch()
+        if (search.value(forKey: "hasKeyboardFocus") as? Bool) != true { search.tap() }
         search.typeText("fixture")
         XCTAssertEqual(search.value as? String, "fixture")
         let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.34))
@@ -50,13 +49,12 @@ final class CompactHomeReselectUITests: XCTestCase {
         app.launch()
 
         let menu = app.buttons.matching(identifier: "scene-drawer")
-        let search = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题")).firstMatch
         waitUntilAny(menu, isHittable: true, description: "Wide navigation menu")
-        waitUntil(search, isHittable: true)
-        search.tap()
-        search.typeText("offlineretap\n")
+        app.searchList("offlineretap")
         let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Reselect result 1, request ")).firstMatch
-        let applied = app.textFields.matching(NSPredicate(format: "value == %@", "offlineretap"))
+        // Android titles the SearchBar with the applied keyword.
+        let applied = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                       "search-bar-title", "offlineretap"))
         waitUntil(first, isHittable: true)
         func verticalDrag(from: CGFloat, to: CGFloat) {
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.52, dy: from))

@@ -6,7 +6,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let app = launch(listMode: 2)
         app.openDrawerDestination("subscription")
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
-        typeKeyword(in: app, submit: true, placeholder: "搜索订阅")
+        typeKeyword(in: app, submit: true)
         XCTAssertTrue(gallery(named: "Scoped fixture result", in: app).waitForExistence(timeout: 8),
                       "Submitting in Subscriptions must request /watched with the keyword.")
         XCTAssertFalse(gallery(named: "Global fixture result", in: app).exists)
@@ -17,10 +17,21 @@ final class BrowseSearchScopeUITests: XCTestCase {
         let app = launch(listMode: 2)
         app.openDrawerDestination("subscription")
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
-        typeKeyword(in: app, submit: false, placeholder: "搜索订阅")
-        let global = app.buttons["浏览-搜全站"]
-        XCTAssertTrue(global.waitForExistence(timeout: 6))
-        global.tap()
+        // Android (GLS:589-592): the search panel presets 订阅搜索 in Subscriptions;
+        // choosing 一般搜索 there searches the whole site.
+        let options = openAdvanced(in: app)
+        let subscription = app.buttons["advanced-search-mode-1"].firstMatch
+        let normal = app.buttons["advanced-search-mode-0"].firstMatch
+        XCTAssertTrue(normal.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(subscription.isSelected)
+        reveal(normal, in: app)
+        normal.tap()
+        app.buttons["advanced-search-query-open"].tap()
+        let query = app.textFields["advanced-search-query-field"]
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        query.typeText("offlineparity")
+        app.buttons["advanced-search-return-to-options"].tap()
+        options.buttons["应用"].tap()
         XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(gallery(named: "Scoped fixture result", in: app).exists)
     }
@@ -37,20 +48,17 @@ final class BrowseSearchScopeUITests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launch(listMode: 2, paneWidth: 320)
-        let field = app.textFields["browse-query-field"].firstMatch
-        let advanced = app.buttons["gallery-advanced-options"].firstMatch
-        let drawer = app.buttons["gallery-right-drawer-open"].firstMatch
+        let title = app.topScene.buttons["search-bar-title"].firstMatch
+        let action = app.topScene.buttons["search-bar-action"].firstMatch
         let menu = app.sceneDrawerButton
-        XCTAssertTrue(field.isHittable && advanced.isHittable && drawer.isHittable && menu.isHittable,
-                      app.debugDescription)
-        XCTAssertLessThanOrEqual(drawer.frame.maxX - field.frame.minX, 320)
-        XCTAssertEqual(field.placeholderValue, "搜索")
-        drawer.tap()
+        XCTAssertTrue(title.isHittable && action.isHittable && menu.isHittable, app.debugDescription)
+        XCTAssertLessThanOrEqual(action.frame.maxX - menu.frame.minX, 320)
+        app.openListRightDrawer()
         let close = app.buttons["gallery-right-drawer-close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 6), app.debugDescription)
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        typeKeyword(in: app, submit: true, placeholder: "搜索")
+        typeKeyword(in: app, submit: true)
         XCTAssertTrue(gallery(named: "Global fixture result", in: app).waitForExistence(timeout: 8))
         #else
         throw XCTSkip("Requires iOS")
@@ -64,14 +72,12 @@ final class BrowseSearchScopeUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launch(listMode: 0)
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide iPhone layout")
-        let field = app.textFields["browse-query-field"].firstMatch
-        XCTAssertEqual(field.placeholderValue, "搜索标签或标题")
         app.openDrawerDestination("subscription")
         XCTAssertTrue(gallery(named: "Synthetic subscription origin", in: app).waitForExistence(timeout: 8))
-        typeKeyword(in: app, submit: true, placeholder: "搜索订阅")
+        typeKeyword(in: app, submit: true)
         XCTAssertTrue(gallery(named: "Scoped fixture result", in: app).waitForExistence(timeout: 8))
         XCTAssertFalse(gallery(named: "Global fixture result", in: app).exists)
-        XCTAssertEqual(app.textFields.matching(identifier: "browse-query-field").count, 1)
+        XCTAssertLessThanOrEqual(app.textFields.matching(identifier: "browse-query-field").count, 1)
         #else
         throw XCTSkip("Requires iOS")
         #endif
@@ -226,7 +232,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_ADVANCED_DRAFT"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
-        app.textFields.firstMatch.tap()
+        _ = app.beginListSearch()
         let field = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("l:")
@@ -323,7 +329,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         app.launch()
         let origin = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(origin.waitForExistence(timeout: 8))
-        app.textFields.firstMatch.tap()
+        _ = app.beginListSearch()
         let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
         XCTAssertTrue(focused.waitForExistence(timeout: 5))
         focused.typeText("900010015101/a1b2c3d4e5")
@@ -339,10 +345,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
     }
 
     @MainActor @discardableResult private func openAdvanced(in app: XCUIApplication) -> XCUIElement {
-        let advanced = app.buttons.matching(identifier: "gallery-advanced-options")
-            .allElementsBoundByIndex.first(where: \.isHittable) ?? app.buttons["gallery-advanced-options"].firstMatch
-        XCTAssertTrue(advanced.waitForExistence(timeout: 6))
-        advanced.tap()
+        app.openListSearchPanel()
         let options = app.navigationBars["搜索选项"]
         XCTAssertTrue(options.waitForExistence(timeout: 6), app.debugDescription)
         return options
@@ -376,15 +379,16 @@ final class BrowseSearchScopeUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
-    @MainActor private func typeKeyword(in app: XCUIApplication, submit: Bool, placeholder: String = "搜索标签或标题") {
+    /// Android's SearchBar hint names the site in every list (gallery-list.md); the field
+    /// appears once the title is tapped.
+    @MainActor private func typeKeyword(in app: XCUIApplication, submit: Bool) {
+        let field = app.beginListSearch()
         let fields = app.textFields.matching(identifier: "browse-query-field")
-        let field = fields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertEqual(fields.count, 1, app.debugDescription)
         XCTAssertEqual(app.textFields.count, 1, "A retained source must not expose its native field.")
-        XCTAssertEqual(field.placeholderValue, placeholder)
+        XCTAssertEqual(field.placeholderValue, "搜索 E-Hentai")
         XCTAssertTrue(field.isHittable)
-        field.tap()
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true { field.tap() }
         let focused = fields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
         XCTAssertTrue(focused.waitForExistence(timeout: 5), app.debugDescription)
         focused.typeText(submit ? "offlineparity\n" : "offlineparity")

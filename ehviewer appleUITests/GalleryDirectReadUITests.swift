@@ -92,7 +92,6 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
-        XCTAssertTrue(app.staticTexts["Previous visit fixture"].firstMatch.waitForExistence(timeout: 8))
         let row = app.staticTexts["First visit fixture"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 0.8)
@@ -121,44 +120,15 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "keep"
         app.launch()
-        let resume = app.buttons["home-continue-reading"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 8))
-        XCTAssertTrue(resume.staticTexts["First visit fixture"].exists || resume.label.contains("First visit fixture"))
+        // Android's list has no resume card: History, newest first, resumes the read.
+        app.openDrawerDestination("history")
+        XCTAssertTrue(app.topScene.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
+        let resume = app.topScene.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history-resume-")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
         resume.tap()
         showReaderControls(app)
         pages.tap()
         XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
-    }
-
-    @MainActor func testClearingHistoryInvalidatesMountedHomeResume() {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
-        app.launch()
-        let resume = app.buttons["home-continue-reading"].firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 8))
-        XCTAssertTrue(resume.label.contains("Previous visit fixture") ||
-                      resume.staticTexts["Previous visit fixture"].exists)
-
-        app.openDrawerDestination("history")
-        let row = app.collectionViews["history-compact-list"].firstMatch.staticTexts["Previous visit fixture"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 8))
-        app.buttons["清空"].firstMatch.tap()
-        let sheet = app.sheets.firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5), app.debugDescription)
-        sheet.buttons["清空"].tap()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
-        XCTAssertTrue(app.staticTexts["无阅读记录"].firstMatch.waitForExistence(timeout: 5))
-
-        // History was pushed over Home; Back returns to the retained Home list.
-        let back = app.sceneBackButton
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        app.popScene()
-        XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(resume.waitForNonExistence(timeout: 5),
-                      "A retained Home list must not offer a resume target deleted from History.")
     }
 
     @MainActor func testHistoryResumeReturnsToTheSameHistoryRow() {
@@ -185,15 +155,16 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertEqual(entry.frame.minY, anchor, accuracy: 3)
     }
 
-    @MainActor func testHomeResumeReopensLatestProgressWithoutRelaunch() {
+    @MainActor func testHistoryResumeReopensLatestProgressWithoutRelaunch() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
-        let resume = app.buttons["home-continue-reading"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 8))
-        XCTAssertTrue(resume.label.contains("Previous visit fixture") || resume.staticTexts["Previous visit fixture"].exists)
+        app.openDrawerDestination("history")
+        let resume = app.buttons["history-resume-900010000031"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
         resume.tap()
 
         let pages = app.buttons["reader-pages"]
@@ -221,22 +192,14 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["跳转到第 2 页"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()
         app.buttons["reader-close"].tap()
-        let updated = NSPredicate { _, _ in
-            resume.label.contains("2 / 3 页") || resume.staticTexts["2 / 3 页 · 66%"].exists
-        }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: updated, object: nil)], timeout: 5),
-                       .completed)
     }
 
-    @MainActor func testNewDirectReadUpdatesHomeWithoutDisplacingScrolledRow() {
+    @MainActor func testNewDirectReadKeepsTheScrolledRow() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
         app.launch()
-        let resume = app.buttons["home-continue-reading"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 8))
-        XCTAssertTrue(resume.label.contains("Previous visit fixture") || resume.staticTexts["Previous visit fixture"].exists)
         let row = app.staticTexts["First visit fixture"].firstMatch
         let visibleArea = (app.frame.height * 0.24)...(app.frame.height * 0.84)
         for _ in 0..<5 {
@@ -259,17 +222,9 @@ final class GalleryDirectReadUITests: XCTestCase {
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(row.frame.midY, originalY, accuracy: 2)
-
-        for _ in 0..<6 {
-            if resume.exists, resume.frame.midY > app.frame.height * 0.17 { break }
-            app.swipeDown()
-        }
-        XCTAssertTrue(resume.exists)
-        XCTAssertGreaterThan(resume.frame.midY, app.frame.height * 0.17)
-        XCTAssertTrue(resume.label.contains("First visit fixture") || resume.staticTexts["First visit fixture"].exists)
     }
 
-    @MainActor func testMissingMetadataAllowsRetryAndKeepsPreviousResumeOnFailure() {
+    @MainActor func testMissingMetadataAllowsRetry() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
@@ -282,9 +237,6 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "missing-keep"
         app.launch()
-        let previous = app.buttons["home-continue-reading"]
-        XCTAssertTrue(previous.waitForExistence(timeout: 8))
-        XCTAssertTrue(previous.staticTexts["Previous visit fixture"].exists || previous.label.contains("Previous visit fixture"))
         openMissingCount(app)
         let retry = app.buttons["重试"]
         XCTAssertTrue(retry.waitForExistence(timeout: 8))

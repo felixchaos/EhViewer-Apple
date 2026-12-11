@@ -111,12 +111,9 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         openingInput(content)
-            .overlay {
-                GeometryReader { geometry in
-                    let width = ResponsiveLayout.quickSearchDrawerWidth(in: geometry.size.width)
-                    drawer(width: width)
-                }
-            }
+            // No GeometryReader here: a closed drawer must add nothing over the page,
+            // or that full-size reader takes accessibility hit-testing from the rows.
+            .overlay(alignment: .trailing) { drawer(width: drawerWidth) }
             #if os(iOS)
             .onChange(of: isOpen && workspaceIsActive, initial: true) { _, covering in
                 tabBarOcclusion?.setObscured(covering, owner: modalOwner)
@@ -190,11 +187,17 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
 
     private func drawer(width: CGFloat) -> some View {
         let fraction = session.fraction(isOpen: isOpen)
+        // A closed drawer leaves the hierarchy: parked off-screen it would still sit
+        // above the page for accessibility hit-testing.
+        let isPresent = isOpen || fraction > 0
         return ZStack(alignment: .trailing) {
-            Color.black.opacity(Double(fraction * 0.3))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if isPresent {
+                Color.black.opacity(Double(fraction * 0.3))
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
             if isOpen {
                 HStack(spacing: 0) {
                     Button(action: close) {
@@ -209,23 +212,23 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                 .ignoresSafeArea(edges: .vertical)
             }
 
-            Group {
-                if isOpen || fraction > 0 { drawerContent() }
-                else { Color.clear }
+            if isPresent {
+                drawerContent()
+                .frame(width: width)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(.regularMaterial)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
+                .shadow(color: .black.opacity(fraction > 1.0 / 6 ? 0.15 : 0), radius: 8, x: -3)
+                .overlay(alignment: .leading) {
+                    if isOpen { dragTarget(.drawerLip).frame(width: 12) }
+                }
+                .offset(x: width * (1 - fraction))
+                .allowsHitTesting(isOpen)
+                .accessibilityElement(children: .contain)
+                .accessibilityHidden(!isOpen)
+                .accessibilityAction(.escape) { close() }
+                .transition(.move(edge: .trailing))
             }
-            .frame(width: width)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background(.regularMaterial)
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
-            .shadow(color: .black.opacity(fraction > 1.0 / 6 ? 0.15 : 0), radius: 8, x: -3)
-            .overlay(alignment: .leading) {
-                if isOpen { dragTarget(.drawerLip).frame(width: 12) }
-            }
-            .offset(x: width * (1 - fraction))
-            .allowsHitTesting(isOpen)
-            .accessibilityElement(children: .contain)
-            .accessibilityHidden(!isOpen)
-            .accessibilityAction(.escape) { close() }
 
             #if os(macOS)
             if !isOpen && allowsEdgeOpening {

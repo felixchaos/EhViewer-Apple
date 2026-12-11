@@ -81,9 +81,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         let original = app.staticTexts["Search result before jump"].firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 8))
 
-        let entry = app.buttons["gallery-list-jump"].firstMatch
-        XCTAssertTrue(entry.isHittable, app.debugDescription)
-        entry.tap()
+        app.tapListFab("go-to")
         let jump = app.navigationBars["跳页"].buttons["跳转"].firstMatch
         XCTAssertTrue(jump.waitForExistence(timeout: 6))
         jump.tap()
@@ -95,7 +93,8 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertTrue(following.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(original.exists)
         XCTAssertFalse(app.staticTexts["Lost query on next page"].exists)
-        XCTAssertEqual(searchField(in: app).value as? String, "neutral route")
+        // Android titles a keyword list with its keyword (GalleryListScene.getSuitableTitle).
+        XCTAssertEqual(app.topScene.buttons["search-bar-title"].firstMatch.label, "neutral route")
     }
 
     @MainActor private func openPushedList(manualJump: Bool = false) -> XCUIApplication {
@@ -119,10 +118,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
     }
 
     @MainActor private func openOptions(in app: XCUIApplication) {
-        let options = app.topScene.buttons["gallery-advanced-options"].firstMatch
-        XCTAssertTrue(options.waitForExistence(timeout: 5))
-        XCTAssertTrue(options.isHittable)
-        options.tap()
+        app.openListSearchPanel()
         XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
     }
 
@@ -138,22 +134,18 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
     }
 
-    @MainActor private func searchField(in app: XCUIApplication) -> XCUIElement {
-        let fields = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题"))
-        let visible = fields.allElementsBoundByIndex.first(where: \.isHittable)
-        XCTAssertNotNil(visible)
-        return visible ?? fields.firstMatch
-    }
-
     @MainActor private func leaveSearchFocus(in app: XCUIApplication) {
-        let cancel = app.buttons["取消"].firstMatch
-        if cancel.isHittable { cancel.tap() }
+        let exit = app.topScene.buttons["search-bar-exit"].firstMatch
+        if exit.isHittable { exit.tap() }
     }
 
+    /// Resubmits the list's keyword from the SearchBar, as Android's search state does.
     @MainActor private func submit(in app: XCUIApplication) {
-        let field = searchField(in: app)
+        let field = app.beginListSearch()
         XCTAssertTrue(field.isHittable, app.debugDescription)
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        }
         let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
         if !focused.waitForExistence(timeout: 4) {
             let capture = XCTAttachment(screenshot: app.screenshot())

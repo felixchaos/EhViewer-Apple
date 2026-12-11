@@ -264,9 +264,9 @@ final class TabletGalleryGridUITests: XCTestCase {
             XCTAssertGreaterThan(next.frame.minX, previous.frame.maxX)
         }
         let anchor = cards[2].frame
-        cards[2].tap()
+        app.tapToPushScene(cards[2])
         XCTAssertTrue(app.sceneBackButton.waitForExistence(timeout: 6))
-        let title = app.staticTexts.matching(identifier: "Resume list filler 2")
+        let title = app.topScene.staticTexts.matching(identifier: "Resume list filler 2")
         XCTAssertTrue(title.allElementsBoundByIndex.contains(where: \.isHittable))
         app.popScene()
         XCTAssertTrue(cards[2].waitForExistence(timeout: 5))

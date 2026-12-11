@@ -14,11 +14,11 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
             app.openDrawerDestination("subscription")
         }
         func focusWatchedField(applied: String? = nil) throws -> XCUIElement {
-            let condition = applied.map { NSPredicate(format: "value == %@", $0) }
-                ?? NSPredicate(format: "placeholderValue == %@", "搜索订阅")
-            let candidates = app.textFields.matching(condition)
-            let visible = try XCTUnwrap(candidates.allElementsBoundByIndex.first(where: \.isHittable))
-            visible.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            let field = app.beginListSearch()
+            if let applied { XCTAssertEqual(field.value as? String, applied) }
+            if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true {
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            }
             let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
             XCTAssertTrue(focused.waitForExistence(timeout: 5))
             return focused
@@ -30,14 +30,18 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.77))
         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.27))
         bottom.press(forDuration: 0.08, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0)
-        let searchFields = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索订阅"))
-        XCTAssertFalse(searchFields.allElementsBoundByIndex.contains(where: \.isHittable),
+        // Android SearchBarMover: scrolling down moves the SearchBar card off the top.
+        // XCTest still lists the hidden card, so check that it left the touchable screen.
+        let cardTitle = app.topScene.buttons["search-bar-title"].firstMatch
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: cardTitle)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .completed,
                        "Advancing through a long list should hide its search bar.")
         let restoreStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.48))
         let restoreEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.57, dy: 0.55))
         restoreStart.press(forDuration: 0.08, thenDragTo: restoreEnd, withVelocity: .slow, thenHoldForDuration: 0)
-        XCTAssertTrue(searchFields.allElementsBoundByIndex.contains(where: \.isHittable),
-                      "A downward drag away from the top must restore the search bar.")
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: cardTitle)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 3), .completed,
+                       "A downward drag away from the top must restore the search bar.")
         let visible = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Watched origin row "))
         let anchor = try XCTUnwrap(visible.allElementsBoundByIndex.first {
             $0.isHittable && $0.frame.midY > app.frame.height * 0.38 && $0.frame.midY < app.frame.height * 0.66
@@ -46,9 +50,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         let anchorLabel = anchor.label
         let anchorY = anchor.frame.midY
 
-        let advancedEntry = try XCTUnwrap(app.buttons.matching(identifier: "gallery-advanced-options")
-            .allElementsBoundByIndex.first(where: \.isHittable))
-        advancedEntry.tap()
+        app.openListSearchPanel()
         let optionsBar = app.navigationBars["搜索选项"]
         XCTAssertTrue(optionsBar.waitForExistence(timeout: 6))
         let enable = app.switches["advanced-search-enable"].firstMatch
@@ -88,15 +90,10 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         XCTAssertTrue(cursor.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Unexpected global flow result"].exists)
 
+        // The applied keyword titles the list and refills the field; the panel starts from it.
         _ = try focusWatchedField(applied: "fixtureflow")
-        let candidates = app.buttons.matching(identifier: "gallery-advanced-focus-entry")
-        for _ in 0..<3 where !candidates.allElementsBoundByIndex.contains(where: \.isHittable) {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.52))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.58, dy: 0.26))
-            start.press(forDuration: 0.07, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
-        }
-        let advanced = try XCTUnwrap(candidates.allElementsBoundByIndex.first(where: \.isHittable), app.debugDescription)
-        advanced.tap()
+        app.exitListSearch()
+        app.openListSearchPanel()
         XCTAssertTrue(app.navigationBars["搜索选项"].waitForExistence(timeout: 6))
         XCTAssertEqual(app.buttons["advanced-search-query-open"].label, "fixtureflow")
         app.switches["advanced-search-enable"].firstMatch.tap()
@@ -130,18 +127,19 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         let app = try launchShortWatched("retry")
         let loading = app.staticTexts["正在加载…"].firstMatch
         XCTAssertTrue(loading.waitForExistence(timeout: 4))
-        XCTAssertTrue(watchedField(in: app).isHittable, "Loading must not block search.")
+        XCTAssertTrue(searchTitle(in: app).isHittable, "Loading must not block search.")
         try openAndCloseAdvanced(in: app)
         let retry = app.buttons["重试"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 18))
-        XCTAssertTrue(watchedField(in: app).isHittable, "Error must not block search.")
+        XCTAssertTrue(searchTitle(in: app).isHittable, "Error must not block search.")
         retry.tap()
         let result = app.staticTexts["Single watched result"].firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 6))
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.65))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.30))
         start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
-        XCTAssertTrue(watchedField(in: app).isHittable, "A bounce on a short list must not hide search.")
+        XCTAssertTrue(searchTitle(in: app).waitForExistence(timeout: 3) && searchTitle(in: app).isHittable,
+                      "A bounce on a short list must not hide search.")
         try submitScopedQuery(in: app)
     }
 
@@ -165,14 +163,13 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         return app
     }
 
-    @MainActor private func watchedField(in app: XCUIApplication) -> XCUIElement {
-        let fields = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索订阅"))
-        return fields.allElementsBoundByIndex.first(where: \.isHittable) ?? fields.firstMatch
+    /// The SearchBar card's title, which turns into the search field when tapped.
+    @MainActor private func searchTitle(in app: XCUIApplication) -> XCUIElement {
+        app.topScene.buttons["search-bar-title"].firstMatch
     }
 
     @MainActor private func openAndCloseAdvanced(in app: XCUIApplication) throws {
-        let entries = app.buttons.matching(identifier: "gallery-advanced-options")
-        try XCTUnwrap(entries.allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        app.openListSearchPanel()
         let bar = app.navigationBars["搜索选项"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         bar.buttons["advanced-search-back"].tap()
@@ -180,12 +177,7 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
     }
 
     @MainActor private func submitScopedQuery(in app: XCUIApplication) throws {
-        let field = watchedField(in: app)
-        XCTAssertTrue(field.isHittable)
-        field.tap()
-        let focused = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
-        XCTAssertTrue(focused.waitForExistence(timeout: 5))
-        focused.typeText("offlineparity\n")
+        app.searchList("offlineparity")
         XCTAssertTrue(app.staticTexts["Scoped fixture result"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["Global fixture result"].exists)
     }

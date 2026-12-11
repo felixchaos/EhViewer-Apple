@@ -16,10 +16,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
 
-        let advanced = app.buttons.matching(identifier: "gallery-advanced-options")
-            .allElementsBoundByIndex.first(where: \.isHittable) ?? app.buttons["gallery-advanced-options"].firstMatch
-        XCTAssertTrue(advanced.waitForExistence(timeout: 6), app.debugDescription)
-        advanced.tap()
+        app.openListSearchPanel()
         let options = app.navigationBars["搜索选项"]
         XCTAssertTrue(options.waitForExistence(timeout: 6), app.debugDescription)
         app.buttons["advanced-search-query-open"].tap()
@@ -141,14 +138,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
     }
 
     @MainActor private func openDrawer(in app: XCUIApplication) {
-        let entry = app.buttons["gallery-right-drawer-open"].firstMatch
-        if app.frame.width > 700, entry.isHittable {
-            entry.tap()
-        } else {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.984, dy: 0.58))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.58))
-            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.15)
-        }
+        app.openListRightDrawer()
         XCTAssertTrue(app.buttons["gallery-right-drawer-close"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
     }
 }

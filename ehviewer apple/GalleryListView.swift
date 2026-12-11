@@ -97,7 +97,16 @@ struct GalleryListView: View {
     /// 搜索框聚焦态。用 @State 而非 @FocusState：焦点实际由
     /// UISearchTextField 持有，这里只是把它的状态镜像出来供布局使用。
     @State private var isSearchFocused: Bool = false
+    /// Keyboard focus of the SearchBar card's field. Android keeps the SearchBar in its
+    /// search state when the keyboard goes away; only ←, a submit or leaving the page ends
+    /// it. So `isSearchFocused` is the search state and this is only the keyboard.
+    @State private var searchFieldHasFocus = false
     @State private var usesShortBrowseSearchPrompt = false
+    #if os(iOS)
+    /// Android FabLayout on the list (docs/android-spec/gallery-list.md §A.3).
+    @State private var isFabExpanded = false
+    @State private var suggestionHeight: CGFloat = 0
+    #endif
     /// 跳页模式切换 (对齐 Android JumpDateSelector: DATE_PICKER_TYPE / DATE_NODE_TYPE)
     /// 跳页模式: 0 = 快捷跳转, 1 = 日期选择, 2 = 页码跳转
     @State private var jumpMode: Int = 0
@@ -320,21 +329,6 @@ struct GalleryListView: View {
 
 
 
-    #if os(iOS)
-    @State private var continueReading: ContinueReadingSnapshot?
-    @State private var homeReaderLaunch: ReaderLaunch?
-    @State private var continueReadingRevision = 0
-    @State private var isRefreshingContinueReading = false
-    #endif
-
-    #if os(iOS)
-    private func openHomeResume(_ record: HistoryRecord) {
-        guard workspaceIsActive, homeReaderLaunch == nil, !isRefreshingContinueReading,
-              continueReading?.record.gid == record.gid,
-              continueReading?.record.token == record.token else { return }
-        homeReaderLaunch = ReaderLaunch(gid: record.gid, token: record.token, pages: record.pages)
-    }
-    #endif
 
     var body: some View {
         // 诊断: 确认 body 是否被无限重渲染 (NSLog 不受缓冲影响，崩溃前也能看到)
@@ -394,21 +388,6 @@ struct GalleryListView: View {
                 viewModel.loadGalleries(mode: effectiveMode)
             }
         }
-        #if os(iOS)
-        .ehReaderModal($homeReaderLaunch)
-        .task(id: continueReadingRevision) {
-            guard case .home = mode else { return }
-            let snapshot = await ReadingHistoryStore.shared.resumeSnapshot()
-            guard !Task.isCancelled else { return }
-            continueReading = snapshot
-            isRefreshingContinueReading = false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .continueReadingChanged)) { _ in
-            guard case .home = mode else { return }
-            isRefreshingContinueReading = true
-            continueReadingRevision &+= 1
-        }
-        #endif
         .onChange(of: workspaceExternalQuery) { _, extra in
             guard let extra else { return }
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: extra, applying: viewModel.appliedFilters))
@@ -517,53 +496,41 @@ struct GalleryListView: View {
         #if os(iOS)
         // Favorites owns the trailing edge for its categories and fast scroller.
         if case .favorites = effectiveMode { return false }
+        // GalleryListScene.onExpand locks both drawers while the FAB column is open.
         return browsePageVisible && workspaceIsActive && !showBrowseAdvancedSearch && !showAdvancedSearch
-            && !showTagSelector && !isSearchFocused && selectionBindings?.isSelecting.wrappedValue != true
+            && !showTagSelector && !isSearchFocused && !isFabExpanded
+            && selectionBindings?.isSelecting.wrappedValue != true
         #else
         true
         #endif
     }
 
-    private var usesGalleryContentDrawerSwipe: Bool {
-        #if os(iOS)
-        AppSettings.shared.listMode == .grid && selectionBindings?.isSelecting.wrappedValue != true
-        #else
-        false
-        #endif
+    private var quickSearchDrawer: some ViewModifier {
+        // Android opens the right drawer from the screen edge only (gallery-list.md §A, GLS:888).
+        RightDrawerModifier(isOpen: $showQuickSearch, allowsEdgeOpening: canSlideGalleryDrawer,
+                            allowsContentOpening: false,
+                            scope: AnyHashable(effectiveMode), drawerContent: { galleryRightDrawer })
     }
 
-    private var quickSearchDrawer: some ViewModifier {
-        RightDrawerModifier(isOpen: $showQuickSearch, allowsEdgeOpening: canSlideGalleryDrawer,
-                            allowsContentOpening: usesGalleryContentDrawerSwipe,
-                            scope: AnyHashable(effectiveMode), drawerContent: { galleryRightDrawer })
+    @ViewBuilder
+    private var compactFrame: some View {
+        #if os(iOS)
+        // Android GalleryListScene: the list under a floating SearchBar card, FABs in the corner.
+        listSceneFrame { compactListBody }
+            .overlay(alignment: .bottomLeading) { standaloneListFixtureEntry.padding(16) }
+        #else
+        VStack(spacing: 0) {
+            if !hidesOwnSearchBar { searchBarView }
+            standaloneListFixtureEntry
+            withSearchFocusPanel { compactListBody }
+        }
+        #endif
     }
 
     // iPhone 布局
     private var compactContent: some View {
         Group {
-            VStack(spacing: 0) {
-                // 搜索栏 (全宽，置于内容顶部)
-                if !hidesOwnSearchBar && !hidesBrowseChrome {
-                    searchBarView
-                }
-
-                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-                if browseSource != nil, browseOriginIsCurrent,
-                   EhOfflineUIFixture.enabled, StandaloneListFixture.enabled {
-                    if opensScenes {
-                        Button("Fixture standalone list") {
-                            sceneNavigation?.open(EhScenePage { AnyView(StandaloneListFixture.page) })
-                        }
-                    } else {
-                        NavigationLink("Fixture standalone list", value: StandaloneListFixture.route)
-                    }
-                }
-                #endif
-                withSearchFocusPanel { compactListBody }
-            }
-            #if os(iOS)
-            .animation(reduceBrowseMotion ? nil : .easeInOut(duration: 0.22), value: hidesBrowseChrome)
-            #endif
+            compactFrame
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             .navigationDestination(for: StandaloneListFixture.self) { _ in StandaloneListFixture.page }
             #endif
@@ -641,18 +608,41 @@ struct GalleryListView: View {
     }
 
     /// 被推入导航栈时的内容 — 不包装 NavigationStack，避免嵌套
-    private var pushedContent: some View {
-        VStack(spacing: 0) {
-            // 搜索栏 (全宽，置于内容顶部)
-            searchBarView
-
-            withSearchFocusPanel {
-                if viewModel.galleries.isEmpty && viewModel.errorMessage != nil && !viewModel.isLoading {
-                    errorView
-                } else {
-                    galleryList
+    @ViewBuilder
+    private var standaloneListFixtureEntry: some View {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if browseSource != nil, browseOriginIsCurrent,
+           EhOfflineUIFixture.enabled, StandaloneListFixture.enabled {
+            if opensScenes {
+                Button("Fixture standalone list") {
+                    sceneNavigation?.open(EhScenePage { AnyView(StandaloneListFixture.page) })
                 }
+            } else {
+                NavigationLink("Fixture standalone list", value: StandaloneListFixture.route)
             }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var pushedListBody: some View {
+        if viewModel.galleries.isEmpty && viewModel.errorMessage != nil && !viewModel.isLoading {
+            errorView
+        } else {
+            galleryList
+        }
+    }
+
+    private var pushedContent: some View {
+        Group {
+            #if os(iOS)
+            listSceneFrame { pushedListBody }
+            #else
+            VStack(spacing: 0) {
+                searchBarView
+                withSearchFocusPanel { pushedListBody }
+            }
+            #endif
         }
         .navigationTitle(navigationTitle)
         #if os(iOS)
@@ -873,9 +863,6 @@ struct GalleryListView: View {
                         .accessibilityHidden(true)
                         .id(EhCompactHomeScrollOnReselect.topAnchor)
                 }
-                if case .home = mode, let continueReading {
-                    ContinueReadingCard(snapshot: continueReading, onRead: openHomeResume).disabled(isRefreshingContinueReading)
-                }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                          count: metrics.columns), alignment: .leading, spacing: metrics.spacing) {
                     ForEach(viewModel.galleries, id: \.gid) { gallery in
@@ -908,7 +895,6 @@ struct GalleryListView: View {
             captureListViewport($0, wide: true)
         }
         .accessibilityIdentifier("gallery-responsive-list")
-        .ignoresSafeArea(.container, edges: hidesBrowseChrome ? [.top, .bottom] : [])
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
@@ -927,20 +913,13 @@ struct GalleryListView: View {
         let list = List {
             #if os(iOS)
             if browseSource != nil && !isPushed {
-                // An anchor before the optional resume card and the first result.
+                // An anchor before the first result.
                 Color.clear
                     .frame(height: 0)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .accessibilityHidden(true)
                     .id(EhCompactHomeScrollOnReselect.topAnchor)
-            }
-            // Fix F2-1: \u9996\u9875\u9876\u90e8\u663e\u793a\u201c\u7ee7\u7eed\u9605\u8bfb\u201d\u5361\u7247
-            if case .home = mode, let continueReading {
-                ContinueReadingCard(snapshot: continueReading, onRead: openHomeResume)
-                    .disabled(isRefreshingContinueReading)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
             }
             #endif
 
@@ -1064,7 +1043,6 @@ struct GalleryListView: View {
         .listStyle(.plain)
         .ehThemeListBackground(appearance)
         #if os(iOS)
-        .ignoresSafeArea(.container, edges: hidesBrowseChrome ? [.top, .bottom] : [])
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
@@ -1094,9 +1072,6 @@ struct GalleryListView: View {
                     Color.clear.frame(height: 0)
                         .accessibilityHidden(true)
                         .id(EhCompactHomeScrollOnReselect.topAnchor)
-                }
-                if case .home = mode, let continueReading {
-                    ContinueReadingCard(snapshot: continueReading, onRead: openHomeResume).disabled(isRefreshingContinueReading)
                 }
                 if viewModel.isLoading && viewModel.galleries.isEmpty {
                     VStack(spacing: 8) {
@@ -1128,7 +1103,6 @@ struct GalleryListView: View {
             }
         }
         .accessibilityIdentifier("gallery-waterfall-scroll")
-        .ignoresSafeArea(.container, edges: hidesBrowseChrome ? [.top, .bottom] : [])
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
         .ehWorkspaceFastScroll(.favorites, enabled: canFastScrollFavorites)
@@ -1330,6 +1304,199 @@ struct GalleryListView: View {
         #endif
     }
 
+    #if os(iOS)
+    // MARK: - Android GalleryListScene chrome (docs/android-spec/gallery-list.md §A)
+
+    @ViewBuilder
+    private func listSceneFrame<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        if hidesOwnSearchBar {
+            content()
+        } else {
+            // A retained browse source that is not on screen keeps its rows but not its
+            // SearchBar or FAB: the scene has one of each, like Android's single scene.
+            EhListSceneFrame(isChromeHidden: hidesBrowseChrome, isFabExpanded: $isFabExpanded,
+                             fabItems: listFabItems, showsFab: showsListFab && browsePageVisible,
+                             content: content) {
+                if browsePageVisible { searchCard }
+            }
+            // The card leaves with the page, so its search state is ended here.
+            .onChange(of: browsePageVisible && workspaceIsActive) { _, active in
+                if !active { isSearchFocused = false }
+            }
+        }
+    }
+
+    /// The SearchBar title (GalleryListScene.getSuitableTitleForUrlBuilder).
+    private var sceneTitle: String {
+        if let detailSearchTitle { return detailSearchTitle }
+        if let workspaceRoute { return workspaceRoute.tags.joined(separator: " ") }
+        var filters = viewModel.appliedFilters
+        let keyword: String
+        switch mode {
+        case .toplist: return "排行"
+        case .favorites: return navigationTitle
+        case .subscription:
+            filters.mode = .subscription
+            keyword = viewModel.searchText
+        case .search(let modeKeyword), .tag(let modeKeyword):
+            keyword = viewModel.searchText.isEmpty ? modeKeyword : viewModel.searchText
+        case .home, .popular:
+            keyword = viewModel.searchText
+        }
+        return GalleryListSceneTitle.title(keyword: keyword, filters: filters, isWhatsHot: mode == .popular)
+    }
+
+    /// The edit hint: 搜索 E-Hentai / 搜索 ExHentai by the current site.
+    private var searchHint: String {
+        GallerySiteSession.effectiveSite == .exHentai ? "搜索 ExHentai" : "搜索 E-Hentai"
+    }
+
+    private var searchCard: some View {
+        EhSearchBarCard(
+            title: sceneTitle,
+            isEditing: isSearchFocused,
+            navigationDisabled: selectionBindings?.isSelecting.wrappedValue == true,
+            restingAccessory: toplistPeriodAccessory,
+            onTitleTap: {
+                guard browsePageVisible && workspaceIsActive else { return }
+                isFabExpanded = false
+                isSearchFocused = true
+                searchFieldHasFocus = true
+            },
+            onRestingAction: {
+                isFabExpanded = false
+                if workspaceRoute?.origin.cloudSlot != nil {
+                    EhToast.failure("收藏夹搜索仅支持标题和标签等关键词")
+                } else {
+                    openAdvancedSearch()
+                }
+            },
+            onExitEditing: {
+                isSearchFocused = false
+                restoreAppliedSearchField()
+            },
+            onClear: { viewModel.editQuery(.init(tokens: [], text: "")) },
+            field: { searchCardField },
+            below: { searchCardSuggestions }
+        )
+        .onChange(of: isSearchFocused) { _, focused in
+            searchFieldHasFocus = focused
+            if focused { viewModel.loadSearchHistory() }
+        }
+    }
+
+    @ViewBuilder
+    private var searchCardField: some View {
+        if browsePageVisible && workspaceIsActive {
+            EhTokenSearchField(
+                text: Binding(
+                    get: { viewModel.queryDraft.text },
+                    set: { viewModel.editQuery(.init(tokens: viewModel.queryDraft.tokens, text: $0)) }
+                ),
+                tokens: Binding(
+                    get: { viewModel.queryDraft.tokens },
+                    set: { tokens in
+                        guard tokens != viewModel.queryDraft.tokens else { return }
+                        viewModel.editQuery(.init(tokens: tokens, text: viewModel.queryDraft.text))
+                        submitSearch()
+                    }
+                ),
+                placeholder: searchHint,
+                accessibilityID: "browse-query-field",
+                isFocused: Binding(
+                    get: { searchFieldHasFocus && isSearchFocused && browsePageVisible && workspaceIsActive },
+                    set: { searchFieldHasFocus = $0 && browsePageVisible && workspaceIsActive }
+                ),
+                // The field exists only after a tap on the title asked for it.
+                allowsProgrammaticFocus: true,
+                onSubmit: { submitSearch() }
+            )
+            .frame(height: 24)
+        } else {
+            Color.clear.frame(height: 24).accessibilityHidden(true)
+        }
+    }
+
+    /// Android SearchBar suggestions: they drop out of the card over the list
+    /// (a gallery link, then search history, then tag completions).
+    @ViewBuilder
+    private var searchCardSuggestions: some View {
+        if isSearchFocused {
+            EhHairline()
+            ScrollView {
+                GalleryQuerySuggestionRows(
+                    query: viewModel.queryDraft.suggestionQuery,
+                    completionText: viewModel.queryDraft.text,
+                    history: viewModel.searchHistory,
+                    identifierPrefix: "browse-query",
+                    onRemoveHistory: { viewModel.removeSearchHistory($0) },
+                    onPickHistory: { viewModel.editQuery(.init(tokens: [], text: $0)) },
+                    onPickTag: {
+                        let draft = viewModel.queryDraft
+                        viewModel.editQuery(.init(tokens: draft.tokens,
+                                                  text: GallerySearchQuery.insertingSuggestion($0, into: draft.text)))
+                    },
+                    onOpenLink: { link in
+                        isSearchFocused = false
+                        restoreAppliedSearchField()
+                        openSearchLink(link)
+                    }
+                )
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { suggestionHeight = $0 }
+            }
+            .scrollDismissesKeyboard(.never)
+            .frame(height: min(suggestionHeight, 400))
+        }
+    }
+
+    private var toplistPeriodAccessory: AnyView? {
+        guard let toplistPeriod else { return nil }
+        return AnyView(
+            Menu {
+                Picker("排行时间", selection: toplistPeriod) {
+                    ForEach(Self.toplistPeriods, id: \.tl) { period in
+                        Text(period.title).tag(period.tl)
+                    }
+                }
+            } label: {
+                Text(Self.toplistPeriods.first { $0.tl == toplistPeriod.wrappedValue }?.title ?? "排行时间")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("toplist-period-menu")
+        )
+    }
+
+    /// Android hides the primary FAB while searching (GalleryListScene.selectActionFab).
+    private var showsListFab: Bool {
+        !isSearchFocused && selectionBindings?.isSelecting.wrappedValue != true
+    }
+
+    /// FabLayout secondaries, top to bottom: go to, refresh, random (GLS:1468-1490).
+    private var listFabItems: [EhFabItem] {
+        let isToplist: Bool = { if case .toplist = mode { return true }; return false }()
+        let canGoTo = !viewModel.galleries.isEmpty && workspaceRoute?.origin.isLocal != true && !isToplist
+        return [
+            EhFabItem(id: "go-to", symbol: "arrow.up.arrow.down", label: "跳页", isHidden: !canGoTo) {
+                isFabExpanded = false
+                viewModel.showJumpDialog = true
+            },
+            EhFabItem(id: "refresh", symbol: "arrow.clockwise", label: "刷新") {
+                isFabExpanded = false
+                viewModel.refresh(mode: effectiveMode)
+            },
+            EhFabItem(id: "random", symbol: "shuffle", label: "随机打开", mirrored: true,
+                      isHidden: viewModel.galleries.isEmpty) {
+                isFabExpanded = false
+                if let gallery = viewModel.galleries.randomElement() {
+                    showGallery(galleryDestination(gallery))
+                }
+            },
+        ]
+    }
+    #endif
+
     private var browseSearchPrompt: String {
         // Android shows a tag search's keyword as the search bar title.
         if let workspaceRoute { return workspaceRoute.tags.joined(separator: " · ") }
@@ -1339,27 +1506,6 @@ struct GalleryListView: View {
 
     private var searchBarView: some View {
         HStack(spacing: 0) {
-            #if os(iOS)
-            if usesBrowseRowNavigation {
-                if isSearchFocused {
-                    Button {
-                        isSearchFocused = false
-                        restoreAppliedSearchField()
-                    } label: {
-                        Image(systemName: "arrow.left")
-                            .font(.title3)
-                            .frame(width: 48, height: 48)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(EhColor.accent)
-                    .accessibilityLabel("退出搜索编辑")
-                    .accessibilityIdentifier("browse-search-exit")
-                } else {
-                    EhSceneNavigationButton(drawerDisabled: selectionBindings?.isSelecting.wrappedValue == true)
-                }
-            }
-            #endif
             EhSearchBar(
                 text: Binding(
                     get: { viewModel.queryDraft.text },

@@ -1,0 +1,143 @@
+//
+//  EhSearchBarCard.swift
+//  ehviewer apple
+//
+//  Android SearchBar (docs/android-spec/shell.md §4): a card that floats over
+//  the top of a list. One 48pt row: navigation icon, the page title, and one
+//  action icon. Tapping the title turns the row into a search field; the left
+//  icon then leaves search and the right icon clears the text. It is the
+//  page's only header.
+//
+
+import SwiftUI
+
+enum EhSearchBarMetrics {
+    static let rowHeight: CGFloat = 48
+    /// `gallery_search_bar_margin_v`
+    static let topMargin: CGFloat = 8
+    /// `gallery_padding_top_search_bar`: lists start their first row below the card.
+    static let contentTopInset: CGFloat = 64
+
+    /// `gallery_search_bar_margin_h`: 6dp, 20dp from smallest width 600,
+    /// 76dp from smallest width 720 in landscape.
+    static func horizontalMargin(for size: CGSize) -> CGFloat {
+        let smallest = min(size.width, size.height)
+        if smallest >= 720 && size.width > size.height { return 76 }
+        if smallest >= 600 { return 20 }
+        return 6
+    }
+}
+
+struct EhSearchBarCard<Field: View, Below: View>: View {
+    let title: String
+    /// The title row has become a search field.
+    let isEditing: Bool
+    /// The right icon in the resting state: + opens the search panel on the
+    /// gallery list; Favorites uses the magnifier.
+    var restingAction = RestingAction(symbol: "plus", label: "搜索选项", identifier: "search-bar-action")
+    var navigationDisabled = false
+    var titleIdentifier = "search-bar-title"
+    /// A control shown before the right icon while not editing (the top list's period).
+    var restingAccessory: AnyView? = nil
+    let onTitleTap: () -> Void
+    let onRestingAction: () -> Void
+    let onExitEditing: () -> Void
+    /// Right icon while editing. Android clears the text.
+    let onClear: () -> Void
+    @ViewBuilder let field: () -> Field
+    /// Content that drops out of the card below the row (suggestions).
+    @ViewBuilder var below: () -> Below
+
+    struct RestingAction {
+        let symbol: String
+        let label: String
+        let identifier: String
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                leading
+                Group {
+                    if isEditing {
+                        field()
+                    } else {
+                        Button(action: onTitleTap) {
+                            Text(title)
+                                .font(.system(size: 20))
+                                .foregroundStyle(EhColor.secondaryLabel)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(navigationDisabled)
+                        .accessibilityLabel(title)
+                        .accessibilityHint("搜索")
+                        .accessibilityIdentifier(titleIdentifier)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                trailing
+            }
+            .frame(height: EhSearchBarMetrics.rowHeight)
+            below()
+        }
+        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+        // CardView.Normal: elevation 2dp.
+        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if isEditing {
+            iconButton("arrow.left", label: "退出搜索", identifier: "search-bar-exit", action: onExitEditing)
+        } else {
+            #if os(iOS)
+            EhSceneNavigationButton(drawerDisabled: navigationDisabled)
+            #else
+            Color.clear.frame(width: 12)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if isEditing {
+            iconButton("xmark", label: "清除", identifier: "search-bar-clear", action: onClear)
+        } else {
+            if let restingAccessory { restingAccessory }
+            iconButton(restingAction.symbol, label: restingAction.label,
+                       identifier: restingAction.identifier, action: onRestingAction)
+                .disabled(navigationDisabled)
+        }
+    }
+
+    private func iconButton(_ symbol: String, label: String, identifier: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(EhColor.accent)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+extension EhSearchBarCard where Below == EmptyView {
+    init(title: String, isEditing: Bool,
+         restingAction: RestingAction = RestingAction(symbol: "plus", label: "搜索选项", identifier: "search-bar-action"),
+         navigationDisabled: Bool = false, titleIdentifier: String = "search-bar-title",
+         restingAccessory: AnyView? = nil, onTitleTap: @escaping () -> Void, onRestingAction: @escaping () -> Void,
+         onExitEditing: @escaping () -> Void, onClear: @escaping () -> Void,
+         @ViewBuilder field: @escaping () -> Field) {
+        self.init(title: title, isEditing: isEditing, restingAction: restingAction,
+                  navigationDisabled: navigationDisabled, titleIdentifier: titleIdentifier,
+                  restingAccessory: restingAccessory, onTitleTap: onTitleTap, onRestingAction: onRestingAction,
+                  onExitEditing: onExitEditing, onClear: onClear, field: field, below: { EmptyView() })
+    }
+}
