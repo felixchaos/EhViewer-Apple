@@ -123,6 +123,8 @@ nonisolated enum EhColor {
 
     /// `contentColorPrimary`: cards, the SearchBar, the detail action card.
     static let card = EhRole(light: 0xFFF5F5F5, dark: 0xFF3A3A3A, black: 0xFF191919)
+    /// `contentColorThemePrimary`: the gallery detail header band and the comment compose bar.
+    static let contentThemePrimary = EhRole(light: 0xFF009688, dark: 0xFF3A3A3A, black: 0xFF000000)
     /// `contentColorReactive` activated: a checked card.
     static let cardActivated = EhRole(light: 0xFFE0E0E0, dark: 0xFF757575, black: 0xFF616161)
     /// `tile_background_activated`: the overlay on a checked grid tile.

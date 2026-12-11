@@ -100,7 +100,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let composerBack = app.sceneBackButton
         let input = app.textViews["gallery-comment-input"].firstMatch
         XCTAssertTrue(compose.waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["暂无评论"].exists)
+        XCTAssertTrue(app.staticTexts["暂时没有评论"].exists)
 
         compose.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
@@ -109,13 +109,15 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.popScene()
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))
         XCTAssertTrue(compose.isHittable)
-        XCTAssertTrue(app.staticTexts["暂无评论"].exists)
+        XCTAssertTrue(app.staticTexts["暂时没有评论"].exists)
         XCTAssertFalse(detail.isHittable)
 
         compose.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
-        XCTAssertFalse((input.value as? String ?? "").contains("Discarded"))
+        XCTAssertTrue((input.value as? String ?? "").contains("Discarded neutral draft"),
+                      "Back hides the panel but keeps the text (GalleryCommentsScene.onBackPressed).")
         input.tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
         input.typeText("Fixture posted comment")
         let submit = app.buttons["gallery-comment-submit"].firstMatch
         XCTAssertTrue(submit.isHittable)
@@ -125,7 +127,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(posted.label.contains("Fixture posted comment"))
         XCTAssertTrue(input.waitForNonExistence(timeout: 5))
         posted.tap()
-        let edit = app.buttons["编辑"].firstMatch
+        let edit = app.buttons["修改评论"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
@@ -169,10 +171,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertFalse(load.exists)
         let first = app.buttons["gallery-comment-row-601"].firstMatch
         first.tap()
-        let vote = app.buttons["赞同"].firstMatch
+        let vote = app.buttons["深表赞同"].firstMatch
         XCTAssertTrue(vote.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["反对"].exists)
-        XCTAssertFalse(app.buttons["编辑"].exists)
+        XCTAssertFalse(app.buttons["垃圾评论"].exists)
+        XCTAssertFalse(app.buttons["修改评论"].exists)
         vote.tap()
 
         let scored = NSPredicate { _, _ in first.label.contains("+4") }
@@ -180,14 +182,13 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.popScene()
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
         XCTAssertTrue(detail.label.contains("Fixture newly loaded reply"))
-        XCTAssertTrue(detail.label.contains("+4"))
 
         detail.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 6))
         XCTAssertTrue(second.exists)
         XCTAssertFalse(load.exists)
         first.tap()
-        let undo = app.buttons["撤销赞同"].firstMatch
+        let undo = app.buttons["不再深表赞同"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
         undo.tap()
         let scoreCleared = NSPredicate { _, _ in first.exists && !first.label.contains("+4") }
@@ -195,7 +196,6 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.popScene()
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
         XCTAssertTrue(detail.label.contains("Fixture newly loaded reply"))
-        XCTAssertFalse(detail.label.contains("+4"))
     }
 
     @MainActor func testDetailCoverFitsScreenAndClosesFromImageOrBackground() throws {
@@ -276,7 +276,7 @@ final class DetailTagLayoutUITests: XCTestCase {
             let title = app.buttons["gallery-detail-copy-title"]
             XCTAssertEqual(title.label, "表示タイトル")
             title.tap()
-            XCTAssertTrue(app.staticTexts["已复制标题"].waitForExistence(timeout: 2))
+            XCTAssertTrue(app.waitForToast("已复制到剪切板"))
         }
         let detailBack = app.sceneBackButton
         if resultIDs.isEmpty {
@@ -416,6 +416,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         app.tapToPushScene(home)
         let rate = app.buttons["gallery-detail-rate"].firstMatch
+        let score = app.staticTexts["gallery-detail-rating-text"].firstMatch
         let draft = app.staticTexts["gallery-rating-draft"].firstMatch
         let stars = app.descendants(matching: .any)["gallery-rating-stars"].firstMatch
         let cancel = app.buttons["gallery-rating-cancel"].firstMatch
@@ -423,28 +424,28 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(rate.waitForExistence(timeout: 8))
         rate.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
-        XCTAssertEqual(draft.label, "4.5")
+        XCTAssertEqual(stars.value as? String, "4.5")
         stars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
-        XCTAssertEqual(draft.label, "0.5")
+        XCTAssertEqual(stars.value as? String, "0.5")
         cancel.tap()
         XCTAssertTrue(draft.waitForNonExistence(timeout: 7))
-        XCTAssertTrue(rate.label.contains("4.25"))
+        XCTAssertTrue(score.label.contains("4.25"))
         rate.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
-        XCTAssertEqual(draft.label, "4.5")
+        XCTAssertEqual(stars.value as? String, "4.5")
         stars.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
-        XCTAssertEqual(draft.label, "2.5")
+        XCTAssertEqual(stars.value as? String, "2.5")
         confirm.tap()
         XCTAssertTrue(app.waitForToast("评分失败"), app.debugDescription)
-        XCTAssertTrue(rate.label.contains("4.25"))
-        XCTAssertTrue(rate.label.contains("17"))
+        XCTAssertTrue(score.label.contains("4.25"))
+        XCTAssertTrue(score.label.contains("17"))
 
         rate.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
         stars.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
         confirm.tap()
-        waitForLabel(rate, fragment: "4.18")
-        XCTAssertTrue(rate.label.contains("18"))
+        waitForLabel(score, fragment: "4.18")
+        XCTAssertTrue(score.label.contains("18"))
         let more = app.buttons["gallery-detail-more-information"].firstMatch
         more.tap()
         XCTAssertTrue(app.waitForScene(titled: "画廊信息", timeout: 8))
@@ -457,8 +458,8 @@ final class DetailTagLayoutUITests: XCTestCase {
         app.popScene()
         XCTAssertTrue(home.isHittable)
         app.tapToPushScene(home)
-        waitForLabel(rate, fragment: "4.18")
-        XCTAssertTrue(rate.label.contains("18"))
+        waitForLabel(score, fragment: "4.18")
+        XCTAssertTrue(score.label.contains("18"))
         #else
         throw XCTSkip("Requires iOS")
         #endif
@@ -475,6 +476,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         app.tapToPushScene(home)
         let rate = app.buttons["gallery-detail-rate"].firstMatch
+        let score = app.staticTexts["gallery-detail-rating-text"].firstMatch
         let draft = app.staticTexts["gallery-rating-draft"].firstMatch
         XCTAssertTrue(rate.waitForExistence(timeout: 8))
         rate.tap()
@@ -493,10 +495,10 @@ final class DetailTagLayoutUITests: XCTestCase {
         let start = stars.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
         let end = stars.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: end)
-        XCTAssertEqual(draft.label, "1.0")
+        XCTAssertEqual(stars.value as? String, "1.0")
         app.buttons["gallery-rating-confirm"].firstMatch.tap()
-        waitForLabel(rate, fragment: "3.93")
-        XCTAssertTrue(rate.label.contains("18"))
+        waitForLabel(score, fragment: "3.93")
+        XCTAssertTrue(score.label.contains("18"))
         #else
         throw XCTSkip("Requires iOS")
         #endif
@@ -510,22 +512,23 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 8))
         app.tapToPushScene(home)
         let rate = app.buttons["gallery-detail-rate"].firstMatch
-        waitForLabel(rate, fragment: "4.25")
+        let score = app.staticTexts["gallery-detail-rating-text"].firstMatch
+        waitForLabel(score, fragment: "4.25")
         rate.tap()
         let draft = app.staticTexts["gallery-rating-draft"].firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
         let stars = app.descendants(matching: .any)["gallery-rating-stars"].firstMatch
         stars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
-        XCTAssertEqual(draft.label, "0.5")
+        XCTAssertEqual(stars.value as? String, "0.5")
         app.buttons["gallery-rating-fixture-switch-session"].firstMatch.tap()
         XCTAssertTrue(draft.waitForNonExistence(timeout: 8))
-        waitForLabel(rate, fragment: "3.75")
+        waitForLabel(score, fragment: "3.75")
         rate.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 8))
-        XCTAssertEqual(draft.label, "4.0")
+        XCTAssertEqual(stars.value as? String, "4.0")
         app.buttons["gallery-rating-confirm"].firstMatch.tap()
-        waitForLabel(rate, fragment: "3.81")
-        XCTAssertTrue(rate.label.contains("22"))
+        waitForLabel(score, fragment: "3.81")
+        XCTAssertTrue(score.label.contains("22"))
     }
 
     @MainActor private func waitForLabel(_ element: XCUIElement, fragment: String,
@@ -550,7 +553,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 8))
         XCTAssertTrue(torrent.isHittable)
         XCTAssertTrue(archive.isHittable)
-        XCTAssertTrue(hath.isHittable)
+        let actions = app.scrollViews["gallery-detail-actions"].firstMatch
+        for _ in 0..<3 where !hath.isHittable && actions.exists { actions.swipeLeft() }
+        XCTAssertTrue(hath.isHittable, app.debugDescription)
         XCTAssertLessThan(share.frame.minX, torrent.frame.minX)
         XCTAssertLessThan(torrent.frame.minX, archive.frame.minX)
         XCTAssertLessThan(archive.frame.minX, hath.frame.minX)
@@ -575,6 +580,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["24 MB · 12 GP"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["1280 px · 14 MB"].exists)
         app.buttons["gallery-archive-close"].firstMatch.tap()
+        for _ in 0..<3 where !hath.isHittable && actions.exists { actions.swipeLeft() }
         XCTAssertTrue(hath.isHittable)
 
         hath.tap()
@@ -582,6 +588,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1280 px · 14 MB"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["24 MB · 12 GP"].exists)
         app.buttons["gallery-archive-close"].firstMatch.tap()
+        for _ in 0..<3 where !share.isHittable && actions.exists { actions.swipeRight() }
         XCTAssertTrue(torrent.isHittable)
         XCTAssertEqual(torrent.frame.minY, anchor, accuracy: 3)
 
@@ -625,15 +632,18 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["无种子"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["gallery-torrent-retry"].exists)
         app.buttons["gallery-torrent-close"].firstMatch.tap()
+        XCTAssertTrue(archive.isHittable, app.debugDescription)
         archive.tap()
         let login = app.staticTexts["请先登录"].firstMatch
         XCTAssertTrue(login.waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["归档下载"].exists)
         XCTAssertTrue(login.waitForNonExistence(timeout: 5))
+        let actions = app.scrollViews["gallery-detail-actions"].firstMatch
+        for _ in 0..<3 where !hath.isHittable && actions.exists { actions.swipeLeft() }
         hath.tap()
         XCTAssertTrue(login.waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["H@H 下载"].exists)
-        XCTAssertTrue(torrent.isHittable)
+        XCTAssertTrue(torrent.exists)
         #else
         throw XCTSkip("Requires iOS")
         #endif
@@ -668,7 +678,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         refresh.tap()
         waitForLabel(title, fragment: "Fresh Atlas & Sky+")
         XCTAssertEqual(title.frame.minY, y, accuracy: 3)
-        XCTAssertTrue(app.staticTexts["32 页"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["0/32P"].firstMatch.exists)
 
         app.popScene()
         XCTAssertTrue(home.isHittable)
@@ -694,7 +704,6 @@ final class DetailTagLayoutUITests: XCTestCase {
         let menu = app.topScene.buttons["gallery-detail-menu-compact"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(menu.isHittable)
-        XCTAssertFalse(app.buttons["gallery-detail-menu-regular"].exists)
         XCTAssertFalse(app.navigationBars.firstMatch.exists, "One header per scene: no system bar over detail.")
         menu.tap()
         let refresh = app.buttons["gallery-detail-refresh"].firstMatch
@@ -997,10 +1006,13 @@ final class DetailTagLayoutUITests: XCTestCase {
         let chip = app.buttons["field map fixture"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 8))
         chip.press(forDuration: 0.8)
-        let block = app.buttons["屏蔽这个标签"].firstMatch
+        let block = app.buttons["gallery-tag-filter"].firstMatch
         XCTAssertTrue(block.waitForExistence(timeout: 6), app.debugDescription)
         block.tap()
-        XCTAssertTrue(block.waitForNonExistence(timeout: 5))
+        let confirm = app.buttons["gallery-filter-confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         app.popScene()
         XCTAssertTrue(trail.waitForExistence(timeout: 6))
         XCTAssertTrue(atlas.waitForNonExistence(timeout: 6), "The loaded list must immediately reflect the stored rule.")
@@ -1044,7 +1056,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(next.waitForNonExistence(timeout: 6))
     }
 
-    @MainActor func testLongGalleryTagWrapsWithinViewportWithoutClippingOtherTags() {
+    @MainActor func testLongGalleryTagStaysOnOneLineWithinViewport() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
@@ -1070,9 +1082,9 @@ final class DetailTagLayoutUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(chip.frame.minX, viewport.minX)
             XCTAssertLessThanOrEqual(chip.frame.maxX, viewport.maxX + 1)
         }
-        XCTAssertGreaterThan(oversized.frame.height, previous.frame.height * 1.5,
-                             "The title should wrap instead of being truncated on one line.")
+        XCTAssertEqual(oversized.frame.height, previous.frame.height, accuracy: 1,
+                       "A tag chip is one line (item_gallery_tag), ellipsized when too long.")
         XCTAssertGreaterThanOrEqual(following.frame.minY + 1, oversized.frame.maxY,
-                                    "A wrapped chip must reserve enough height for the following row.")
+                                    "The long chip takes its own row; the next tag wraps below it.")
     }
 }

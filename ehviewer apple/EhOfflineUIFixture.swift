@@ -345,7 +345,6 @@ enum EhOfflineUIFixture {
         URLCache.shared.storeCachedResponse(.init(response: response, data: data), for: request)
     }
 
-    static var usesRegularDetailToolbar: Bool { galleryInfoMode == "refresh-wide" }
     private enum GalleryRefreshFixtureError: Error { case rejected }
     private static var galleryRefreshRequests = 0
 

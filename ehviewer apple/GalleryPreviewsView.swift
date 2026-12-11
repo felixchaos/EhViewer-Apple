@@ -121,16 +121,18 @@ struct GalleryPreviewsView: View {
             previousPageRequest = nil
             vm.cancelPageRequest()
         }
-        .ehPushedPageHeader("预览 (\(galleryPages)张)") {
+        // GalleryPreviewsScene: Toolbar 画廊预览 with the 跳页 action (v_go_to_dark_x24).
+        .ehPushedPageHeader("画廊预览") {
             Button {
                 batchDraft = vm.batchForPosition(scrollPosition) + 1
                 showBatchPicker = true
             } label: {
-                Image(systemName: "arrow.right.to.line")
+                Image("v_go_to_dark_x24").renderingMode(.template)
             }
             .disabled(totalPages <= 1)
-            .accessibilityLabel("跳转预览批次")
+            .accessibilityLabel("跳页")
             .accessibilityIdentifier("gallery-preview-batch-open")
+            // An iOS addition: jump to an exact image number, not only to a preview page.
             Button {
                 jumpText = ""
                 showJumpSheet = true
@@ -140,37 +142,9 @@ struct GalleryPreviewsView: View {
             .accessibilityLabel("跳转到图片页码")
             .accessibilityIdentifier("gallery-preview-image-open")
         }
-        .sheet(isPresented: $showBatchPicker) {
-            NavigationStack {
-                Form {
-                    Slider(value: Binding(
-                        get: { Double(batchDraft) },
-                        set: { batchDraft = Int($0) }
-                    ), in: 1...Double(max(2, totalPages)), step: 1) {
-                        Text("第 \(batchDraft) 批，共 \(totalPages) 批")
-                            .accessibilityIdentifier("gallery-preview-batch-draft")
-                    }
-                    .accessibilityIdentifier("gallery-preview-batch-slider")
-                    .accessibilityValue("第 \(batchDraft) 批")
-                }
-                .navigationTitle("跳转预览批次")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { showBatchPicker = false }
-                            .accessibilityIdentifier("gallery-preview-batch-cancel")
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("跳转") {
-                            showBatchPicker = false
-                            beginJump(.batch(batchDraft - 1))
-                        }
-                        .accessibilityIdentifier("gallery-preview-batch-apply")
-                    }
-                }
-            }
-            #if os(iOS)
-            .presentationDetents([.medium])
-            #endif
+        .galleryDialog(item: Binding(get: { showBatchPicker ? GoToDialogID() : nil },
+                                     set: { if $0 == nil { showBatchPicker = false } })) { _ in
+            goToDialog
         }
         .alert("跳转至预览页", isPresented: $showJumpSheet) {
             TextField("1 - \(galleryPages)", text: $jumpText)
@@ -187,6 +161,37 @@ struct GalleryPreviewsView: View {
         .ehReaderModal($readerLaunch)
     }
     
+    private struct GoToDialogID: Identifiable { var id: Int { 0 } }
+
+    /// dialog_go_to.xml in an AlertDialog titled 跳页: 1, a slider over the preview pages and
+    /// their count; OK only, a tap outside cancels.
+    private var goToDialog: some View {
+        GalleryDialogFrame(identifier: "gallery-preview-go-to", onCancel: { showBatchPicker = false }) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("跳页")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .padding([.horizontal, .top], GalleryDialogMetrics.padding)
+                HStack(spacing: 0) {
+                    Text(verbatim: "1").frame(width: 32)
+                    Slider(value: Binding(get: { Double(batchDraft) }, set: { batchDraft = Int($0.rounded()) }),
+                           in: 1...Double(max(2, totalPages)), step: 1)
+                        .frame(height: 48)
+                        .accessibilityIdentifier("gallery-preview-batch-slider")
+                        .accessibilityValue("第 \(batchDraft) 批")
+                    Text(verbatim: "\(totalPages)").frame(width: 32)
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(EhColor.textPrimary)
+                .padding([.horizontal, .top], 16)
+                GalleryDialogButtonBar(positive: .init(title: "确定", identifier: "gallery-preview-batch-apply") {
+                    showBatchPicker = false
+                    beginJump(.batch(batchDraft - 1))
+                })
+            }
+        }
+    }
+
     @ViewBuilder
     private var previewFooter: some View {
         if vm.pageFailed {
@@ -272,11 +277,6 @@ struct GalleryPreviewsView: View {
     }
 
     // MARK: - 预览项 (点击跳转到阅读器，对齐 Android GalleryPreviewsScene.onItemClick)
-    
-    /// 已读到的页索引（0-based）。与列表行、详情页读同一个键。
-    private var readUpTo: Int {
-        ReaderProgressStore().savedPage(for: gid) ?? 0
-    }
 
     @ViewBuilder
     private func previewItem(preview: PreviewItem) -> some View {
@@ -289,31 +289,7 @@ struct GalleryPreviewsView: View {
                                         previewSet: initialPreviewSet, previewHandoff: handoff,
                                         position: .page(preview.position))
         } label: {
-            VStack(spacing: 6) {
-                GalleryPreviewArtwork(type: preview.type)
-                // 已读的页在底部画一条 `colorAccent` 线，当前页整格描边。
-                // 翻到一半退出来再进预览时，能立刻看出读到哪了。
-                .overlay(alignment: .bottom) {
-                    if preview.position < readUpTo {
-                        Rectangle()
-                            .fill(EhColor.accent)
-                            .frame(height: 2)
-                    }
-                }
-                .overlay {
-                    if preview.position == readUpTo {
-                        RoundedRectangle(cornerRadius: EhRadius.thumbnail, style: .continuous)
-                            .strokeBorder(EhColor.accent, lineWidth: 1.5)
-                    }
-                }
-
-                // 页码标签 (1-based，对齐 Android preview.getPosition() + 1)
-                Text("\(preview.position + 1)")
-                    .font(EhFont.mono(11))
-                    .foregroundStyle(
-                        preview.position == readUpTo ? EhColor.accent : EhColor.textTertiary
-                    )
-            }
+            GalleryPreviewCell(preview: preview)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("gallery-preview-image-\(preview.position + 1)")
@@ -349,7 +325,7 @@ struct GalleryPreviewArtwork: View {
             .aspectRatio(GalleryPreviewGridSurface.artworkAspect, contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay { GalleryPreviewThumbnail(type: type, usesAndroidAspect: true) }
-            .clipShape(.rect(cornerRadius: EhRadius.thumbnail))
+            .clipped()
     }
 }
 
@@ -590,5 +566,67 @@ final class GalleryPreviewsViewModel {
         if !newItems.isEmpty {
             allPreviews = (allPreviews + newItems).sorted { $0.position < $1.position }
         }
+    }
+}
+
+// MARK: - 精灵图预览视图
+
+/// 处理精灵图（sprite sheet）预览的视图
+/// 多个预览图片共用一张大图，通过 offsetX 裁剪显示不同部分
+struct SpritePreviewView: View {
+    let preview: NormalPreview
+    var usesAndroidAspect = false
+
+    /// 只保存**裁剪好**的那一小块，不再持有整张精灵图
+    @State private var thumbnail: PlatformImage?
+    @State private var didFail = false
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                #if os(iOS)
+                let image = Image(uiImage: thumbnail)
+                #else
+                let image = Image(nsImage: thumbnail)
+                #endif
+                image.resizable().aspectRatio(
+                    contentMode: usesAndroidAspect ? GalleryPreviewGridSurface.artworkMode(thumbnail.size) : .fill
+                )
+            } else {
+                placeholderView
+            }
+        }
+        // 用 .task 而不是 .onAppear: 视图消失时自动取消，滚动飞快时不会堆积任务
+        .task(id: cacheIdentity) {
+            guard thumbnail == nil, !didFail else { return }
+            let image = await SpriteSheetCache.shared.thumbnail(
+                urlString: preview.imageUrl,
+                offsetX: preview.offsetX,
+                offsetY: preview.offsetY,
+                clipWidth: preview.clipWidth,
+                clipHeight: preview.clipHeight
+            )
+            guard !Task.isCancelled else { return }
+            if let image {
+                thumbnail = image
+            } else {
+                didFail = true
+            }
+        }
+    }
+
+    /// 同一张精灵图的不同区域要各自缓存，身份要带上裁剪参数
+    private var cacheIdentity: String {
+        "\(preview.imageUrl)|\(preview.offsetX),\(preview.offsetY),\(preview.clipWidth),\(preview.clipHeight)"
+    }
+
+    private var placeholderView: some View {
+        Color(.tertiarySystemFill)
+            .overlay {
+                if didFail {
+                    Image(systemName: "photo")
+                        .foregroundStyle(.tertiary)
+                }
+            }
     }
 }

@@ -21,6 +21,8 @@ final class GalleryStatusCache {
 
     func isDownloaded(gid: Int64) -> Bool { downloadedGids.contains(gid) }
     func isLocallyFavorited(gid: Int64) -> Bool { favoritedGids.contains(gid) }
+    /// The cloud folder this session last set, -1 once removed; nil when unchanged here.
+    func cloudSlot(gid: Int64) -> Int? { changedCloudSlots[gid] }
 
     func isCloudFavorited(gid: Int64, fallback: Bool) -> Bool {
         changedCloudSlots[gid].map { $0 >= 0 } ?? fallback

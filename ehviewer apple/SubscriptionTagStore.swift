@@ -114,12 +114,13 @@ final class SubscriptionTagStore {
     }
 
     @discardableResult
-    func add(_ keywords: [String], in expected: Scope) async -> Outcome {
+    /// `hidden` adds the tags as hidden instead of watched (Android's tag dialog 排除).
+    func add(_ keywords: [String], in expected: Scope, hidden: Bool = false) async -> Outcome {
         var seen: Set<String> = []
         let rows = keywords.map(Self.canonicalName).filter {
             !$0.isEmpty && seen.insert($0.lowercased()).inserted
         }
-        return await apply(rows.map { .add(UserTag(tagName: $0, watched: true)) }, in: expected)
+        return await apply(rows.map { .add(UserTag(tagName: $0, watched: !hidden, hidden: hidden)) }, in: expected)
     }
 
     @discardableResult

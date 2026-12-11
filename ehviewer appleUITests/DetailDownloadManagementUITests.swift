@@ -1,5 +1,7 @@
 import XCTest
 
+/// Android GalleryDetailScene: the download button reads the queue state; in the queue it
+/// offers 移除下载项 (the list entry only), and 阅读 reads the downloaded pages.
 final class DetailDownloadManagementUITests: XCTestCase {
     @MainActor func testCompletedDownloadManagementCancellationAndOfflineRead() {
         continueAfterFailure = false
@@ -13,22 +15,17 @@ final class DetailDownloadManagementUITests: XCTestCase {
         app.tapToPushScene(row)
         let manage = app.buttons["gallery-detail-download"].firstMatch
         XCTAssertTrue(manage.waitForExistence(timeout: 8))
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "管理下载，已下载"), object: manage)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "已下载"), object: manage)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
         manage.tap()
-        let remove = app.buttons["移除离线文件…"].firstMatch
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
-        remove.tap()
-        let confirm = app.alerts["移除离线文件？"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
-        XCTAssertTrue(confirm.buttons["移除下载文件"].exists)
-        confirm.buttons["取消"].tap()
-        XCTAssertTrue(manage.waitForExistence(timeout: 6))
-        XCTAssertEqual(manage.label, "管理下载，已下载", "Cancelling must keep the download.")
-        manage.tap()
-        let offline = app.buttons["离线阅读"].firstMatch
-        XCTAssertTrue(offline.waitForExistence(timeout: 5))
-        offline.tap()
+        let dialog = app.descendants(matching: .any)["gallery-download-remove-dialog"].firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["移除下载项"].exists)
+        XCTAssertTrue(app.buttons["gallery-download-remove-confirm"].exists)
+        app.buttons["gallery-download-remove-cancel"].firstMatch.tap()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 6))
+        XCTAssertEqual(manage.label, "已下载", "Cancelling must keep the download.")
+        app.topScene.buttons["gallery-detail-read"].firstMatch.tap()
         XCTAssertTrue(app.waitForReader(timeout: 8), app.debugDescription)
     }
 
@@ -44,22 +41,22 @@ final class DetailDownloadManagementUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         app.tapToPushScene(row)
         let manage = app.buttons["gallery-detail-download"].firstMatch
-        let finished = "管理下载，已下载"
+        let finished = "已下载"
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", finished), object: manage)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
         manage.tap()
-        app.buttons["移除离线文件…"].firstMatch.tap()
-        app.alerts["移除离线文件？"].buttons["移除下载文件"].tap()
+        let confirm = app.buttons["gallery-download-remove-confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6), app.debugDescription)
+        confirm.tap()
         let updated = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label != finished },
+            predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label == "下载" },
             object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed)
-        let actionAfterRemoval = manage.label
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 8), .completed, app.debugDescription)
         app.popScene()
         XCTAssertTrue(row.isHittable)
         app.tapToPushScene(row)
         let reopened = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label == actionAfterRemoval },
+            predicate: NSPredicate { _, _ in manage.exists && manage.isEnabled && manage.label == "下载" },
             object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 8), .completed)
     }

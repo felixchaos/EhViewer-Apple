@@ -58,7 +58,7 @@ struct GalleryMetadata {
             .init("rating", "评分", String(info.rating)),
             .init("torrent-count", "种子个数", String(detail.torrentCount)),
             .init("torrent-url", "种子", detail.torrentUrl),
-            .init("favorite-name", "收藏夹名称", info.favoriteName)
+            .init("favorite-name", "收藏画廊", info.favoriteName)
         ]
     }
 }
@@ -71,19 +71,22 @@ struct GalleryMetadataView: View {
     @State private var clipboardReadback: String?
     #endif
 
+    @Environment(\.galleryViewportSize) private var viewport
+
+    /// scene_gallery_info.xml: a list padded by the keyline at the top and bottom, 1dp
+    /// dividers inset by the keyline; row 0 is the 键 / 值 header in secondary text.
     var body: some View {
+        let keyline = GalleryKeyline.margin(viewport: viewport)
         ScrollView {
             LazyVStack(spacing: 0) {
-                columns("键", "值")
-                    .foregroundStyle(EhColor.textSecondary)
+                columns("键", "值", color: EhColor.textSecondary)
                     .accessibilityAddTraits(.isHeader)
-                Divider()
                 ForEach(metadata.fields) { field in
+                    EhColor.divider.frame(height: 1).padding(.horizontal, keyline)
                     row(field)
-                    Divider()
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.vertical, keyline)
         }
         .accessibilityIdentifier("gallery-info-scroll")
         .ehPushedPageHeader("画廊信息")
@@ -112,7 +115,7 @@ struct GalleryMetadataView: View {
                         clipboardReadback = UIPasteboard.general.string
                     }
                     #endif
-                    EhToast.success("已复制到剪贴板")
+                    EhToast.success("已复制到剪切板")
                 case .parent(let gallery):
                     parent = parentDestination(gallery)
                 }
@@ -131,19 +134,21 @@ struct GalleryMetadataView: View {
         }
     }
 
-    private func columns(_ label: String, _ value: String) -> some View {
+    /// item_gallery_info_header / item_gallery_info_data: a 90dp key and the value, each
+    /// padded 8dp, in a row padded 16dp at the sides; unstyled TextViews (14sp).
+    private func columns(_ label: String, _ value: String, color: EhRole = EhColor.textPrimary) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Text(label)
-                .padding(.horizontal, 8)
+                .padding(8)
                 .frame(width: 90, alignment: .leading)
             // Text(verbatim:) avoids interpreting a title or URL as Markdown.
             Text(verbatim: value)
-                .padding(.horizontal, 8)
+                .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.body)
-        .foregroundStyle(EhColor.textPrimary)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44, alignment: .leading)
+        .font(.system(size: 14))
+        .foregroundStyle(color)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

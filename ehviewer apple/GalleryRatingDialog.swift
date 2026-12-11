@@ -16,10 +16,14 @@ struct GalleryRatingDraft {
     }
 }
 
+/// dialog_rate.xml in an AlertDialog titled 评分: the rating word (16sp) over an editable
+/// GalleryRatingBar, then 取消 / 确定 (GalleryDetailScene.RateDialogHelper).
 struct GalleryRatingDialog: View {
     let onCancel: () -> Void
     let onConfirm: (Float) -> Void
     @State private var draft: GalleryRatingDraft
+
+    private static let starSize: CGFloat = 48
 
     init(average: Float, onCancel: @escaping () -> Void, onConfirm: @escaping (Float) -> Void) {
         _draft = State(initialValue: GalleryRatingDraft(average: average))
@@ -28,83 +32,55 @@ struct GalleryRatingDialog: View {
     }
 
     var body: some View {
-        ZStack {
-            #if os(iOS)
-            Color.black.opacity(0.42)
-                .ignoresSafeArea()
-                .onTapGesture(perform: onCancel)
-                .accessibilityHidden(true)
-            #endif
-            VStack(spacing: 12) {
+        GalleryDialogFrame(identifier: "gallery-rating-dialog", onCancel: onCancel) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("评分")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .padding([.horizontal, .top], GalleryDialogMetrics.padding)
                     .accessibilityAddTraits(.isHeader)
-                Text(String(format: "%.1f", draft.value))
-                    .monospacedDigit()
-                    .accessibilityIdentifier("gallery-rating-draft")
-                ratingBar
-                HStack(spacing: 20) {
-                    Spacer()
-                    Button("取消", action: onCancel)
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("gallery-rating-cancel")
-                    Button("确定") { onConfirm(draft.value) }
-                        .keyboardShortcut(.defaultAction)
-                        .accessibilityIdentifier("gallery-rating-confirm")
+                VStack(spacing: 16) {
+                    Text(verbatim: GalleryRatingText.word(draft.value))
+                        .font(.system(size: 16))
+                        .foregroundStyle(EhColor.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("gallery-rating-draft")
+                    ratingBar
                 }
-                .buttonStyle(.borderless)
-                .padding(.top, 8)
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                GalleryDialogButtonBar(
+                    negative: .init(title: "取消", identifier: "gallery-rating-cancel", action: onCancel),
+                    positive: .init(title: "确定", identifier: "gallery-rating-confirm") { onConfirm(draft.value) })
             }
-            .padding(20)
-            .frame(maxWidth: 330)
-            .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 16))
-            .padding(.horizontal, 20)
-            .accessibilityElement(children: .contain)
-            .accessibilityAction(.escape, onCancel)
         }
     }
 
     private var ratingBar: some View {
-        GeometryReader { geometry in
-            HStack(spacing: 0) {
-                ForEach(0..<5) { index in
-                    Image(systemName: star(at: index))
-                        .font(.system(size: 28))
-                        // RatingBarTheme: yellow_800 stars.
-                        .foregroundStyle(EhColor.ratingStar)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        GalleryRatingStars(rating: draft.value, starSize: Self.starSize)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { event in
-                    let fraction = min(1, max(0, event.location.x / max(geometry.size.width, 1)))
+                    let fraction = min(1, max(0, event.location.x / (Self.starSize * 5)))
                     update(Int((fraction * 10).rounded(.up)))
                 })
-        }
-        .frame(width: 220, height: 44)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("星级")
-        .accessibilityValue(String(format: "%.1f", draft.value))
-        .accessibilityIdentifier("gallery-rating-stars")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: update(draft.steps + 1)
-            case .decrement: update(draft.steps - 1)
-            @unknown default: break
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("星级")
+            .accessibilityValue(String(format: "%.1f", draft.value))
+            .accessibilityIdentifier("gallery-rating-stars")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: update(draft.steps + 1)
+                case .decrement: update(draft.steps - 1)
+                @unknown default: break
+                }
             }
-        }
+            .frame(maxWidth: .infinity)
     }
 
     private func update(_ step: Int) {
         let old = draft.steps
         draft.change(to: step)
         if draft.steps != old { Haptics.select() }
-    }
-
-    private func star(at index: Int) -> String {
-        let fill = draft.steps - index * 2
-        return fill >= 2 ? "star.fill" : fill == 1 ? "star.leadinghalf.filled" : "star"
     }
 }

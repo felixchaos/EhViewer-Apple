@@ -202,11 +202,13 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         let open = app.buttons["gallery-preview-batch-open"]
         let slider = app.sliders["gallery-preview-batch-slider"]
         let apply = app.buttons["gallery-preview-batch-apply"]
-        let cancel = app.buttons["gallery-preview-batch-cancel"]
+        // The 跳页 AlertDialog has only OK; a tap outside it cancels (GalleryPreviewsScene).
+        let cancel = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
         open.tap()
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 1)
         cancel.tap()
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
         XCTAssertTrue(first.isHittable, "Cancelling the draft cannot move the original grid.")
         open.tap()
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
@@ -220,12 +222,13 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
         XCTAssertEqual(slider.value as? String, "第 5 批")
         cancel.tap()
+        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
         page33.tap()
         XCTAssertTrue(waitForShownPage(app, 33), "A preview thumbnail opens the reader at its page.")
         app.closeReader()
         XCTAssertTrue(page33.waitForExistence(timeout: 5))
         XCTAssertTrue(page33.isHittable)
-        XCTAssertTrue(app.sceneTitle.label.hasPrefix("预览"), app.debugDescription)
+        XCTAssertEqual(app.sceneTitle.label, "画廊预览", app.debugDescription)
         app.popScene()
         XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(all.isHittable, app.debugDescription)

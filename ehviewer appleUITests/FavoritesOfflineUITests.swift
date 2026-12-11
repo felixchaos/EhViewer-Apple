@@ -223,10 +223,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         rotate(to: .landscapeLeft, landscape: true)
         rotate(to: .portrait, landscape: false)
         app.closeReader()
-        let resume = app.buttons["继续阅读"].firstMatch
+        let resume = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
         resume.tap()
-        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), "Detail's 继续阅读 resumes on the saved page.")
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), "Detail's 阅读 resumes on the saved page.")
         app.closeReader()
     }
 
@@ -2290,7 +2290,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         back(app)
         openSynthetic(app)
 
-        let resume = app.buttons["继续阅读"].firstMatch
+        let resume = app.topScene.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
         resume.tap()
         if !app.waitForReaderPage("2/3", timeout: 8) { attachHierarchy(app, note: "Reader reopen did not show page 2") }
