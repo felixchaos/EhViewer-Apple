@@ -186,7 +186,10 @@ private struct WaterfallScrollAnchorProbe: UIViewRepresentable {
                 let minimum = -scroll.adjustedContentInset.top
                 let maximum = max(minimum, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
                 let point = convert(CGPoint.zero, to: scroll)
-                let offset = min(maximum, max(minimum, point.y + request.gridY))
+                // The anchor's screen Y was measured in `.scrollView` space, which starts at the
+                // content's inset top (safe area and the SearchBar's content margin), while the
+                // offset counts from the bounds' top; the inset differs between orientations.
+                let offset = min(maximum, max(minimum, point.y + request.gridY - scroll.adjustedContentInset.top))
                 finished = request.id
                 scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
             }

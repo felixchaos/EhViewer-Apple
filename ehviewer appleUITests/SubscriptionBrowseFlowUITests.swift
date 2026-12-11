@@ -47,7 +47,6 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
             $0.isHittable && $0.frame.midY > app.frame.height * 0.38 && $0.frame.midY < app.frame.height * 0.66
                 && $0.label != "Watched origin row 1"
         })
-        let anchorLabel = anchor.label
         let anchorY = anchor.frame.midY
 
         // Android STATE_SEARCH: the panel takes the list's place under the SearchBar.
@@ -103,14 +102,16 @@ final class SubscriptionBrowseFlowUITests: XCTestCase {
         XCTAssertTrue(cursor.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Unexpected global flow result"].exists)
 
+        // 订阅 in the drawer starts the plain list again from its top, as Android's
+        // onNavigationItemSelected builds a new ListUrlBuilder; the search is left behind.
         try selectSubscriptions()
-        let restored = app.staticTexts[anchorLabel].firstMatch
-        let visibleAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: restored)
-        XCTAssertEqual(XCTWaiter.wait(for: [visibleAgain], timeout: 7), .completed,
-                       "Expected \(anchorLabel) at \(anchorY), got \(restored.frame). \(app.debugDescription)")
-        XCTAssertEqual(restored.frame.midY, anchorY, accuracy: 2, app.debugDescription)
+        let firstRow = app.topScene.staticTexts["Watched origin row 1"].firstMatch
+        let visibleAgain = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: firstRow)
+        XCTAssertEqual(XCTWaiter.wait(for: [visibleAgain], timeout: 7), .completed, app.debugDescription)
+        XCTAssertFalse(first.exists)
+        XCTAssertEqual(app.topScene.buttons["search-bar-title"].firstMatch.label, "订阅")
         XCTAssertFalse(app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch.exists,
-                       "Returning to the retained source must not focus its restored search field.")
+                       "Returning to the source must not focus its search field.")
     }
 
     @MainActor func testLoadingAndRetryKeepWatchedSearchAvailable() throws {

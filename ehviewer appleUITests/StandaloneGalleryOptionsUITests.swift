@@ -6,9 +6,10 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
     /// search the panel starts from the applied request.
     @MainActor func testPushedListOnlyStagesOptionsOnApply() {
         let app = openPushedList()
-        let original = app.staticTexts["Synthetic Gallery"].firstMatch
-        let four = app.staticTexts["Synthetic rating 4"].firstMatch
-        let five = app.staticTexts["Synthetic rating 5"].firstMatch
+        // The home list under the pushed one has its own Synthetic Gallery row.
+        let original = app.topScene.staticTexts["Synthetic Gallery"].firstMatch
+        let four = app.topScene.staticTexts["Synthetic rating 4"].firstMatch
+        let five = app.topScene.staticTexts["Synthetic rating 5"].firstMatch
 
         app.openListSearchPanel()
         app.switches["advanced-search-enable"].firstMatch.tap()

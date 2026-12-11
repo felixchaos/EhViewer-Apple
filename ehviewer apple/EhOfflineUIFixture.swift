@@ -1034,6 +1034,11 @@ enum EhOfflineUIFixture {
                 try? EhDatabase.shared.deleteHistory(gid: gallery.gid)
             }
         }
+        // The standalone list asks for a download label only for a gallery not yet downloaded;
+        // an earlier test on the same simulator may have queued its Synthetic Gallery.
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_STANDALONE_LIST"] == "1" {
+            try? EhDatabase.shared.deleteDownload(gid: 900010000001)
+        }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_NETWORK_TEST"] == "1" {
             for gallery in [historyGallery, historyTagResult] {
                 try? EhDatabase.shared.deleteDownload(gid: gallery.gid)

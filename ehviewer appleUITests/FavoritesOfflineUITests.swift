@@ -1553,8 +1553,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
         XCTAssertFalse(five.exists)
 
+        // The panel kept its unapplied 5 stars, as Android's SearchLayout keeps its views.
         openOptions()
-        chooseRating(4, 5)
+        XCTAssertTrue(app.advancedRating(5).waitForExistence(timeout: 5))
         apply()
         XCTAssertTrue(five.waitForExistence(timeout: 8))
         XCTAssertFalse(four.exists)

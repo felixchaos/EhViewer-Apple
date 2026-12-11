@@ -156,9 +156,10 @@ final class GalleryRightDrawerUITests: XCTestCase {
         let search = app.beginListSearch()
         search.typeText("neutral draft")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
-        pull(105, at: 0.38)
+        // Over the field: the list stays live under the SearchBar while typing (Android's
+        // STATE_SIMPLE_SEARCH), so a slow pull over a cover is that cover's click.
+        pull(105, at: (search.frame.midY - app.frame.minY) / app.frame.height)
         XCTAssertFalse(close.exists)
-        XCTAssertTrue(search.waitForExistence(timeout: 2), app.debugDescription)
         XCTAssertEqual(search.value as? String, "neutral draft")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
 
