@@ -229,7 +229,7 @@ final class TabletGalleryGridUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(back.isHittable)
         app.popScene()
-        XCTAssertTrue(list.waitForNonExistence(timeout: 6))
+        // One RecyclerView at every width (GalleryListScene): portrait keeps the same list, one column.
         let restored = NSPredicate { _, _ in
             app.staticTexts["Resume list filler 11"].firstMatch.isHittable
         }

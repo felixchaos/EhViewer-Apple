@@ -93,9 +93,13 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
         openDrawer(in: app)
 
-        let one = app.staticTexts["Order Fixture One"].firstMatch
-        let two = app.staticTexts["Order Fixture Two"].firstMatch
-        let three = app.staticTexts["Order Fixture Three"].firstMatch
+        // Android's item_simple_list row is one line; its button reads "name[, scope]".
+        func row(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
+        }
+        let one = row("Order Fixture One")
+        let two = row("Order Fixture Two")
+        let three = row("Order Fixture Three")
         let manage = app.buttons["quick-search-manage"].firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertLessThan(one.frame.midY, two.frame.midY)

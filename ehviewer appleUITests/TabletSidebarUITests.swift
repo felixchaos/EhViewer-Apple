@@ -805,13 +805,13 @@ final class TabletSidebarUITests: XCTestCase {
                 XCTFail("Theme \(label): \(rgba), expected \(pixel)")
             }
         }
-        try assertTheme("浅色", pixel: 255)
+        try assertTheme("亮色主题", pixel: 255)
         try tapCenter(of: theme, in: app)
-        try assertTheme("深色", pixel: 50)
+        try assertTheme("暗色主题", pixel: 50)
         try tapCenter(of: theme, in: app)
-        try assertTheme("纯黑", pixel: 0)
+        try assertTheme("黑色主题", pixel: 0)
         try tapCenter(of: theme, in: app)
-        try assertTheme("浅色", pixel: 255)
+        try assertTheme("亮色主题", pixel: 255)
         try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
         XCTAssertTrue(row.isHittable)
         XCTAssertEqual(anchor.minY, row.frame.minY, accuracy: 2)
@@ -1600,7 +1600,7 @@ final class TabletSidebarUITests: XCTestCase {
         try tapCenter(of: app.sceneDrawerButton, in: app)
         let theme = app.buttons["android-navigation-theme"].firstMatch
         XCTAssertTrue(theme.waitForExistence(timeout: 5))
-        XCTAssertEqual(theme.label, "纯黑")
+        XCTAssertEqual(theme.label, "黑色主题")
         #else
         throw XCTSkip("Requires wide iOS navigation")
         #endif

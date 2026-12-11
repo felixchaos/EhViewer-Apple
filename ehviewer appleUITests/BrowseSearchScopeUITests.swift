@@ -146,7 +146,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         app.openDrawerDestination("subscription")
         XCTAssertTrue(app.staticTexts["Synthetic subscription origin"].waitForExistence(timeout: 8))
         let options = openAdvanced(in: app)
-        XCTAssertEqual(app.staticTexts["advanced-search-normal-title"].label, "搜索范围")
+        XCTAssertEqual(app.staticTexts["advanced-search-normal-title"].label, "普通搜索")
         let mode = app.buttons["advanced-search-mode-1"]
         XCTAssertTrue(mode.isSelected)
         XCTAssertEqual(mode.label, "订阅搜索")
