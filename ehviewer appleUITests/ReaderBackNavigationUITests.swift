@@ -139,32 +139,6 @@ final class ReaderBackNavigationUITests: XCTestCase {
         }
     }
 
-    @MainActor func testResumeReaderButtonReturnsToHistory() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_READER_GESTURES"] == "1")
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.startsFromReaderDefaults()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
-        app.launch()
-        // Android resumes from History; the list has no resume card.
-        app.openDrawerDestination("history")
-        let resume = app.buttons["history-resume-900010000031"].firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
-        resume.tap()
-        XCTAssertTrue(waitForShownPage(app, 1), "The resume button opens the reader.")
-        // Back shows with the seek panel, where Android shows the navigation bar.
-        app.showReaderPanel()
-        let close = app.buttons["reader-close"]
-        XCTAssertTrue(waitForHit(close))
-        XCTAssertEqual(close.label, "返回", "The screen reader must not announce a destination that was never opened.")
-        close.tap()
-        XCTAssertTrue(waitForReaderClosed(app))
-        XCTAssertTrue(waitForHit(resume))
-        XCTAssertEqual(app.sceneTitle.label, "历史")
-        XCTAssertTrue(app.sceneBackButton.exists, "History was pushed over Home.")
-    }
-
     /// Waits until `page` of the three-page fixture is current and its image is on screen.
     @MainActor private func waitForShownPage(_ app: XCUIApplication, _ page: Int, of total: Int = 3) -> Bool {
         let image = app.readerImage(page)

@@ -44,6 +44,9 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     let onExitEditing: () -> Void
     /// Right icon while editing. Android clears the text.
     let onClear: () -> Void
+    /// Replaces the clear icon while editing: Favorites submits with its magnifier.
+    var editingAction: RestingAction? = nil
+    var onEditingAction: (() -> Void)? = nil
     @ViewBuilder let field: () -> Field
     /// Content that drops out of the card below the row (suggestions).
     @ViewBuilder var below: () -> Below
@@ -104,7 +107,12 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     @ViewBuilder
     private var trailing: some View {
         if isEditing {
-            iconButton("xmark", label: "清除", identifier: "search-bar-clear", action: onClear)
+            if let editingAction, let onEditingAction {
+                iconButton(editingAction.symbol, label: editingAction.label,
+                           identifier: editingAction.identifier, action: onEditingAction)
+            } else {
+                iconButton("xmark", label: "清除", identifier: "search-bar-clear", action: onClear)
+            }
         } else {
             if let restingAccessory { restingAccessory }
             iconButton(restingAction.symbol, label: restingAction.label,

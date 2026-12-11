@@ -21,6 +21,17 @@ extension XCUIApplication {
             .firstMatch
     }
 
+    /// Waits for a toast (Android's 2 s tip). XCTest's own wait checks once a second, and only
+    /// after the tap's idle wait, so a toast can come and go between two of its checks.
+    @MainActor func waitForToast(_ text: String, timeout: TimeInterval = 6) -> Bool {
+        let toast = staticTexts[text].firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if toast.exists { return true }
+        } while Date() < deadline
+        return false
+    }
+
     /// Taps a control, or a waterfall cell by its cover. A cell's accessibility frame spans
     /// its whole row, so its centre can be bare list between covers, which opens nothing.
     @MainActor func tapGalleryCell(_ element: XCUIElement) {

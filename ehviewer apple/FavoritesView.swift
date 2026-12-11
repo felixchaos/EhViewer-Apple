@@ -2,7 +2,8 @@
 //  FavoritesView.swift
 //  ehviewer apple
 //
-//  收藏视图 — 全部 + 10个收藏夹 + 本地收藏 (对齐 Android FavoritesActivity)
+//  收藏视图。iOS draws Android FavoritesScene (FavoritesScene.swift);
+//  macOS keeps its sidebar page: 全部 + 10个收藏夹 + 本地收藏.
 //
 
 import SwiftUI
@@ -11,17 +12,20 @@ import EhSettings
 import EhDatabase
 import EhDownload
 
+#if os(iOS)
+/// Android FavoritesScene; a tag layer opened from a favorites detail passes its route.
+struct FavoritesView: View {
+    var workspaceRoute: TagWorkspaceRoute? = nil
+
+    var body: some View {
+        FavoritesScene(workspaceRoute: workspaceRoute)
+    }
+}
+#else
 struct FavoritesView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
-    #if os(iOS)
-    @Environment(\.ehSceneNavigation) private var sceneNavigation
-    #endif
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
-    #if os(iOS)
-    @Environment(\.galleryViewportSize) private var viewport
-    @Environment(\.ehWorkspaceBackRequest) private var backRequest
-    #endif
     private let workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     /// selectedSlot: -2 = 本地收藏, -1 = 全部, 0-9 = 云收藏夹
@@ -42,22 +46,6 @@ struct FavoritesView: View {
     @State private var isEditingQuery = false
     @State private var queryFocus = false
     private var searchText: String { queryEditor.applied }
-    @State private var showsCategoryDrawer = false
-    #if os(iOS)
-    @State private var fastScrollCaptures: Set<UUID> = []
-
-    private var favoritesNavigationDisabled: Bool {
-        !workspaceIsActive || isSelectingFavorites || showsCategoryDrawer || !fastScrollCaptures.isEmpty
-    }
-    #endif
-
-    private var canOpenCategoryDrawer: Bool {
-        #if os(iOS)
-        return workspaceIsActive && !isSelectingFavorites && !isEditingQuery && fastScrollCaptures.isEmpty
-        #else
-        return !isSelectingFavorites && !isEditingQuery
-        #endif
-    }
     @State private var localFavorites: [LocalFavoriteRecord] = []
     @State private var isLoadingLocal = false
 
@@ -138,7 +126,7 @@ struct FavoritesView: View {
             }
             .navigationTitle("收藏")
         } else {
-            EhPageNavigationStack(path: $detailPath, ownsStack: !opensScenes) {
+            EhPageNavigationStack(path: $detailPath, ownsStack: true) {
                 VStack(spacing: 0) {
                     if isEditingQuery {
                         favoriteQueryBar
@@ -147,53 +135,12 @@ struct FavoritesView: View {
                         if !searchText.isEmpty { appliedFavoriteQuery }
                     }
 
-                    if !usesCategoryDrawer { slotPicker }
+                    slotPicker
                     Divider()
-                    #if os(iOS)
-                    // Allow results to shrink below their intrinsic height while
-                    // the short landscape viewport is occupied by the keyboard.
-                    GeometryReader { resultsViewport in
-                        favoriteResults
-                            .frame(width: resultsViewport.size.width,
-                                   height: resultsViewport.size.height, alignment: .top)
-                    }
-                    .clipped()
-                    #else
                     favoriteResults
-                    #endif
-                    #if os(iOS)
-                    if isSelectMode || isCloudSelecting {
-                        favoriteSelectionBar
-                    }
-                    #endif
                 }
-                #if os(iOS)
-                .ehHidesTabBar(isSelectMode || isCloudSelecting)
-                .ehWorkspaceLocalBack(isSelectMode || isCloudSelecting || showsCategoryDrawer || isEditingQuery)
-                .onChange(of: backRequest) { _, _ in
-                    guard workspaceIsActive else { return }
-                    if showsCategoryDrawer { showsCategoryDrawer = false }
-                    else if isSelectMode {
-                        isSelectMode = false
-                        selectedGids.removeAll()
-                    } else if isCloudSelecting {
-                        isCloudSelecting = false
-                        cloudSelection.removeAll()
-                    } else if isEditingQuery {
-                        closeFavoriteSearch()
-                    }
-                }
-                .ehFastScrollCapture(in: $fastScrollCaptures)
-                #endif
                 .ehWorkspaceBatchSelection(isSelectMode || isCloudSelecting)
                 .ehCompactHeader()
-                .modifier(FavoritesCategoryDrawerHost(available: usesCategoryDrawer,
-                                                       allowsEdgeOpening: canOpenCategoryDrawer,
-                                                       isOpen: $showsCategoryDrawer,
-                                                       drawer: { categoryDrawer }))
-                .onChange(of: canOpenCategoryDrawer) { _, allowed in
-                    if !allowed { showsCategoryDrawer = false }
-                }
                 .onChange(of: selectedGids) { old, current in
                     if !old.isEmpty && current.isEmpty { isSelectMode = false }
                 }
@@ -230,37 +177,14 @@ struct FavoritesView: View {
         }
     }
 
-    private var favoritesNavigationDisabledOnAnyPlatform: Bool {
-        #if os(iOS)
-        favoritesNavigationDisabled
-        #else
-        false
-        #endif
-    }
-
     private var favoriteHeader: some View {
         // 紧凑页头：标题与动作同一行。同步状态作为副标题挂在标题下方，
         // 它是对标题的注解，不该单独占一行。
         EhPageHeader(
             title: "收藏",
-            subtitle: favoriteHeaderSubtitle,
-            navigationDisabled: favoritesNavigationDisabledOnAnyPlatform
+            subtitle: selectedSlot >= 0 ? syncStatusText : nil
         ) {
             favoriteSearchButton
-            if usesCategoryDrawer {
-                Button {
-                    showsCategoryDrawer = true
-                } label: {
-                    Label("收藏分类", systemImage: "folder")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canOpenCategoryDrawer)
-                .accessibilityIdentifier("favorites-category-open")
-                .accessibilityValue(categoryTitle(selectedSlot))
-            }
             if (selectedSlot == -2 || selectedSlot == -1) && !localFavorites.isEmpty && !isSelectMode {
                 localBatchToolbar
             }
@@ -358,7 +282,6 @@ struct FavoritesView: View {
         closeFavoriteSearch()
         queryEditor.apply("")
         selectedSlot = slot
-        showsCategoryDrawer = false
         Haptics.tap()
     }
 
@@ -584,10 +507,6 @@ struct FavoritesView: View {
                 }
                 .listStyle(.plain)
                 .accessibilityIdentifier("local-favorites-list")
-                #if os(iOS)
-                .ehTabBarAutoHide(enabled: !isSelectMode)
-                .ehWorkspaceFastScroll(.favorites, enabled: localFavorites.count > 1 && !isBatchProcessing)
-                #endif
             }
         }
         .overlay {
@@ -611,12 +530,7 @@ struct FavoritesView: View {
         let origin = localTagOrigin
         // The preview is above the cloud scroller, so cap its height before
         // it can push the category header out of a short landscape window.
-        #if os(iOS)
-        let height = viewport?.height ?? 700
-        let previewLimit = height < 500 ? 1 : (height < 700 ? 3 : 5)
-        #else
         let previewLimit = 5
-        #endif
         VStack(spacing: 0) {
             // 本地收藏区块 (折叠式, 对齐 Android: 全部分类下显示所有来源)
             if !localFavorites.isEmpty {
@@ -728,54 +642,10 @@ struct FavoritesView: View {
         if let externalSelection {
             selectedOrigin?(destination)
             externalSelection.wrappedValue = destination.gallery
-        } else if opensScenes {
-            #if os(iOS)
-            sceneNavigation?.openGallery(destination)
-            #endif
         } else if detailPath.isEmpty {
             detailPath.append(destination)
         }
     }
-
-    /// In the iOS shell detail opens as a scene page (docs/ios-shell-architecture.md).
-    private var opensScenes: Bool {
-        #if os(iOS)
-        sceneNavigation != nil
-        #else
-        false
-        #endif
-    }
-
-    #if os(iOS)
-    private var favoriteSelectionBar: some View {
-        HStack {
-            Button("完成") {
-                isSelectMode = false
-                isCloudSelecting = false
-                selectedGids.removeAll()
-                cloudSelection.removeAll()
-            }
-            .accessibilityIdentifier("favorites-selection-done")
-            Spacer()
-            if isCloudSelecting {
-                Button("全选") { cloudSelection = Set(cloudGalleries.map(\.gid)) }
-                Spacer()
-                cloudBatchToolbar
-            } else {
-                Button("全选") { selectedGids = Set(localFavorites.map(\.gid)) }
-                Spacer()
-                localBatchToolbar
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: EhSize.tabBarHeight)
-        .ehGlass(cornerRadius: EhSize.tabBarRadius)
-        .padding(.horizontal, EhSize.tabBarSideInset)
-        .padding(.bottom, EhSize.tabBarBottomInset)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("favorites-selection-bar")
-    }
-    #endif
 
     private func localFavoriteRow(_ record: LocalFavoriteRecord) -> some View {
         // 与首页、下载、历史共用同一个入口：字段由组件铺开，
@@ -865,93 +735,7 @@ struct FavoritesView: View {
 
     // MARK: - Slot Picker
 
-    private var favoriteHeaderSubtitle: String? {
-        let sync = selectedSlot >= 0 ? syncStatusText : nil
-        guard usesCategoryDrawer else { return sync }
-        return [categoryTitle(selectedSlot), sync].compactMap { $0 }.joined(separator: " · ")
-    }
-
     private var isSelectingFavorites: Bool { isSelectMode || isCloudSelecting || isBatchProcessing }
-
-    private var usesCategoryDrawer: Bool {
-        #if os(iOS)
-        !isEmbedded && workspaceRoute == nil
-        #else
-        false
-        #endif
-    }
-
-    private func categoryTitle(_ slot: Int) -> String {
-        switch slot {
-        case -2: return "本地收藏"
-        case -1: return "全部"
-        default: return AppSettings.shared.favCatName(slot)
-        }
-    }
-
-    private var categoryDrawer: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: EhSpacing.meta) {
-                Text("收藏分类").font(.system(size: 20, weight: .bold))
-                Spacer(minLength: 0)
-                Menu {
-                    Picker("默认收藏夹", selection: Binding(
-                        get: { AppSettings.shared.defaultFavSlot },
-                        set: { AppSettings.shared.defaultFavSlot = $0 }
-                    )) {
-                        Text("每次询问").tag(-2)
-                        Text("本地收藏").tag(-1)
-                        ForEach(0..<10) { slot in Text(categoryTitle(slot)).tag(slot) }
-                    }
-                } label: {
-                    Label("默认收藏夹", systemImage: "ellipsis.circle")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("favorites-category-default")
-                Button {
-                    showsCategoryDrawer = false
-                } label: {
-                    Label("关闭收藏分类", systemImage: "xmark")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("favorites-category-close")
-            }
-            .padding(.leading, EhSpacing.page)
-            .padding(.trailing, EhSpacing.meta)
-
-            EhHairline(inset: EhSpacing.page)
-            List(-2..<10, id: \.self) { slot in
-                let selected = selectedSlot == slot
-                Button {
-                    chooseFavoriteCategory(slot)
-                } label: {
-                    HStack {
-                        Text(categoryTitle(slot))
-                        Spacer()
-                        if slot >= 0, AppSettings.shared.favCount(slot) > 0 {
-                            Text(AppSettings.shared.favCount(slot).formatted())
-                                .font(EhFont.meta)
-                                .foregroundStyle(EhColor.secondaryLabel)
-                        }
-                        if selected { Image(systemName: "checkmark").foregroundStyle(EhColor.accent) }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("favorites-slot-\(slot)")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-        }
-        .background(EhColor.background)
-    }
 
     private var slotPicker: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1014,6 +798,7 @@ struct FavoritesView: View {
         return "云端同步 · " + f.localizedString(for: Date(timeIntervalSince1970: ts), relativeTo: Date())
     }
 }
+#endif
 
 // MARK: - LocalFavoriteRecord → GalleryInfo 转换
 
@@ -1038,20 +823,5 @@ extension LocalFavoriteRecord {
 
 #Preview {
     FavoritesView()
-}
-
-private struct FavoritesCategoryDrawerHost<Drawer: View>: ViewModifier {
-    let available: Bool
-    let allowsEdgeOpening: Bool
-    @Binding var isOpen: Bool
-    @ViewBuilder let drawer: () -> Drawer
-
-    func body(content: Content) -> some View {
-        if available {
-            content.rightDrawer(isOpen: $isOpen, allowsEdgeOpening: allowsEdgeOpening, content: drawer)
-        } else {
-            content
-        }
-    }
 }
 

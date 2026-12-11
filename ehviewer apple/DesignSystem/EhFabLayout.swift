@@ -47,6 +47,13 @@ struct EhFabLayout: View {
     var primaryAction: (() -> Void)? = nil
     var primaryLabel = "更多操作"
     var identifierPrefix = "fab"
+    /// FabLayout.setAutoCancel: a tap outside the buttons collapses the column.
+    /// Favorites selection and Downloads turn it off.
+    var autoCancel = true
+    /// Distance from the trailing and bottom edges (`corner_fab_margin` unless the page sets its own;
+    /// Downloads uses 3dp / 70dp).
+    var trailingInset: CGFloat = EhFabMetrics.cornerMargin
+    var bottomInset: CGFloat = EhFabMetrics.cornerMargin
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,7 +63,7 @@ struct EhFabLayout: View {
         ZStack(alignment: .bottomTrailing) {
             // Auto-cancel: while expanded, a tap anywhere outside the buttons
             // collapses the column (FabLayout.setAutoCancel). No scrim.
-            if isExpanded {
+            if isExpanded && autoCancel {
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { setExpanded(false) }
@@ -68,9 +75,10 @@ struct EhFabLayout: View {
                     // primary: parked minis hang below the screen edge and stretch the
                     // page's accessibility frame over whatever covers it.
                     if isExpanded {
-                        VStack(spacing: EhFabMetrics.miniGap) {
+                        EhFabColumnLayout {
                             ForEach(visibleItems) { item in mini(item) }
                         }
+                        .padding(.top, EhFabMetrics.cornerMargin)
                         .padding(.bottom, EhFabMetrics.primaryGap)
                         // Minis start from the primary's centre and fade in (FAST_SLOW);
                         // on expand they wait for the primary's morph first.
@@ -81,7 +89,8 @@ struct EhFabLayout: View {
                 primary
             }
             .frame(width: EhFabMetrics.primarySize)
-            .padding(EhFabMetrics.cornerMargin)
+            .padding(.trailing, trailingInset)
+            .padding(.bottom, bottomInset)
         }
     }
 
@@ -143,5 +152,36 @@ struct EhFabLayout: View {
     private func setExpanded(_ expanded: Bool) {
         guard isExpanded != expanded else { return }
         isExpanded = expanded
+    }
+}
+
+/// FabLayout's column: the minis stack up from the primary, the first item on top. Android keeps
+/// stacking past the top edge, which leaves the first minis out of reach on a landscape phone;
+/// here a column that runs out of height continues in another column to its left. When the
+/// column fits (portrait, or any iPad) the layout is Android's.
+struct EhFabColumnLayout: Layout {
+    private var size: CGFloat { EhFabMetrics.miniSize }
+    private var gap: CGFloat { EhFabMetrics.miniGap }
+
+    private func perColumn(_ count: Int, height: CGFloat?) -> Int {
+        guard let height, height.isFinite else { return max(1, count) }
+        return max(1, min(count, Int((height + gap) / (size + gap))))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = perColumn(subviews.count, height: proposal.height)
+        let shown = min(rows, subviews.count)
+        // Extra columns are placed left of the bounds, so the primary stays where it is.
+        return CGSize(width: size, height: shown == 0 ? 0 : CGFloat(shown) * size + CGFloat(shown - 1) * gap)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = perColumn(subviews.count, height: proposal.height)
+        for (index, subview) in subviews.reversed().enumerated() {
+            let column = CGFloat(index / rows), row = CGFloat(index % rows)
+            let point = CGPoint(x: bounds.midX - column * (size + gap),
+                                y: bounds.maxY - row * (size + gap) - size / 2)
+            subview.place(at: point, anchor: .center, proposal: ProposedViewSize(width: size, height: size))
+        }
     }
 }

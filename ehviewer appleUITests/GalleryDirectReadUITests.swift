@@ -125,7 +125,9 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
     }
 
-    @MainActor func testHistoryResumeReturnsToTheSameHistoryRow() {
+    /// History has no resume button (Android HistoryScene): a card opens detail, whose read
+    /// button starts the reader and later reopens the latest page; Back returns to the card.
+    @MainActor func testHistoryDetailReadResumesAndReturnsToTheSameHistoryCard() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -134,39 +136,28 @@ final class GalleryDirectReadUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
         app.launch()
         app.openDrawerDestination("history")
-        let entry = app.buttons["history-resume-900010000031"].firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
-        let anchor = entry.frame.minY
-        entry.tap()
-        XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
-        app.closeReader()
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        XCTAssertTrue(entry.isHittable)
-        XCTAssertEqual(entry.frame.minY, anchor, accuracy: 3)
-    }
-
-    @MainActor func testHistoryResumeReopensLatestProgressWithoutRelaunch() {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication()
-        app.startsFromReaderDefaults()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "reset"
-        app.launch()
-        app.openDrawerDestination("history")
-        let resume = app.buttons["history-resume-900010000031"].firstMatch
-        XCTAssertTrue(resume.waitForExistence(timeout: 8), app.debugDescription)
-        resume.tap()
+        let card = app.topScene.descendants(matching: .any)["history-card-900010000031"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        let anchor = card.frame.minY
+        app.tapToPushScene(card)
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 8), app.debugDescription)
+        read.tap()
 
         XCTAssertTrue(app.waitForReaderPage("1/3", timeout: 8), app.debugDescription)
         // The seek bar jumps on release; the middle of three is page 2 in any direction.
         app.seekReader(to: 0.5)
         XCTAssertTrue(app.waitForReaderPage("2/3"), app.debugDescription)
         app.closeReader()
-        XCTAssertTrue(resume.exists)
-        resume.coordinate(withNormalizedOffset: CGVector(dx: 0.40, dy: 0.50)).tap()
-        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
+        XCTAssertTrue(read.waitForExistence(timeout: 8))
+        read.tap()
+        XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), "Detail reopens the latest page without a relaunch.")
         app.closeReader()
+
+        app.popScene()
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.isHittable)
+        XCTAssertEqual(card.frame.minY, anchor, accuracy: 3)
     }
 
     @MainActor func testNewDirectReadKeepsTheScrolledRow() {

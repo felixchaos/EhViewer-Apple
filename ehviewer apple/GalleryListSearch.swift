@@ -398,6 +398,15 @@ nonisolated struct GalleryListRequest: Sendable {
         return buildFavoritesURL(slot: slot, parameter: "seek=\(day)", site: site)
     }
 
+    /// The first page with the server-side order switch: `order` is `f` (按收藏时间) or
+    /// `p` (按上传时间), sent as `inline_set=fs_f|fs_p` (FavoriteListSortDialog.kt:29-33,
+    /// GalleryInfoContentHelper.refreshSort appends it to the first page's URL).
+    func favoritesSortURL(order: String, site: EhSite) -> String? {
+        guard case .favorites = source else { return nil }
+        let first = pageURL(0, site: site)
+        return first + (first.contains("?") ? "&" : "?") + "inline_set=fs_\(order)"
+    }
+
     func cacheKey(page: Int) -> String {
         switch source {
         case .home: return "home:\(filters.cacheSignature):\(page)"
@@ -705,7 +714,8 @@ nonisolated struct TagWorkspaceRoute: Hashable {
            let page = Int(supplied.path.dropFirst(target.path.count + 1)), page > 0 {
             target.path += "/\(page)"
         }
-        let names = Set(["page", "next", "prev", "seek", "jump"])
+        // `inline_set` is the favorites order switch, sent once with a first page.
+        let names = Set(["page", "next", "prev", "seek", "jump", "inline_set"])
         let nav = supplied.queryItems?.filter { names.contains($0.name) } ?? []
         var items = (target.queryItems ?? []).filter { existing in
             !nav.contains { $0.name == existing.name }

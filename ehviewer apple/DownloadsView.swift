@@ -2,7 +2,8 @@
 //  DownloadsView.swift
 //  ehviewer apple
 //
-//  下载管理视图 (对齐 Android DownloadsScene: 标签分组、搜索、批量操作、状态过滤)
+//  下载管理视图。iOS 走 DownloadsScene (对齐 Android DownloadsScene)；
+//  macOS 仍是这里的列表实现。
 //
 
 import SwiftUI
@@ -18,13 +19,13 @@ import AppKit
 
 // MARK: - 状态过滤枚举
 
+/// 根据状态过滤 (menu/scene_download.xml `filter_by_status`), in Android's order.
 enum DownloadStatusFilter: String, CaseIterable, Identifiable {
     case all = "全部"
-    case active = "进行中"
-    case downloading = "下载中"
+    case finished = "已下载"
+    case notStarted = "未启动"
     case waiting = "等待中"
-    case paused = "已暂停"
-    case finished = "已完成"
+    case downloading = "下载中"
     case failed = "失败"
 
     var id: String { rawValue }
@@ -32,16 +33,16 @@ enum DownloadStatusFilter: String, CaseIterable, Identifiable {
     func includes(_ task: DownloadTask) -> Bool {
         switch self {
         case .all: return true
-        case .active: return task.state == DownloadManager.stateDownload || task.state == DownloadManager.stateWait
-        case .downloading: return task.state == DownloadManager.stateDownload
-        case .waiting: return task.state == DownloadManager.stateWait
-        case .paused: return task.state == DownloadManager.stateNone
         case .finished: return task.state == DownloadManager.stateFinish
+        case .notStarted: return task.state == DownloadManager.stateNone
+        case .waiting: return task.state == DownloadManager.stateWait
+        case .downloading: return task.state == DownloadManager.stateDownload
         case .failed: return task.state == DownloadManager.stateFailed
         }
     }
 }
 
+#if os(macOS)
 private extension DownloadListOrder.Key {
     var title: String {
         switch self {
@@ -61,40 +62,36 @@ private extension DownloadListCategory {
         case .all: return "全部分类"
         case .known(let category): return category.displayName
         case .unknown: return "未知分类"
+        case .localImport: return "本地导入"
         }
     }
 }
+#endif
 
 struct DownloadsView: View {
+    #if os(iOS)
+    private let workspaceRoute: TagWorkspaceRoute?
+    private let persistsPreferences: Bool
+    private let notification: DownloadNotificationDestination?
+
+    init(workspaceRoute: TagWorkspaceRoute? = nil, persistsPreferences: Bool = true,
+         notification: DownloadNotificationDestination? = nil) {
+        self.workspaceRoute = workspaceRoute
+        self.persistsPreferences = persistsPreferences
+        self.notification = notification
+    }
+
+    /// Android DownloadsScene; the shell routes here unchanged.
+    var body: some View {
+        DownloadsScene(workspaceRoute: workspaceRoute, persistsPreferences: persistsPreferences,
+                       notification: notification)
+    }
+    #else
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
     private var observesQueue: Bool { workspaceIsActive && scenePhase == .active }
-    #if os(iOS)
-    @Environment(\.galleryViewportSize) private var viewport
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.ehWorkspaceBackRequest) private var backRequest
-    @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
-    @State private var paneWidth: CGFloat = 0
-    @State private var reflowPosition = LibraryReflowPosition()
-    @State private var pendingReflow: LibraryReflowPosition.Restoration?
-    @State private var fastScrollCaptures: Set<UUID> = []
-    @State private var showsLabelDrawer = false
-
-    private var canOpenLabelDrawer: Bool {
-        workspaceIsActive && inheritedControls?.label == nil
-            && !isSelectMode && !isSearching && fastScrollCaptures.isEmpty
-    }
-    #endif
-
-    private var usesWideCards: Bool {
-        #if os(iOS)
-        return paneWidth >= 600
-        #else
-        return false
-        #endif
-    }
     private let workspaceRoute: TagWorkspaceRoute?
     private let persistsPreferences: Bool
     private let notification: DownloadNotificationDestination?
@@ -231,21 +228,9 @@ struct DownloadsView: View {
     @State private var showDeleteLabelConfirm = false
     @State private var deletingLabel: DownloadLabelRecord?
 
-    // MARK: - 阅读器 (fullScreenCover 呈现，隐藏导航栏)
+    // MARK: - 阅读器 (sheet 呈现)
     @State private var readerLaunch: ReaderLaunch?
     @State private var coverDetail: WorkspaceGalleryDestination?
-    #if os(iOS)
-    @Environment(\.ehSceneNavigation) private var sceneNavigation
-    #endif
-
-    /// In the iOS shell detail opens as a scene page (docs/ios-shell-architecture.md).
-    private var opensScenes: Bool {
-        #if os(iOS)
-        sceneNavigation != nil
-        #else
-        false
-        #endif
-    }
     @State private var localCoverInfo: GalleryInfo?
 
     // MARK: - 存储信息
@@ -282,7 +267,7 @@ struct DownloadsView: View {
             : displayGids
         let selected = selectedGids.intersection(visibleGids)
 
-        EhPageNavigationStack(ownsStack: !opensScenes) {
+        NavigationStack {
             VStack(spacing: 0) {
                 // 紧凑页头：标题与动作同一行，避免系统大标题那条空导航栏带
                 EhPageHeader(title: "下载", navigationDisabled: isSelectMode) {
@@ -291,36 +276,6 @@ struct DownloadsView: View {
                     }
                     .accessibilityIdentifier("downloads-search-open")
                     .disabled(isSelectMode)
-                    #if os(iOS)
-                    if inheritedControls?.label == nil {
-                        Button { showsLabelDrawer = true } label: {
-                            Label("下载分组", systemImage: "line.3.horizontal")
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("downloads-label-open")
-                        .accessibilityValue(labelTitle(selectedLabel))
-                        .disabled(!canOpenLabelDrawer)
-                    }
-                    #endif
-                    if usesWideCards && !isSelectMode && !visible.isEmpty {
-                        Button { coverDragEnabled.toggle() } label: {
-                            Label(coverDragEnabled ? "关闭拖动排序" : "开启拖动排序",
-                                  systemImage: coverDragEnabled ? "hand.draw.fill" : "hand.draw")
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .accessibilityIdentifier("downloads-reorder-toggle")
-                        .disabled(listOrder.key != .queue)
-                        Button(action: enterSelectMode) {
-                            Label("批量操作", systemImage: "checkmark.circle").labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("downloads-select-wide")
-                    }
                     mainToolbarMenu(base: base, visibleGids: visibleGids, orderedGids: orderedGids, selected: selected)
                 }
 
@@ -367,20 +322,6 @@ struct DownloadsView: View {
                 } else {
                     ScrollViewReader { proxy in
                         downloadContent(visible, scope: all)
-                            #if os(iOS)
-                            .ehWorkspaceFastScroll(.downloads, enabled: visible.count > 1 && !archive.isPreparing)
-                            #endif
-                            #if os(iOS)
-                            .task(id: pendingReflow?.id) {
-                                guard let request = pendingReflow else { return }
-                                await Task.yield()
-                                guard !Task.isCancelled, pendingReflow?.id == request.id else { return }
-                                if visibleGids.contains(request.gid), notificationScrollGID == nil {
-                                    proxy.scrollTo(request.gid, anchor: request.anchor)
-                                }
-                                pendingReflow = nil
-                            }
-                            #endif
                             .task(id: notificationScrollGID) {
                                 guard let gid = notificationScrollGID,
                                       visible.contains(where: { $0.gallery.gid == gid }) else { return }
@@ -402,40 +343,12 @@ struct DownloadsView: View {
                     batchActionBar(visibleGids: visibleGids, orderedGids: orderedGids, selected: selected)
                 }
             }
-            #if os(iOS)
-            .ehKeepsPinnedBottomControlsAboveTabs(page.isPaginated && !isSelectMode)
-            #endif
             .ehCompactHeader()
             .coordinateSpace(name: DownloadManualDisplayOrder.coordinateSpace)
             .onPreferenceChange(CoverDropFrames.self) { coverDropFrames = $0 }
             .onPreferenceChange(CoverDropViewport.self) { coverDropViewport = $0 }
-            #if os(iOS)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
-                let wasWide = paneWidth >= 600
-                if paneWidth > 0, wasWide != (width >= 600), workspaceIsActive {
-                    pendingReflow = reflowPosition.restore(fromWide: wasWide, orderedGids: displayGids)
-                }
-                paneWidth = width
-            }
-            #endif
             .accessibilityHidden(!workspaceIsActive)
             .ehWorkspaceBatchSelection(isSelectMode)
-            #if os(iOS)
-            .ehHidesTabBar(isSelectMode)
-            .ehWorkspaceLocalBack(isSelectMode || showsLabelDrawer)
-            .onChange(of: backRequest) { _, _ in
-                guard workspaceIsActive else { return }
-                if showsLabelDrawer { showsLabelDrawer = false }
-                else if isSelectMode { exitSelectMode() }
-            }
-            .ehFastScrollCapture(in: $fastScrollCaptures)
-            .rightDrawer(isOpen: $showsLabelDrawer, allowsEdgeOpening: canOpenLabelDrawer) {
-                downloadLabelDrawer
-            }
-            .onChange(of: canOpenLabelDrawer) { _, allowed in
-                if !allowed { showsLabelDrawer = false }
-            }
-            #endif
             .sheet(isPresented: $isSearching, onDismiss: { queryEditor.cancel() }) {
                 DownloadSearchEditor(
                     query: Binding(get: { queryEditor.draft }, set: { queryEditor.edit($0) }),
@@ -495,10 +408,6 @@ struct DownloadsView: View {
 
         }
         .onChange(of: pageScope) { _, scope in
-            #if os(iOS)
-            pendingReflow = nil
-            reflowPosition.clearFallback()
-            #endif
             // Initial notification positioning sets the group and page together.
             let isNotificationScope = scope == notificationPageScope
             notificationPageScope = nil
@@ -506,10 +415,6 @@ struct DownloadsView: View {
             if !isNotificationScope { requestedDownloadPage = 0 }
         }
         .onChange(of: page.index) {
-            #if os(iOS)
-            pendingReflow = nil
-            reflowPosition.clearFallback()
-            #endif
             invalidateCoverDrag()
             if requestedDownloadPage != page.index { requestedDownloadPage = page.index }
         }
@@ -844,10 +749,10 @@ struct DownloadsView: View {
 
         if let controls = inheritedControls {
             let status = DownloadStatusFilter(rawValue: controls.status) ?? .all
-            tasks = tasks.filter { controls.category.includes($0.gallery.category) && status.includes($0) }
+            tasks = tasks.filter { controls.category.includes($0.gallery) && status.includes($0) }
         }
         if categoryFilter != .all {
-            tasks = tasks.filter { categoryFilter.includes($0.gallery.category) }
+            tasks = tasks.filter { categoryFilter.includes($0.gallery) }
         }
 
         if let workspaceRoute {
@@ -909,15 +814,10 @@ struct DownloadsView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 statusChip(.all, title: "全部", count: base.count)
-                statusChip(.active, title: "进行中", count: countForFilter(.active, in: base))
-                statusChip(.finished, title: "已完成", count: countForFilter(.finished, in: base))
+                statusChip(.downloading, title: "下载中", count: countForFilter(.downloading, in: base))
+                statusChip(.finished, title: "已下载", count: countForFilter(.finished, in: base))
 
-                #if os(iOS)
-                let hasLabelControls = selectedLabel != nil
-                #else
-                let hasLabelControls = !labels.isEmpty || selectedLabel != nil
-                #endif
-                if hasLabelControls {
+                if !labels.isEmpty || selectedLabel != nil {
                     Rectangle()
                         .fill(EhColor.hairline)
                         .frame(width: 1, height: 18)
@@ -929,7 +829,6 @@ struct DownloadsView: View {
                         .disabled(true)
                         .accessibilityIdentifier("downloads-pinned-label")
                 } else {
-                    #if os(macOS)
                     labelChip(title: "默认", isSelected: selectedLabel == "") {
                         selectLabel(selectedLabel == "" ? nil : "")
                         exitSelectMode()
@@ -940,93 +839,12 @@ struct DownloadsView: View {
                             exitSelectMode()
                         }
                     }
-                    #else
-                    if let selectedLabel {
-                        Text(labelTitle(selectedLabel))
-                            .font(EhFont.meta)
-                            .foregroundStyle(EhColor.secondaryLabel)
-                            .accessibilityIdentifier("downloads-current-label")
-                    }
-                    #endif
                 }
             }
             .padding(.horizontal, EhSpacing.page)
         }
         .frame(height: 46)
     }
-
-    #if os(iOS)
-    private func labelTitle(_ label: String?) -> String {
-        guard let label else { return "全部" }
-        return label.isEmpty ? "默认" : label
-    }
-
-    private var downloadLabelDrawer: some View {
-        let counts = Dictionary(grouping: availableTasks) { $0.label ?? "" }.mapValues(\.count)
-        return VStack(spacing: 0) {
-            HStack(spacing: EhSpacing.meta) {
-                Text("下载分组").font(.system(size: 20, weight: .bold))
-                Spacer(minLength: 0)
-                Button {
-                    showsLabelDrawer = false
-                    showLabelManager = true
-                } label: {
-                    Label("管理标签", systemImage: "ellipsis.circle")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("downloads-manage-labels")
-                Button { showsLabelDrawer = false } label: {
-                    Label("关闭下载分组", systemImage: "xmark")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("downloads-label-close")
-            }
-            .padding(.leading, EhSpacing.page)
-            .padding(.trailing, EhSpacing.meta)
-
-            EhHairline(inset: EhSpacing.page)
-            List {
-                downloadLabelRow(nil, id: "all", count: availableTasks.count)
-                downloadLabelRow("", id: "default", count: counts["", default: 0])
-                ForEach(labels, id: \.id) { record in
-                    downloadLabelRow(record.label, id: "custom-\(record.label)", count: counts[record.label, default: 0])
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-        }
-        .background(EhColor.background)
-    }
-
-    private func downloadLabelRow(_ label: String?, id: String, count: Int) -> some View {
-        let selected = label == selectedLabel
-        return Button {
-            guard canOpenLabelDrawer, !selected else { return }
-            // A label changes the candidate list, not the applied search.
-            selectLabel(label)
-            showsLabelDrawer = false
-            Haptics.tap()
-        } label: {
-            HStack {
-                Text(labelTitle(label))
-                Spacer()
-                Text(count.formatted()).font(EhFont.meta).foregroundStyle(EhColor.secondaryLabel)
-                if selected { Image(systemName: "checkmark").foregroundStyle(EhColor.accent) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("downloads-label-\(id)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-    #endif
 
     private func statusChip(_ filter: DownloadStatusFilter, title: String, count: Int) -> some View {
         let isSelected = statusFilter == filter
@@ -1092,7 +910,7 @@ struct DownloadsView: View {
                     }
                     selectLabel(nil)
                     statusFilter = .all
-                    if !categoryFilter.includes(gallery.category) { categoryFilter = .all }
+                    if !categoryFilter.includes(gallery) { categoryFilter = .all }
                     queryEditor.apply("")
                     isSearching = false
                     EhToast.success("已导入 \(gallery.pages) 页图片")
@@ -1228,15 +1046,13 @@ struct DownloadsView: View {
 
                 Divider()
 
-                if !usesWideCards {
-                    Button { coverDragEnabled.toggle() } label: {
-                        Label(coverDragEnabled ? "关闭拖动排序" : "开启拖动排序", systemImage: "hand.draw")
-                    }
-                    .accessibilityIdentifier("downloads-reorder-toggle")
-                    .disabled(listOrder.key != .queue)
-                    Button(action: enterSelectMode) {
-                        Label("批量操作", systemImage: "checkmark.circle")
-                    }
+                Button { coverDragEnabled.toggle() } label: {
+                    Label(coverDragEnabled ? "关闭拖动排序" : "开启拖动排序", systemImage: "hand.draw")
+                }
+                .accessibilityIdentifier("downloads-reorder-toggle")
+                .disabled(listOrder.key != .queue)
+                Button(action: enterSelectMode) {
+                    Label("批量操作", systemImage: "checkmark.circle")
                 }
 
                 Button {
@@ -1336,8 +1152,7 @@ struct DownloadsView: View {
     private func downloadOrigin(visible: [DownloadTask]) -> TagWorkspaceOrigin {
         // Carry the effective constraint, not a child's "all" display choice.
         let inheritedStatus = inheritedControls.flatMap { DownloadStatusFilter(rawValue: $0.status) } ?? .all
-        let effectiveStatus = (inheritedStatus == .all || (inheritedStatus == .active && statusFilter != .all))
-            ? statusFilter : inheritedStatus
+        let effectiveStatus = inheritedStatus == .all ? statusFilter : inheritedStatus
         let inheritedCategory = inheritedControls?.category ?? .all
         let label = inheritedLabel ?? selectedLabel
         let controls = TagWorkspaceOrigin.DownloadControls(
@@ -1527,46 +1342,7 @@ struct DownloadsView: View {
     }
 
     private func downloadsInPane(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
-        #if os(iOS)
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            if width >= 600 {
-                let metrics = GalleryDetailGridMetrics(paneWidth: width,
-                    viewport: viewport ?? CGSize(width: width, height: geometry.size.height),
-                    scale: displayScale, detailSize: detailCardWidth)
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
-                                              count: metrics.columns), spacing: metrics.spacing) {
-                        ForEach(visible, id: \.gallery.gid) { task in
-                            dropTarget(downloadCell(task, scope: scope), gid: task.gallery.gid)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(EhColor.card, in: RoundedRectangle(cornerRadius: 6))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.cardStroke)
-                                        .allowsHitTesting(false)
-                                }
-                                .accessibilityElement(children: .contain)
-                                .accessibilityIdentifier("download-card-\(task.gallery.gid)")
-                                .padding(2)
-                                .modifier(LibraryReflowSample(gid: task.gallery.gid, wide: true, position: reflowPosition))
-                                .id(task.gallery.gid)
-                        }
-                    }
-                    .padding(.horizontal, metrics.inset)
-                    .padding(.vertical, 4)
-                }
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
-                    reflowPosition.setViewport($0, wide: true)
-                }
-                .accessibilityIdentifier(workspaceIsActive ? "downloads-active-grid" : "downloads-inactive-grid")
-                .ehTabBarAutoHide(enabled: !isSelectMode)
-            } else {
-                downloadList(visible, scope: scope)
-            }
-        }
-        #else
         downloadList(visible, scope: scope)
-        #endif
     }
 
     @ViewBuilder
@@ -1638,20 +1414,10 @@ struct DownloadsView: View {
         List {
             ForEach(visible, id: \.gallery.gid) { task in
                 dropTarget(downloadCell(task, scope: scope), gid: task.gallery.gid)
-                    #if os(iOS)
-                    .modifier(LibraryReflowSample(gid: task.gallery.gid, wide: false, position: reflowPosition))
-                    .id(task.gallery.gid)
-                    #endif
             }
         }
         .listStyle(.plain)
         .accessibilityIdentifier(workspaceIsActive ? "downloads-active-list" : "downloads-inactive-list")
-        #if os(iOS)
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
-            reflowPosition.setViewport($0, wide: false)
-        }
-        .ehTabBarAutoHide(enabled: !isSelectMode)
-        #endif
     }
 
     private func downloadContent(_ visible: [DownloadTask], scope: [DownloadTask]) -> some View {
@@ -1691,9 +1457,6 @@ struct DownloadsView: View {
                 }
             }
             .navigationTitle("移动到标签")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { groupMoveRequest = nil }
@@ -1779,13 +1542,7 @@ struct DownloadsView: View {
                     renameText = ""
                 }
             }
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
-                #if os(iOS)
-                ToolbarItem(placement: .navigationBarLeading) { EditButton() }
-                #endif
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         labelManagementError = nil
@@ -1966,9 +1723,10 @@ struct DownloadsView: View {
             }
         }
     }
-
+    #endif
 }
 
+#if os(macOS)
 // MARK: - Download Task Row
 
 struct DownloadTaskRow: View {
@@ -2106,7 +1864,6 @@ struct DownloadTaskRow: View {
             Label("删除", systemImage: "trash")
         }
 
-        #if os(macOS)
         // Mac: 在 Finder 中显示 (Fix A-3: 使用统一路径算法)
         if task.state == DownloadManager.stateFinish {
             Button {
@@ -2118,7 +1875,6 @@ struct DownloadTaskRow: View {
                 Label("在 Finder 中显示", systemImage: "folder")
             }
         }
-        #endif
     }
 
     @ViewBuilder
@@ -2286,6 +2042,7 @@ class DownloadsViewModel {
     }
 
 }
+#endif
 
 extension DownloadManager.DeletionOutcome {
     @MainActor func reportFailure() {
@@ -2332,6 +2089,7 @@ enum StorageUtils: Sendable {
     DownloadsView()
 }
 
+#if os(macOS)
 private struct DownloadSearchEditor: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
@@ -2376,9 +2134,6 @@ private struct DownloadSearchEditor: View {
                 .scrollDismissesKeyboard(.never)
             }
             .navigationTitle("搜索下载")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", action: close)
@@ -2403,3 +2158,4 @@ private struct DownloadSearchEditor: View {
         dismiss()
     }
 }
+#endif

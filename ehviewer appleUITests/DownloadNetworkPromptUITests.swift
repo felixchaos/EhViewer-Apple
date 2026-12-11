@@ -66,17 +66,14 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         submit.tap()
         XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
 
+        // The chosen group is a 下载标签 of 下载, listed in its drawer.
         app.openDrawerDestination("downloads")
-        let actions = app.buttons["downloads-actions"].firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 8))
-        app.buttons["downloads-label-open"].firstMatch.tap()
-        let groupFilter = app.buttons["downloads-label-custom-Fixture Download Group"].firstMatch
-        XCTAssertTrue(groupFilter.waitForExistence(timeout: 6))
-        XCTAssertTrue(groupFilter.label.hasSuffix("2"), "Both new downloads must be in the same named group.")
-        app.buttons["downloads-label-close"].firstMatch.tap()
-        let list = app.staticTexts["Group fixture detail entry"].firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 8))
-        XCTAssertTrue(other.waitForExistence(timeout: 8))
+        app.showDownloadLabel("downloads-label-Fixture Download Group", count: 2)
+        let grid = app.downloadsGrid
+        XCTAssertTrue(grid.staticTexts["Group fixture detail entry"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(grid.staticTexts["Group fixture history entry"].firstMatch.waitForExistence(timeout: 8),
+                      "Both new downloads must carry the same label.")
+        XCTAssertEqual(app.sceneTitle.label, "Fixture Download Group(2)")
     }
 
     @MainActor func testSettingsDefaultAndOneTimeSelectionAreIndependent() {
@@ -143,15 +140,12 @@ final class DownloadNetworkPromptUITests: XCTestCase {
     @MainActor func testRetainedFilesBlockNewQualityAndCanBeRestoredFromSettings() {
         continueAfterFailure = false
         let app = launchHistory(metered: false, retainedFiles: true)
-        let history = app.staticTexts["Retained quality fixture"].firstMatch
+        let history = app.topScene.staticTexts["Retained quality fixture"].firstMatch
+        // History has no search (Android HistoryScene); earlier tests can leave newer cards above.
+        let historyGrid = app.topScene.scrollViews["history-grid"].firstMatch
+        XCTAssertTrue(historyGrid.waitForExistence(timeout: 8), app.debugDescription)
+        for _ in 0..<12 where !history.exists || !history.isHittable { historyGrid.swipeUp(velocity: .slow) }
         XCTAssertTrue(history.waitForExistence(timeout: 8))
-        app.buttons["history-search-toggle"].firstMatch.tap()
-        let search = app.textFields["history-search-field"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.typeText("Retained quality fixture")
-        search.typeText("\n")
-        let badge = app.collectionViews["history-compact-list"].images["gallery-row-download-registration"].firstMatch
-        XCTAssertFalse(badge.exists, "Retained files alone are not a registered download.")
         openHistoryDownload(in: app, history: history)
         let choice = app.buttons["download-quality-original"]
         XCTAssertTrue(choice.waitForExistence(timeout: 6))
@@ -175,20 +169,22 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         app.closeSettings()
         app.openDrawerDestination("downloads")
-        XCTAssertTrue(app.staticTexts["Retained quality fixture"].firstMatch.waitForExistence(timeout: 8))
+        // The restored download carries no label; the simulator keeps other tests' downloads.
+        app.showDownloadLabel("downloads-label-default")
+        app.searchDownloads("Retained quality fixture")
+        XCTAssertTrue(app.downloadsGrid.staticTexts["Retained quality fixture"].firstMatch.waitForExistence(timeout: 8))
         // Downloads was pushed over History; Back returns to the mounted History page.
         let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         app.popScene()
         XCTAssertTrue(history.waitForExistence(timeout: 8))
-        XCTAssertTrue(badge.waitForExistence(timeout: 5),
-                      "Restoring registration must update the already mounted History row.")
     }
 
     @MainActor func testMaintenanceOnlyRemovesPreviewedFoldersAndRestoresLaterDownload() throws {
         XCUIDevice.shared.orientation = .portrait
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         let id = UUID().uuidString
         let suffix = String(id.prefix(8))
@@ -224,19 +220,13 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         app.closeSettings()
         app.openDrawerDestination("downloads")
-        // The restoration does not change the user's last group filter.
-        // Select All so prior workflows cannot conceal this restored row.
-        let groups = app.buttons["downloads-label-open"].firstMatch
-        XCTAssertTrue(groups.waitForExistence(timeout: 6), app.debugDescription)
-        groups.tap()
-        let allGroups = app.buttons["downloads-label-all"].firstMatch
-        let closeGroups = app.buttons["downloads-label-close"].firstMatch
-        XCTAssertTrue(allGroups.waitForExistence(timeout: 5))
-        if allGroups.isSelected { closeGroups.tap() } else { allGroups.tap() }
-        XCTAssertTrue(closeGroups.waitForNonExistence(timeout: 6))
-        let restored = app.staticTexts["Later maintenance fixture \(suffix)"].firstMatch
+        // Restoring does not change the remembered label, and the restored download
+        // carries none: show 默认 and search, so other tests' downloads cannot hide it.
+        app.showDownloadLabel("downloads-label-default")
+        app.searchDownloads("maintenance fixture \(suffix)")
+        let restored = app.downloadsGrid.staticTexts["Later maintenance fixture \(suffix)"].firstMatch
         XCTAssertTrue(restored.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["Earlier maintenance fixture \(suffix)"].firstMatch.exists)
+        XCTAssertFalse(app.downloadsGrid.staticTexts["Earlier maintenance fixture \(suffix)"].firstMatch.exists)
         restored.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
         // The fixture has no network route for the restored gallery. A blue
@@ -302,7 +292,8 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         if metered {
             XCTAssertTrue(app.staticTexts["当前使用蜂窝网络或受限网络。"].exists)
         }
-        app.popScene()
+        // The editor covers the scene header; its own back is Android's back here.
+        back.tap()
         XCTAssertTrue(back.waitForNonExistence(timeout: 6))
     }
 }

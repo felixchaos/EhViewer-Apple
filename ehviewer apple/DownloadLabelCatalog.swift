@@ -52,9 +52,19 @@ final class DownloadLabelCatalog {
         return settings.defaultDownloadLabel.map(DefaultGroup.named) ?? .ungrouped
     }
 
+    /// The macOS list's remembered filter: nil is 全部, "" is 默认.
     var recentFilter: String? {
         get { AppSettings.shared.recentDownloadLabel }
         set { AppSettings.shared.recentDownloadLabel = newValue }
+    }
+
+    /// The iOS Downloads scene's remembered label (Settings.getRecentDownloadLabel). Android has
+    /// no 全部 list, so nil is 默认 (DownloadsScene.updateForLabel): a stored 全部 (nil) and a
+    /// stored 默认 ("") both read as 默认. 默认 is written as "", which the macOS list also reads
+    /// as 默认.
+    var recentLabel: String? {
+        get { recentFilter.flatMap { $0.isEmpty ? nil : $0 } }
+        set { recentFilter = newValue ?? "" }
     }
 
     func setDefault(_ group: DefaultGroup) {

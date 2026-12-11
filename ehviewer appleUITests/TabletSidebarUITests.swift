@@ -357,7 +357,7 @@ final class TabletSidebarUITests: XCTestCase {
         reject.tap()
         let alert = app.alerts["ExHentai 访问失效"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["重新登录"].tap()
+        alert.buttons["重新登录"].firstMatch.tap()
 
         let username = app.textFields["account-login-username"].firstMatch
         XCTAssertTrue(username.waitForExistence(timeout: 7))
@@ -837,7 +837,8 @@ final class TabletSidebarUITests: XCTestCase {
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
         try selectDrawerDestination("history", in: app)
 
-        let history = app.scrollViews["history-wide-grid"].firstMatch
+        // History is one card grid at every width (HistoryScene); the cards follow 详情卡片宽度.
+        let history = app.topScene.scrollViews["history-grid"].firstMatch
         func historyTitle(_ index: Int) -> XCUIElement { history.staticTexts["Wide history fixture \(index)"].firstMatch }
         let h0 = historyTitle(0)
         let h1 = historyTitle(1)
@@ -845,7 +846,6 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(h0.frame.minX, h1.frame.minX, accuracy: 3)
         h0.tap()
         let cover = app.buttons["gallery-detail-open-cover"].firstMatch
-        let detailBack = app.sceneBackButton
         XCTAssertTrue(cover.waitForExistence(timeout: 8))
         let originalCoverWidth = cover.frame.width
         XCTAssertGreaterThanOrEqual(originalCoverWidth, 155, "Legacy large cover remains selected.")
@@ -887,7 +887,7 @@ final class TabletSidebarUITests: XCTestCase {
         let page2 = app.buttons["downloads-page-number-2"].firstMatch
         XCTAssertTrue(page2.waitForExistence(timeout: 14), app.debugDescription)
         page2.tap()
-        let downloads = app.scrollViews["downloads-active-grid"].firstMatch
+        let downloads = app.topScene.scrollViews["downloads-grid"].firstMatch
         let d1 = downloads.staticTexts["Pagination fixture 51"].firstMatch
         let d2 = downloads.staticTexts["Pagination fixture 52"].firstMatch
         let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
@@ -918,6 +918,7 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_HISTORY_WIDE"] = "1"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
+        app.startsFromReaderDefaults()
 
         func title(_ index: Int) -> XCUIElement { app.staticTexts["Wide history fixture \(index)"].firstMatch }
         func launch(_ size: String) {
@@ -947,16 +948,21 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(title(1).frame.minX, firstCard.minX, accuracy: 3)
         XCTAssertEqual(title(1).frame.minY, firstCard.minY, accuracy: 3)
 
-        let resume = app.buttons["history-resume-900010019001"].firstMatch
-        XCTAssertTrue(resume.isHittable)
-        resume.tap()
+        // HistoryScene has no resume button: the reader opens from the detail's 阅读. The reader
+        // records no history of its own, so the opened gallery stays first.
+        app.tapToPushScene(title(1))
+        let read = app.topScene.buttons["gallery-detail-read"].firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 8), app.debugDescription)
+        read.tap()
         XCTAssertTrue(app.waitForReader(), app.debugDescription)
-        XCTAssertFalse(detailBack.exists, "Resume must not also navigate to detail.")
         app.closeReader()
+        app.popScene()
         XCTAssertTrue(title(1).waitForExistence(timeout: 8))
-        XCTAssertFalse(detailBack.exists)
+        XCTAssertTrue(title(1).isHittable)
+        XCTAssertEqual(title(1).frame.minX, firstCard.minX, accuracy: 3)
+        XCTAssertEqual(title(1).frame.minY, firstCard.minY, accuracy: 3)
 
-        let card = app.descendants(matching: .any)["history-card-900010019001"].firstMatch
+        let card = app.topScene.descendants(matching: .any)["history-card-900010019001"].firstMatch
         XCTAssertTrue(card.exists, app.debugDescription)
         let y = min(0.23, 23 / card.frame.height)
         let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: y))
@@ -965,7 +971,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(title(0).isHittable)
         XCTAssertTrue(title(2).isHittable)
 
-        let grid = app.scrollViews["history-wide-grid"].firstMatch
+        let grid = app.topScene.scrollViews["history-grid"].firstMatch
         XCTAssertTrue(grid.exists)
         let touch = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83))
         for _ in 0..<4 where title(0).isHittable {
@@ -974,26 +980,29 @@ final class TabletSidebarUITests: XCTestCase {
                         withVelocity: .slow, thenHoldForDuration: 0.4)
         }
         XCTAssertFalse(title(0).isHittable, "Vertical scrolling must move past the first history row.")
-        let cardID = (4..<12).first { index in
+        let visible = (2..<12).filter { index in
             let item = title(index)
             return item.exists && item.isHittable && grid.frame.insetBy(dx: 0, dy: 16).contains(item.frame)
         }
-        guard let cardID else {
-            XCTFail("Expected a visible later card after scrolling: \(app.debugDescription)")
+        // Open the last visible card; the first visible one marks the place.
+        guard let keptID = visible.first, let openedID = visible.last, keptID != openedID else {
+            XCTFail("Expected two visible later cards after scrolling: \(app.debugDescription)")
             return
         }
-        let laterCard = title(cardID)
-        laterCard.tap()
+        let kept = title(keptID)
+        let opened = title(openedID)
+        app.tapToPushScene(opened)
         XCTAssertTrue(detailBack.waitForExistence(timeout: 8))
         app.popScene()
-        // Opening detail records history, so on return the gallery heads the list (Android
-        // requeries History when it comes back to the front).
-        for _ in 0..<6 where !laterCard.isHittable { grid.swipeDown(velocity: .fast) }
-        XCTAssertTrue(laterCard.isHittable, app.debugDescription)
-        // Ahead of the old first card: a row above it, or the same row to its left.
-        let opened = laterCard.frame, former = title(0).frame
-        XCTAssertTrue(opened.minY < former.minY - 1 || (abs(opened.minY - former.minY) <= 1 && opened.minX < former.minX),
-                      "\(opened) should precede \(former)")
+        // Back keeps the list where it was, with the opened gallery moved to the front.
+        XCTAssertTrue(kept.waitForExistence(timeout: 5))
+        XCTAssertTrue(kept.isHittable, app.debugDescription)
+        XCTAssertFalse(title(0).isHittable)
+        for _ in 0..<6 where !title(0).isHittable { grid.swipeDown(velocity: .fast) }
+        XCTAssertTrue(title(0).isHittable)
+        let front = opened.frame, next = title(0).frame
+        XCTAssertTrue(abs(front.minY - next.minY) < 3 ? front.minX < next.minX : front.minY < next.minY,
+                      "The opened gallery is now the newest record.")
     }
 
     @MainActor func testCompactMenuExitsSearchThenOpensDownloadsAndReturnsToBrowse() throws {
@@ -1043,20 +1052,18 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
 
         try selectDrawerDestination("downloads", in: app)
-        let actions = app.buttons["downloads-actions"].firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 8))
-        actions.tap()
-        let batch = app.buttons["批量操作"].firstMatch
-        XCTAssertTrue(batch.waitForExistence(timeout: 5))
-        batch.tap()
-        let bar = app.descendants(matching: .any)["downloads-selection-bar"].firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        let zebra = app.staticTexts["Sort Fixture Zebra"].firstMatch
+        XCTAssertTrue(app.topScene.buttons["fab-primary"].firstMatch.waitForExistence(timeout: 8))
+        // The sort fixture's downloads carry no label; earlier tests can leave 下载 on another one.
+        if !app.sceneTitle.label.hasPrefix("默认(") { app.showDownloadLabel("downloads-label-default") }
+        // 下载's primary FAB enters and leaves selection (DownloadsScene.onClickPrimaryFab).
+        app.setDownloadSelection(true)
+        let zebra = app.downloadsGrid.staticTexts["Sort Fixture Zebra"].firstMatch
         XCTAssertTrue(zebra.waitForExistence(timeout: 5))
         zebra.tap()
-        XCTAssertTrue(bar.buttons["删除"].firstMatch.isEnabled)
-        bar.buttons["完成"].firstMatch.tap()
-        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.downloadCard(titled: "Sort Fixture Zebra").isSelected)
+        XCTAssertTrue(app.topScene.buttons["fab-delete"].firstMatch.isHittable)
+        app.setDownloadSelection(false)
+        XCTAssertFalse(app.downloadCard(titled: "Sort Fixture Zebra").isSelected)
 
         let back = app.sceneBackButton
         XCTAssertTrue(back.waitForExistence(timeout: 5))
@@ -1069,6 +1076,9 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    /// Favorites over Home: back, the drawer button, the title and the magnifier share the
+    /// SearchBar row. An applied keyword survives the navigation drawer; another 收藏夹 drops
+    /// it, and Back leaves choice mode before it pops the scene.
     @MainActor func testCompactFavoritesKeepsAppliedSearchAcrossDrawerAndBack() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -1087,37 +1097,33 @@ final class TabletSidebarUITests: XCTestCase {
 
         let menu = app.sceneDrawerButton
         let back = app.sceneBackButton
-        let right = app.buttons["favorites-category-open"].firstMatch
-        let visit = app.staticTexts["Workspace local favorite"].firstMatch
+        let title = app.topScene.buttons["search-bar-title"].firstMatch
+        let magnifier = app.topScene.buttons["search-bar-action"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 7), app.debugDescription)
+        chooseFavoritesSlot(-2, in: app)
+        let visit = app.topScene.staticTexts["Workspace local favorite"].firstMatch
         XCTAssertTrue(visit.waitForExistence(timeout: 7))
         XCTAssertTrue(back.isHittable)
         XCTAssertTrue(menu.isHittable)
-        XCTAssertLessThan(menu.frame.midX, right.frame.midX)
-        // One header row: back, drawer and the page's actions share it.
-        XCTAssertEqual(menu.frame.midY, back.frame.midY, accuracy: 3)
-        XCTAssertEqual(right.frame.midY, back.frame.midY, accuracy: 3)
         XCTAssertLessThan(back.frame.midX, menu.frame.midX)
+        XCTAssertLessThan(menu.frame.midX, title.frame.midX)
+        XCTAssertLessThan(title.frame.midX, magnifier.frame.midX)
+        XCTAssertEqual(menu.frame.midY, back.frame.midY, accuracy: 3)
+        XCTAssertEqual(magnifier.frame.midY, back.frame.midY, accuracy: 3)
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
 
-        app.buttons["favorites-search-open"].firstMatch.tap()
-        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索收藏")).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("Workspace")
-        app.buttons["favorites-search-apply"].firstMatch.tap()
-        let applied = app.buttons["favorites-applied-query"].firstMatch
-        XCTAssertTrue(applied.waitForExistence(timeout: 5))
-        XCTAssertEqual(applied.value as? String, "Workspace")
+        app.searchList("Workspace")
+        XCTAssertTrue(waitForFavoritesTitle("本地收藏 - Workspace", in: app), app.debugDescription)
         XCTAssertTrue(visit.isHittable)
         let position = visit.frame.minY
 
-        applied.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(" never-match")
-        app.buttons["favorites-search-cancel"].firstMatch.tap()
+        // Editing the keyword and leaving search keeps the applied one.
+        app.searchList(" never-match", submit: false)
+        let field = app.topScene.textFields["browse-query-field"].firstMatch
+        app.exitListSearch()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertFalse(drawer.exists)
-        XCTAssertEqual(applied.value as? String, "Workspace")
+        XCTAssertTrue(waitForFavoritesTitle("本地收藏 - Workspace", in: app), app.debugDescription)
         XCTAssertTrue(visit.isHittable)
         XCTAssertEqual(visit.frame.minY, position, accuracy: 3)
         menu.tap()
@@ -1126,25 +1132,22 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
         XCTAssertEqual(visit.frame.minY, position, accuracy: 3)
 
-        right.tap()
-        let slot = app.buttons["favorites-slot-0"].firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 5))
+        // Another 收藏夹 drops the keyword (FavoritesScene.onItemClick in the drawer).
+        chooseFavoritesSlot(0, in: app)
         XCTAssertFalse(drawer.exists)
-        slot.tap()
-        let cloud = app.staticTexts["Workspace cloud origin"].firstMatch
-        XCTAssertTrue(cloud.waitForExistence(timeout: 7))
-        XCTAssertFalse(applied.exists)
+        let cloud = app.topScene.descendants(matching: .any)["favorites-card-900010010120"].firstMatch
+        XCTAssertTrue(cloud.waitForExistence(timeout: 7), app.debugDescription)
+        XCTAssertFalse(title.label.contains(" - "), title.label)
 
-        app.buttons["cloud-favorite-actions"].firstMatch.tap()
-        let batch = app.buttons["批量操作"].firstMatch
-        XCTAssertTrue(batch.waitForExistence(timeout: 5))
-        batch.tap()
-        let done = app.buttons["favorites-selection-done"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        // A long press starts choice mode, which locks the drawer button and the SearchBar.
+        cloud.press(forDuration: 0.8)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: cloud)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, app.debugDescription)
         XCTAssertFalse(menu.isEnabled)
-        XCTAssertFalse(right.isEnabled)
+        XCTAssertFalse(title.isEnabled)
         app.popScene()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        let unselected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == false"), object: cloud)
+        XCTAssertEqual(XCTWaiter.wait(for: [unselected], timeout: 5), .completed, "Back leaves choice mode first.")
         XCTAssertTrue(cloud.isHittable)
         XCTAssertTrue(back.isHittable)
         app.popScene()
@@ -1169,58 +1172,75 @@ final class TabletSidebarUITests: XCTestCase {
         app.launch()
         try XCTSkipUnless(app.frame.width < 500, "Requires an iPhone viewport.")
         try selectDrawerDestination("favorites", in: app)
+        chooseFavoritesSlot(-2, in: app)
 
-        let row = app.staticTexts["Workspace local favorite"].firstMatch
-        let cancel = app.buttons["favorites-search-cancel"].firstMatch
-        let applied = app.buttons["favorites-applied-query"].firstMatch
-        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索收藏")).firstMatch
-        let search = app.buttons["favorites-search-apply"].firstMatch
+        let row = app.topScene.staticTexts["Workspace local favorite"].firstMatch
+        let exit = app.topScene.buttons["search-bar-exit"].firstMatch
+        let submit = app.topScene.buttons["search-bar-submit"].firstMatch
+        let field = app.topScene.textFields["browse-query-field"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        app.buttons["favorites-search-open"].firstMatch.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("Workspace")
-        search.tap()
-        XCTAssertTrue(applied.waitForExistence(timeout: 5))
-        XCTAssertEqual(applied.value as? String, "Workspace")
+        app.searchList("Workspace")
+        XCTAssertTrue(waitForFavoritesTitle("本地收藏 - Workspace", in: app), app.debugDescription)
 
-        applied.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(" never-match")
+        app.searchList(" never-match", submit: false)
         XCUIDevice.shared.orientation = .landscapeLeft
         let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > 800 }, object: nil)
         wait(for: [wide], timeout: 8)
         let wideEditor = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in cancel.isHittable && search.isHittable }, object: nil
+            predicate: NSPredicate { _, _ in exit.isHittable && submit.isHittable }, object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [wideEditor], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(field.value as? String, "Workspace never-match")
 
-        cancel.tap()
-        XCTAssertTrue(applied.waitForExistence(timeout: 5))
-        XCTAssertEqual(applied.value as? String, "Workspace")
+        // Leaving search drops the draft and keeps the applied keyword.
+        exit.tap()
+        XCTAssertTrue(waitForFavoritesTitle("本地收藏 - Workspace", in: app), app.debugDescription)
         let rowBack = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [rowBack], timeout: 5), .completed, app.debugDescription)
-        applied.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(" local")
+        XCTAssertEqual(app.beginListSearch().value as? String, "Workspace")
+        app.searchList(" local", submit: false)
         XCUIDevice.shared.orientation = .portrait
         let narrow = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width < 500 }, object: nil)
         wait(for: [narrow], timeout: 8)
         let narrowEditor = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in search.isHittable }, object: nil
+            predicate: NSPredicate { _, _ in submit.isHittable }, object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [narrowEditor], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(field.value as? String, "Workspace local")
-        search.tap()
-        XCTAssertTrue(applied.waitForExistence(timeout: 5))
-        XCTAssertEqual(applied.value as? String, "Workspace local")
+        submit.tap()
+        XCTAssertTrue(waitForFavoritesTitle("本地收藏 - Workspace local", in: app), app.debugDescription)
         XCTAssertTrue(row.isHittable)
         #else
         throw XCTSkip("Requires iOS window resizing.")
         #endif
     }
+
+    #if os(iOS)
+    /// Picks a 收藏夹 in Favorites' right drawer, which opens from the right edge (Android has
+    /// no button for it). Picking the one already shown leaves the drawer open; close it then.
+    @MainActor private func chooseFavoritesSlot(_ slot: Int, in app: XCUIApplication,
+                                                file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.topScene.buttons["fab-primary"].firstMatch.waitForExistence(timeout: 8),
+                      app.debugDescription, file: file, line: line)
+        app.openListRightDrawer()
+        let target = app.topScene.buttons["favorites-slot-\(slot)"].firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in target.exists && target.isHittable },
+                                              object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed, app.debugDescription, file: file, line: line)
+        let shown = target.isSelected
+        target.tap()
+        let scrim = app.topScene.buttons["gallery-right-drawer-scrim"].firstMatch
+        if shown { scrim.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap() }
+        XCTAssertTrue(scrim.waitForNonExistence(timeout: 5), app.debugDescription, file: file, line: line)
+    }
+
+    /// Waits for Favorites' SearchBar title: the 收藏夹, then " - " and the applied keyword.
+    @MainActor private func waitForFavoritesTitle(_ label: String, in app: XCUIApplication) -> Bool {
+        let title = app.topScene.buttons["search-bar-title"].firstMatch
+        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: title)
+        return XCTWaiter.wait(for: [match], timeout: 6) == .completed
+    }
+    #endif
 
     @MainActor func testWideGalleryMenuSharesSearchRowAndExitsDraftBeforeOpeningDrawer() throws {
         #if os(iOS)
@@ -1389,7 +1409,9 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         let anchor = card.frame
         try selectDrawerDestination("favorites", in: app)
-        let favorites = app.descendants(matching: .any)["favorites-page-header"].firstMatch
+        // Favorites' SearchBar title: the fixture opens it on 云端收藏.
+        let favorites = app.topScene.buttons.matching(
+            NSPredicate(format: "identifier == 'search-bar-title' AND label == %@", "云端收藏")).firstMatch
         let sceneBack = app.sceneBackButton
         XCTAssertTrue(favorites.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(sceneBack.isHittable)

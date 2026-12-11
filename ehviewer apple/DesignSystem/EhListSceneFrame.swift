@@ -21,6 +21,12 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
     let fabItems: [EhFabItem]
     var showsFab = true
     var fabIdentifierPrefix = "fab"
+    /// The primary FAB's own action (Favorites leaves selection with it); nil toggles the column.
+    var fabPrimaryAction: (() -> Void)? = nil
+    var fabPrimaryLabel = "更多操作"
+    var fabAutoCancel = true
+    /// Scrolling down hides the primary FAB (`hideActionFab`); Favorites keeps it.
+    var hidesFabOnScroll = true
     @ViewBuilder let content: () -> Content
     @ViewBuilder let card: () -> Card
 
@@ -53,12 +59,15 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
         .overlay(alignment: .bottomTrailing) {
             if showsFab {
                 EhFabLayout(isExpanded: $isFabExpanded, items: fabItems,
-                            isPrimaryHidden: isChromeHidden, identifierPrefix: fabIdentifierPrefix)
+                            isPrimaryHidden: hidesFabOnScroll && isChromeHidden,
+                            primaryAction: fabPrimaryAction, primaryLabel: fabPrimaryLabel,
+                            identifierPrefix: fabIdentifierPrefix, autoCancel: fabAutoCancel)
             }
         }
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
         .onChange(of: isChromeHidden) { _, hidden in
-            if hidden { isFabExpanded = false }
+            // A column the page holds open (selection) stays open.
+            if hidden, fabAutoCancel { isFabExpanded = false }
         }
     }
 }

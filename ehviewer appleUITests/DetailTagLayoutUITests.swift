@@ -435,7 +435,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         stars.coordinate(withNormalizedOffset: CGVector(dx: 0.43, dy: 0.5)).tap()
         XCTAssertEqual(draft.label, "2.5")
         confirm.tap()
-        XCTAssertTrue(app.staticTexts["评分失败"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.waitForToast("评分失败"), app.debugDescription)
         XCTAssertTrue(rate.label.contains("4.25"))
         XCTAssertTrue(rate.label.contains("17"))
 
@@ -657,7 +657,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(refresh.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["gallery-detail-browser"].firstMatch.exists)
         refresh.tap()
-        XCTAssertTrue(app.staticTexts["刷新失败"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.waitForToast("刷新失败"), app.debugDescription)
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
         XCTAssertEqual(title.frame.minY, y, accuracy: 3)
         let more = app.buttons["gallery-detail-more-information"].firstMatch

@@ -74,14 +74,16 @@ final class OfflineImageArchiveUITests: XCTestCase {
                        "Import must apply the new capacity to disk without restarting; observed: \(usage.label)")
     }
 
-    /// Android's reader writes no history, so the imported gallery resumes from Downloads.
-    @MainActor func testNativeCBZPickerRevealsAndMeasuresImportThenReopenResumes() throws {
+    /// An import shows itself: 下载 clears a type filter that would hide it (导入本地压缩包 in
+    /// the overflow menu). Android's reader writes no history, so it resumes from 下载.
+    @MainActor func testNativeCBZPickerRevealsImportUnderFiltersThenReopenResumes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["EH_RUN_NATIVE_FILE_SMOKE"] == "1",
                           "Run the real Files picker as a separate native smoke test.")
         continueAfterFailure = false
         let id = UUID().uuidString
         let name = "image-fixture-" + id
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         // Left to right, so the right third is the next page. A plain "0" reaches the
         // app as a string, which the reader settings ignore.
         app.launchArguments += ["-reading_direction", "<integer>0</integer>"]
@@ -93,47 +95,25 @@ final class OfflineImageArchiveUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8))
 
         app.openDrawerDestination("downloads")
-        let actions = app.buttons["downloads-actions"].firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 6))
-        func tapMenu(_ name: String) {
-            let action = app.buttons[name].firstMatch
-            XCTAssertTrue(action.waitForExistence(timeout: 5), "Missing Downloads menu item: " + name)
-            action.tap()
-        }
-        let existing = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sort Fixture Zebra")).firstMatch
-        let bytePattern = "[0-9]+([.,][0-9]+)? (B|KB|MB|GB)"
-        let measured = NSPredicate(format: "label MATCHES %@", ".*" + bytePattern + ".*")
-        let initialMeasurement = XCTNSPredicateExpectation(predicate: measured, object: existing)
-        XCTAssertEqual(XCTWaiter.wait(for: [initialMeasurement], timeout: 8), .completed)
-        actions.tap()
-        tapMenu("排序：默认顺序")
-        if app.buttons["排序依据"].firstMatch.isHittable { app.buttons["排序依据"].firstMatch.tap() }
-        tapMenu("占用空间")
-        actions.tap()
-        tapMenu("排序：占用空间")
-        if app.buttons["方向"].firstMatch.isHittable { app.buttons["方向"].firstMatch.tap() }
-        tapMenu("降序")
-        actions.tap()
-        let category = app.buttons["downloads-category"].firstMatch
-        XCTAssertTrue(category.waitForExistence(timeout: 5))
-        category.tap()
-        if app.buttons["画廊分类"].firstMatch.isHittable { app.buttons["画廊分类"].firstMatch.tap() }
-        tapMenu("Manga")
-        XCTAssertTrue(app.staticTexts["Sort Fixture Apple"].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.topScene.buttons["fab-primary"].firstMatch.waitForExistence(timeout: 6))
+        // The sort fixture's downloads carry no label; earlier tests can leave 下载 on another one.
+        if !app.sceneTitle.label.hasPrefix("默认(") { app.showDownloadLabel("downloads-label-default") }
+        let grid = app.downloadsGrid
+        let existing = grid.staticTexts["Sort Fixture Zebra"].firstMatch
+        let misc = grid.staticTexts["Sort Fixture Apple"].firstMatch
+        XCTAssertTrue(existing.waitForExistence(timeout: 8))
+        app.pickDownloadsMenu("downloads-sort-filter", [("downloads-sort-order", "对内容排序"), ("", "按文件大小降序")])
+        app.pickDownloadsMenu("downloads-sort-filter", [("downloads-filter-kind", "根据类型过滤"), ("", "MANGA")])
+        XCTAssertTrue(misc.waitForNonExistence(timeout: 5))
         XCTAssertTrue(existing.exists)
-        if app.buttons["Manga"].firstMatch.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.10)).tap()
-        }
-        actions.tap()
-        let archive = app.buttons["导入 ZIP / CBZ"].firstMatch
-        XCTAssertTrue(archive.waitForExistence(timeout: 5))
-        archive.tap()
+        app.pickDownloadsMenu("downloads-overflow", [("downloads-import-archive", "导入本地压缩包")])
         NativeFilesPickerRegression.openLocalAppFolder(app)
         let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
                                                  name, name)).firstMatch
         NativeFilesPickerRegression.tapVisibleFile(file, in: app)
 
-        let gallery = app.staticTexts[name].firstMatch
+        // The card's title starts with 📦 for an imported archive.
+        let gallery = grid.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         let status = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             gallery.exists || app.alerts.firstMatch.exists
         }, object: nil)
@@ -149,11 +129,8 @@ final class OfflineImageArchiveUITests: XCTestCase {
             XCTFail("The native picker did not produce the synthetic gallery.")
             return
         }
-        let measuredImport = app.buttons.matching(NSPredicate(
-            format: "label CONTAINS %@ AND label MATCHES %@", name, ".*" + bytePattern + ".*"
-        )).firstMatch
-        XCTAssertTrue(measuredImport.waitForExistence(timeout: 8), "Imported row must receive a size without manual refresh")
-        for _ in 0..<3 where gallery.frame.midY > app.frame.height * 0.82 { app.swipeUp() }
+        XCTAssertTrue(misc.waitForExistence(timeout: 5), "The type filter that hid the import is cleared.")
+        for _ in 0..<3 where gallery.frame.midY > app.frame.height * 0.82 { grid.swipeUp() }
         gallery.tap()
         XCTAssertTrue(app.waitForReaderPage("1/2", timeout: 8), app.debugDescription)
         app.tapReaderRight()
@@ -175,6 +152,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let name = "image-fixture-" + id
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE"] = id
         app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE_CHUNKS"] = rawCount
@@ -190,12 +168,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        let actions = app.buttons["downloads-actions"].firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 8))
-        actions.tap()
-        let archive = app.buttons["导入 ZIP / CBZ"].firstMatch
-        XCTAssertTrue(archive.waitForExistence(timeout: 5))
-        archive.tap()
+        app.pickDownloadsMenu("downloads-overflow", [("downloads-import-archive", "导入本地压缩包")])
         NativeFilesPickerRegression.openLocalAppFolder(app)
         let fixtureFolder = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@",
                                                           "00-Reader-QA-Offline")).firstMatch
@@ -208,7 +181,8 @@ final class OfflineImageArchiveUITests: XCTestCase {
         file.tap()
         XCTAssertTrue(fileSheet.waitForNonExistence(timeout: 8), app.debugDescription)
 
-        let gallery = app.staticTexts[name].firstMatch
+        // The card's title starts with 📦 for an imported archive.
+        let gallery = app.downloadsGrid.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8), app.debugDescription)
 
         func expectPage(_ number: Int) {
@@ -310,17 +284,13 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let id = UUID().uuidString
         let name = "folder-fixture-" + id
         let app = XCUIApplication()
+        app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_IMAGE_FOLDER"] = id
         app.launch()
         app.openDrawerDestination("downloads")
-        let actions = app.buttons["downloads-actions"].firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 6))
         func showPicker() {
-            actions.tap()
-            let importFolder = app.buttons["导入图片文件夹"].firstMatch
-            XCTAssertTrue(importFolder.waitForExistence(timeout: 5))
-            importFolder.tap()
+            app.pickDownloadsMenu("downloads-overflow", [("downloads-import-album", "导入本地相册")])
             XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
         }
         showPicker()
@@ -333,7 +303,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         let pickerClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                                        object: sheet)
         XCTAssertEqual(XCTWaiter.wait(for: [pickerClosed], timeout: 6), .completed)
-        XCTAssertFalse(app.staticTexts[name].exists)
+        XCTAssertFalse(app.downloadCard(titled: name).exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
 
         showPicker()
@@ -352,8 +322,8 @@ final class OfflineImageArchiveUITests: XCTestCase {
         open.tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 6), app.debugDescription)
 
-        let list = app.collectionViews["downloads-active-list"].firstMatch
-        let gallery = list.cells.containing(.staticText, identifier: name).firstMatch
+        // The card's title starts with 📁 for an imported folder.
+        let gallery = app.downloadCard(titled: name)
         if !gallery.waitForExistence(timeout: 8) {
             let hierarchy = XCTAttachment(string: app.debugDescription)
             hierarchy.name = "Native folder selection outcome"
@@ -363,7 +333,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
             return
         }
         XCTAssertTrue(gallery.staticTexts["已完成"].exists)
-        gallery.staticTexts[name].firstMatch.tap()
+        gallery.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.tap()
         // Both images are pages of the gallery.
         XCTAssertTrue(app.waitForReaderPage("1/2", timeout: 8), app.debugDescription)
         XCTAssertTrue(app.readerImage(1).waitForExistence(timeout: 8))

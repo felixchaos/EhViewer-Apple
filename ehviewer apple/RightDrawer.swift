@@ -113,7 +113,16 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
         openingInput(content)
             // No GeometryReader here: a closed drawer must add nothing over the page,
             // or that full-size reader takes accessibility hit-testing from the rows.
-            .overlay(alignment: .trailing) { drawer(width: drawerWidth) }
+            .overlay(alignment: .trailing) {
+                drawer(width: drawerWidth)
+                    // SwiftUI orders a scene's elements by position, and VoiceOver and XCTest
+                    // hit-test the last one under a point: the page's list, which starts lower,
+                    // came after the drawer and took its taps. An open drawer is the page's only
+                    // accessible layer, as Android's DrawerLayout hides the content behind it.
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(-1)
+                    .accessibilityAddTraits(isOpen ? .isModal : [])
+            }
             #if os(iOS)
             .onChange(of: isOpen && workspaceIsActive, initial: true) { _, covering in
                 tabBarOcclusion?.setObscured(covering, owner: modalOwner)

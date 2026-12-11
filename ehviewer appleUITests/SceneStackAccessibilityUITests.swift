@@ -20,14 +20,14 @@ final class SceneStackAccessibilityUITests: XCTestCase {
         let top = app.topScene
         let origin = top.staticTexts["Synthetic tag history item"].firstMatch
         XCTAssertTrue(origin.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(top.buttons["history-search-toggle"].exists)
+        XCTAssertTrue(top.buttons["history-clear-all"].exists)
         XCTAssertFalse(top.buttons["scene-back"].exists, "The launch page is the root scene.")
         origin.tap()
 
         // Detail is a scene of its own, pushed over History.
         let read = top.buttons["gallery-detail-read"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(top.buttons["history-search-toggle"].exists, app.debugDescription)
+        XCTAssertFalse(top.buttons["history-clear-all"].exists, app.debugDescription)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "scene-covered").count, 1)
 
         // A tag search from detail covers it in turn.
@@ -44,7 +44,7 @@ final class SceneStackAccessibilityUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(top.staticTexts["workspace-tags"].exists, app.debugDescription)
         app.popScene()
-        XCTAssertTrue(top.buttons["history-search-toggle"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(top.buttons["history-clear-all"].waitForExistence(timeout: 5), app.debugDescription)
         #else
         throw XCTSkip("Requires the iOS scene stack")
         #endif

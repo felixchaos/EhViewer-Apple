@@ -46,18 +46,22 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
         anchor.leading = leading
         anchor.edgeWidth = edgeWidth
         anchor.limitsToWindowSafeArea = limitsToWindowSafeArea
-        anchor.pan.isEnabled = enabled
+        anchor.isEnabled = enabled
         anchor.onChange = onChange
-        anchor.attach()
+        anchor.scheduleAttach()
     }
 
     static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
 
+    /// Puts the pan on the view that receives the pane's edge touches. Nothing is changed inside
+    /// a SwiftUI update: moving or disabling a recognizer that tracks a touch cancels it at once,
+    /// and that cancel would reach SwiftUI state mid-update.
     @MainActor
     final class Anchor: UIView, UIGestureRecognizerDelegate {
         var leading = true
         var edgeWidth: CGFloat = 24
         var limitsToWindowSafeArea = false
+        var isEnabled = true
         var onChange: (UIPanGestureRecognizer) -> Void = { _ in }
         lazy var pan: UIPanGestureRecognizer = {
             let recognizer = UIPanGestureRecognizer(target: self, action: #selector(changed(_:)))
@@ -65,44 +69,70 @@ struct ReaderLegacyEdgePan: UIViewRepresentable {
             recognizer.delegate = self
             return recognizer
         }()
+        private var attachScheduled = false
+        private var retryDelay: TimeInterval = 0.1
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            attach()
+            retryDelay = 0.1
+            if window == nil { detach() } else { scheduleAttach() }
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            attach()
+            scheduleAttach()
         }
 
-        func attach() {
-            guard let window, !bounds.isEmpty else { detach(); return }
-            let viewport = convert(bounds, to: window)
-            var target = superview
-            while let view = target, view !== window {
-                let frame = view.convert(view.bounds, to: window).insetBy(dx: -1, dy: -1)
-                if frame.contains(viewport), view.isUserInteractionEnabled,
-                   !limitsToWindowSafeArea || containsPaneScroll(view, viewport: viewport, in: window) {
-                    break
-                }
-                target = view.superview
+        func scheduleAttach(after delay: TimeInterval = 0) {
+            guard !attachScheduled else { return }
+            attachScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                attachScheduled = false
+                attach()
             }
-            guard let target, target !== window else { detach(); return }
-            guard pan.view !== target else { return }
-            detach()
-            target.addGestureRecognizer(pan)
         }
 
-        // A background representable can be in a SwiftUI sibling branch of
-        // the List. Attach to its first common interactive ancestor rather
-        // than to a background-only host that cannot receive row touches.
-        private func containsPaneScroll(_ view: UIView, viewport: CGRect, in window: UIWindow) -> Bool {
-            guard !view.isHidden, view.isUserInteractionEnabled else { return false }
-            let overlap = viewport.intersection(view.convert(view.bounds, to: window))
-            guard overlap.width >= viewport.width * 0.6, overlap.height >= viewport.height * 0.3 else { return false }
-            if view is UIScrollView { return true }
-            return view.subviews.contains { containsPaneScroll($0, viewport: viewport, in: window) }
+        private var isTracking: Bool { pan.view != nil && (pan.state == .began || pan.state == .changed) }
+
+        private func attach() {
+            // A drag in progress keeps its view and its enabled state until the touch ends.
+            guard !isTracking else { return scheduleAttach(after: 0.1) }
+            pan.isEnabled = isEnabled
+            guard let window, !bounds.isEmpty else { return detach() }
+            if let target = edgeTarget(in: window) {
+                retryDelay = 0.1
+                guard pan.view !== target else { return }
+                detach()
+                target.addGestureRecognizer(pan)
+            } else if let current = pan.view, isDescendant(of: current) {
+                // Something covers the edge for now (a sheet): the view that had the pane keeps it.
+            } else {
+                // The pane is not built yet, or is covered: look again, less often.
+                let delay = retryDelay
+                retryDelay = min(retryDelay * 2, 2)
+                scheduleAttach(after: delay)
+            }
+        }
+
+        /// The nearest view above both this anchor and whatever a touch on the edge strip reaches:
+        /// a recognizer sees only touches inside its view, and SwiftUI may draw the pane in a
+        /// branch beside this background. Measured at points along the strip.
+        private func edgeTarget(in window: UIWindow) -> UIView? {
+            let viewport = convert(bounds, to: window)
+            let pane = limitsToWindowSafeArea
+                ? viewport.intersection(window.safeAreaLayoutGuide.layoutFrame) : viewport
+            guard !pane.isEmpty else { return nil }
+            let inset = min(edgeWidth, pane.width) / 2
+            let x = leading ? pane.minX + inset : pane.maxX - inset
+            var target: UIView? = superview
+            for fraction in [0.25, 0.5, 0.75] {
+                let point = CGPoint(x: x, y: pane.minY + pane.height * fraction)
+                guard let hit = window.hitTest(point, with: nil) else { continue }
+                while let view = target, view !== window, !hit.isDescendant(of: view) { target = view.superview }
+            }
+            guard let target, target !== window, target.isUserInteractionEnabled else { return nil }
+            return target
         }
 
         func detach() { pan.view?.removeGestureRecognizer(pan) }

@@ -1062,6 +1062,12 @@ enum EhOfflineUIFixture {
             var local = LocalFavoriteRecord(gid: workspaceLocalGid, token: "fixture", title: "Workspace local favorite")
             local.simpleTags = [workspaceA, workspaceB]
             try? EhDatabase.shared.insertLocalFavorite(local)
+            // Android favorites cards carry no tags: a tag search starts from the gallery's detail.
+            GalleryCache.shared.putDetail(.init(
+                info: .init(gid: workspaceCloudGid, token: "fixture", title: "Workspace cloud origin",
+                            simpleTags: [workspaceA, workspaceB], favoriteSlot: 0),
+                tags: [.init(groupName: "artist", tags: ["fixture first"]),
+                       .init(groupName: "group", tags: ["fixture second"])]))
         }
         if let identifier = ProcessInfo.processInfo.environment["EH_FIXTURE_IMAGE_FOLDER"],
            UUID(uuidString: identifier) != nil {
