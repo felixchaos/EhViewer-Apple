@@ -1338,7 +1338,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         XCTAssertTrue(card.isHittable)
         let anchor = card.frame
-        card.tap()
+        app.tapGalleryCell(card)
 
         let detailBack = app.sceneBackButton
         XCTAssertTrue(detailBack.waitForExistence(timeout: 7))

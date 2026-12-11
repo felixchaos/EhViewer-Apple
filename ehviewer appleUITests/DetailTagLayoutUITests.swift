@@ -211,7 +211,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide gallery")
         let card = app.buttons["gallery-grid-900010000001"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        card.tap()
+        app.tapGalleryCell(card)
 
         let cover = app.buttons["gallery-detail-open-cover"].firstMatch
         let exit = app.buttons["gallery-cover-preview-close"].firstMatch

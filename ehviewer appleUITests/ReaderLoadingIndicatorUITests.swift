@@ -691,8 +691,9 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         }
         XCTAssertTrue(first.waitForExistence(timeout: 6))
         XCTAssertTrue(first.frame.midY > 0 && first.frame.midY < app.frame.height)
-        XCTAssertEqual(app.activityIndicators.count, 0)
-        XCTAssertEqual(app.progressIndicators.count, 0)
+        // The list stays mounted under the detail scene; only the detail page counts.
+        XCTAssertEqual(app.topScene.activityIndicators.count, 0)
+        XCTAssertEqual(app.topScene.progressIndicators.count, 0)
     }
 
     /// Every waiting page has its own ring, with the percentage once it is known (E.2).

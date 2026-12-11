@@ -21,6 +21,17 @@ extension XCUIApplication {
             .firstMatch
     }
 
+    /// Taps a control, or a waterfall cell by its cover. A cell's accessibility frame spans
+    /// its whole row, so its centre can be bare list between covers, which opens nothing.
+    @MainActor func tapGalleryCell(_ element: XCUIElement) {
+        let cover = element.children(matching: .any).firstMatch
+        if element.identifier.hasPrefix("gallery-grid-"), cover.exists, !cover.frame.isEmpty {
+            cover.tap()
+        } else {
+            element.tap()
+        }
+    }
+
     /// Taps `element` and waits until the scene it pushes has slid into place. The shell
     /// animates its layers with SwiftUI, which XCTest's idle wait does not cover: a query made
     /// mid-slide finds the new scene's controls offscreen ("Activation point invalid").
@@ -32,7 +43,7 @@ extension XCUIApplication {
         let identifier = element.identifier
         let covered = descendants(matching: .any).matching(identifier: "scene-covered")
         let before = covered.count
-        element.tap()
+        tapGalleryCell(element)
         let pushed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let top = self.topScene
             let left = identifier.isEmpty

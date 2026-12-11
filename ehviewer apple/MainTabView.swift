@@ -321,16 +321,11 @@ struct MainTabView: View {
                     .transition(distance > 0 ? .offset(x: distance) : .opacity)
                 }
             }
-            #if os(iOS)
-            // Preserve the status-bar edge and horizontal workspace boundary,
-            // while letting the page extend behind floating bottom controls.
-            .ehWorkspaceChromeClip(
-                topOverflow: geometry.safeAreaInsets.top,
-                bottomOverflow: 0
-            )
-            #else
+            // Scenes slide within the workspace and stop at the status bar, which shows the window
+            // background: solid, as Android's drawer paints it (MainActivity setStatusBarColor).
+            // Letting a collapsed list overflow under the bar changed its scroll inset by the bar's
+            // height, and covering the list reset that, so rows jumped after a detail or reader.
             .clipped()
-            #endif
             .overlay {
                 if let downloadSetup {
                     DownloadSetupView(request: downloadSetup) {
