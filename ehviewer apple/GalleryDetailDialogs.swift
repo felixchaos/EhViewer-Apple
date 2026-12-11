@@ -34,9 +34,12 @@ struct GalleryDialogFrame<Content: View>: View {
                 .accessibilityHidden(true)
             content()
                 .frame(maxWidth: GalleryDialogMetrics.maxWidth)
-                .background(EhColor.windowBackground,
-                            in: RoundedRectangle(cornerRadius: GalleryDialogMetrics.cornerRadius))
-                .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+                // The elevation shadow belongs to the card, not to its text.
+                .background {
+                    RoundedRectangle(cornerRadius: GalleryDialogMetrics.cornerRadius)
+                        .fill(EhColor.windowBackground)
+                        .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+                }
                 .padding(.horizontal, 40)
                 .padding(.vertical, 24)
                 .accessibilityElement(children: .contain)
