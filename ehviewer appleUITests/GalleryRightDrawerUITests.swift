@@ -39,7 +39,7 @@ final class GalleryRightDrawerUITests: XCTestCase {
         XCTAssertTrue(subscriptions.isHittable, app.debugDescription)
         subscriptions.tap()
         XCTAssertTrue(quick.isHittable, app.debugDescription)
-        let leftEdge = app.buttons["adaptive-tab-sidebar-toggle"].frame.minX + 6
+        let leftEdge = app.buttons["scene-drawer"].frame.minX + 6
         at(leftEdge, y).press(forDuration: 0.05, thenDragTo: at(leftEdge + 40, y),
                              withVelocity: .slow, thenHoldForDuration: 0.15)
         XCTAssertTrue(close.isHittable, "A short Back swipe must not dismiss the drawer.")
@@ -166,7 +166,7 @@ final class GalleryRightDrawerUITests: XCTestCase {
         let subscribed = app.buttons.matching(NSPredicate(format: "label == %@", "订阅"))
         let home = app.buttons.matching(NSPredicate(format: "label == %@", "首页"))
         let exit = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
-                                                      "adaptive-tab-sidebar-toggle", "退出搜索编辑")).firstMatch
+                                                      "scene-drawer", "退出搜索编辑")).firstMatch
         XCTAssertTrue(exit.isHittable, app.debugDescription)
         exit.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))

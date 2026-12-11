@@ -99,7 +99,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = try launch(legacy: true)
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"]
+        let menu = app.buttons["scene-drawer"]
         XCTAssertTrue(menu.waitForExistence(timeout: 8))
         // Target the safe-area edge beside the physical cutout rather than
         // the first 24 points of the entire screen.

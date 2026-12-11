@@ -210,6 +210,9 @@ struct GalleryDetailView: View {
     @Environment(\.tagNavigationAction) private var tagNavigationAction
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
+    @Environment(\.ehSceneChrome) private var sceneChrome
+    #endif
+    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     private var usesCompactDetailToolbar: Bool {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -359,8 +362,16 @@ struct GalleryDetailView: View {
         .overlay(alignment: .topLeading) {
             // iPhone: 自定义返回按钮 (导航栏隐藏后)
             if usesCompactDetailToolbar {
-                AppBackButton(action: { dismiss() }, style: .dark)
-                .accessibilityIdentifier("gallery-detail-back")
+                HStack(spacing: 4) {
+                    AppBackButton(action: { dismiss() }, style: .dark)
+                        .accessibilityIdentifier("gallery-detail-back")
+                    // Android opens the drawer from every scene, detail included.
+                    if let sceneChrome {
+                        AppBackButton(action: sceneChrome.openDrawer, style: .dark,
+                                      symbol: "line.3.horizontal", label: "打开导航菜单")
+                            .accessibilityIdentifier("scene-drawer")
+                    }
+                }
                 .padding(.top, 4)
                 .padding(.leading, 12)
             }

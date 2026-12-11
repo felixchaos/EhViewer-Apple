@@ -16,28 +16,6 @@ import AppKit
 import UIKit
 #endif
 
-#if os(iOS)
-private struct EhOpenCompactDrawerKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
-}
-
-private struct EhOpenBrowseDrawerKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
-}
-
-extension EnvironmentValues {
-    var ehOpenBrowseDrawer: (() -> Void)? {
-        get { self[EhOpenBrowseDrawerKey.self] }
-        set { self[EhOpenBrowseDrawerKey.self] = newValue }
-    }
-
-    var ehOpenCompactDrawer: (() -> Void)? {
-        get { self[EhOpenCompactDrawerKey.self] }
-        set { self[EhOpenCompactDrawerKey.self] = newValue }
-    }
-}
-#endif
-
 struct GalleryListView: View {
     @Environment(\.ehAppearance) private var appearance
     let mode: ListMode
@@ -80,7 +58,7 @@ struct GalleryListView: View {
     @Environment(\.ehTabBarScrollVisibility) private var browseChromeVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.galleryViewportSize) private var galleryViewport
-    @Environment(\.ehOpenBrowseDrawer) private var openBrowseDrawer
+    @Environment(\.ehSceneChrome) private var sceneChrome
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
@@ -359,10 +337,6 @@ struct GalleryListView: View {
 
     var body: some View {
         // 诊断: 确认 body 是否被无限重渲染 (NSLog 不受缓冲影响，崩溃前也能看到)
-        #if DEBUG
-        let _ = Self._printChanges()  // ★ 精确显示触发源: @self/@identity/_property
-        #endif
-        let _ = NSLog("[RENDER] GalleryListView body, mode=%@, galleries=%d", String(describing: mode), viewModel.galleries.count)
         Group {
             if embeddedFavorites {
                 favoritesListContent
@@ -521,26 +495,8 @@ struct GalleryListView: View {
     @ViewBuilder
     private var compactListBody: some View {
         VStack(spacing: 0) {
-            // 顶部横向切页 — 首页/订阅/热门/排行。
-            // 这四者是同一类内容的不同数据源，放在同一层级横向切换；
-            // 此前热门与排行要经「更多」标签页二级跳转才能到达。
-            if !hidesBrowseChrome, let browseSource {
-                EhTopTabs(
-                    items: BrowseSource.allCases.map { ($0, $0.title) },
-                    selection: browseSource
-                )
-            }
-
-            // 排行榜的时间范围。挂在切页条下面而不是另起一屏，
-            // 是因为它和「首页/订阅/热门」是同一层级的数据源筛选。
-            if !hidesBrowseChrome, let toplistPeriod {
-                EhFilterPills(
-                    items: Self.toplistPeriods.map { ($0.tl, $0.title) },
-                    selection: toplistPeriod
-                )
-                .padding(.bottom, 6)
-            }
-
+            // 数据源由左侧抽屉切换（docs/ios-shell-architecture.md），列表上方不再有切页条；
+            // 排行榜的时间范围在搜索栏右侧的菜单里。
             Group {
                 if viewModel.galleries.isEmpty && viewModel.errorMessage != nil && !viewModel.isLoading {
                     errorView
@@ -1317,14 +1273,18 @@ struct GalleryListView: View {
 
     private var usesBrowseRowNavigation: Bool {
         #if os(iOS)
-        browseSource != nil && browsePageVisible && workspaceIsActive && openBrowseDrawer != nil
+        // Only the list that is the layer's own page carries the layer's back/drawer
+        // buttons. Lists pushed inside a page or embedded in Favorites do not.
+        sceneChrome != nil && browsePageVisible && workspaceIsActive && !isPushed && !embeddedFavorites
+            && (browseSource != nil || workspaceRoute != nil)
         #else
         false
         #endif
     }
 
     private var browseSearchPrompt: String {
-        if workspaceRoute != nil { return "在此工作区追加筛选" }
+        // Android shows a tag search's keyword as the search bar title.
+        if let workspaceRoute { return workspaceRoute.tags.joined(separator: " · ") }
         if searchesSubscriptions { return "搜索订阅" }
         return usesShortBrowseSearchPrompt ? "搜索" : "搜索标签或标题"
     }
@@ -1333,23 +1293,23 @@ struct GalleryListView: View {
         HStack(spacing: 0) {
             #if os(iOS)
             if usesBrowseRowNavigation {
-                Button {
-                    if isSearchFocused {
+                if isSearchFocused {
+                    Button {
                         isSearchFocused = false
                         restoreAppliedSearchField()
-                    } else {
-                        openBrowseDrawer?()
+                    } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.title3)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: isSearchFocused ? "chevron.backward" : "line.3.horizontal")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .foregroundStyle(EhColor.accent)
+                    .accessibilityLabel("退出搜索编辑")
+                    .accessibilityIdentifier("browse-search-exit")
+                } else {
+                    EhSceneNavigationButton(drawerDisabled: selectionBindings?.isSelecting.wrappedValue == true)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(EhColor.accent)
-                .accessibilityLabel(isSearchFocused ? "退出搜索编辑" : "打开导航菜单")
-                .accessibilityIdentifier("adaptive-tab-sidebar-toggle")
             }
             #endif
             EhSearchBar(
@@ -1382,6 +1342,21 @@ struct GalleryListView: View {
                 onClear: { clearSearchField() },
                 onCancel: { restoreAppliedSearchField() }
             )
+            if let toplistPeriod, !isSearchFocused {
+                Menu {
+                    Picker("排行时间", selection: toplistPeriod) {
+                        ForEach(Self.toplistPeriods, id: \.tl) { period in
+                            Text(period.title).tag(period.tl)
+                        }
+                    }
+                } label: {
+                    Text(Self.toplistPeriods.first { $0.tl == toplistPeriod.wrappedValue }?.title ?? "排行时间")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("toplist-period-menu")
+            }
             if browseSource != nil, !isSearchFocused {
                 Button {
                     openAdvancedSearch()

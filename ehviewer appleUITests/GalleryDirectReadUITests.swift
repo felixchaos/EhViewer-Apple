@@ -115,7 +115,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: history)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
         history.tap()
-        XCTAssertTrue(app.staticTexts["阅读历史"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["历史"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["First visit fixture"].firstMatch.waitForExistence(timeout: 8))
 
         app.terminate()

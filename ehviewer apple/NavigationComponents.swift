@@ -34,7 +34,9 @@ struct AppBackButton: View {
     
     /// 背景风格: 当页面有深色/图片背景时使用 dark, 普通页面用 light
     var style: Style = .dark
-    
+    var symbol = "chevron.left"
+    var label = "返回"
+
     enum Style {
         case dark   // 白色图标 + 黑色半透明背景 (用于图片/深色背景上)
         case light  // 系统颜色 + 浅色材质背景 (用于普通列表页)
@@ -42,7 +44,7 @@ struct AppBackButton: View {
     
     var body: some View {
         Button(action: action) {
-            Image(systemName: "chevron.left")
+            Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(style == .dark ? .white : Color.primary)
                 .frame(width: 34, height: 34)
@@ -56,7 +58,7 @@ struct AppBackButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("返回")
+        .accessibilityLabel(label)
     }
 }
 

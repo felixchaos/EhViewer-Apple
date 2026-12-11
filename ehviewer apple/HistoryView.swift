@@ -93,7 +93,7 @@ struct HistoryView: View {
             }
             // 紧凑页头：标题与动作同一行。系统大标题会先留一条空导航栏带
             // 再放标题，两处加起来白白吃掉近百点垂直空间。
-            EhPageHeader(title: "阅读历史") {
+            EhPageHeader(title: "历史") {
                 Button(action: toggleHistorySearch) {
                     Image(systemName: isSearching ? "magnifyingglass.circle.fill" : "magnifyingglass")
                 }

@@ -15,7 +15,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_SETTINGS_FILE"] = id
         app.launchEnvironment["EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
-        let mainMenu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let mainMenu = app.buttons["scene-drawer"].firstMatch
         XCTAssertTrue(mainMenu.waitForExistence(timeout: 8))
         mainMenu.tap()
         let settings = app.buttons["adaptive-tab-sidebar-item-settings"].firstMatch

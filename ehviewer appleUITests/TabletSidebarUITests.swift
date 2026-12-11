@@ -17,7 +17,7 @@ final class TabletSidebarUITests: XCTestCase {
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
         let tile = app.buttons["gallery-grid-900010000152"].firstMatch
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let menu = app.buttons["scene-drawer"].firstMatch
         let background = app.buttons["android-drawer-background"].firstMatch
         let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
         let account = app.buttons["android-drawer-account-name"].firstMatch
@@ -115,7 +115,7 @@ final class TabletSidebarUITests: XCTestCase {
         let unlock = app.buttons["startup-lock-passcode"].firstMatch
         let site = app.staticTexts["select-site-title"].firstMatch
         let login = app.textFields["account-login-username"].firstMatch
-        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let tabs = app.buttons["scene-drawer"].firstMatch
         XCTAssertTrue(warning.waitForExistence(timeout: 8))
         app.buttons["startup-warning-accept"].firstMatch.tap()
         XCTAssertTrue(lock.waitForExistence(timeout: 6))
@@ -169,7 +169,7 @@ final class TabletSidebarUITests: XCTestCase {
         let privateSite = app.buttons["select-site-restricted"].firstMatch
         let saved = app.staticTexts["startup-fixture-committed-site"].firstMatch
         let username = app.textFields["account-login-username"].firstMatch
-        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let tabs = app.buttons["scene-drawer"].firstMatch
 
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertFalse(publicSite.isSelected)
@@ -279,7 +279,7 @@ final class TabletSidebarUITests: XCTestCase {
         try tapCenter(of: confirm, in: app)
         XCTAssertTrue(app.textFields["account-login-username"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(saved.label, "E-Hentai")
-        XCTAssertFalse(app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["scene-drawer"].firstMatch.exists)
         #else
         throw XCTSkip("Requires iOS startup")
         #endif
@@ -310,7 +310,7 @@ final class TabletSidebarUITests: XCTestCase {
         let web = app.buttons["account-login-method-web"].firstMatch
         let hold = app.buttons["fixture-web-login-hold"].firstMatch
         let deliver = app.buttons["fixture-web-login-release"].firstMatch
-        let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let tabs = app.buttons["scene-drawer"].firstMatch
 
         XCTAssertTrue(web.waitForExistence(timeout: 8))
         web.tap()
@@ -329,7 +329,7 @@ final class TabletSidebarUITests: XCTestCase {
         deliver.tap()
         XCTAssertTrue(tabs.waitForExistence(timeout: 9))
         XCTAssertTrue(hold.waitForNonExistence(timeout: 5))
-        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.label, "Fixture account B")
@@ -349,7 +349,7 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_REAUTHENTICATION"] = "1"
         app.launch()
 
-        let mainTabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let mainTabs = app.buttons["scene-drawer"].firstMatch
         let reject = app.buttons["fixture-reject-current-site"].firstMatch
         let site = app.staticTexts["startup-fixture-committed-site"].firstMatch
         XCTAssertTrue(mainTabs.waitForExistence(timeout: 9))
@@ -394,7 +394,7 @@ final class TabletSidebarUITests: XCTestCase {
         let secret = app.secureTextFields["account-login-password"].firstMatch
         let submit = app.buttons["account-login-submit"].firstMatch
         let cookie = app.buttons["account-login-method-cookie"].firstMatch
-        let mainTabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
+        let mainTabs = app.buttons["scene-drawer"].firstMatch
 
         XCTAssertTrue(username.waitForExistence(timeout: 8))
         XCTAssertTrue(secret.exists)
@@ -434,7 +434,7 @@ final class TabletSidebarUITests: XCTestCase {
         let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         let anchor = gallery.frame
-        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
         XCTAssertEqual(name.label, "未登录")
         try tapCenter(of: name, in: app)
@@ -492,7 +492,7 @@ final class TabletSidebarUITests: XCTestCase {
         let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         let anchor = gallery.frame
-        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.label, "未登录")
@@ -537,7 +537,7 @@ final class TabletSidebarUITests: XCTestCase {
         let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         let anchor = gallery.frame
-        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertEqual(name.label, "未登录")
@@ -612,7 +612,7 @@ final class TabletSidebarUITests: XCTestCase {
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
         let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let menu = app.buttons["scene-drawer"].firstMatch
         let name = app.buttons["android-drawer-account-name"].firstMatch
         let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
         let close = app.buttons["drawer-avatar-close"].firstMatch
@@ -686,7 +686,7 @@ final class TabletSidebarUITests: XCTestCase {
         let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         let anchor = gallery.frame
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let menu = app.buttons["scene-drawer"].firstMatch
         let quota = app.buttons["android-drawer-quota"].firstMatch
         let refresh = app.buttons["android-drawer-quota-refresh"].firstMatch
         let cost = app.staticTexts["android-drawer-quota-reset-cost"].firstMatch
@@ -748,7 +748,7 @@ final class TabletSidebarUITests: XCTestCase {
             app.launchArguments = ["-show_eh_limits", setting]
             app.launch()
             try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
-            try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+            try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
             XCTAssertTrue(app.buttons["android-navigation-theme"].firstMatch.waitForExistence(timeout: 6))
             XCTAssertFalse(app.buttons["android-drawer-quota"].exists)
             app.terminate()
@@ -777,7 +777,7 @@ final class TabletSidebarUITests: XCTestCase {
         let row = app.staticTexts["Pagination fixture 51"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 7))
         let anchor = row.frame
-        let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let menus = app.buttons.matching(identifier: "scene-drawer")
         let visibleMenu = try XCTUnwrap(menus.allElementsBoundByIndex.filter { !$0.frame.isEmpty }
             .max { $0.frame.minY < $1.frame.minY })
         try tapCenter(of: visibleMenu, in: app)
@@ -1009,16 +1009,12 @@ final class TabletSidebarUITests: XCTestCase {
         app.launch()
         try XCTSkipUnless(app.frame.width < 500, "Requires a compact phone viewport.")
 
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"].firstMatch
+        let menu = app.buttons["scene-drawer"].firstMatch
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         let tabs = app.descendants(matching: .any)["workspace-floating-tabs"].firstMatch
         let first = app.staticTexts["Resume list filler 0"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 8))
-        XCTAssertTrue(tabs.isHittable)
-        let tabFrame = tabs.frame
-        let profile = app.buttons["我的"].firstMatch
-        XCTAssertTrue(profile.isHittable)
-        let profileCenter = CGPoint(x: profile.frame.midX - app.frame.minX, y: profile.frame.midY - app.frame.minY)
+        XCTAssertFalse(tabs.exists, "Android EhViewer has no bottom tab bar.")
         let scrollStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77))
         let scrollEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
         scrollStart.press(forDuration: 0.1, thenDragTo: scrollEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
@@ -1038,8 +1034,9 @@ final class TabletSidebarUITests: XCTestCase {
         let editor = app.textFields.matching(NSPredicate(format: "hasKeyboardFocus == YES")).firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.typeText("synthetic draft")
-        XCTAssertEqual(menu.label, "退出搜索编辑")
-        menu.tap()
+        let exit = app.buttons["browse-search-exit"].firstMatch
+        XCTAssertTrue(exit.waitForExistence(timeout: 3))
+        exit.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
         XCTAssertFalse(drawer.exists)
         XCTAssertEqual(menu.label, "打开导航菜单")
@@ -1049,13 +1046,9 @@ final class TabletSidebarUITests: XCTestCase {
 
         menu.tap()
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
-        // The old tab's on-screen point is now on the scrim. Tap the
-        // delivered coordinate, not a potentially retained accessibility node.
-        app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: profileCenter.x, dy: profileCenter.y)).tap()
+        try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
         XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
-        XCTAssertEqual(tabs.frame.midY, tabFrame.midY, accuracy: 2)
 
         try selectDrawerDestination("downloads", in: app)
         let actions = app.buttons["downloads-actions"].firstMatch
@@ -1073,15 +1066,14 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(bar.buttons["删除"].firstMatch.isEnabled)
         bar.buttons["完成"].firstMatch.tap()
         XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(tabs.waitForExistence(timeout: 5))
 
-        let back = app.buttons["drawer-visit-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         XCTAssertTrue(anchor.isHittable)
         XCTAssertEqual(anchor.frame.minY, anchorY, accuracy: 4)
-        XCTAssertEqual(tabs.frame.midY, tabFrame.midY, accuracy: 2)
+        XCTAssertFalse(tabs.exists)
         #else
         throw XCTSkip("Requires iOS compact navigation.")
         #endif
@@ -1103,15 +1095,18 @@ final class TabletSidebarUITests: XCTestCase {
         let homeY = home.frame.minY
         try selectDrawerDestination("favorites", in: app)
 
-        let menu = app.buttons["favorites-main-menu"].firstMatch
-        let back = app.buttons["drawer-visit-back"].firstMatch
+        let menu = app.buttons["scene-drawer"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         let right = app.buttons["favorites-category-open"].firstMatch
         let visit = app.staticTexts["Workspace local favorite"].firstMatch
         XCTAssertTrue(visit.waitForExistence(timeout: 7))
         XCTAssertTrue(back.isHittable)
         XCTAssertTrue(menu.isHittable)
         XCTAssertLessThan(menu.frame.midX, right.frame.midX)
-        XCTAssertNotEqual(menu.frame.midY, back.frame.midY)
+        // One header row: back, drawer and the page's actions share it.
+        XCTAssertEqual(menu.frame.midY, back.frame.midY, accuracy: 3)
+        XCTAssertEqual(right.frame.midY, back.frame.midY, accuracy: 3)
+        XCTAssertLessThan(back.frame.midX, menu.frame.midX)
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
 
         app.buttons["favorites-search-open"].firstMatch.tap()
@@ -1129,8 +1124,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText(" never-match")
-        XCTAssertEqual(menu.label, "退出搜索编辑")
-        menu.tap()
+        app.buttons["favorites-search-cancel"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertFalse(drawer.exists)
         XCTAssertEqual(applied.value as? String, "Workspace")
@@ -1247,7 +1241,7 @@ final class TabletSidebarUITests: XCTestCase {
         let app = launchDrawerStackFixture()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
 
-        let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let menus = app.buttons.matching(identifier: "scene-drawer")
         let menu = menus.firstMatch
         let search = app.textFields["browse-query-field"].firstMatch
         let advanced = app.buttons["gallery-advanced-options"].firstMatch
@@ -1261,8 +1255,12 @@ final class TabletSidebarUITests: XCTestCase {
 
         search.tap()
         search.typeText("unsaved fixture draft")
-        XCTAssertEqual(menu.label, "退出搜索编辑")
-        try tapCenter(of: menu, in: app)
+        // Like Android's DrawerArrow, the leading slot becomes "exit editing" while typing.
+        let exit = app.buttons["browse-search-exit"].firstMatch
+        XCTAssertTrue(exit.waitForExistence(timeout: 3))
+        XCTAssertFalse(menu.exists)
+        XCTAssertEqual(exit.frame.midY, search.frame.midY, accuracy: 3)
+        try tapCenter(of: exit, in: app)
         XCTAssertTrue(advanced.waitForExistence(timeout: 5))
         XCTAssertFalse(drawer.exists)
         XCTAssertNotEqual(search.value as? String, "unsaved fixture draft")
@@ -1290,7 +1288,7 @@ final class TabletSidebarUITests: XCTestCase {
         try XCTSkipUnless(app.frame.width >= 696, "Requires wide navigation.")
 
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"]
+        let menu = app.buttons["scene-drawer"]
         let gallery = app.staticTexts["Synthetic Gallery"].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         XCTAssertFalse(drawer.exists)
@@ -1327,7 +1325,7 @@ final class TabletSidebarUITests: XCTestCase {
         }
         try tapCenter(of: history, in: app)
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["阅读历史"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["历史"].firstMatch.waitForExistence(timeout: 5))
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1355,7 +1353,7 @@ final class TabletSidebarUITests: XCTestCase {
         let detailTitle = app.staticTexts["Resume list filler 2"].firstMatch
         XCTAssertTrue(detailTitle.exists)
 
-        let menu = app.buttons["adaptive-tab-sidebar-toggle"]
+        let menu = app.buttons["scene-drawer"]
         menu.tap()
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
@@ -1377,6 +1375,53 @@ final class TabletSidebarUITests: XCTestCase {
 
         detailBack.tap()
         XCTAssertTrue(detailBack.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.isHittable)
+        XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
+        #else
+        throw XCTSkip("Requires iOS wide navigation")
+        #endif
+    }
+
+    /// Android closes an open drawer before Back leaves the scene. On iOS the same Back is the
+    /// leading-edge swipe; it must close the drawer and keep the pushed scene underneath.
+    @MainActor func testDrawerBackClosesBeforePoppingScene() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launchDrawerStackFixture()
+        try XCTSkipUnless(app.frame.width >= 696, "Requires wide navigation.")
+
+        let card = app.descendants(matching: .any)["gallery-grid-900010000152"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        let anchor = card.frame
+        try selectDrawerDestination("favorites", in: app)
+        let favorites = app.descendants(matching: .any)["favorites-page-header"].firstMatch
+        let sceneBack = app.buttons["scene-back"].firstMatch
+        XCTAssertTrue(favorites.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(sceneBack.isHittable)
+
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
+        let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5))
+        // Derive the gesture from the actual rendered drawer.
+        let leadingX = drawer.frame.minX - app.frame.minX + 8
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let y = drawer.frame.midY - app.frame.minY
+        let start = origin.withOffset(CGVector(dx: leadingX, dy: y))
+        let short = origin.withOffset(CGVector(dx: leadingX + 40, dy: y))
+        let long = origin.withOffset(CGVector(dx: leadingX + 180, dy: y))
+        start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.25)
+        XCTAssertTrue(drawer.exists, "An incomplete Back swipe must not close the drawer.")
+        start.press(forDuration: 0.05, thenDragTo: long, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(drawer.waitForNonExistence(timeout: 5),
+                      "Unconsumed drawer edge: panel \(drawer.frame), window \(app.frame), start (\(leadingX), \(y))")
+        XCTAssertTrue(favorites.exists, "The first Back must only close the drawer.")
+        XCTAssertTrue(sceneBack.isHittable)
+
+        try tapCenter(of: sceneBack, in: app)
+        XCTAssertTrue(sceneBack.waitForNonExistence(timeout: 5))
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
@@ -1407,7 +1452,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(popular.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(popular.isHittable)
         XCTAssertFalse(detailBack.exists)
-        XCTAssertFalse(app.buttons["workspace-back"].exists)
+        XCTAssertFalse(app.buttons["scene-back"].exists)
         try selectDrawerDestination("home", in: app)
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         XCTAssertTrue(gallery.isHittable, "Reopening Home must show its list, not the old detail.")
@@ -1435,13 +1480,13 @@ final class TabletSidebarUITests: XCTestCase {
         let tag = app.buttons["route fixture"].firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
         tag.tap()
-        let workspaceBack = app.buttons["workspace-back"].firstMatch
+        let workspaceBack = app.buttons["scene-back"].firstMatch
         let tags = app.staticTexts["workspace-tags"].firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(tags.exists)
         let originalTags = tags.label
         try selectDrawerDestination("downloads", in: app)
-        XCTAssertFalse(tags.isHittable)
+        XCTAssertFalse(tags.isHittable, app.debugDescription)
         try popDrawerVisit(in: app)
         XCTAssertTrue(tags.isHittable, "Returning from an ordinary destination must retain the tag workspace.")
         XCTAssertEqual(tags.label, originalTags)
@@ -1474,7 +1519,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
-        XCTAssertFalse(app.buttons["drawer-visit-back"].exists)
+        XCTAssertFalse(app.buttons["scene-back"].exists)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1507,7 +1552,7 @@ final class TabletSidebarUITests: XCTestCase {
         try selectDrawerDestination("downloads", in: app)
         try popDrawerVisit(in: app)
         XCTAssertTrue(card.isHittable, "Reopening an earlier Downloads must trim the overlying History.")
-        XCTAssertFalse(app.buttons["drawer-visit-back"].exists)
+        XCTAssertFalse(app.buttons["scene-back"].exists)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1537,7 +1582,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
-        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
         let theme = app.buttons["android-navigation-theme"].firstMatch
         XCTAssertTrue(theme.waitForExistence(timeout: 5))
         XCTAssertEqual(theme.label, "纯黑")
@@ -1763,11 +1808,11 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     @MainActor private func popDrawerVisit(in app: XCUIApplication) throws {
-        try tapCenter(of: app.buttons["drawer-visit-back"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-back"].firstMatch, in: app)
     }
 
     @MainActor private func assertCheckedDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
-        try tapCenter(of: app.buttons["adaptive-tab-sidebar-toggle"].firstMatch, in: app)
+        try tapCenter(of: app.buttons["scene-drawer"].firstMatch, in: app)
         let item = app.buttons["adaptive-tab-sidebar-item-\(destination)"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         XCTAssertTrue(item.isSelected)
@@ -1775,7 +1820,7 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     @MainActor private func selectDrawerDestination(_ destination: String, in app: XCUIApplication) throws {
-        let menus = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let menus = app.buttons.matching(identifier: "scene-drawer")
         XCTAssertTrue(menus.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
         // A retained root can still appear in XCTest's hierarchy. The top
         // workspace's header puts its menu below the root's menu.

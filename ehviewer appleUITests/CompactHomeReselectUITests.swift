@@ -134,7 +134,7 @@ final class CompactHomeReselectUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LEGACY_CHROME_SCROLL"] = "1"
         app.launch()
 
-        let menu = app.buttons.matching(identifier: "adaptive-tab-sidebar-toggle")
+        let menu = app.buttons.matching(identifier: "scene-drawer")
         let search = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "搜索标签或标题")).firstMatch
         let bar = app.descendants(matching: .any).matching(identifier: "workspace-floating-tabs")
         let categories = app.buttons.matching(NSPredicate(format: "label == %@", "热门"))

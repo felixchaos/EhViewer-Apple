@@ -18,7 +18,6 @@ struct FavoritesView: View {
     #if os(iOS)
     @Environment(\.galleryViewportSize) private var viewport
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
-    @Environment(\.ehOpenCompactDrawer) private var openCompactDrawer
     #endif
     private let workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
@@ -44,7 +43,9 @@ struct FavoritesView: View {
     #if os(iOS)
     @State private var fastScrollCaptures: Set<UUID> = []
 
-    private var usesCompactFavoriteNavigation: Bool { workspaceRoute == nil && openCompactDrawer != nil }
+    private var favoritesNavigationDisabled: Bool {
+        !workspaceIsActive || isSelectingFavorites || showsCategoryDrawer || !fastScrollCaptures.isEmpty
+    }
     #endif
 
     private var canOpenCategoryDrawer: Bool {
@@ -139,14 +140,7 @@ struct FavoritesView: View {
                     if isEditingQuery {
                         favoriteQueryBar
                     } else {
-                        HStack(spacing: 0) {
-                            #if os(iOS)
-                            if usesCompactFavoriteNavigation {
-                                favoriteLeading.padding(.leading, 4)
-                            }
-                            #endif
-                            favoriteHeader
-                        }
+                        favoriteHeader
                         if !searchText.isEmpty { appliedFavoriteQuery }
                     }
 
@@ -233,19 +227,28 @@ struct FavoritesView: View {
         }
     }
 
+    private var favoritesNavigationDisabledOnAnyPlatform: Bool {
+        #if os(iOS)
+        favoritesNavigationDisabled
+        #else
+        false
+        #endif
+    }
+
     private var favoriteHeader: some View {
         // 紧凑页头：标题与动作同一行。同步状态作为副标题挂在标题下方，
         // 它是对标题的注解，不该单独占一行。
         EhPageHeader(
             title: "收藏",
-            subtitle: favoriteHeaderSubtitle
+            subtitle: favoriteHeaderSubtitle,
+            navigationDisabled: favoritesNavigationDisabledOnAnyPlatform
         ) {
             favoriteSearchButton
             if usesCategoryDrawer {
                 Button {
                     showsCategoryDrawer = true
                 } label: {
-                    Label("收藏分类", systemImage: "line.3.horizontal")
+                    Label("收藏分类", systemImage: "folder")
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -293,23 +296,6 @@ struct FavoritesView: View {
         .disabled(isSelectingFavorites)
     }
 
-    #if os(iOS)
-    private var favoriteLeading: some View {
-        Button {
-            openCompactDrawer?()
-        } label: {
-            Image(systemName: "line.3.horizontal")
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(EhColor.accent)
-        .accessibilityLabel("打开导航菜单")
-        .accessibilityIdentifier("favorites-main-menu")
-        .disabled(!workspaceIsActive || isSelectingFavorites || showsCategoryDrawer || !fastScrollCaptures.isEmpty)
-    }
-    #endif
 
     private var favoriteQueryBar: some View {
         HStack(spacing: 0) {

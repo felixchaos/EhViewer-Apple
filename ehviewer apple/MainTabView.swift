@@ -234,6 +234,7 @@ struct MainTabView: View {
                     }
                     #endif
                     VStack(spacing: 0) {
+                        #if os(macOS)
                         if let route = workspace.route {
                             if current || navigation.outgoingLayer == workspace.id {
                                 workspaceHeader(route,
@@ -251,11 +252,11 @@ struct MainTabView: View {
                             drawerVisitHeader(destination, canGoBack: current && workspace.hasBackAction)
                                 .accessibilityHidden(!current)
                         }
+                        #endif
                         #if os(iOS)
                         MainTabWorkspace(workspace: workspace,
                                          clipboardInbox: clipboardInbox,
-                                         canDeliverClipboard: { canDeliverClipboard(to: workspace) },
-                                         openDrawer: openDrawer) { gallery in
+                                         canDeliverClipboard: { canDeliverClipboard(to: workspace) }) { gallery in
                             guard current, active.id == workspace.id, downloadSetup == nil,
                                   directReader == nil else { return }
                             directReader = ReaderLaunch(gallery: gallery)
@@ -282,8 +283,12 @@ struct MainTabView: View {
                     #endif
                     .environment(\.galleryViewportSize, geometry.size)
                     #if os(iOS)
-                    .environment(\.ehOpenBrowseDrawer, openDrawer)
-                    .environment(\.ehOpenCompactDrawer, compact ? openDrawer : nil)
+                    .environment(\.ehSceneChrome, EhSceneChrome(
+                        isPushed: navigation.layers.first?.id != workspace.id,
+                        canGoBack: current && workspace.hasBackAction,
+                        goBack: popWorkspace,
+                        openDrawer: openDrawer,
+                        scopeTags: workspace.route?.tags ?? []))
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
@@ -302,7 +307,7 @@ struct MainTabView: View {
             // while letting the page extend behind floating bottom controls.
             .ehWorkspaceChromeClip(
                 topOverflow: geometry.safeAreaInsets.top,
-                bottomOverflow: compact ? EhSize.tabBarHeight + EhSize.tabBarBottomInset + geometry.safeAreaInsets.bottom : 0
+                bottomOverflow: 0
             )
             #else
             .clipped()
@@ -326,7 +331,7 @@ struct MainTabView: View {
                     .init(value: $0, title: $0.rawValue, symbol: $0.icon, selectedSymbol: $0.filledIcon)
                 },
                 selection: Binding(get: { active.navigation.selection }, set: { active.navigation.select($0) }),
-                isEnabled: compact,
+                isEnabled: false,
                 obscuresControls: drawerOpen,
                 onReselect: { tab in
                     if tab == .home { active.homeReselect = UUID() }
@@ -467,7 +472,7 @@ struct MainTabView: View {
 
             Button {
                 if accountProfile.isSignedIn {
-                    active.navigation.selectFromSidebar(.profile)
+                    navigation.openDrawerVisit(.profile)
                     setDrawerPresented(false)
                 } else {
                     drawerAccountSheet = .login
@@ -679,9 +684,7 @@ private struct MainTabWorkspace: View {
     }
 
     #if os(iOS)
-    let openDrawer: () -> Void
     let onRequestDirectRead: (GalleryInfo) -> Void
-    @State private var mountedTabs: Set<Tab> = []
     @State private var nestedNavigation = false
     #endif
 
@@ -701,10 +704,6 @@ private struct MainTabWorkspace: View {
     }
 
     var body: some View {
-        let _ = NSLog("[RENDER] MainTabView body")
-        #if DEBUG
-        let _ = Self._printChanges()  // ★ 诊断: 精确显示哪个属性触发了 body 重新求值
-        #endif
         #if os(macOS)
         NavigationSplitView {
             List(Tab.sidebarTabs, id: \.self, selection: tabSelection) { tab in
@@ -754,26 +753,18 @@ private struct MainTabWorkspace: View {
         .tint(EhColor.accent)
         .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
         #else
-        GeometryReader { geometry in
+        // One scene per layer (docs/ios-shell-architecture.md): no tab row,
+        // no retained hidden tabs, no shell header. The page draws its header.
+        Group {
             VStack(spacing: 0) {
-                // The gallery browser hosts its menu in its search row at
-                // every width. Keep the standalone entry on other destinations
-                // (including gallery detail) that do not display that row.
-                if ResponsiveLayout.usesTabSidebar(width: geometry.size.width),
-                   selectedTab != .home || nestedNavigation {
-                    tabletSidebarToolbar
-                }
-                ZStack {
-                    ForEach(workspace.navigation.retainedTabs.filter { mountedTabs.contains($0) || $0 == selectedTab }, id: \.self) { tab in
-                        tabLayer(tab) { tabContent(tab) }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .environment(\.ehHomeReselect, workspace.homeReselect)
-                .environment(\.ehWorkspaceBackRequest, workspace.backRequest)
-                .onPreferenceChange(EhWorkspaceLocalBackKey.self) { workspace.hasLocalBack = $0 }
-                .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
-                .onChange(of: selectedTab, initial: true) { _, tab in mountedTabs.insert(tab) }
+                tabContent(selectedTab)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .environment(\.ehWorkspaceIsActive, workspaceIsActive)
+                    .ehTabBarDriver(active: true)
+                    .environment(\.ehHomeReselect, workspace.homeReselect)
+                    .environment(\.ehWorkspaceBackRequest, workspace.backRequest)
+                    .onPreferenceChange(EhWorkspaceLocalBackKey.self) { workspace.hasLocalBack = $0 }
+                    .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
             }
             .allowsHitTesting(clipboardGallery == nil)
             .accessibilityHidden(clipboardGallery != nil)
@@ -873,56 +864,6 @@ private struct MainTabWorkspace: View {
         }
         }
     }
-    #endif
-
-    #if os(iOS)
-    private var tabletSidebarToolbar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if workspaceIsActive {
-                    Button {
-                        openDrawer()
-                    } label: {
-                        Image(systemName: "line.3.horizontal")
-                            .font(.title3)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isBatchSelecting)
-                    .foregroundStyle(EhColor.accent)
-                    .accessibilityLabel("Open Navigation Menu")
-                    .accessibilityIdentifier("adaptive-tab-sidebar-toggle")
-                } else {
-                    Color.clear.frame(width: 44, height: 44)
-                }
-                Spacer(minLength: 0)
-            }
-            Divider()
-        }
-        .background(appearance.windowBackground)
-    }
-
-    /// 保留全部页面的视图状态：切走的页面只是隐藏而不销毁，
-    /// 回来时滚动位置与已加载数据都还在。
-    @ViewBuilder
-    private func tabLayer<Content: View>(
-        _ tab: Tab, @ViewBuilder content: () -> Content
-    ) -> some View {
-        content()
-            .opacity(selectedTab == tab ? 1 : 0)
-            .allowsHitTesting(selectedTab == tab)
-            .accessibilityHidden(selectedTab != tab)
-            .environment(\.ehWorkspaceIsActive, workspaceIsActive && selectedTab == tab)
-            .ehTabBarDriver(active: selectedTab == tab)
-            .transformPreference(EhWorkspaceBatchSelectionKey.self) { selecting in
-                if selectedTab != tab { selecting = false }
-            }
-            .transformPreference(EhWorkspaceLocalBackKey.self) { available in
-                if selectedTab != tab { available = false }
-            }
-    }
-
     #endif
 
     @ViewBuilder

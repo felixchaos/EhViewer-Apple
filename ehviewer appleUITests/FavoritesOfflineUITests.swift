@@ -45,7 +45,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testColdDownloadNotificationOpensRequestedPageAndTask() {
         let app = launchDownloadNotificationFixture("cold")
         let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
-        let back = app.buttons["drawer-visit-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 16), app.debugDescription)
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7), app.debugDescription)
         let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 255"].firstMatch
@@ -70,7 +70,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["downloads-page-number-2"].firstMatch.tap()
         XCTAssertEqual(indicator.value as? String, "第 2 / 11 页")
         app.buttons["offline-download-notification-trigger"].firstMatch.tap()
-        let back = app.buttons["drawer-visit-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 7))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7), app.debugDescription)
         let target = app.collectionViews["downloads-active-list"].staticTexts["Pagination fixture 294"].firstMatch
@@ -89,7 +89,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.buttons["downloads-page-number-2"].firstMatch.tap()
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
         app.buttons["offline-download-notification-trigger"].firstMatch.tap()
-        let back = app.buttons["drawer-visit-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 7))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7))
         func visibleButton(_ identifier: String) -> XCUIElement {
@@ -123,7 +123,7 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testCompletedAndStaleDownloadNotificationsOpenList() {
         for delivery in ["completed", "removed"] {
             let app = launchDownloadNotificationFixture(delivery)
-            let back = app.buttons["drawer-visit-back"].firstMatch
+            let back = app.buttons["scene-back"].firstMatch
             XCTAssertTrue(back.waitForExistence(timeout: 12), app.debugDescription)
             let indicator = app.staticTexts["downloads-page-indicator"].firstMatch
             XCTAssertTrue(indicator.waitForExistence(timeout: 7))
@@ -726,7 +726,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 6))
 
         app.buttons["offline-download-notification-trigger"].firstMatch.tap()
-        let back = app.buttons["drawer-visit-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         XCTAssertTrue(waitForPage(indicator, "第 6 / 11 页", timeout: 7))
         let target = app.scrollViews["downloads-active-grid"].staticTexts["Pagination fixture 294"].firstMatch
@@ -1155,7 +1155,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(pinned.label, updated)
         XCTAssertTrue(member.waitForExistence(timeout: 5))
         XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
-        app.buttons["workspace-back"].firstMatch.tap()
+        app.buttons["scene-back"].firstMatch.tap()
         let group = app.staticTexts["downloads-current-label"].firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         XCTAssertEqual(group.label, updated)
@@ -1383,7 +1383,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         XCTAssertTrue(match.exists)
 
-        let back = app.buttons["workspace-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         back.tap()
         let current = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                        "downloads-search-current", "Crown Match")).firstMatch
@@ -1485,7 +1485,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(localRow.waitForNonExistence(timeout: 5))
         XCTAssertEqual(header.frame.minY, emptyY, accuracy: 2)
         tab("历史", in: app)
-        XCTAssertTrue(app.staticTexts["阅读历史"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["历史"].waitForExistence(timeout: 6))
         tab("下载", in: app)
         XCTAssertTrue(app.staticTexts["下载"].firstMatch.waitForExistence(timeout: 6))
         tab("收藏", in: app)
@@ -1884,8 +1884,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         tag.tap()
         // The matching record is in local history, not a remote lookup.
         XCTAssertTrue(result.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["阅读历史"].firstMatch.isHittable)
-        let workspaceBack = app.buttons["workspace-back"].firstMatch
+        XCTAssertTrue(app.staticTexts["历史"].firstMatch.isHittable)
+        let workspaceBack = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
         workspaceBack.tap()
         XCTAssertTrue(tag.waitForExistence(timeout: 8))
@@ -1920,7 +1920,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
         detailTag.tap()
 
-        let back = app.buttons["workspace-back"].firstMatch
+        let back = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 8))
         let matches = app.collectionViews.matching(identifier: "history-compact-list").allElementsBoundByIndex
         guard let scope = matches.last else { return XCTFail("Missing filtered history list") }
@@ -2018,7 +2018,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
         detailTag.tap()
 
-        let workspaceBack = app.buttons["workspace-back"].firstMatch
+        let workspaceBack = app.buttons["scene-back"].firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
         let other = app.staticTexts["Synthetic history tag result"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 8))
@@ -2161,7 +2161,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Incorrect favorites request"].exists)
         XCTAssertFalse(app.staticTexts["Unexpected global workspace request"].exists)
         XCTAssertEqual(app.buttons["favorites-applied-query"].firstMatch.value as? String, "fixture-child-query")
-        app.buttons["workspace-back"].firstMatch.tap()
+        app.buttons["scene-back"].firstMatch.tap()
         XCTAssertTrue(parent.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["favorites-applied-query"].firstMatch.exists)
     }
@@ -2196,11 +2196,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(layer2.waitForExistence(timeout: 8), app.debugDescription)
         if compact {
             tab("历史", in: app)
-            XCTAssertTrue(app.staticTexts["阅读历史"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["历史"].firstMatch.waitForExistence(timeout: 8))
             tab("收藏", in: app)
             XCTAssertTrue(layer2.waitForExistence(timeout: 8))
         }
-        let workspaceBackButtons = app.buttons.matching(identifier: "workspace-back")
+        let workspaceBackButtons = app.buttons.matching(identifier: "scene-back")
         let workspaceBack = workspaceBackButtons.firstMatch
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
         XCTAssertEqual(workspaceBackButtons.count, 1, "A suspended workspace must not advertise Back in accessibility.")
