@@ -40,7 +40,7 @@ struct SettingsEhPage: View {
             favorites
         }
         .onAppear { profile.synchronize() }
-        .sheet(isPresented: $showsLogin) { LoginView() }
+        .ehActivity(isPresented: $showsLogin, group: "sign-in") { LoginView(allowsDismiss: true) }
         .onChange(of: profile.memberID) { _, memberID in
             if memberID != nil { showsLogin = false }
         }
@@ -118,10 +118,9 @@ struct SettingsEhPage: View {
             identifier: "settings-default-site"
         )
         .ehPreferenceDivider()
-        EhPreference(title: "EHentai 设置", summary: "EHentai 网站上的设置") {
-            let host = GallerySiteSession.effectiveSite == .exHentai ? "exhentai.org" : "e-hentai.org"
-            openURL(URL(string: "https://\(host)/uconfig.php")!)
-        }
+        // UConfigActivity: the site's settings page in the app, with the app's cookies.
+        EhPreferenceLink(title: "EHentai 设置", summary: "EHentai 网站上的设置", route: .uconfig,
+                         identifier: "settings-uconfig")
         .ehPreferenceDivider()
         EhPreferenceLink(title: "我的标签", summary: "EHentai 网站上的我的标签", route: .myTags)
             .ehPreferenceDivider()
