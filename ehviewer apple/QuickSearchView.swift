@@ -137,8 +137,14 @@ struct QuickSearchDrawerContent: View {
     #endif
     @Binding var selectedSearch: QuickSearchRecord?
     let currentSearch: QuickSearchRecord?
+    /// The list shows an image search, which cannot be a bookmark (image_search_not_quick_search).
+    var isImageSearch = false
     let onDismiss: () -> Void
     var onSubscriptions: (() -> Void)? = nil
+    /// Settings.getQuickSearchTip: 读我 comes before the first 添加书签 until 知道了 is checked.
+    @AppStorage("quick_search_tip") private var showsSaveTip = true
+    @State private var showingSaveTip = false
+    @State private var saveTipChecked = false
 
     private var isManaging: Bool {
         #if os(iOS)
@@ -158,7 +164,7 @@ struct QuickSearchDrawerContent: View {
                                                                destination: "订阅", action: onSubscriptions)) {
                 // The drawer saves the applied request, not an unsubmitted edit.
                 Button { requestSave() } label: { EhDrawableIcon("v_plus_dark_x24") }
-                .disabled(currentSearch == nil)
+                .disabled(currentSearch == nil && !isImageSearch)
                 .accessibilityLabel("添加书签")
                 .accessibilityIdentifier("quick-search-save-current")
                 // Android's settings item opens QuickSearchScene to delete and reorder;
@@ -247,6 +253,7 @@ struct QuickSearchDrawerContent: View {
         #if os(iOS)
         .onChange(of: shown.isEmpty) { if shown.isEmpty { editMode = .inactive } }
         #endif
+        .ehWindowOverlay(isPresented: showingSaveTip) { saveTipDialog }
         .ehWindowOverlay(isPresented: pendingSave != nil) {
             EhTextFieldDialog(title: "添加书签", text: $saveName, hint: "书签栏", error: saveError,
                               identifier: "quick-search-add-dialog", fieldIdentifier: "quick-search-add-name",
@@ -273,9 +280,60 @@ struct QuickSearchDrawerContent: View {
         search.name ?? QuickSearchTitle.translateKeyword(search.keyword) ?? "未命名"
     }
 
-    /// GalleryListScene's add item: a search the bar already holds is not added twice; otherwise
-    /// EditTextDialogBuilder asks for its name, prefilled with the list's title.
+    /// showQuickSearchTipDialog: CheckBoxDialogBuilder's 读我 message with an unchecked 知道了;
+    /// 确定 remembers a checked box, then goes on to the name dialog.
+    private var saveTipDialog: some View {
+        EhAlertDialog(title: "读我", identifier: "quick-search-tip-dialog",
+                      buttons: [EhDialogButton("确定", identifier: "quick-search-tip-confirm") {
+                          showingSaveTip = false
+                          if saveTipChecked { showsSaveTip = false }
+                          continueSave()
+                      }],
+                      onCancel: { showingSaveTip = false }) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("画廊列表的状态将被保存为书签。如果你想保存搜索面板的状态，请先执行搜索。")
+                    .font(.system(size: EhDialogMetrics.messageSize))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
+                Button { saveTipChecked.toggle() } label: {
+                    HStack(spacing: 12) {
+                        EhCheckBox(checked: saveTipChecked)
+                        Text("知道了")
+                            .font(.system(size: 14))
+                            .foregroundStyle(EhColor.textPrimary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: EhDialogMetrics.rowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(saveTipChecked ? .isSelected : [])
+                .accessibilityIdentifier("quick-search-tip-check")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.bottom, 8)
+        }
+    }
+
+    /// The drawer's +: 读我 first while Settings.getQuickSearchTip holds (BookmarksDraw:115-119).
     private func requestSave() {
+        if showsSaveTip {
+            saveTipChecked = false
+            showingSaveTip = true
+        } else {
+            continueSave()
+        }
+    }
+
+    /// GalleryListScene.showAddQuickSearchDialog: an image search is refused; a search the bar
+    /// already holds is not added twice; otherwise EditTextDialogBuilder asks for its name,
+    /// prefilled with the list's title.
+    private func continueSave() {
+        if isImageSearch {
+            EhToast.info("无法添加图片搜索为书签")
+            return
+        }
         guard let currentSearch else { return }
         if let existing = catalog.records.first(where: { Self.sameSearch($0, currentSearch) }) {
             EhToast.info("已存在相同的书签，名称为“\(Self.title(existing))”。")
@@ -320,6 +378,7 @@ struct GalleryRightDrawerPages: View {
     let allowsSubscriptions: Bool
     @Binding var selectedSearch: QuickSearchRecord?
     let currentSearch: QuickSearchRecord?
+    var isImageSearch = false
     let onTag: (String) -> Void
     let onDismiss: () -> Void
 
@@ -368,7 +427,7 @@ struct GalleryRightDrawerPages: View {
 
     private var quickSearch: some View {
         QuickSearchDrawerContent(selectedSearch: $selectedSearch, currentSearch: currentSearch,
-                                 onDismiss: onDismiss,
+                                 isImageSearch: isImageSearch, onDismiss: onDismiss,
                                  onSubscriptions: allowsSubscriptions ? { switchTo(.subscriptions) } : nil)
     }
 

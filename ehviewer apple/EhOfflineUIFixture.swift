@@ -5,6 +5,7 @@ import SwiftUI
 import UIKit
 import ImageIO
 @_spi(OfflineFixtures) import EhDownload
+import EhAPI
 import EhCookie
 import EhDatabase
 import EhModels
@@ -790,6 +791,11 @@ enum EhOfflineUIFixture {
         for key in EhLibraryGuide.allCases.map(\.rawValue) {
             UserDefaults.standard.set(showsGuides, forKey: key)
         }
+        // The gallery list's 书签栏 guide and the drawer's 读我 tip, likewise only on request.
+        UserDefaults.standard.set(ProcessInfo.processInfo.environment["EH_FIXTURE_QUICK_SEARCH_GUIDE"] == "1",
+                                  forKey: "guide_quick_search")
+        UserDefaults.standard.set(ProcessInfo.processInfo.environment["EH_FIXTURE_QUICK_SEARCH_TIP"] == "1",
+                                  forKey: "quick_search_tip")
         seedStartupSite()
         seedGalleryFilterFlow()
         if reauthenticationFlow {
@@ -1245,6 +1251,69 @@ enum EhOfflineUIFixture {
             UIColor.white.setFill()
             ctx.fill(CGRect(x: 20, y: 25, width: 80, height: 150))
         }
+    }
+
+    // MARK: Image search (SearchLayout SEARCH_MODE_IMAGE)
+
+    /// `EH_FIXTURE_IMAGE_SEARCH=1`: 选择图片 picks a synthetic JPEG instead of opening the system
+    /// picker, and the upload answers from here.
+    static let imageSearchFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_IMAGE_SEARCH"] == "1"
+
+    static func imageSearchPick() -> PickedSearchImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 220), format: format).jpegData(
+            withCompressionQuality: 0.9) { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 220))
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 30, y: 40, width: 100, height: 140))
+        }
+        return PickedSearchImage.prepare(jpeg)
+    }
+
+    /// One synthetic match whose title spells out what was uploaded: the options sent and
+    /// whether `sfile` was the picked JPEG under a .jpg name.
+    static func imageSearchResponse(_ query: ImageSearchQuery) async throws -> GalleryListResult {
+        try await Task.sleep(for: .milliseconds(300))
+        let request = try EhRequestBuilder.imageSearch(
+            imageData: query.imageData, filename: query.filename, useSimilarity: query.useSimilarity,
+            onlyCovers: query.onlyCovers, searchExpunged: query.showExpunged, site: AppSettings.shared.gallerySite)
+        let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        func flag(_ name: String) -> String { body.contains("name=\"\(name)\"") ? "1" : "0" }
+        let jpeg = query.imageData.starts(with: [0xff, 0xd8, 0xff]) && body.contains("filename=\"image.jpg\"")
+        let title = "Image match uss=\(flag("fs_similar")) osc=\(flag("fs_covers")) se=\(flag("fs_exp")) jpeg=\(jpeg ? 1 : 0)"
+        return GalleryListResult(galleries: [GalleryInfo(gid: 900010031001, token: "fixture", title: title, simpleTags: ["artist:image match artist"])],
+                                 pages: -1)
+    }
+
+    // MARK: Top lists (EhTopListScene)
+
+    /// A synthetic toplist.php overview: `.ido` holds the seven lists at odd children, each
+    /// with its four period tables (all time, past year, past month, yesterday) after a title.
+    /// The gallery list links its entries to galleries; the others name uploaders.
+    static func topListDetail() async throws -> TopListDetail {
+        try await Task.sleep(for: .milliseconds(200))
+        let periods = ["All-Time", "Past Year", "Past Month", "Yesterday"]
+        var html = "<div class=\"ido\"><h1>Toplists</h1>"
+        for list in 0..<7 {
+            html += "<div>"
+            html += "<h2>List \(list)</h2>"
+            for (column, period) in periods.enumerated() {
+                html += "<div><table>"
+                for row in 0..<3 {
+                    let text = "L\(list) \(period) #\(row + 1)"
+                    let href = list == 0
+                        ? "https://e-hentai.org/g/\(900010040000 + list * 100 + column * 10 + row)/abcdef0123/"
+                        : "https://e-hentai.org/uploader/fixture\(list)\(column)\(row)"
+                    html += "<tr><td class=\"tun\"><a href=\"\(href)\">\(text)</a></td></tr>"
+                }
+                html += "</table></div>"
+            }
+            html += "</div><div></div>"
+        }
+        html += "</div>"
+        return try GalleryListParser.parseTopList(html)
     }
 
     static func previewFixtureURL(_ index: Int) -> URL {

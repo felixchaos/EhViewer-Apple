@@ -219,11 +219,44 @@ nonisolated struct GalleryQuerySession {
 
 /// Supported Quick Search options. A rating alone opens the advanced request
 /// gate with a zero option mask: it must not turn on name, tag or page filters.
+/// ListUrlBuilder's image search fields: the picked image (ImageSearchLayout.mImagePath) and the
+/// layout's three options. One pick is one search; it compares by identity, not by its bytes.
+nonisolated struct ImageSearchQuery: Sendable, Hashable {
+    let id = UUID()
+    let imageData: Data
+    let filename: String
+    /// search_uss 使用相似搜索 (fs_similar), checked by default.
+    var useSimilarity = true
+    /// search_osc 只搜索封面 (fs_covers).
+    var onlyCovers = false
+    /// search_se 显示被删除的画廊 (fs_exp).
+    var showExpunged = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.useSimilarity == rhs.useSimilarity
+            && lhs.onlyCovers == rhs.onlyCovers && lhs.showExpunged == rhs.showExpunged
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(useSimilarity)
+        hasher.combine(onlyCovers)
+        hasher.combine(showExpunged)
+    }
+}
+
 nonisolated struct GalleryBrowseSearch: Equatable, Hashable {
     let query: String
     let savedCategory: Int?
     let savedMinimumRating: Int?
     let explicitFilters: GalleryListRequest.Filters?
+    /// An image search applied from the panel (SearchLayout SEARCH_MODE_IMAGE).
+    private(set) var imageSearch: ImageSearchQuery?
+
+    init(imageSearch: ImageSearchQuery) {
+        self.init(query: "")
+        self.imageSearch = imageSearch
+    }
 
     static func validMinimumRating(_ value: Int?) -> Int? {
         guard let value, (2...5).contains(value) else { return nil }
@@ -231,7 +264,9 @@ nonisolated struct GalleryBrowseSearch: Equatable, Hashable {
     }
 
     var hasSavedFilters: Bool { savedCategory != nil || savedMinimumRating != nil || explicitFilters != nil }
-    var showsResults: Bool { !query.isEmpty || explicitFilters?.supportsKeywordlessSearch == true }
+    var showsResults: Bool {
+        imageSearch != nil || !query.isEmpty || explicitFilters?.supportsKeywordlessSearch == true
+    }
 
     var initialFilters: GalleryListRequest.Filters {
         if let explicitFilters { return explicitFilters }
@@ -294,6 +329,8 @@ nonisolated struct GalleryListRequest: Sendable {
         case search(keyword: String)
         case tag(keyword: String)
         case favorites(slot: Int)
+        /// ListUrlBuilder.MODE_IMAGE_SEARCH: the first page uploads the picked image.
+        case imageSearch(ImageSearchQuery)
     }
 
     nonisolated struct Filters: Sendable, Hashable {
@@ -366,6 +403,8 @@ nonisolated struct GalleryListRequest: Sendable {
             return buildListURL(mode: .tag, keyword: keyword, page: page, site: site)
         case .favorites(let slot):
             return buildFavoritesURL(slot: slot, parameter: "page=\(page)", site: site)
+        case .imageSearch:
+            return EhURL.imageLookupUrl(for: site)
         }
     }
 
@@ -409,6 +448,7 @@ nonisolated struct GalleryListRequest: Sendable {
         case .search(let keyword): return "search:\(keyword):\(filters.cacheSignature):\(page)"
         case .tag(let keyword): return "tag:\(keyword):\(page)"
         case .favorites(let slot): return "fav:\(slot):\(favoriteKeyword ?? ""):\(page):\(scopedFavorite)"
+        case .imageSearch(let query): return "image:\(query.id):\(page)"
         }
     }
 

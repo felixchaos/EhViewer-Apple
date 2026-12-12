@@ -23,18 +23,15 @@ extension BrowseSource {
         }
     }
 
-    /// 对应的列表模式。
-    ///
-    /// 排行榜此前不走 GalleryListView（另有一套「名次 + 一行文字」的视图），
-    /// 结果那一页和 App 里其它画廊列表完全不是一个东西。
-    /// toplist.php 返回的本来就是标准画廊列表表格，所以现在统一走这里。
-    func listMode(toplistPeriod: Int, searchQuery: String) -> GalleryListView.ListMode {
+    /// 对应的列表模式。排行榜的入口是 TopListScene（EhTopListScene），它的画廊排行时间
+    /// 再打开 tl=N 的列表；这里只在标签工作区回到已加载的排行时用到它。
+    func listMode(search: GalleryBrowseSearch) -> GalleryListView.ListMode {
         switch self {
         case .home:         return .home
-        case .search:       return .search(keyword: searchQuery)
+        case .search:       return search.imageSearch.map { .imageSearch($0) } ?? .search(keyword: search.query)
         case .subscription: return .subscription
         case .popular:      return .popular
-        case .toplist:      return .toplist(period: toplistPeriod)
+        case .toplist:      return .toplist(period: TopListPeriod.yesterday.tl)
         }
     }
 }
@@ -44,7 +41,6 @@ struct BrowseHomeView: View {
     @Binding var route: BrowseHomeRoute
     var onRequestDirectRead: ((GalleryInfo) -> Void)? = nil
     let workspaceRoute: TagWorkspaceRoute?
-    @State private var toplistPeriod = 15
     @State private var search = GalleryBrowseSearch(query: "")
     @State private var replayGeneration = 0
     @State private var visitedOrigins: Set<BrowseSource> = []
@@ -75,7 +71,7 @@ struct BrowseHomeView: View {
             }, id: \.self) { source in
                 let visible = source == origin && !isShowingSearch
                 list(for: source)
-                    .id(OriginIdentity(source: source, period: source == .toplist ? toplistPeriod : 0))
+                    .id(source)
                     .opacity(visible ? 1 : 0)
                     .zIndex(visible ? 1 : 0)
                     .allowsHitTesting(visible)
@@ -106,11 +102,13 @@ struct BrowseHomeView: View {
         if let workspace = scopedRoute(for: source) {
             GalleryListView(workspace: workspace, onRequestDirectRead: onRequestDirectRead,
                             browseSource: selection)
+        } else if source == .toplist {
+            // nav_top_lists opens EhTopListScene, not a gallery list.
+            TopListScene()
         } else {
         GalleryListView(
-            mode: source.listMode(toplistPeriod: toplistPeriod, searchQuery: search.query),
+            mode: source.listMode(search: search),
             browseSource: selection,
-            toplistPeriod: source == .toplist ? $toplistPeriod : nil,
             initialBrowseSearch: source == .search ? search : nil,
             onSearchSubmit: showSearch,
             onSearchReplay: { preset in
@@ -131,11 +129,6 @@ struct BrowseHomeView: View {
     private struct SearchIdentity: Hashable {
         let search: GalleryBrowseSearch
         let replayGeneration: Int
-    }
-
-    private struct OriginIdentity: Hashable {
-        let source: BrowseSource
-        let period: Int
     }
 }
 

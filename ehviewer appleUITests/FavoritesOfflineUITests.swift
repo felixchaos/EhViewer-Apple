@@ -1521,9 +1521,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(popular.staticTexts["Synthetic popular launch"].firstMatch.waitForExistence(timeout: 8))
         popular.terminate()
 
+        // The launch page 排行榜 is EhTopListScene; its 昨天 opens the tl=15 gallery list.
         let ranking = launch(cloud: "empty", launchPage: 2)
-        XCTAssertTrue(ranking.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(ranking.buttons["有史以来"].firstMatch.exists)
+        let yesterday = ranking.topScene.buttons["top-list-period-15"].firstMatch
+        XCTAssertTrue(yesterday.waitForExistence(timeout: 8), ranking.debugDescription)
+        yesterday.tap()
+        XCTAssertTrue(ranking.topScene.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8))
     }
 
     @MainActor func testApplyKeywordlessMinimumRatingAndReplaceIt() {

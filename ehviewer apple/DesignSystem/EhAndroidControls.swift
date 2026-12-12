@@ -492,6 +492,8 @@ struct EhSpinner<Value: Hashable>: View {
     var color: EhRole = EhColor.textPrimary
     /// `spinnerMode="dialog"` with this `prompt`: the items open in a dialog, not a dropdown.
     var dialogTitle: String? = nil
+    /// `spinnerMode="dialog"` without a prompt: an untitled dialog.
+    var opensDialog = false
     @State private var isOpen = false
     @State private var anchor: CGRect = .zero
     // The dropdown is drawn in the window layer: it keeps the spinner's theme (the reader's
@@ -526,7 +528,7 @@ struct EhSpinner<Value: Hashable>: View {
         .accessibilityIdentifier(identifier)
         .ehWindowOverlay(isPresented: isOpen) {
             Group {
-                if let dialogTitle {
+                if dialogTitle != nil || opensDialog {
                     // spinnerMode="dialog": a single-choice AlertDialog titled with the prompt.
                     EhListDialog(title: dialogTitle, items: options.map(\.title),
                                  checked: options.firstIndex { $0.value == selection },

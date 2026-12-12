@@ -45,8 +45,6 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     var restingAction = RestingAction(symbol: "plus", label: "搜索选项", identifier: "search-bar-action")
     var navigationDisabled = false
     var titleIdentifier = "search-bar-title"
-    /// A control shown before the right icon while not editing (the top list's period).
-    var restingAccessory: AnyView? = nil
     let onTitleTap: () -> Void
     let onRestingAction: () -> Void
     let onExitEditing: () -> Void
@@ -124,7 +122,6 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
                 iconButton(EhDrawableIcon("v_close_dark_x24"), label: "清除", identifier: "search-bar-clear", action: onClear)
             }
         } else {
-            if let restingAccessory { restingAccessory }
             iconButton(Image(systemName: restingAction.symbol), label: restingAction.label,
                        identifier: restingAction.identifier, action: onRestingAction)
                 .disabled(navigationDisabled)
@@ -149,12 +146,12 @@ extension EhSearchBarCard where Below == EmptyView {
     init(title: String, isEditing: Bool,
          restingAction: RestingAction = RestingAction(symbol: "plus", label: "搜索选项", identifier: "search-bar-action"),
          navigationDisabled: Bool = false, titleIdentifier: String = "search-bar-title",
-         restingAccessory: AnyView? = nil, onTitleTap: @escaping () -> Void, onRestingAction: @escaping () -> Void,
+         onTitleTap: @escaping () -> Void, onRestingAction: @escaping () -> Void,
          onExitEditing: @escaping () -> Void, onClear: @escaping () -> Void,
          @ViewBuilder field: @escaping () -> Field) {
         self.init(title: title, isEditing: isEditing, restingAction: restingAction,
                   navigationDisabled: navigationDisabled, titleIdentifier: titleIdentifier,
-                  restingAccessory: restingAccessory, onTitleTap: onTitleTap, onRestingAction: onRestingAction,
+                  onTitleTap: onTitleTap, onRestingAction: onRestingAction,
                   onExitEditing: onExitEditing, onClear: onClear, field: field, below: { EmptyView() })
     }
 }

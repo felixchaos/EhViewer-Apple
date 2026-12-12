@@ -1,0 +1,180 @@
+import XCTest
+
+/// GalleryListScene and EhTopListScene behaviours ported from Android, on synthetic fixtures.
+final class GalleryListAndroidParityUITests: XCTestCase {
+    /// SearchLayout SEARCH_MODE_IMAGE: 图片搜索 swaps the panel for ImageSearchLayout; without a
+    /// picture 请先选择图片 keeps it open; with one the upload carries the checked options.
+    @MainActor func testImageSearchUploadsPickedImageWithOptions() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_IMAGE_SEARCH": "1"])
+        app.openListSearchPanel()
+        let toggle = app.topScene.buttons["search-image-toggle"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
+        toggle.tap()
+        XCTAssertTrue(app.topScene.descendants(matching: .any)["image-search-title"].firstMatch
+            .waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(toggle.label, "关键字搜索")
+        app.runListSearch()
+        XCTAssertTrue(app.waitForToast("请先选择图片"), app.debugDescription)
+        XCTAssertTrue(app.topScene.descendants(matching: .any)["search-layout"].firstMatch.exists)
+
+        let similar = app.topScene.buttons["image-search-uss"].firstMatch
+        XCTAssertTrue(similar.isSelected, "使用相似搜索 is checked by default.")
+        app.topScene.buttons["image-search-select"].firstMatch.tap()
+        XCTAssertTrue(app.topScene.descendants(matching: .any)["image-search-preview"].firstMatch
+            .waitForExistence(timeout: 5), app.debugDescription)
+        app.topScene.buttons["image-search-osc"].firstMatch.tap()
+        app.runListSearch()
+        XCTAssertTrue(app.topScene.staticTexts["Image match uss=1 osc=1 se=0 jpeg=1"].firstMatch
+            .waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(app.topScene.buttons["search-bar-title"].firstMatch.label, "搜索")
+    }
+
+    /// showAddQuickSearchDialog: an image search cannot become a bookmark.
+    @MainActor func testImageSearchCannotBeBookmarked() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_IMAGE_SEARCH": "1"])
+        app.openListSearchPanel()
+        app.topScene.buttons["search-image-toggle"].firstMatch.tap()
+        let select = app.topScene.buttons["image-search-select"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        select.tap()
+        app.runListSearch()
+        XCTAssertTrue(app.topScene.staticTexts["Image match uss=1 osc=0 se=0 jpeg=1"].firstMatch
+            .waitForExistence(timeout: 8), app.debugDescription)
+        app.openListRightDrawer()
+        let add = app.buttons["quick-search-save-current"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 6), app.debugDescription)
+        add.tap()
+        XCTAssertTrue(app.waitForToast("无法添加图片搜索为书签"), app.debugDescription)
+    }
+
+    /// GalleryListScene.onTagClick: a tag from a row's item dialog rewrites this list in place
+    /// (ListUrlBuilder.set(tag), MODE_TAG); no new scene is pushed.
+    @MainActor func testRowTagRewritesTheListInPlace() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_IMAGE_SEARCH": "1"])
+        app.openListSearchPanel()
+        app.topScene.buttons["search-image-toggle"].firstMatch.tap()
+        let select = app.topScene.buttons["image-search-select"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        select.tap()
+        app.runListSearch()
+        let row = app.topScene.staticTexts["Image match uss=1 osc=0 se=0 jpeg=1"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+        row.press(forDuration: 0.9)
+        let chip = app.buttons["image match artist"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), app.debugDescription)
+        chip.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.topScene.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8),
+                      app.debugDescription)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].firstMatch.exists, "The tag must not push a new list.")
+    }
+
+    /// Settings.getQuickSearchTip: 读我 comes before the name dialog; a checked 知道了 stops it.
+    @MainActor func testQuickSearchTipPrecedesNameDialogUntilAcknowledged() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_QUICK_SEARCH_TIP": "1"])
+        app.searchList("tipkeyword")
+        app.openListRightDrawer()
+        let add = app.buttons["quick-search-save-current"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 6), app.debugDescription)
+        add.tap()
+        XCTAssertTrue(app.staticTexts["画廊列表的状态将被保存为书签。如果你想保存搜索面板的状态，请先执行搜索。"].firstMatch
+            .waitForExistence(timeout: 5), app.debugDescription)
+        let check = app.buttons["quick-search-tip-check"].firstMatch
+        XCTAssertFalse(check.isSelected)
+        check.tap()
+        app.buttons["quick-search-tip-confirm"].firstMatch.tap()
+        let nameField = app.textFields.firstMatch
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5), "确定 goes on to the name dialog.")
+        app.tapOutsideDialog()
+        XCTAssertTrue(nameField.waitForNonExistence(timeout: 5))
+        add.tap()
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["quick-search-tip-confirm"].firstMatch.exists, "知道了 was remembered.")
+    }
+
+    /// guideQuickSearch: the list's first run shows 书签栏; 知道了 opens the right drawer.
+    @MainActor func testQuickSearchGuideOpensRightDrawer() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_QUICK_SEARCH_GUIDE": "1"])
+        XCTAssertTrue(app.staticTexts["从右侧滑动打开书签栏面板"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        let dismiss = app.buttons["quick-search-guide-got-it"].firstMatch
+        XCTAssertTrue(dismiss.exists, app.debugDescription)
+        dismiss.tap()
+        XCTAssertTrue(app.buttons["quick-search-save-current"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_QUICK_SEARCH_GUIDE")
+    }
+
+    /// EhTopListScene: the spinner picks one of seven lists; each shows 昨天 … 有史以来; only the
+    /// gallery list's period titles open a list, and another list's entry is an uploader search.
+    @MainActor func testTopListTypeSpinnerSwitchesListsAndOpensUploaderSearch() {
+        continueAfterFailure = false
+        let app = launch([:])
+        app.openDrawerDestination("toplist")
+        let spinner = app.topScene.buttons["top-list-type"].firstMatch
+        XCTAssertTrue(spinner.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(spinner.label, "画廊 排行榜")
+        XCTAssertTrue(app.topScene.staticTexts["L0 Yesterday #1"].firstMatch.waitForExistence(timeout: 5))
+        let titles = ["top-list-period-15", "top-list-period-13", "top-list-period-12", "top-list-period-11"]
+            .map { app.topScene.buttons[$0].firstMatch }
+        XCTAssertTrue(titles.allSatisfy(\.exists), app.debugDescription)
+        XCTAssertEqual(titles.map(\.label), ["昨天", "过去一个月", "过去一年", "有史以来"])
+        XCTAssertLessThan(titles[0].frame.minY, titles[1].frame.minY)
+
+        spinner.tap()
+        let uploader = app.staticTexts["上传 排行榜"].firstMatch
+        XCTAssertTrue(uploader.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["等级&审核 排行榜"].firstMatch.exists)
+        uploader.tap()
+        XCTAssertTrue(app.topScene.staticTexts["L1 Yesterday #1"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(spinner.label, "上传 排行榜")
+        XCTAssertFalse(app.topScene.buttons["top-list-period-15"].firstMatch.exists)
+        XCTAssertTrue(app.topScene.staticTexts["昨天"].firstMatch.exists)
+
+        app.topScene.buttons["top-list-entry-0"].firstMatch.tap()
+        let title = app.topScene.staticTexts["L1 Yesterday #1"].firstMatch
+        XCTAssertTrue(app.topScene.buttons["scene-back"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// onBackPressed: an expanded FAB column collapses before anything else.
+    @MainActor func testBackCollapsesExpandedFab() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        let app = launch([:])
+        let primary = app.topScene.buttons["fab-primary"].firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 8))
+        primary.tap()
+        let collapsed = NSPredicate(format: "label == %@", "收起操作")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: collapsed, object: primary)], timeout: 3),
+                       .completed)
+        // The edge swipe is the shell's Back.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 220, dy: 0)),
+                    withVelocity: .fast, thenHoldForDuration: 0.1)
+        let open = NSPredicate(format: "label == %@", "更多操作")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: open, object: primary)], timeout: 3),
+                       .completed, app.debugDescription)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    @MainActor private func launch(_ environment: [String: String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
+        for (key, value) in environment { app.launchEnvironment[key] = value }
+        app.launchArguments += ["-list_mode", "2"]
+        app.launch()
+        XCTAssertTrue(app.topScene.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8)
+                      || app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Synthetic Gallery"))
+                          .firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        return app
+    }
+}

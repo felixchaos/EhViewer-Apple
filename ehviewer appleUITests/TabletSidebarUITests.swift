@@ -1524,7 +1524,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(app.topScene.staticTexts["Synthetic history tag result"].firstMatch.exists)
         XCTAssertTrue(workspaceBack.isHittable)
         try selectDrawerDestination("toplist", in: app)
-        XCTAssertTrue(app.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.topScene.buttons["top-list-type"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(workspaceBack.exists)
         XCTAssertFalse(tags.exists)
         #else

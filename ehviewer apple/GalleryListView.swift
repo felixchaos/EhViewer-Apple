@@ -24,7 +24,6 @@ struct GalleryListView: View {
 
     @Environment(\.ehBrowseOriginIsCurrent) private var browseOriginIsCurrent
     @Environment(\.ehBrowsePageVisible) private var browsePageVisible
-    @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     #if os(macOS)
     @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
@@ -140,8 +139,6 @@ struct GalleryListView: View {
     /// 顶部横向切页的选中项。非 nil 时在搜索栏下方渲染「首页/订阅/热门/排行」切页条。
     /// 只有作为浏览容器的根列表才传入；标签列表、搜索结果等推入的列表不显示切页条。
     private var browseSource: Binding<BrowseSource>?
-    /// 排行榜的时间范围（toplist.php 的 tl 参数）。非排行榜模式为 nil。
-    private var toplistPeriod: Binding<Int>?
     /// 提交搜索时交给父容器处理（切到独立的搜索页），而不是就地把
     /// 当前数据源变成搜索结果。只有浏览容器会传它。
     private var onSearchSubmit: ((GalleryBrowseSearch) -> Void)?
@@ -150,17 +147,6 @@ struct GalleryListView: View {
     /// Retain the independently applied saved options when editing its query.
     private var initialSavedSearch: GalleryBrowseSearch?
     private var detailSearchTitle: String?
-
-    static let toplistPeriods: [(tl: Int, title: String)] = [
-        (15, "有史以来"), (13, "过去一年"), (12, "过去一个月"), (11, "昨天"),
-    ]
-
-    /// EhTopListScene's `top_list_spinner`, a `spinnerMode="dialog"` Spinner.
-    private static func toplistPeriodSpinner(_ period: Binding<Int>) -> some View {
-        EhSpinner(options: toplistPeriods.map { (value: $0.tl, title: $0.title) }, selection: period,
-                  identifier: "toplist-period-menu", font: .system(size: 14, weight: .medium),
-                  dialogTitle: "排行时间")
-    }
 
     private var selectionBinding: Binding<GalleryInfo?> {
         let underlying = externalSelection ?? $selectedGallery
@@ -189,12 +175,11 @@ struct GalleryListView: View {
     }
 
     /// 浏览容器的根列表 — 在搜索栏下方带出顶部切页条
-    init(mode: ListMode, browseSource: Binding<BrowseSource>, toplistPeriod: Binding<Int>? = nil,
+    init(mode: ListMode, browseSource: Binding<BrowseSource>,
          initialBrowseSearch: GalleryBrowseSearch? = nil,
          onSearchSubmit: ((GalleryBrowseSearch) -> Void)? = nil,
          onSearchReplay: ((GalleryBrowseSearch) -> Void)? = nil,
          onRequestDirectRead: ((GalleryInfo) -> Void)? = nil) {
-        self.toplistPeriod = toplistPeriod
         self.onSearchSubmit = onSearchSubmit
         self.onRequestDirectRead = onRequestDirectRead
         self.onSearchReplay = onSearchReplay
@@ -280,10 +265,15 @@ struct GalleryListView: View {
 
     // A subscription chosen in the drawer replaces this scene's request.
     @State private var drawerTag: String?
+    /// An image search applied from this list's panel (MODE_IMAGE_SEARCH) replaces its request.
+    @State private var imageSearch: ImageSearchQuery?
+    /// Settings.getGuideQuickSearch: the right drawer's first-run guide.
+    @AppStorage("guide_quick_search") private var showsQuickSearchGuide = true
 
     /// 当前实际运行模式 — 如果搜索框有内容，则为搜索模式
     /// 但收藏夹模式下搜索应保持在收藏夹内 (对齐 Android: 收藏夹搜索只搜收藏内容)
     private var effectiveMode: ListMode {
+        if let imageSearch { return .imageSearch(imageSearch) }
         if let drawerTag { return .tag(keyword: drawerTag) }
         if let workspaceRoute {
             return workspaceRoute.request(extra: viewModel.searchText, filters: viewModel.appliedFilters).source
@@ -619,6 +609,7 @@ struct GalleryListView: View {
         case .search(let kw): return "搜索: \(kw)"
         case .tag: return "标签搜索"  // 对齐 Android: 标签关键字显示在搜索框而非标题
         case .favorites: return "收藏"
+        case .imageSearch: return "搜索"
         }
     }
 
@@ -1088,10 +1079,29 @@ struct GalleryListView: View {
             .onChange(of: browsePageVisible) { _, visible in
                 if !visible { isSearchFocused = false }
             }
-            // onBackPressed: SEARCH_SHOW_LIST returns to SEARCH, the other search states to NORMAL.
-            .ehWorkspaceLocalBack(isSearchFocused && browsePageVisible)
+            // guideQuickSearch: once per install; 知道了 opens the right drawer.
+            .ehWindowOverlay(isPresented: showsQuickSearchGuide && browsePageVisible && workspaceIsActive) {
+                EhShowcaseGuide(title: "书签栏", text: "从右侧滑动打开书签栏面板", identifier: "quick-search-guide") {
+                    showsQuickSearchGuide = false
+                    showQuickSearch = true
+                }
+            }
+            // onBackPressed: an expanded FAB column collapses; with the multi-tag filter on, the
+            // last collected tag is dropped; then SEARCH_SHOW_LIST returns to SEARCH and the
+            // other search states to NORMAL.
+            .ehWorkspaceLocalBack(handlesLocalBack && browsePageVisible)
             .onChange(of: workspaceBackRequest) { _, _ in
-                guard workspaceIsActive, browsePageVisible, isSearchFocused else { return }
+                guard workspaceIsActive, browsePageVisible else { return }
+                if isFabExpanded {
+                    isFabExpanded = false
+                    return
+                }
+                if tagFilterOpen && tagFilterKeys.count > 1 {
+                    tagFilterKeys.removeLast()
+                    submitSearch(tagFilterKeys.joined(separator: "  "), fullSite: true, recordsHistory: false)
+                    return
+                }
+                guard isSearchFocused else { return }
                 if searchPanelShown && searchFieldHasFocus {
                     searchFieldHasFocus = false
                 } else {
@@ -1099,6 +1109,10 @@ struct GalleryListView: View {
                 }
             }
         }
+    }
+
+    private var handlesLocalBack: Bool {
+        isSearchFocused || isFabExpanded || (tagFilterOpen && tagFilterKeys.count > 1)
     }
 
     /// ViewTransition between the list (0) and the SearchLayout (1). The list stays mounted
@@ -1113,8 +1127,7 @@ struct GalleryListView: View {
                 .accessibilityHidden(showsPanel)
                 .ehSuspendTabBarDriver(showsPanel)
             if showsPanel {
-                SearchLayout(state: searchPanelDraftBinding, onImageSearch: showImageSearchUnavailable,
-                             onTagSelector: { showTagSelector = true })
+                SearchLayout(state: searchPanelDraftBinding, onTagSelector: { showTagSelector = true })
             }
         }
     }
@@ -1128,11 +1141,14 @@ struct GalleryListView: View {
     /// The SearchBar title (GalleryListScene.getSuitableTitleForUrlBuilder).
     private var sceneTitle: String {
         if let detailSearchTitle { return detailSearchTitle }
+        // getSuitableTitleForUrlBuilder has no title for MODE_IMAGE_SEARCH: R.string.search.
+        if case .imageSearch = effectiveMode { return "搜索" }
         if let workspaceRoute { return workspaceRoute.tags.joined(separator: " ") }
         var filters = viewModel.appliedFilters
         let keyword: String
         switch mode {
         case .toplist: return "排行"
+        case .imageSearch: return "搜索"
         case .favorites: return navigationTitle
         case .subscription:
             filters.mode = .subscription
@@ -1155,7 +1171,6 @@ struct GalleryListView: View {
             title: sceneTitle,
             isEditing: isSearchFocused,
             navigationDisabled: selectionBindings?.isSelecting.wrappedValue == true,
-            restingAccessory: toplistPeriodAccessory,
             onTitleTap: {
                 guard browsePageVisible && workspaceIsActive else { return }
                 isFabExpanded = false
@@ -1256,11 +1271,6 @@ struct GalleryListView: View {
         }
     }
 
-    private var toplistPeriodAccessory: AnyView? {
-        guard let toplistPeriod else { return nil }
-        return AnyView(Self.toplistPeriodSpinner(toplistPeriod).frame(minHeight: 44))
-    }
-
     /// Android hides the primary FAB while searching (GalleryListScene.selectActionFab).
     private var showsListFab: Bool {
         !isSearchFocused && selectionBindings?.isSelecting.wrappedValue != true
@@ -1271,7 +1281,9 @@ struct GalleryListView: View {
     /// go to and random do nothing when they cannot act, as on Android.
     private var listFabItems: [EhFabItem] {
         let isToplist: Bool = { if case .toplist = mode { return true }; return false }()
+        // An image search's pages come only from its cursor; a page jump would upload again.
         let canGoTo = !viewModel.galleries.isEmpty && !isToplist
+            && !(isImageSearch && viewModel.totalPages > 0)
         return [
             EhFabItem(id: "tag-filter", drawable: tagFilterDrawable,
                       label: tagFilterOpen ? "关闭多标签搜索" : "开启多标签搜索") {
@@ -1347,9 +1359,6 @@ struct GalleryListView: View {
                 onClear: { clearSearchField() },
                 onCancel: { restoreAppliedSearchField() }
             )
-            if let toplistPeriod, !isSearchFocused {
-                Self.toplistPeriodSpinner(toplistPeriod).frame(minHeight: 44)
-            }
             if browseSource != nil || usesBrowseRowNavigation, !isSearchFocused {
                 Button {
                     openSearchPanel()
@@ -1450,7 +1459,13 @@ struct GalleryListView: View {
     /// 标签在列表里一直只是装饰，看到感兴趣的还得自己回搜索框打一遍。
     /// 快速搜索。在浏览容器里同样要切到搜索页，
     /// 而不是把当前这一页原地变成搜索结果。
+    private var isImageSearch: Bool {
+        if case .imageSearch = effectiveMode { return true }
+        return false
+    }
+
     private var currentQuickSearchRecord: QuickSearchRecord? {
+        if isImageSearch { return nil }
         if drawerTag != nil { return nil } // Tag routes are not representable in saved-search snapshots yet.
         if onSearchSubmit != nil {
             return initialSavedSearch.flatMap(BrowseQuickSearchSnapshot.save)
@@ -1467,6 +1482,7 @@ struct GalleryListView: View {
         case .legacy(let saved), .snapshot(let saved): preset = saved
         }
         isSearchFocused = false
+        imageSearch = nil
         defer { followAppliedSearchMode() }
         if workspaceRoute != nil {
             let filters = preset.hasSavedFilters ? preset.initialFilters : viewModel.appliedFilters
@@ -1500,14 +1516,26 @@ struct GalleryListView: View {
             let parts = tag.components(separatedBy: ":")
             let key = parts.count == 2 ? parts[1] : parts[0]
             if !tagFilterKeys.contains(key) { tagFilterKeys.append(key) }
-            submitSearch(tagFilterKeys.joined(separator: "  "), fullSite: true)
+            // onTagClick never goes through SearchBar.applySearch, so it writes no history.
+            submitSearch(tagFilterKeys.joined(separator: "  "), fullSite: true, recordsHistory: false)
             return
         }
-        guard let workspaceNavigation else { return }
+        applyTag(tag)
+    }
+
+    /// GalleryListScene.onTagClick, for a row's tag and a subscription in the drawer alike:
+    /// the list itself turns into the tag's list (ListUrlBuilder.set(tag), MODE_TAG) and the
+    /// search state returns to NORMAL; no new scene opens.
+    private func applyTag(_ tag: String) {
+        imageSearch = nil
+        drawerTag = tag
+        standalonePreset = nil
+        advancedSearch = .init()
         isSearchFocused = false
         restoreAppliedSearchField()
-        // The same gallery list a detail's tag opens.
-        workspaceNavigation.open(TagWorkspaceOrigin.browse.selecting(tag))
+        viewModel.applyDrawerTag(tag)
+        followAppliedSearchMode()
+        showQuickSearch = false
     }
 
     static func exactTagQuery(for tag: String) -> String {
@@ -1560,6 +1588,10 @@ struct GalleryListView: View {
     /// (SearchLayout.formatListUrlBuilder), then the scene returns to NORMAL.
     private func applySearchPanel() {
         let draft = searchPanelDraft ?? searchPanelSeed
+        if draft.showsImageSearch {
+            applyImageSearch(draft)
+            return
+        }
         let query = ListUrlBuilder.sanitizeKeyword(viewModel.queryDraft.submittedQuery)
         let search = GalleryBrowseSearch(query: query, applying: draft.appliedListFilters)
         defer { followAppliedSearchMode() }
@@ -1573,9 +1605,31 @@ struct GalleryListView: View {
             onSearchSubmit(search)
         } else {
             drawerTag = nil
+            imageSearch = nil
             standalonePreset = nil
             advancedSearch = draft
             viewModel.performSearch(query: query, filters: search.initialFilters)
+        }
+    }
+
+    /// SearchLayout SEARCH_MODE_IMAGE: ImageSearchLayout.formatListUrlBuilder needs a picked
+    /// image (请先选择图片 keeps the panel open), then the list runs MODE_IMAGE_SEARCH.
+    private func applyImageSearch(_ draft: AdvancedSearchState) {
+        guard let query = draft.imageSearchQuery else {
+            EhToast.info("请先选择图片")
+            return
+        }
+        searchPanelShown = false
+        isSearchFocused = false
+        if let onSearchSubmit {
+            restoreAppliedSearchField()
+            onSearchSubmit(GalleryBrowseSearch(imageSearch: query))
+        } else {
+            drawerTag = nil
+            standalonePreset = nil
+            advancedSearch = draft
+            imageSearch = query
+            viewModel.performImageSearch(query)
         }
     }
 
@@ -1588,13 +1642,6 @@ struct GalleryListView: View {
         } else {
             tags.forEach(pickSearchTag)
         }
-    }
-
-    /// Android switches the panel to ImageSearchLayout (pick an image, similarity / cover-only /
-    /// expunged options). iOS has no image search from a picked file yet, only from a gallery's
-    /// cover in detail.
-    private func showImageSearchUnavailable() {
-        EhToast.info("iOS 版暂不支持图片搜索")
     }
 
     private var searchPresentations: SearchPresentations<AnyView> {
@@ -1612,8 +1659,7 @@ struct GalleryListView: View {
     /// macOS has no SearchBar card to search in place, so the panel is a sheet there.
     private var macSearchPanel: some View {
         NavigationStack {
-            SearchLayout(state: searchPanelDraftBinding, onImageSearch: showImageSearchUnavailable,
-                         onTagSelector: { showTagSelector = true })
+            SearchLayout(state: searchPanelDraftBinding, onTagSelector: { showTagSelector = true })
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { searchPanelShown = false }
@@ -1652,10 +1698,11 @@ struct GalleryListView: View {
         submitSearch(viewModel.queryDraft.submittedQuery)
     }
 
-    private func submitSearch(_ query: String, fullSite: Bool = false) {
+    private func submitSearch(_ query: String, fullSite: Bool = false, recordsHistory: Bool = true) {
         isSearchFocused = false
+        imageSearch = nil
         defer { followAppliedSearchMode() }
-        viewModel.addSearchToHistory(query)
+        if recordsHistory { viewModel.addSearchToHistory(query) }
         if workspaceRoute != nil {
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: viewModel.appliedFilters))
         } else if let onSearchSubmit {
@@ -1673,7 +1720,10 @@ struct GalleryListView: View {
         } else {
             drawerTag = nil
             standalonePreset = nil
-            viewModel.performSearch(query: query, filters: advancedSearch.appliedListFilters)
+            // onApplySearch outside the panel resets the request: only MODE_SUBSCRIPTION survives.
+            let keepsSubscription = searchesSubscriptions || viewModel.appliedFilters.mode == .subscription
+            viewModel.performSearch(query: query, filters: keepsSubscription ? .subscriptionSearch : .init(),
+                                    recordsHistory: recordsHistory)
         }
     }
 
@@ -1690,15 +1740,8 @@ struct GalleryListView: View {
             allowsSubscriptions: supportsDrawerSubscriptions,
             selectedSearch: $selectedQuickSearch,
             currentSearch: currentQuickSearchRecord,
-            onTag: { tag in
-                drawerTag = tag
-                standalonePreset = nil
-                advancedSearch = .init()
-                isSearchFocused = false
-                viewModel.applyDrawerTag(tag)
-                followAppliedSearchMode()
-                showQuickSearch = false
-            },
+            isImageSearch: isImageSearch,
+            onTag: applyTag,
             onDismiss: { showQuickSearch = false }
         )
     }
@@ -1884,7 +1927,7 @@ struct GalleryListView: View {
     /// ContentLayout's error tip: the readable error under `big_sad_pandroid`; a tap retries.
     private var errorView: some View {
         EhTip(text: viewModel.errorMessage ?? "奇怪的错误") {
-            viewModel.loadGalleries(mode: effectiveMode)
+            viewModel.refresh(mode: effectiveMode)
         }
     }
 }
@@ -2378,6 +2421,15 @@ class GalleryListViewModel {
         return try await EhAPI.shared.getGalleryList(url: url)
     }
 
+    private func fetchImageSearch(_ query: ImageSearchQuery) async throws -> GalleryListResult {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.enabled { return try await EhOfflineUIFixture.imageSearchResponse(query) }
+        #endif
+        return try await EhAPI.shared.imageSearch(
+            imageData: query.imageData, filename: query.filename, useSimilarity: query.useSimilarity,
+            onlyCovers: query.onlyCovers, searchExpunged: query.showExpunged)
+    }
+
     var isLoading = false
     var errorMessage: String?
     /// The site said this account watches no tags (GalleryListParser), which picks
@@ -2504,9 +2556,9 @@ class GalleryListViewModel {
         await execute(firstPagePlan(mode: mode, clearRows: false))
     }
 
-    func performSearch(query: String, filters: GalleryListRequest.Filters) {
+    func performSearch(query: String, filters: GalleryListRequest.Filters, recordsHistory: Bool = true) {
         let query = ListUrlBuilder.sanitizeKeyword(query)
-        if !query.isEmpty { addSearchToHistory(query) }
+        if recordsHistory && !query.isEmpty { addSearchToHistory(query) }
         let source: GalleryListRequest.Source = query.isEmpty ? .home : .search(keyword: query)
         replaceList(source: source, query: query, filters: filters)
     }
@@ -2516,6 +2568,11 @@ class GalleryListViewModel {
         let source = workspaceRoute?.request(extra: preset.query, filters: preset.initialFilters).source
             ?? GalleryListRequest.Source.search(keyword: preset.query)
         return replaceList(source: source, query: preset.query, filters: preset.initialFilters)
+    }
+
+    /// MODE_IMAGE_SEARCH: the first page uploads the image; later pages follow its cursor.
+    func performImageSearch(_ query: ImageSearchQuery) {
+        replaceList(source: .imageSearch(query), query: "", filters: .init())
     }
 
     func applyDrawerTag(_ tag: String) {
@@ -2554,6 +2611,14 @@ class GalleryListViewModel {
         let descriptor = listRequestDescriptor(for: mode)
         let href: String?
         if case .toplist = mode { href = nextHref.flatMap(EhURL.topListNavigationUrl) }
+        else if case .imageSearch = mode {
+            href = nextHref.flatMap { EhURL.imageSearchNavigationURL($0, site: AppSettings.shared.gallerySite) }?
+                .absoluteString
+            guard href != nil else {
+                hasMore = false
+                return
+            }
+        }
         else { href = nextHref }
 
         let nextPage = currentPage + 1
@@ -2706,8 +2771,12 @@ class GalleryListViewModel {
         }
         let query = searchText
         let filters = currentFilters
-        let scopedURL = workspaceRoute?.preservingScope(of: url, extra: query, filters: filters,
+        // An image search's upload URL is not a list URL a workspace could rescope.
+        let scopedURL: String
+        if case .imageSearch = source { scopedURL = url } else {
+            scopedURL = workspaceRoute?.preservingScope(of: url, extra: query, filters: filters,
                                                         site: AppSettings.shared.gallerySite) ?? url
+        }
         return ListPlan(epoch: listEpoch, source: source, writes: writes, cursor: cursor, scopedURL: scopedURL,
                         query: query, filters: filters, account: GalleryActionService.shared.cloudFavoriteContext,
                         cacheKey: cacheKey, markFavoriteSync: markFavoriteSync)
@@ -2717,7 +2786,12 @@ class GalleryListViewModel {
         guard plan.epoch == listEpoch else { return }
         do {
             try checkListCancellation(plan)
-            let result = try await fetchListResponse(plan.scopedURL)
+            let result: GalleryListResult
+            if case .imageSearch(let query) = plan.source, plan.scopedURL.contains("image_lookup.php") {
+                result = try await fetchImageSearch(query)
+            } else {
+                result = try await fetchListResponse(plan.scopedURL)
+            }
             guard plan.epoch == listEpoch else { return }
             try checkListCancellation(plan)
             publish(result, from: plan)
@@ -2725,7 +2799,13 @@ class GalleryListViewModel {
             guard plan.epoch == listEpoch else { return }
             isLoading = false
             guard !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
-            errorMessage = EhError.localizedMessage(for: error)
+            let message = EhError.localizedMessage(for: error)
+            // ContentLayout.onGetException: with rows shown the error is a toast and the rows stay.
+            if hasLoadedGalleries {
+                EhToast.failure(message)
+            } else {
+                errorMessage = message
+            }
         }
     }
 
@@ -2765,7 +2845,8 @@ class GalleryListViewModel {
     }
 
     private func listRequestDescriptor(for mode: GalleryListRequest.Source) -> GalleryListRequest {
-        workspaceRoute?.request(extra: searchText, filters: currentFilters)
+        if case .imageSearch = mode { return .init(source: mode) }
+        return workspaceRoute?.request(extra: searchText, filters: currentFilters)
             ?? .init(source: mode, filters: currentFilters, favoriteKeyword: favSearchKeyword)
     }
 }

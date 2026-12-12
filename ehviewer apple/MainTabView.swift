@@ -880,7 +880,7 @@ private struct MainTabWorkspace: View {
         case .popular:
             GalleryListView(mode: .popular, selection: selection, selectedOrigin: selectOrigin)
         case .toplist:
-            GalleryListView(mode: .toplist(period: 15), selection: selection, selectedOrigin: selectOrigin)
+            TopListScene()
         case .favorites:
             FavoritesView(selection: selection, selectedOrigin: selectOrigin)
         case .downloads:

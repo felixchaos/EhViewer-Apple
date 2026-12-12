@@ -6,10 +6,12 @@
 //  the search panel a gallery list shows in place of its rows while the SearchBar is in
 //  its search state. Cards for 普通搜索 (search_normal.xml) and, with the switch on,
 //  高级选项 (widget_advance_search_table.xml), then the 图片搜索 | 标签检索 row
-//  (search_action.xml). The search itself runs from the scene's search FAB.
+//  (search_action.xml). 图片搜索 swaps the cards for ImageSearchLayout (search_image.xml)
+//  and turns into 关键字搜索. The search itself runs from the scene's search FAB.
 //
 
 import SwiftUI
+import PhotosUI
 import EhModels
 
 /// widget_category_table.xml: five rows of two, labels not translated (strings.xml).
@@ -23,13 +25,13 @@ private let categoryGrid: [[(category: EhCategory, name: String)]] = [
 
 struct SearchLayout: View {
     @Binding var state: AdvancedSearchState
-    /// search_image_toggle: switches the panel to image search.
-    var onImageSearch: () -> Void
     /// tv_tag_search_entrance: opens TagSelectorActivity.
     var onTagSelector: () -> Void
 
     @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var showsHelp = false
+    @State private var pickerItem: PhotosPickerItem?
+    @Environment(\.displayScale) private var displayScale
     private enum PageField: Hashable { case from, to }
     @FocusState private var focusedField: PageField?
 
@@ -42,8 +44,12 @@ struct SearchLayout: View {
         ScrollView {
             // search_layout_interval between items, search_layout_margin_h/v around them.
             VStack(spacing: windowMetrics.searchLayoutInterval) {
-                normalCard
-                if state.enableAdvance { advanceCard }
+                if state.showsImageSearch {
+                    imageCard
+                } else {
+                    normalCard
+                    if state.enableAdvance { advanceCard }
+                }
                 actionRow
             }
             .padding(.horizontal, marginH)
@@ -62,7 +68,7 @@ struct SearchLayout: View {
         }
     }
 
-    private static let searchTip = "一般搜索：就是搜索。\n\n订阅搜索：在订阅中搜索。\n\n指定上传者：列出该上传者上传的画廊。其他选项会被忽略。\n\n指定标签：列出含有该标签的画廊。其他选项会被忽略。"
+    private static let searchTip = "一般搜索：就是搜索。\n\n订阅搜素：在订阅中搜索。\n\n指定上传者：列出该上传者上传的画廊。其他选项会被忽略。\n\n指定标签：列出含有该标签的画廊。其他选项会被忽略。"
 
     // MARK: - Cards (search_category.xml)
 
@@ -325,11 +331,87 @@ struct SearchLayout: View {
         .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
     }
 
+    // MARK: - Image search (widget_image_search.xml)
+
+    /// ImageSearchLayout: the picked image's preview (gone until one is picked, at most
+    /// `image_search_max_size`), 选择图片, then the three option check boxes in two columns,
+    /// `keyline_margin` apart.
+    private var imageCard: some View {
+        card("图片搜索", titleIdentifier: "image-search-title") {
+            VStack(spacing: 16) {
+                if let picked = state.pickedImage {
+                    Image(decorative: picked.preview, scale: displayScale)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 240, maxHeight: 240)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement()
+                        .accessibilityLabel("已选择的图片")
+                        .accessibilityIdentifier("image-search-preview")
+                }
+                selectImageButton
+                VStack(spacing: 0) {
+                    advRow {
+                        advCheck("使用相似搜索", isOn: $state.imageUseSimilarity)
+                            .accessibilityIdentifier("image-search-uss")
+                        advCheck("只搜索封面", isOn: $state.imageOnlyCovers)
+                            .accessibilityIdentifier("image-search-osc")
+                    }
+                    advRow {
+                        advCheck("显示被删除的画廊", isOn: $state.imageShowExpunged)
+                            .accessibilityIdentifier("image-search-se")
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                    }
+                }
+            }
+        }
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            pickerItem = nil
+            Task {
+                guard let raw = try? await item.loadTransferable(type: Data.self) else { return }
+                let picked = await Task.detached(priority: .userInitiated) { PickedSearchImage.prepare(raw) }.value
+                if let picked { state.pickedImage = picked }
+            }
+        }
+    }
+
+    /// select_image: a `buttonBarButtonStyle` button, the accent text with no frame. It opens
+    /// the system photo picker (Android: ACTION_GET_CONTENT image/*).
+    @ViewBuilder
+    private var selectImageButton: some View {
+        let label = Text("选择图片")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(EhColor.accent)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 64, minHeight: 48)
+            .contentShape(Rectangle())
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.imageSearchFixture {
+            // UI tests cannot drive the system picker: the fixture picks a synthetic image.
+            Button { state.pickedImage = EhOfflineUIFixture.imageSearchPick() } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("image-search-select")
+        } else {
+            PhotosPicker(selection: $pickerItem, matching: .images) { label }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("image-search-select")
+        }
+        #else
+        PhotosPicker(selection: $pickerItem, matching: .images) { label }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("image-search-select")
+        #endif
+    }
+
     // MARK: - Action row (search_action.xml)
 
     private var actionRow: some View {
         HStack(spacing: 0) {
-            actionText("图片搜索", identifier: "search-image-toggle", action: onImageSearch)
+            // search_image_toggle: 图片搜索 in keyword mode, 关键字搜索 in image mode.
+            actionText(state.showsImageSearch ? "关键字搜索" : "图片搜索", identifier: "search-image-toggle") {
+                state.showsImageSearch.toggle()
+            }
             // A 1dp × 24dp divider between the two actions.
             Rectangle()
                 .fill(EhColor.divider)

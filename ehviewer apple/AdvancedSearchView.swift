@@ -7,6 +7,8 @@
 //
 
 import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
 import EhModels
 import EhSettings
 import EhParser
@@ -64,6 +66,23 @@ struct AdvancedSearchState {
     var enablePageRange = false
     var pageFrom = ""
     var pageTo = ""
+
+    /// SearchLayout.mSearchMode: SEARCH_MODE_IMAGE shows ImageSearchLayout instead of the
+    /// keyword cards; 图片搜索 / 关键字搜索 toggles it.
+    var showsImageSearch = false
+    /// ImageSearchLayout's picked image: the bytes uploaded as `sfile`, and its preview.
+    var pickedImage: PickedSearchImage?
+    var imageUseSimilarity = true
+    var imageOnlyCovers = false
+    var imageShowExpunged = false
+
+    /// ImageSearchLayout.formatListUrlBuilder; nil until an image is picked (请先选择图片).
+    var imageSearchQuery: ImageSearchQuery? {
+        pickedImage.map {
+            ImageSearchQuery(imageData: $0.data, filename: $0.filename, useSimilarity: imageUseSimilarity,
+                             onlyCovers: imageOnlyCovers, showExpunged: imageShowExpunged)
+        }
+    }
 
     var isEnabled: Bool { enableAdvance }
 
@@ -338,5 +357,38 @@ struct GallerySearchLinkPage: View {
         } catch {
             if !Task.isCancelled { failed = true }
         }
+    }
+}
+
+/// An image picked for ImageSearchLayout. Like Android, a picked file is uploaded as it is
+/// (JPEG, PNG, GIF); any other format (HEIC from the photo library) is re-encoded as JPEG 90.
+nonisolated struct PickedSearchImage: @unchecked Sendable {
+    let data: Data
+    let filename: String
+    /// `preview`: decoded no larger than `image_search_max_size` needs.
+    let preview: CGImage
+
+    nonisolated static func prepare(_ raw: Data) -> PickedSearchImage? {
+        guard let source = CGImageSourceCreateWithData(raw as CFData, nil),
+              let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 720,
+              ] as CFDictionary) else { return nil }
+        let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
+        if let type, let ext = [UTType.jpeg: "jpg", .png: "png", .gif: "gif"][type] {
+            return PickedSearchImage(data: raw, filename: "image.\(ext)", preview: preview)
+        }
+        guard let full = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 4096,
+              ] as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, full, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return PickedSearchImage(data: output as Data, filename: "image.jpg", preview: preview)
     }
 }
