@@ -156,16 +156,29 @@ extension XCUIApplication {
         XCTAssertTrue(readerMenu.waitForNonExistence(timeout: 3), file: file, line: line)
     }
 
-    /// Scrolls the menu card until `element` can be tapped.
+    /// Scrolls 菜单's rows until `element` can be tapped. In landscape the dialog shows only a
+    /// few rows (IndicatingScrollView), so it may take a dozen drags of half the card.
     func revealInReaderMenu(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<6 where !element.isHittable {
+        // isHittable is true for a row clipped by the scroll view, so compare frames: the row
+        // must sit between the title and the button bar.
+        let title = readerMenu.staticTexts["菜单"].firstMatch
+        let ok = buttons["reader-menu-ok"].firstMatch
+        func reachable() -> Bool {
+            guard element.exists else { return false }
+            if element.identifier == "reader-menu-ok" { return element.isHittable }
+            let row = element.frame
+            let top = title.exists ? title.frame.maxY : readerMenu.frame.minY
+            let bottom = ok.exists ? ok.frame.minY : readerMenu.frame.maxY
+            return row.minY >= top - 1 && row.maxY <= bottom + 1
+        }
+        for _ in 0..<12 where !reachable() {
             let card = readerMenu.frame
             let origin = coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(dx: card.midX - frame.minX, dy: card.minY - frame.minY + card.height * 0.75))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -card.height * 0.4)),
+            let start = origin.withOffset(CGVector(dx: card.midX - frame.minX, dy: card.minY - frame.minY + card.height * 0.68))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -card.height * 0.45)),
                         withVelocity: .slow, thenHoldForDuration: 0.1)
         }
-        XCTAssertTrue(element.isHittable, "\(element) is in the menu.", file: file, line: line)
+        XCTAssertTrue(reachable(), "\(element) is in the menu.", file: file, line: line)
     }
 
     /// A menu switch, by its id: keep-screen-on, show-clock, show-progress, show-battery,
