@@ -1586,65 +1586,31 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Synthetic popular search result"].firstMatch.waitForExistence(timeout: 8))
     }
 
-    @MainActor func testHistoryDetailTagShowsScopedResultAndReturnsToHistory() {
+    /// GalleryDetailScene.onTagClick starts a GalleryListScene for the tag, also for a detail
+    /// opened from History: the online tag search with its SearchBar and drawer button.
+    @MainActor func testHistoryDetailTagOpensGalleryListAndReturnsToHistory() {
         let app = launch(cloud: "empty", launchPage: 5, historyTag: true)
         let historyItem = app.staticTexts["Synthetic tag history item"].firstMatch
         let tag = app.buttons["route fixture"].firstMatch
-        let result = app.staticTexts["Synthetic history tag result"].firstMatch
+        let result = app.topScene.staticTexts["Synthetic history tag result"].firstMatch
 
         XCTAssertTrue(historyItem.waitForExistence(timeout: 8))
         historyItem.tap()
         XCTAssertTrue(tag.waitForExistence(timeout: 8))
         tag.tap()
-        // The matching record is in local history, not a remote lookup.
-        XCTAssertTrue(result.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.topScene.staticTexts["历史"].firstMatch.isHittable)
+        // The fixture serves /tag/artist:route fixture with the matching gallery.
+        XCTAssertTrue(result.waitForExistence(timeout: 8), app.debugDescription)
+        let title = app.topScene.buttons.matching(
+            NSPredicate(format: "identifier == 'search-bar-title' AND label == %@", "artist:route fixture")).firstMatch
+        XCTAssertTrue(title.exists, app.debugDescription)
+        XCTAssertFalse(app.topScene.buttons["history-clear-all"].exists)
+        XCTAssertTrue(app.sceneDrawerButton.exists)
         let workspaceBack = app.sceneBackButton
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8))
         app.popScene()
         XCTAssertTrue(tag.waitForExistence(timeout: 8))
         back(app)
         XCTAssertTrue(historyItem.waitForExistence(timeout: 8))
-    }
-
-    /// A tag on a History detail opens History narrowed to that tag. The tap evicts the
-    /// detail cache; the tapped gallery still stays in the narrowed list.
-    @MainActor func testHistoryTagKeepsTheTappedGalleryAfterDetailCacheEviction() {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
-        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
-        app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1"
-        app.launchEnvironment["EH_FIXTURE_EVICT_TAG_DETAIL"] = "1"
-        app.launch()
-
-        let item = historyCard(900010000008, in: app)
-        XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription)
-        app.tapToPushScene(item)
-        let detailTag = app.topScene.buttons["route fixture"].firstMatch
-        XCTAssertTrue(detailTag.waitForExistence(timeout: 8), app.debugDescription)
-        app.tapToPushScene(detailTag)
-
-        XCTAssertTrue(app.sceneBackButton.waitForExistence(timeout: 8))
-        let other = historyCard(900010000009, in: app)
-        let tapped = historyCard(900010000008, in: app)
-        XCTAssertTrue(other.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(tapped.waitForExistence(timeout: 5), app.debugDescription)
-
-        // A committed write re-emits the live list while detail is still evicted. Swiping a
-        // card left removes it (HistoryScene: REACTION_CAN_SWIPE_LEFT).
-        let y = min(0.3, 30 / other.frame.height)
-        other.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: y))
-            .press(forDuration: 0.03, thenDragTo: other.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: y)))
-        XCTAssertTrue(other.waitForNonExistence(timeout: 6), app.debugDescription)
-        XCTAssertTrue(tapped.exists)
-        app.popScene()
-        XCTAssertTrue(detailTag.waitForExistence(timeout: 8))
-        app.popScene()
-        XCTAssertTrue(historyCard(900010000008, in: app).waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(historyCard(900010000009, in: app).exists, "The removed record is gone from History too.")
     }
 
     /// Picks a 收藏夹 in the right drawer, which opens from the right edge (Android has no

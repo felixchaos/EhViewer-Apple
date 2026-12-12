@@ -876,14 +876,14 @@ struct GalleryDetailView: View {
 
     private func openTag(_ fullTag: String) {
         if let workspaceNavigation {
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.environment["EH_FIXTURE_EVICT_TAG_DETAIL"] == "1" {
-                GalleryCache.shared.removeDetail(gid: gallery.gid)
-            }
-            #endif
             let scope = detailScope
             guard workspaceIsActive, vm.hasCurrentDetail(scope) else { return }
-            if let route = tagRoute {
+            let library = tagRoute?.origin.scope ?? tagOrigin.scope
+            if library == .history || library == .downloads {
+                // GalleryDetailScene.onTagClick always starts a GalleryListScene for the tag:
+                // History and Downloads are Toolbar scenes with no tag search of their own.
+                workspaceNavigation.open(TagWorkspaceOrigin.browse.selecting(fullTag))
+            } else if let route = tagRoute {
                 let source = route.origin.withGallery(gallery, tagGroups: vm.tags, context: scope.session)
                 let resolved = TagWorkspaceRoute(origin: source, tags: route.tags)
                 workspaceNavigation.open(resolved.descending(into: fullTag, extra: tagExtra, filters: tagFilters))

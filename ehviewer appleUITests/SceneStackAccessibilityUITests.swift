@@ -34,18 +34,26 @@ final class SceneStackAccessibilityUITests: XCTestCase {
         let tag = top.buttons["route fixture"].firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
         tag.tap()
-        XCTAssertTrue(top.staticTexts["workspace-tags"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        // GalleryDetailScene.onTagClick starts a GalleryListScene for the tag, wherever the detail
+        // came from: the SearchBar titled with the tag, the result list, and no covered
+        // scene's buttons.
+        let searchTitle = top.buttons.matching(
+            NSPredicate(format: "identifier == 'search-bar-title' AND label == %@", "artist:route fixture")).firstMatch
+        XCTAssertTrue(searchTitle.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(top.staticTexts["Synthetic history tag result"].firstMatch.waitForExistence(timeout: 8),
+                      app.debugDescription)
         XCTAssertFalse(top.buttons["gallery-detail-read"].exists, app.debugDescription)
-        // The tag search over History is a pushed Toolbar scene: Android's one navigation icon,
-        // the back arrow, and no covered scene's buttons.
+        XCTAssertFalse(top.buttons["history-clear-all"].exists, app.debugDescription)
+        // A pushed gallery list keeps its drawer button (GalleryListScene.onClickLeftIcon) after
+        // the back arrow iOS adds for the missing Back key.
         XCTAssertEqual(top.buttons.matching(identifier: "scene-back").count, 1, app.debugDescription)
-        XCTAssertEqual(top.buttons.matching(identifier: "scene-drawer").count, 0, app.debugDescription)
+        XCTAssertEqual(top.buttons.matching(identifier: "scene-drawer").count, 1, app.debugDescription)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "scene-covered").count, 2)
 
         // Back uncovers detail, then History.
         app.popScene()
         XCTAssertTrue(read.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(top.staticTexts["workspace-tags"].exists, app.debugDescription)
+        XCTAssertFalse(searchTitle.exists, app.debugDescription)
         app.popScene()
         XCTAssertTrue(top.buttons["history-clear-all"].waitForExistence(timeout: 5), app.debugDescription)
         #else
