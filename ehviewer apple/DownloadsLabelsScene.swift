@@ -138,11 +138,13 @@ struct DownloadsLabelsScene: View {
 
     // MARK: - Mutations (NewLabelDialogHelper / RenameLabelDialogHelper)
 
-    private func validationError(_ raw: String, except current: String? = nil) -> String? {
+    /// NewLabelDialogHelper / RenameLabelDialogHelper: empty, 默认, then an existing label,
+    /// the label being renamed included (containLabel has no exception).
+    private func validationError(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { return "标签文本为空" }
         if name == "默认" { return "“默认”是无效标签" }
-        if name != current, catalog.records.contains(where: { $0.label == name }) { return "标签已存在" }
+        if catalog.records.contains(where: { $0.label == name }) { return "标签已存在" }
         return nil
     }
 
@@ -158,7 +160,7 @@ struct DownloadsLabelsScene: View {
     }
 
     private func rename(_ record: DownloadLabelRecord, to raw: String) {
-        if let message = validationError(raw, except: record.label) { error = message; return }
+        if let message = validationError(raw) { error = message; return }
         dialog = nil
         Task {
             do { try await catalog.rename(record, to: raw) }

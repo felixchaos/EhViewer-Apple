@@ -264,10 +264,11 @@ public actor DownloadManager {
 
     // MARK: - 公共接口
 
-    /// Imports a flat image folder as a completed, offline-only gallery.
+    /// Imports a flat image folder as a completed, offline-only gallery under `label`
+    /// (DownloadAlbumImporter: the label the list shows; nil is 默认).
     /// Copying occurs outside the queue actor; registration is synchronous and serialized.
-    public func importImageFolder(_ folder: URL) async throws -> GalleryInfo {
-        try await importOfflineGallery { try OfflineGalleryFolderImport.stage(folder: folder, under: $0) }
+    public func importImageFolder(_ folder: URL, label: String? = nil) async throws -> GalleryInfo {
+        try await importOfflineGallery(label: label) { try OfflineGalleryFolderImport.stage(folder: folder, under: $0) }
     }
 
     public func importImageArchive(_ archive: URL) async throws -> GalleryInfo {
@@ -275,6 +276,7 @@ public actor DownloadManager {
     }
 
     private func importOfflineGallery(
+        label: String? = nil,
         stage: @escaping @Sendable (URL) throws -> OfflineGalleryFolderImport.Stage
     ) async throws -> GalleryInfo {
         guard !database.isDegraded else { throw OfflineGalleryImportError.unavailable }
@@ -308,7 +310,8 @@ public actor DownloadManager {
         let target = staged.root.appendingPathComponent(
             Self.galleryDirectoryName(gid: gallery.gid, title: gallery.bestTitle), isDirectory: true
         )
-        var task = DownloadTask(gallery: gallery, label: nil, state: Self.stateFinish)
+        var task = DownloadTask(gallery: gallery, label: label.flatMap { $0.isEmpty ? nil : $0 },
+                                state: Self.stateFinish)
         task.downloadedPages = staged.pages
         try SpiderInfoFile.write(SpiderInfo(gid: gallery.gid, token: gallery.token, pages: gallery.pages),
                                  to: staged.directory)

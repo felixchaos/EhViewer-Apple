@@ -53,6 +53,22 @@ import EhSpider
         #expect(try await !reopened.restoreOfflineGallery(header, from: directory))
     }
 
+    /// DownloadAlbumImporter: the album joins the label the list shows; nil and "" are 默认.
+    @Test func folderImportKeepsTheShownLabelAcrossReopen() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try image(width: 2, to: fixture.source.appendingPathComponent("page 1.png"))
+        let database = try EhDatabase(storageURL: fixture.database)
+        let importer = DownloadManager(database: database, directory: fixture.library)
+        let labelled = try await importer.importImageFolder(fixture.source, label: "Album label")
+        let unlabelled = try await importer.importImageFolder(fixture.source, label: "")
+        let reopened = DownloadManager(database: try EhDatabase(storageURL: fixture.database),
+                                       directory: fixture.library)
+        let tasks = await reopened.getAllTasks()
+        #expect(tasks.first { $0.gallery.gid == labelled.gid }?.label == "Album label")
+        #expect(tasks.first { $0.gallery.gid == unlabelled.gid }?.label == nil)
+    }
+
     @Test func damagedImageRollsBackPreviouslyStagedPage() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

@@ -52,8 +52,11 @@ struct DownloadsListCard: View {
                 .frame(height: thumbSize.height)
                 .contentShape(Rectangle())
                 .onTapGesture { isSelecting ? onToggle() : onRead() }
-                // A long press on the cover is the thumb's own (reload, or a drag).
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in onLongPress() })
+                // A long press on the cover is the thumb's own (reload, or a drag). In selection
+                // the long-click listener is removed (DownloadChoiceListener.onIntoCustomChoice).
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                    if !isSelecting { onLongPress() }
+                })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay {
@@ -70,7 +73,7 @@ struct DownloadsListCard: View {
         .accessibilityAction(named: Text(isSelecting ? (isSelected ? "取消选择" : "选择") : "阅读")) {
             isSelecting ? onToggle() : onRead()
         }
-        .accessibilityAction(named: Text("批量操作"), onLongPress)
+        .accessibilityAction(named: Text("批量操作")) { if !isSelecting { onLongPress() } }
     }
 
     // MARK: - Thumb
@@ -79,8 +82,9 @@ struct DownloadsListCard: View {
         let image = EhCoverThumbnail(url: gallery.thumb, size: thumbSize, cornerRadius: 0, contentMode: .fit)
         return Group {
             if isSelecting {
-                // In selection the thumb only checks the row.
-                image.contentShape(Rectangle()).onTapGesture(perform: onToggle)
+                // In selection the thumb's click does nothing (DownloadAdapter.onClick returns
+                // while isInCustomChoice); it still takes the touch from the row.
+                image.contentShape(Rectangle()).onTapGesture {}
                     .accessibilityHidden(true)
             } else {
                 let button = Button {
@@ -194,10 +198,10 @@ struct DownloadsListCard: View {
             .background(isImport ? Color(hex: 0x4CAF50) : gallery.category.color)
     }
 
-    /// bindForState: an imported gallery is always finished; a failure with pages left
-    /// counts them.
+    /// bindForState: an imported archive is always finished (an album shows its state); a
+    /// failure with pages left counts them.
     private var stateText: String {
-        if isImport { return "已完成" }
+        if isImport && isArchiveImport { return "已完成" }
         switch task.state {
         case DownloadManager.stateNone: return "未启动"
         case DownloadManager.stateWait: return "等待中"

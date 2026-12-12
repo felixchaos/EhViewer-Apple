@@ -667,7 +667,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(info.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Local cover fixture")).firstMatch.exists)
         XCTAssertFalse(detailRead.exists)
         XCTAssertFalse(reader.exists)
-        info.buttons["好"].firstMatch.tap()
+        XCTAssertTrue(info.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "这是从本地存储中导入的项目")).firstMatch.exists)
+        info.buttons["确定"].firstMatch.tap()
 
         tapPosition(of: plain)
         XCTAssertTrue(app.waitForReader(timeout: 6), app.debugDescription)
@@ -677,10 +678,12 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         app.setDownloadSelection(true)
         XCTAssertFalse(cover.exists, "In selection the cover is part of the card.")
-        // A tap on the thumb checks the card (DownloadsScene.onItemClick in selection).
+        // In selection the thumb's own click listener does nothing (DownloadAdapter.onClick
+        // returns while isInCustomChoice), so the card is not checked either.
         app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: coverFrame.midX - app.frame.minX, dy: coverFrame.midY - app.frame.minY)).tap()
-        XCTAssertTrue(app.downloadCard(titled: "Pagination fixture 51").isSelected, app.debugDescription)
+        XCTAssertFalse(app.downloadCard(titled: "Pagination fixture 51").isSelected, app.debugDescription)
+        XCTAssertTrue(app.isSelectingDownloads)
         XCTAssertFalse(detailRead.exists)
         XCTAssertFalse(reader.exists)
         app.setDownloadSelection(false)
@@ -732,7 +735,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.topScene.buttons["fab-select-all"].firstMatch.tap()
         XCTAssertTrue(app.downloadCard(titled: "Pagination fixture 51").isSelected)
         let dialog = app.requestDownloadRemoval(count: 50)
-        app.buttons["downloads-remove-cancel"].firstMatch.tap()
+        app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.isSelectingDownloads, "Cancel keeps the selection.")
         app.setDownloadSelection(false)
@@ -851,7 +854,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(next.isEnabled)
         app.topScene.buttons["fab-select-all"].firstMatch.tap()
         let dialog = app.requestDownloadRemoval(count: 200)
-        app.buttons["downloads-remove-cancel"].firstMatch.tap()
+        app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         app.setDownloadSelection(false)
 
@@ -1083,6 +1086,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(dialog.staticTexts["标签已存在"].waitForExistence(timeout: 4), app.debugDescription)
         app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 4))
+        // containLabel has no exception for the label being renamed: its own name exists too.
+        rename(source)
+        XCTAssertTrue(dialog.staticTexts["标签已存在"].waitForExistence(timeout: 4), app.debugDescription)
+        app.tapOutsideDialog()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.topScene.buttons["manage-download-label-\(source)"].exists)
         rename(updated)
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
@@ -1121,6 +1129,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         let otherLabel = grid.staticTexts["Crown Other Label"].firstMatch
         XCTAssertTrue(match.waitForExistence(timeout: 8))
         XCTAssertFalse(otherLabel.exists, "默认 holds only unlabelled downloads.")
+        // updateTitle runs in updateForLabel only: a search keeps the label's whole count.
+        let labelTitle = app.sceneTitle.label
+        XCTAssertTrue(labelTitle.hasPrefix("默认("), labelTitle)
 
         // Tag clauses match case-insensitively; titles match literally.
         app.searchDownloads("character:ICE crown  language:english")
@@ -1128,7 +1139,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(match.isHittable)
         XCTAssertFalse(otherLabel.exists)
         XCTAssertFalse(grid.staticTexts["Crown Missing Language"].exists)
-        XCTAssertEqual(app.sceneTitle.label, "默认(1)")
+        XCTAssertEqual(app.sceneTitle.label, labelTitle)
 
         let reopened = app.openDownloadSearch()
         XCTAssertEqual(reopened.textFields.firstMatch.value as? String, "character:ICE crown  language:english")
@@ -1140,7 +1151,7 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         app.searchDownloads("joinedExact Title")
         XCTAssertTrue(app.topScene.descendants(matching: .any)["downloads-empty"].firstMatch.waitForExistence(timeout: 6))
-        XCTAssertEqual(app.sceneTitle.label, "默认(0)")
+        XCTAssertEqual(app.sceneTitle.label, labelTitle)
 
         let draft = app.openDownloadSearch()
         app.replaceDownloadDialogText("Crown Match", in: draft)
@@ -1969,6 +1980,64 @@ final class FavoritesOfflineUITests: XCTestCase {
         return app
     }
 
+    /// gotoFilterAndSort: a kind, status or sort choice transforms the label's whole list, so it
+    /// replaces the previous one; the title keeps the label's count (updateTitle only runs in
+    /// updateForLabel). The menus are plain items, nothing is shown checked.
+    @MainActor func testDownloadFilterChoicesReplaceEachOtherAndKeepTheLabelCount() {
+        let app = launchDownloadSortFixture()
+        let grid = app.downloadsGrid
+        let zebra = grid.staticTexts["Sort Fixture Zebra"].firstMatch
+        let apple = grid.staticTexts["Sort Fixture Apple"].firstMatch
+        XCTAssertTrue(zebra.waitForExistence(timeout: 8))
+        XCTAssertTrue(apple.exists)
+        let labelTitle = app.sceneTitle.label
+
+        app.pickDownloadsMenu("downloads-sort-filter", [("downloads-filter-kind", "根据类型过滤"), ("", "MANGA")])
+        XCTAssertTrue(apple.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(zebra.exists)
+        XCTAssertEqual(app.sceneTitle.label, labelTitle)
+
+        // A status choice starts again from the label's list: the kind filter is gone.
+        app.pickDownloadsMenu("downloads-sort-filter", [("downloads-filter-status", "根据状态过滤"), ("", "全部")])
+        XCTAssertTrue(apple.waitForExistence(timeout: 6))
+        XCTAssertTrue(zebra.exists)
+        app.pickDownloadsMenu("downloads-sort-filter", [("downloads-filter-kind", "根据类型过滤")])
+        let manga = app.buttons["downloads-kind-MANGA"].firstMatch
+        XCTAssertTrue(manga.waitForExistence(timeout: 3))
+        XCTAssertFalse(manga.isSelected, "Android's filter items are not checkable.")
+        app.tapOutsideDialog()
+        XCTAssertEqual(app.sceneTitle.label, labelTitle)
+    }
+
+    /// DownloadsScene.onBackPressed returns while a guide is up; 知道了 on the labels guide opens
+    /// the 下载标签 drawer.
+    @MainActor func testDownloadsGuideSwallowsEdgeBack() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LIBRARY_GUIDES"] = "1"
+        app.launch()
+        app.openDrawerDestination("downloads")
+        let thumbGuide = app.descendants(matching: .any)["downloads-thumb-guide"].firstMatch
+        XCTAssertTrue(thumbGuide.waitForExistence(timeout: 10), app.debugDescription)
+        let title = app.sceneTitle.label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
+                   withVelocity: .fast, thenHoldForDuration: 0)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "edge back settles")], timeout: 1)
+        XCTAssertTrue(thumbGuide.exists, "Back does not dismiss the guide.")
+        XCTAssertEqual(app.sceneTitle.label, title, "Back does not leave 下载 under the guide.")
+        app.buttons["downloads-thumb-guide-got-it"].firstMatch.tap()
+        let labelsGuide = app.descendants(matching: .any)["downloads-labels-guide"].firstMatch
+        XCTAssertTrue(labelsGuide.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["downloads-labels-guide-got-it"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["downloads-label-default"].firstMatch.waitForExistence(timeout: 5),
+                      "知道了 opens the 下载标签 drawer.")
+    }
+
     /// 停止所选 only stops waiting or running downloads, then leaves selection
     /// (DownloadsScene.onClickSecondaryFab, position 2).
     @MainActor func testDownloadSelectionDoesNotPauseCompletedItem() {
@@ -2218,7 +2287,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         first.tap()
         second.tap()
         var dialog = app.requestDownloadRemoval(count: 2)
-        app.buttons["downloads-remove-cancel"].firstMatch.tap()
+        app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(first.exists && second.exists && keep.exists)
         XCTAssertTrue(app.downloadCard(titled: "Batch deletion First").isSelected)
@@ -2261,11 +2330,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         let other = grid.staticTexts["Sort Fixture Apple"].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(other.exists)
-        let cancel = app.buttons["downloads-remove-cancel"].firstMatch
+        // CheckBoxDialogBuilder has OK only: a tap outside cancels.
 
         target.press(forDuration: 0.8)
         var dialog = app.requestDownloadRemoval(count: 1)
-        cancel.tap()
+        XCTAssertFalse(dialog.buttons["取消"].exists, "CheckBoxDialogBuilder has OK only.")
+        app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(target.exists)
         XCTAssertTrue(other.exists)
@@ -2281,7 +2351,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         other.press(forDuration: 0.8)
         dialog = app.requestDownloadRemoval(count: 1)
         XCTAssertEqual(app.buttons["downloads-remove-files"].firstMatch.value as? String, "未选中")
-        cancel.tap()
+        app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(other.exists)
         app.setDownloadSelection(false)
@@ -2313,7 +2383,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.setDownloadSelection(true)
         app.topScene.buttons["fab-select-all"].firstMatch.tap()
         let dialog = app.requestDownloadRemoval(count: 1)
-        app.buttons["downloads-remove-cancel"].firstMatch.tap()
+        app.tapOutsideDialog()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(zebra.exists)
         app.setDownloadSelection(false)

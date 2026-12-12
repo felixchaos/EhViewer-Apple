@@ -45,12 +45,6 @@ final class DownloadsSceneModel {
         case archive, album
     }
 
-    struct ImportFailure: Identifiable {
-        let id = UUID()
-        let kind: ImportKind
-        let message: String
-    }
-
     private struct SearchKey: Equatable {
         let queries: [String]
         let gids: Set<Int64>
@@ -78,15 +72,20 @@ final class DownloadsSceneModel {
     private(set) var tasks: [DownloadTask] = []
     /// nil is 默认, the unlabelled downloads (DownloadsScene.mLabel). There is no 全部 list.
     private(set) var label: String?
-    private(set) var statusFilter: DownloadStatusFilter = .all
-    private(set) var categoryFilter: DownloadListCategory = .all
-    private(set) var listOrder = DownloadListOrder()
+    /// The status, kind, sort and search of the label's list: one at a time, as Android.
+    private(set) var controls = DownloadListControls()
+    var statusFilter: DownloadStatusFilter { controls.status }
+    var categoryFilter: DownloadListCategory { controls.category }
+    var listOrder: DownloadListOrder { controls.order }
+    /// The search the list shows; "" when none is applied or a filter replaced it.
+    var appliedSearch: String { controls.isSearchApplied ? controls.searchKey : "" }
+    /// mSearchKey: the search dialog opens on it even after a filter replaced the results.
+    var searchKey: String { controls.searchKey }
 
-    private(set) var appliedSearch = ""
     /// A search is matching titles and tags off the main thread (DownloadsScene.searching).
     private(set) var isSearchRunning = false
     private var searchMatches: Set<Int64>?
-    @ObservationIgnored private var searchKey: SearchKey?
+    @ObservationIgnored private var runningSearch: SearchKey?
     @ObservationIgnored private var searchJob: Task<Void, Never>?
 
     var requestedPage = 0
@@ -120,7 +119,6 @@ final class DownloadsSceneModel {
     var importInfo: GalleryInfo?
     var pendingDeletion: DeletionRequest?
     var pendingMove: MoveRequest?
-    var importFailure: ImportFailure?
 
     private var catalog: DownloadLabelCatalog { .shared }
 
@@ -264,9 +262,11 @@ final class DownloadsSceneModel {
 
     // MARK: - Labels
 
-    /// `scene_download_title_new`: "<标签名 or 默认>(<当前列表条数>)".
-    func title(count: Int) -> String {
-        "\(label ?? "默认")(\(count))"
+    /// `scene_download_title_new`: "<标签名 or 默认>(<mList.size()>)". updateTitle runs only in
+    /// updateForLabel, so the count is the label's whole list, not what a filter, sort or search
+    /// shows.
+    func title() -> String {
+        "\(label ?? "默认")(\(labelCounts[label ?? "", default: 0]))"
     }
 
     /// Drawer rows after 默认: the saved labels, then labels that only downloads still carry
@@ -291,6 +291,10 @@ final class DownloadsSceneModel {
         guard name != label else { return }
         label = name
         if persistsPreferences { catalog.recentLabel = name }
+        // updateForLabel drops the filter or sort; a search key searches the new label again.
+        var next = controls
+        next.labelChanged()
+        apply(next)
         scopeDidChange()
     }
 
@@ -309,21 +313,34 @@ final class DownloadsSceneModel {
 
     // MARK: - Filters, sort and search
 
+    /// gotoFilterAndSort: each choice transforms the label's whole list (mBackList), so it
+    /// replaces the previous filter, sort or search; 全部 and 默认 show the list as it is.
     func setStatus(_ filter: DownloadStatusFilter) {
-        guard filter != statusFilter else { return }
-        statusFilter = filter
-        scopeDidChange()
+        var next = controls
+        next.setStatus(filter)
+        apply(next)
     }
 
     func setCategory(_ category: DownloadListCategory) {
-        guard category != categoryFilter else { return }
-        categoryFilter = category
-        scopeDidChange()
+        var next = controls
+        next.setCategory(category)
+        apply(next)
     }
 
     func setOrder(_ order: DownloadListOrder) {
-        guard order.choice != listOrder.choice else { return }
-        listOrder = order.choice
+        var next = controls
+        next.setOrder(order)
+        apply(next)
+    }
+
+    private func apply(_ next: DownloadListControls) {
+        guard next != controls else { return }
+        let searchChanged = next.isSearchApplied != controls.isSearchApplied || next.searchKey != controls.searchKey
+        controls = next
+        if searchChanged {
+            searchMatches = nil
+            refreshSearch()
+        }
         scopeDidChange()
     }
 
@@ -337,11 +354,10 @@ final class DownloadsSceneModel {
     func applySearch(_ raw: String) {
         let query = DownloadLocalSearch(raw).query
         if !query.isEmpty { _ = GallerySearchHistory.record(query) }
-        guard query != appliedSearch else { return }
-        appliedSearch = query
-        searchMatches = nil
-        refreshSearch()
-        scopeDidChange()
+        // startSearching: updateForLabel first, so the search replaces a filter or sort.
+        var next = controls
+        next.applySearch(query)
+        apply(next)
     }
 
     /// Matches every download against the queries off the main thread, again whenever the set
@@ -351,15 +367,15 @@ final class DownloadsSceneModel {
         guard !queries.isEmpty else {
             searchJob?.cancel()
             searchJob = nil
-            searchKey = nil
+            runningSearch = nil
             if searchMatches != nil { searchMatches = nil }
             if isSearchRunning { isSearchRunning = false }
             return
         }
         let galleries = availableTasks.map(\.gallery)
         let key = SearchKey(queries: queries, gids: Set(galleries.map(\.gid)))
-        guard key != searchKey else { return }
-        searchKey = key
+        guard key != runningSearch else { return }
+        runningSearch = key
         searchJob?.cancel()
         isSearchRunning = true
         searchJob = Task { [weak self] in
@@ -630,24 +646,31 @@ final class DownloadsSceneModel {
         }
     }
 
-    /// 重置阅读进度: every download's saved page; files and History stay.
+    /// 重置阅读进度: every download's saved page; files and History stay. Android toasts
+    /// reset_reading_progress_processing, resets off the main thread, then toasts done.
     func resetReadingProgress() {
+        EhToast.info("正在重置阅读进度...")
         let gids = Set(tasks.map(\.gallery.gid))
-        if ReaderProgressStore().resetSavedPages(for: gids) {
-            NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
+        Task {
+            await Task.yield()
+            if ReaderProgressStore().resetSavedPages(for: gids) {
+                NotificationCenter.default.post(name: .continueReadingChanged, object: nil)
+            }
+            readProgressRevision &+= 1
+            EhToast.success("阅读进度重置完毕")
         }
-        readProgressRevision &+= 1
-        EhToast.success("阅读进度重置完毕")
     }
 
-    /// 导入本地压缩包 / 导入本地相册. The import is unlabelled, so the list moves to 默认 and
-    /// drops the filters that would hide it.
+    /// 导入本地压缩包 / 导入本地相册 (DownloadArchiveImporter / DownloadAlbumImporter). An archive
+    /// is unlabelled (label = null); an album takes the shown label (mHost.label). Both then
+    /// run updateForLabel: the list stays on its label and drops the filter, sort and search.
+    /// Every outcome is a toast.
     func importFiles(_ result: Result<URL, Error>, kind: ImportKind) {
         guard !isImporting else { return }
         let url: URL
         switch result {
-        case .failure(let error):
-            importFailure = .init(kind: kind, message: error.localizedDescription)
+        case .failure:
+            EhToast.failure(kind == .archive ? "压缩包导入失败" : "相册导入失败")
             return
         case .success(let picked):
             url = picked
@@ -660,22 +683,40 @@ final class DownloadsSceneModel {
                 let manager = AppDownloadRuntime.manager
                 let gallery = kind == .archive
                     ? try await manager.importImageArchive(url)
-                    : try await manager.importImageFolder(url)
+                    : try await manager.importImageFolder(url, label: label)
                 if kind == .archive {
                     importedArchives.insert(gallery.gid)
                     DownloadsImportedArchives.save(importedArchives, to: .standard)
                 }
-                selectLabel(nil)
-                setStatus(.all)
-                if !categoryFilter.includes(gallery) { setCategory(.all) }
-                applySearch("")
+                DownloadsImportSources.record(url, for: gallery.gid, in: .standard)
+                var next = controls
+                next.reload()
+                apply(next)
                 EhToast.success(kind == .archive ? "压缩包导入成功" : "成功导入 \(gallery.pages) 张图片")
             } catch is CancellationError {
                 return
             } catch {
-                importFailure = .init(kind: kind, message: error.localizedDescription)
+                EhToast.failure(Self.importFailureText(error, kind: kind))
             }
         }
+    }
+
+    /// import_archive_invalid_format / import_album_no_images /
+    /// settings_download_invalid_download_location, else import_archive_failed / import_album_failed.
+    nonisolated static func importFailureText(_ error: Error, kind: ImportKind) -> String {
+        switch (kind, error as? OfflineGalleryImportError) {
+        case (.archive, .unsupportedArchive?), (.archive, .invalidArchive?): "不支持的压缩包格式"
+        case (.album, .noImages?): "所选文件夹中没有支持的图片"
+        case (.album, .unavailable?): "无效的下载路径"
+        case (.archive, _): "压缩包导入失败"
+        case (.album, _): "相册导入失败"
+        }
+    }
+
+    /// imported_archive_info_message, then "\n\n" and the item's archiveUri: where it came from.
+    func importInfoMessage(for gallery: GalleryInfo) -> String {
+        let source = DownloadsImportSources.source(for: gallery.gid, in: .standard) ?? gallery.bestTitle
+        return "这是从本地存储中导入的项目\n\n\(source)"
     }
 
     private func forgetImportedArchives(_ gids: Set<Int64>) {
@@ -738,6 +779,21 @@ final class DownloadsSceneModel {
     private func coverDropTarget(at point: CGPoint) -> Int64? {
         guard coverDropViewport.contains(point) else { return nil }
         return coverDropFrames.first { $0.value.contains(point) }?.key
+    }
+}
+
+/// DownloadInfo.archiveUri: the archive or folder an import was copied from, for 本地导入信息.
+enum DownloadsImportSources {
+    private static let key = "downloads_import_sources"
+
+    static func record(_ url: URL, for gid: Int64, in defaults: UserDefaults) {
+        var sources = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        sources[String(gid)] = url.path(percentEncoded: false)
+        defaults.set(sources, forKey: key)
+    }
+
+    static func source(for gid: Int64, in defaults: UserDefaults) -> String? {
+        (defaults.dictionary(forKey: key) as? [String: String])?[String(gid)]
     }
 }
 

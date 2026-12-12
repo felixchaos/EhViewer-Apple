@@ -27,13 +27,26 @@ import Testing
         order.ascending = true
         #expect(ids() == [20, 30, 10])
         order.key = .title
-        #expect(ids() == [10, 20, 30])
+        // compareToIgnoreCase has no numeric runs: "Issue 10" < "Issue 11" < "Issue 2".
+        #expect(ids() == [20, 30, 10])
         order.key = .fileSize
         #expect(ids() == [10, 30, 20])
         order.ascending = false
         #expect(ids() == [30, 10, 20])
         order.key = .queue
         #expect(ids() == [30, 10, 20])
+    }
+
+    @Test func nameSortIgnoresCaseAndPutsUntitledLast() {
+        var gallery = GalleryInfo(gid: 40, token: "fixture", title: "", rating: 0)
+        gallery.title = nil
+        let untitled = DownloadTask(gallery: gallery, createdAt: Date(timeIntervalSince1970: 0))
+        let tasks = [untitled, task(10, "beta", 0, 0), task(20, "Alpha", 0, 0), task(30, "ALPHA", 0, 0)]
+        var order = DownloadListOrder(.title, ascending: true)
+        #expect(order.apply(to: tasks, measuredSizes: [:]).map(\.gallery.gid) == [20, 30, 10, 40])
+        order.ascending = false
+        #expect(order.apply(to: tasks, measuredSizes: [:]).map(\.gallery.gid) == [10, 20, 30, 40])
+        #expect(DownloadListOrder.compareIgnoringCase("abc", "ABCD") == .orderedAscending)
     }
 
     @Test func unknownGalleryCategoryIsNotTheSameAsKnownMisc() {

@@ -38,7 +38,15 @@ public struct DownloadListOrder: Hashable, Sendable {
                 let r = a.gallery.rating, s = b.gallery.rating
                 if r.isFinite != s.isFinite { return r.isFinite }
                 result = r.isFinite ? compare(r, s) : .orderedSame
-            case .title: result = a.gallery.bestTitle.localizedStandardCompare(b.gallery.bestTitle)
+            case .title:
+                // DownloadListInfosExecutor: `title` with compareToIgnoreCase; no title goes last
+                // in both directions.
+                switch (a.gallery.title, b.gallery.title) {
+                case let (.some(x), .some(y)): result = Self.compareIgnoringCase(x, y)
+                case (.some, .none): return true
+                case (.none, .some): return false
+                case (.none, .none): result = .orderedSame
+                }
             case .fileSize:
                 let sizeA = measuredSizes[a.gallery.gid], sizeB = measuredSizes[b.gallery.gid]
                 switch (sizeA, sizeB) {
@@ -51,6 +59,28 @@ public struct DownloadListOrder: Hashable, Sendable {
             return result == .orderedSame ? lhs.offset < rhs.offset
                 : result == (ascending ? .orderedAscending : .orderedDescending)
         }.map(\.element)
+    }
+
+    /// Java's String.compareToIgnoreCase: UTF-16 units folded to upper then lower case, no
+    /// locale and no numeric runs ("Issue 10" before "Issue 2").
+    static func compareIgnoringCase(_ a: String, _ b: String) -> ComparisonResult {
+        func fold(_ unit: UInt16) -> UInt16 {
+            guard let scalar = Unicode.Scalar(unit) else { return unit }
+            let upper = String(scalar).uppercased()
+            let lower = upper.lowercased()
+            return lower.utf16.count == 1 ? lower.utf16.first! : unit
+        }
+        var x = a.utf16.makeIterator(), y = b.utf16.makeIterator()
+        while true {
+            switch (x.next(), y.next()) {
+            case let (.some(c), .some(d)):
+                let p = fold(c), q = fold(d)
+                if p != q { return p < q ? .orderedAscending : .orderedDescending }
+            case (.some, .none): return .orderedDescending
+            case (.none, .some): return .orderedAscending
+            case (.none, .none): return .orderedSame
+            }
+        }
     }
 
     private func compare<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {

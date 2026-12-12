@@ -58,7 +58,7 @@ struct DownloadsScene: View {
     var body: some View {
         let listing = model.listing
         VStack(spacing: 0) {
-            header(count: listing.all.count)
+            header
             content(listing)
             if listing.page.isPaginated {
                 paginationBar(listing.page, count: listing.all.count)
@@ -74,10 +74,11 @@ struct DownloadsScene: View {
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
         .accessibilityHidden(!workspaceIsActive)
         .ehWorkspaceBatchSelection(model.isSelecting)
-        // Back closes the drawer, then leaves selection (DownloadsScene.onBackPressed).
-        .ehWorkspaceLocalBack(model.isSelecting || showsLabelDrawer)
+        // Back does nothing under a guide, closes the drawer, then leaves selection
+        // (DownloadsScene.onBackPressed).
+        .ehWorkspaceLocalBack(isGuideShown || model.isSelecting || showsLabelDrawer)
         .onChange(of: backRequest) { _, _ in
-            guard workspaceIsActive else { return }
+            guard workspaceIsActive, !isGuideShown else { return }
             if showsLabelDrawer { showsLabelDrawer = false }
             else if model.isSelecting { model.exitSelection() }
         }
@@ -131,8 +132,8 @@ struct DownloadsScene: View {
     /// start all and the overflow, shot 25) and four from 500dp, where it gets its own icon.
     private var showsStopAllAction: Bool { paneWidth >= 500 }
 
-    private func header(count: Int) -> some View {
-        EhPageHeader(title: model.title(count: count), navigationDisabled: model.isSelecting) {
+    private var header: some View {
+        EhPageHeader(title: model.title(), navigationDisabled: model.isSelecting) {
             // Menu items are ignored in selection (DownloadsScene.onMenuItemClick).
             Group {
                 Button { popup = .sort } label: { EhDrawableIcon("ic_sort_filter") }
@@ -160,7 +161,8 @@ struct DownloadsScene: View {
         case .overflow:
             EhPopupMenu(items: overflowItems, identifier: "downloads-overflow-menu") { popup = nil }
         case .sort:
-            // sort_download_list: three submenus of single choices.
+            // sort_download_list: three submenus of plain items; each choice replaces the last
+            // filter, sort or search (DownloadSearchController.gotoFilterAndSort).
             EhPopupMenu(items: [
                 EhPopupMenuItem(id: "downloads-filter-status", title: "根据状态过滤", kind: .submenu) { popup = .status },
                 EhPopupMenuItem(id: "downloads-filter-kind", title: "根据类型过滤", kind: .submenu) { popup = .kind },
@@ -168,24 +170,21 @@ struct DownloadsScene: View {
             ], identifier: "downloads-sort-menu") { popup = nil }
         case .status:
             EhPopupMenu(title: "根据状态过滤", items: DownloadStatusFilter.allCases.map { filter in
-                EhPopupMenuItem(id: "downloads-status-\(filter.rawValue)", title: filter.rawValue,
-                                kind: .radio(isChecked: model.statusFilter == filter)) {
+                EhPopupMenuItem(id: "downloads-status-\(filter.rawValue)", title: filter.rawValue) {
                     popup = nil
                     model.setStatus(filter)
                 }
             }, identifier: "downloads-status-menu") { popup = nil }
         case .kind:
             EhPopupMenu(title: "根据类型过滤", items: DownloadListCategory.options.map { category in
-                EhPopupMenuItem(id: "downloads-kind-\(category.menuTitle)", title: category.menuTitle,
-                                kind: .radio(isChecked: model.categoryFilter == category)) {
+                EhPopupMenuItem(id: "downloads-kind-\(category.menuTitle)", title: category.menuTitle) {
                     popup = nil
                     model.setCategory(category)
                 }
             }, identifier: "downloads-kind-menu") { popup = nil }
         case .order:
             EhPopupMenu(title: "对内容排序", items: DownloadListOrder.choices.map { order in
-                EhPopupMenuItem(id: "downloads-order-\(order.menuTitle)", title: order.menuTitle,
-                                kind: .radio(isChecked: model.listOrder.choice == order)) {
+                EhPopupMenuItem(id: "downloads-order-\(order.menuTitle)", title: order.menuTitle) {
                     popup = nil
                     model.setOrder(order)
                 }
@@ -226,7 +225,7 @@ struct DownloadsScene: View {
     }
 
     private func openSearch() {
-        searchDraft = model.appliedSearch
+        searchDraft = model.searchKey
         isSearchDialogPresented = true
     }
 
@@ -237,6 +236,7 @@ struct DownloadsScene: View {
 
     private var importTypes: [UTType] {
         switch importKind {
+        // DownloadArchiveImporter also takes RAR/CBR; the importer here reads ZIP/CBZ only.
         case .archive: [UTType.zip] + [UTType(filenameExtension: "cbz")].compactMap { $0 }
         case .album: [.folder]
         }
@@ -513,7 +513,7 @@ struct DownloadsScene: View {
 
     private var isDialogShown: Bool {
         model.pendingDeletion != nil || model.pendingMove != nil || dialog != nil || isSearchDialogPresented
-            || model.importInfo != nil || model.importFailure != nil
+            || model.importInfo != nil
     }
 
     /// The AlertDialogs, drawn as Android's (EhAlertDialog).
@@ -536,16 +536,11 @@ struct DownloadsScene: View {
                               ],
                               onCancel: { isSearchDialogPresented = false })
         } else if let gallery = model.importInfo {
-            EhMessageDialog(title: "本地导入信息",
-                            message: "这是从本地存储中导入的项目\n\n\(gallery.bestTitle) · \(gallery.pages) 页",
+            // imported_archive_info_title / _message + "\n\n" + archiveUri, android.R.string.ok.
+            EhMessageDialog(title: "本地导入信息", message: model.importInfoMessage(for: gallery),
                             identifier: "downloads-import-info",
-                            buttons: [EhDialogButton("好") { model.importInfo = nil }],
+                            buttons: [EhDialogButton("确定", identifier: "downloads-import-info-ok") { model.importInfo = nil }],
                             onCancel: { model.importInfo = nil })
-        } else if let failure = model.importFailure {
-            EhMessageDialog(title: failure.kind == .archive ? "压缩包导入失败" : "相册导入失败",
-                            message: failure.message, identifier: "downloads-import-failure",
-                            buttons: [EhDialogButton("好") { model.importFailure = nil }],
-                            onCancel: { model.importFailure = nil })
         } else if let request = model.pendingDeletion {
             DownloadsRemoveDialog(count: request.targets.count, removesFiles: $removesImageFiles,
                                   onCancel: { model.pendingDeletion = nil },
@@ -609,8 +604,8 @@ struct DownloadsScene: View {
     }
 }
 
-/// Android's CheckBoxDialogBuilder for 移除下载项: the message, 删除图片文件 and OK. Android
-/// cancels by a tap outside; 取消 is kept as well.
+/// Android's CheckBoxDialogBuilder for 移除下载项: the message, 删除图片文件 and OK only; a tap
+/// outside or Back cancels and keeps the selection.
 private struct DownloadsRemoveDialog: View {
     let count: Int
     @Binding var removesFiles: Bool
@@ -620,7 +615,6 @@ private struct DownloadsRemoveDialog: View {
     var body: some View {
         EhAlertDialog(title: "移除下载项", identifier: "downloads-remove-dialog",
                       buttons: [
-                          EhDialogButton("取消", identifier: "downloads-remove-cancel", action: onCancel),
                           EhDialogButton("确定", identifier: "downloads-remove-confirm", action: onConfirm),
                       ],
                       onCancel: onCancel) {

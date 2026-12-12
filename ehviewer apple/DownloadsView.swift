@@ -17,31 +17,6 @@ import EhSettings
 import AppKit
 #endif
 
-// MARK: - 状态过滤枚举
-
-/// 根据状态过滤 (menu/scene_download.xml `filter_by_status`), in Android's order.
-enum DownloadStatusFilter: String, CaseIterable, Identifiable {
-    case all = "全部"
-    case finished = "已下载"
-    case notStarted = "未启动"
-    case waiting = "等待中"
-    case downloading = "下载中"
-    case failed = "失败"
-
-    var id: String { rawValue }
-
-    func includes(_ task: DownloadTask) -> Bool {
-        switch self {
-        case .all: return true
-        case .finished: return task.state == DownloadManager.stateFinish
-        case .notStarted: return task.state == DownloadManager.stateNone
-        case .waiting: return task.state == DownloadManager.stateWait
-        case .downloading: return task.state == DownloadManager.stateDownload
-        case .failed: return task.state == DownloadManager.stateFailed
-        }
-    }
-}
-
 #if os(macOS)
 private extension DownloadListOrder.Key {
     var title: String {
