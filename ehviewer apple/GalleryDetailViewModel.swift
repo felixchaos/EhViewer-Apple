@@ -89,6 +89,11 @@ class GalleryDetailViewModel {
         fetchDetail: ((String) async throws -> GalleryDetail)? = nil
     ) async {
         guard !isLoading, !forceReload || canRefreshDetail else { return }
+        // GalleryDetailScene.prepareData: no gid to request → 找不到画廊.
+        guard gid > 0, !token.isEmpty else {
+            errorMessage = "找不到画廊"
+            return
+        }
         let requestID = UUID()
         detailLoadID = requestID
         isLoading = true
@@ -141,9 +146,12 @@ class GalleryDetailViewModel {
                 }
             }
 
-            self.detail = isCached ? GalleryCache.shared.getDetail(gid: gid).flatMap {
+            var loadedDetail = isCached ? GalleryCache.shared.getDetail(gid: gid).flatMap {
                 $0.info.token == token ? $0 : nil
             } ?? result : result
+            // GalleryDetailParser skips comments by users in the comment blacklist.
+            loadedDetail.comments = CommentBlacklist.visible(loadedDetail.comments)
+            self.detail = loadedDetail
             loadedDetailScope = scope
             preprocessComments(self.detail?.comments.comments ?? result.comments.comments)
             checkReadingProgress(gid: gid)
@@ -153,11 +161,9 @@ class GalleryDetailViewModel {
             Task { try? await ReadingHistoryStore.noteDetailLoaded(loaded) }
         } catch {
             guard isCurrent() else { return }
-            if forceReload, detail != nil {
-                EhToast.failure("刷新失败")
-            } else {
-                errorMessage = EhError.localizedMessage(for: error)
-            }
+            // onGetGalleryDetailFailure: the readable error in the page tip (STATE_FAILED),
+            // after a menu refresh too; a tap on the tip requests again.
+            errorMessage = EhError.localizedMessage(for: error)
         }
     }
 

@@ -670,7 +670,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
-    @MainActor func testGalleryMenuRefreshRetainsDetailOnFailureAndUpdatesOnRetry() throws {
+    /// action_refresh shows the page spinner; a failure is STATE_FAILED, the readable error in
+    /// the page tip, and a tap on the tip requests again (GalleryDetailScene.onClick mTip).
+    @MainActor func testGalleryMenuRefreshFailureShowsTheTipWhichRetries() throws {
         #if os(iOS)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -688,16 +690,15 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(refresh.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(app.buttons["gallery-detail-browser"].firstMatch.exists)
         refresh.tap()
-        XCTAssertTrue(app.waitForToast("刷新失败"), app.debugDescription)
-        XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
-        XCTAssertEqual(title.frame.minY, y, accuracy: 3)
-        let more = app.buttons["gallery-detail-more-information"].firstMatch
-        XCTAssertTrue(more.isHittable)
+        let tip = app.topScene.descendants(matching: .any)["gallery-detail-tip"].firstMatch
+        XCTAssertTrue(tip.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["刷新失败"].exists)
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-back"].firstMatch.isHittable)
 
-        menu.tap()
-        XCTAssertTrue(refresh.waitForExistence(timeout: 8))
-        refresh.tap()
+        tip.tap()
         waitForLabel(title, fragment: "Fresh Atlas & Sky+")
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["gallery-detail-more-information"].firstMatch.isHittable)
         XCTAssertEqual(title.frame.minY, y, accuracy: 3)
         XCTAssertTrue(app.staticTexts["0/32P"].firstMatch.exists)
 

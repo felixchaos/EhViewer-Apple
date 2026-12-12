@@ -265,7 +265,11 @@ struct GalleryDetailView: View {
     /// tip below the header instead of over the page (Android shows STATE_FAILED either way),
     /// so a gallery read before stays readable offline.
     private var pageState: PageState {
-        if vm.detail != nil { return vm.isRefreshing ? .refreshing : .content }
+        if vm.detail != nil {
+            if vm.isRefreshing { return .refreshing }
+            if let error = vm.errorMessage { return .failed(error) }
+            return .content
+        }
         if hasListInfo { return .content }
         if let error = vm.errorMessage { return .failed(error) }
         return .refreshing
@@ -970,8 +974,8 @@ struct GalleryDetailView: View {
             EhMessageDialog(
                 message: "屏蔽上传者“\(uploader)”？",
                 identifier: "gallery-filter-dialog",
+                // showFilterUploaderDialog: OK only; a tap outside cancels.
                 buttons: [
-                    EhDialogButton("取消", action: close),
                     EhDialogButton("确定", identifier: "gallery-filter-confirm") {
                         close()
                         addFilter(mode: 1, text: uploader)
@@ -1020,8 +1024,9 @@ struct GalleryDetailView: View {
     // MARK: - Failure tip (scene_gallery_detail.xml `tip`)
 
     private func failureTip(_ message: String) -> some View {
+        // The tip's tap is GalleryDetailScene.request(): a new request, not the cache.
         EhTip(text: message, identifier: "gallery-detail-tip") {
-            Task { await vm.loadDetail(gid: gallery.gid, token: gallery.token) }
+            Task { await vm.loadDetail(gid: gallery.gid, token: gallery.token, forceReload: true) }
         }
     }
 }
