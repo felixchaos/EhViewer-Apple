@@ -115,14 +115,30 @@ enum GalleryCommentText {
 enum CommentBlacklist {
     /// Adds the commenter once, with the comment that prompted it (`angrywith`) and mode 1.
     static func block(_ comment: GalleryComment, now: Date = .now, database: EhDatabase = .shared) throws {
-        let user = comment.user
+        try block(user: comment.user, angrywith: comment.comment, now: now, database: database)
+    }
+
+    /// BlackListActivity's 添加: the typed name, with `angrywith` "/手动添加/".
+    static func block(user: String, angrywith: String = "/手动添加/", now: Date = .now,
+                      database: EhDatabase = .shared) throws {
         guard !user.isEmpty, try !database.inBlackList(name: user) else { return }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         // TimeUtils.timeNow.
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss a"
         try database.insertBlackList(BlackListRecord(
-            badgayname: user, angrywith: comment.comment, addTime: formatter.string(from: now), mode: 1))
+            badgayname: user, angrywith: angrywith, addTime: formatter.string(from: now), mode: 1))
+    }
+
+    /// The stored entries, oldest first, as BlackListActivity lists them.
+    static func entries(database: EhDatabase = .shared) -> [BlackListRecord] {
+        (try? database.getAllBlackList()) ?? []
+    }
+
+    /// BlackListActivity's 删除.
+    static func unblock(_ record: BlackListRecord, database: EhDatabase = .shared) throws {
+        guard let id = record.id else { return }
+        try database.deleteBlackList(id: id)
     }
 
     static func blockedUsers(database: EhDatabase = .shared) -> Set<String> {

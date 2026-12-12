@@ -44,7 +44,7 @@ enum SettingsPage: String, CaseIterable, Hashable {
 enum SettingsRoute: Hashable {
     case page(SettingsPage)
     // Android activities and dialogs that are pages on iOS.
-    case account, myTags, news, filter, hosts
+    case account, myTags, news, filter, blacklist, hosts
     case defaultCategories, excludedNamespaces, excludedLanguages, favoriteNames
     case defaultDownloadQuality
     case licenses, whatsNew, releaseNotes
@@ -259,6 +259,7 @@ private struct SettingsDestination: View {
         case .myTags: activity(MyTagsView())
         case .news: activity(EhNewsView())
         case .filter: activity(FilterView())
+        case .blacklist: activity(SettingsBlacklistView())
         case .hosts: activity(HostsView())
         case .defaultCategories: activity(SettingsDefaultCategoriesView())
         case .excludedNamespaces: activity(SettingsExcludedNamespacesView())
