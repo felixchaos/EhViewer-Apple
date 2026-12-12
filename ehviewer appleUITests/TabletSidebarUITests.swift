@@ -1212,13 +1212,16 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [wideEditor], timeout: 8), .completed, app.debugDescription)
         XCTAssertEqual(field.value as? String, "Workspace never-match")
 
-        // Leaving search drops the draft and keeps the applied keyword.
+        // Leaving search keeps the applied keyword, and the SearchBar keeps the typed draft:
+        // FavoritesScene.exitSearchMode only sets STATE_NORMAL and never resets the EditText.
         exit.tap()
         XCTAssertTrue(waitForFavoritesTitle("本地收藏 - Workspace", in: app), app.debugDescription)
         let rowBack = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [rowBack], timeout: 5), .completed, app.debugDescription)
-        XCTAssertEqual(app.beginListSearch().value as? String, "Workspace")
-        app.searchList(" local", submit: false)
+        let reopened = app.beginListSearch()
+        XCTAssertEqual(reopened.value as? String, "Workspace never-match")
+        if (reopened.value(forKey: "hasKeyboardFocus") as? Bool) != true { reopened.tap() }
+        reopened.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: " never-match".count) + " local")
         XCUIDevice.shared.orientation = .portrait
         let narrow = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width < 500 }, object: nil)
         wait(for: [narrow], timeout: 8)
