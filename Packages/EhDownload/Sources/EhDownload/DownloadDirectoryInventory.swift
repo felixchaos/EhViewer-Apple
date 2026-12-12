@@ -19,6 +19,12 @@ public struct DownloadCleanupResult: Equatable, Sendable {
     public internal(set) var failed = 0
 }
 
+public struct DownloadInvalidCleanupResult: Equatable, Sendable {
+    /// Empty folders removed plus incomplete downloads reset.
+    public internal(set) var cleaned = 0
+    public internal(set) var failed = 0
+}
+
 public struct DownloadRestoreResult: Equatable, Sendable {
     public internal(set) var restored = 0
     public internal(set) var unreadable = 0

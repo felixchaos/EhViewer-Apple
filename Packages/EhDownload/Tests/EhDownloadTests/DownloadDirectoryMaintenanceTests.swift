@@ -82,6 +82,42 @@ import Testing
         #expect(try fixture.db.getDownload(gid: 44) == nil)
     }
 
+    /// 清空无效的下载项: empty folders go, an incomplete registered download loses its images
+    /// and starts over, a complete one and an unregistered folder stay as they are.
+    @Test func invalidDownloadCleanupResetsOnlyIncompleteRegisteredDownloads() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        let complete = GalleryInfo(gid: 50, token: "fixture", title: "Complete", pages: 1)
+        let partial = GalleryInfo(gid: 51, token: "fixture", title: "Partial", pages: 2)
+        for gallery in [complete, partial] {
+            var task = DownloadTask(gallery: gallery, state: DownloadManager.stateFinish)
+            task.downloadedPages = gallery.pages
+            try fixture.db.insertDownload(DownloadTaskPersistence.record(for: task))
+        }
+        let completeFolder = try fixture.folder(DownloadManager.galleryDirectoryName(gid: 50, title: "Complete"))
+        let partialFolder = try fixture.folder(DownloadManager.galleryDirectoryName(gid: 51, title: "Partial"))
+        try fixture.seedLegacyDownload(50, at: completeFolder)
+        try fixture.seedLegacyDownload(51, at: partialFolder)
+        let empty = try fixture.folder("52-Empty")
+        let unregistered = try fixture.folder("53-Unregistered")
+        try fixture.seedLegacyDownload(53, at: unregistered)
+
+        let result = try await fixture.manager.cleanInvalidDownloads()
+        #expect(result.cleaned == 2)
+        #expect(result.failed == 0)
+        #expect(!FileManager.default.fileExists(atPath: empty.path))
+        #expect(FileManager.default.fileExists(atPath: completeFolder.appendingPathComponent("00000001.png").path))
+        #expect(!FileManager.default.fileExists(atPath: partialFolder.appendingPathComponent("00000001.png").path))
+        #expect(FileManager.default.fileExists(atPath: partialFolder.appendingPathComponent(SpiderInfoFile.filename).path))
+        #expect(FileManager.default.fileExists(atPath: unregistered.appendingPathComponent("00000001.png").path))
+        #expect(try fixture.db.getDownload(gid: 50)?.state == DownloadManager.stateFinish)
+        #expect(try fixture.db.getDownload(gid: 51)?.state == DownloadManager.stateNone)
+        #expect(await fixture.manager.getTaskState(gid: 51) == DownloadManager.stateNone)
+
+        let again = try await fixture.manager.cleanInvalidDownloads()
+        #expect(again == DownloadInvalidCleanupResult())
+    }
+
     private struct Fixture {
         let temp: URL
         let root: URL

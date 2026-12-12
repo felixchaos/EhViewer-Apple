@@ -402,6 +402,56 @@ public actor DownloadManager {
         return result
     }
 
+    /// Android 清空无效的下载项 (CleanInvalidDownloadTask): an empty gallery folder is
+    /// removed; a registered download whose folder lacks pages loses its partial images and
+    /// starts over (state 未开始, as Android resets it to STATE_NONE). A download with every
+    /// page is never touched, nor one that is waiting or transferring, an imported gallery,
+    /// or an unregistered folder (清理下载冗余 owns those).
+    public func cleanInvalidDownloads() async throws -> DownloadInvalidCleanupResult {
+        let root = try DownloadDirectoryInventory.Root(finishedDeletionRoot)
+        guard !database.isDegraded else { throw DownloadMaintenanceError.libraryUnavailable }
+        let entries = try await Task.detached(priority: .utility) { try DownloadDirectoryInventory.scan(root) }.value
+        guard root.stillMatches(finishedDeletionRoot) else { throw DownloadMaintenanceError.directoryChanged }
+        let fm = FileManager.default
+        var result = DownloadInvalidCleanupResult()
+        for entry in entries where entry.isUnchanged {
+            let gid = entry.gid
+            guard runner?.attempt.gid != gid, !hasPendingFileDeletion(gid: gid) else { continue }
+            guard let contents = try? fm.contentsOfDirectory(at: entry.url, includingPropertiesForKeys: nil) else {
+                result.failed += 1
+                continue
+            }
+            if contents.isEmpty {
+                do { try fm.removeItem(at: entry.url); result.cleaned += 1 } catch { result.failed += 1 }
+                continue
+            }
+            guard let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { continue }
+            let task = downloadQueue[index]
+            let pages = task.gallery.pages
+            guard task.state != Self.stateWait, task.state != Self.stateDownload, pages > 0,
+                  !OfflineGallery.isImported(gid: gid, token: task.gallery.token),
+                  entry.url.lastPathComponent == Self.galleryDirectoryName(gid: gid, title: task.gallery.bestTitle),
+                  SpiderInfoFile.getDownloadedPages(in: entry.url, totalPages: pages).count < pages
+            else { continue }
+            var changed = false
+            var failed = false
+            // Images only: the hidden .ehviewer and quality marker stay, as Android keeps .ehviewer.
+            for file in contents where !file.lastPathComponent.hasPrefix(".") {
+                do { try fm.removeItem(at: file); changed = true } catch { failed = true }
+            }
+            if task.state != Self.stateNone {
+                if commitQueueStates([index], state: Self.stateNone) { changed = true } else { failed = true }
+            }
+            if downloadQueue[index].downloadedPages != 0 {
+                downloadQueue[index].downloadedPages = 0
+                changed = true
+            }
+            if failed { result.failed += 1 } else if changed { result.cleaned += 1 }
+        }
+        if result.cleaned > 0 || result.failed > 0 { invalidateStorageSnapshot() }
+        return result
+    }
+
     private func maintenanceProtectedIDs() throws -> Set<Int64> {
         guard !database.isDegraded else { throw DownloadMaintenanceError.libraryUnavailable }
         do {
