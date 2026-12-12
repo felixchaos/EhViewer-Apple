@@ -66,13 +66,14 @@ struct EhPageHeader<Trailing: View>: View {
 
             Spacer(minLength: 8)
 
-            // ActionMenuView: 48dp action buttons flush with the end.
+            // ActionMenuView: 48dp action buttons (the overflow 36dp) ending
+            // `toolbarActionsEndInset` from the edge.
             HStack(spacing: 0) {
                 trailing()
             }
             .font(.system(size: 17))
             .buttonStyle(EhToolbarButtonStyle())
-            .padding(.trailing, 4)
+            .padding(.trailing, windowMetrics.toolbarActionsEndInset)
         }
         .foregroundStyle(EhColor.onToolbar)
         .tint(EhColor.onToolbar)
@@ -90,14 +91,16 @@ struct EhPageHeader<Trailing: View>: View {
     }
 }
 
-/// A Toolbar action: a 48dp wide, toolbar-high touch target around its 24dp icon.
+/// A Toolbar action: a 48dp wide, toolbar-high touch target around its 24dp icon; the
+/// overflow button (`overflow: true`) is 36 wide.
 struct EhToolbarButtonStyle: ButtonStyle {
+    var overflow = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.ehWindowMetrics) private var windowMetrics
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(minWidth: 48, minHeight: windowMetrics.toolbarHeight)
+            .frame(minWidth: overflow ? EhWindowMetrics.toolbarOverflowWidth : 48, minHeight: windowMetrics.toolbarHeight)
             .contentShape(Rectangle())
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.5)
     }

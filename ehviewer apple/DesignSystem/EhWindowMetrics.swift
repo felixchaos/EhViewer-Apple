@@ -107,7 +107,22 @@ nonisolated struct EhWindowMetrics: Equatable, Sendable {
 
     /// The left navigation drawer: `design_navigation_max_width` (Material NavigationView),
     /// 280, 320 from sw600dp, and DrawerLayout's MIN_DRAWER_MARGIN of 64 to the far edge.
+    /// Where the Toolbar's ActionMenuView ends: 4 from the window edge on a phone, 12 from
+    /// sw600dp (measured: the overflow dots sit 22 / 30 from the edge, the overflow popup
+    /// 4 / 12). Popup menus anchored to the overflow button end there too.
+    var toolbarActionsEndInset: CGFloat { isSw600 ? 12 : 4 }
+    /// `abc_action_button_min_width_overflow_material`: the overflow button is 36 wide.
+    static let toolbarOverflowWidth: CGFloat = 36
+
     var navigationDrawerWidth: CGFloat { min(isSw600 ? 320 : 280, max(0, width - 64)) }
+
+    /// nav_header_main.xml's height below the status bar. Android draws the 160dp header
+    /// from the window top, under its 24dp status bar. An iPad's status bar (24–32) leaves
+    /// room for that, so the header ends 160 from the top there; an iPhone's 47–62 inset
+    /// would crush the avatar block, so the phone keeps Android's 136 below the bar.
+    func navigationHeaderHeight(belowTopInset topInset: CGFloat) -> CGFloat {
+        isSw600 ? max(104, 160 - topInset) : 136
+    }
 
     /// `abc_config_prefDialogWidth`: 320, 440 on a large screen, 580 from sw600dp.
     var preferredDialogWidth: CGFloat {

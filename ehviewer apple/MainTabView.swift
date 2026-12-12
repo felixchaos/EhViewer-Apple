@@ -560,7 +560,7 @@ struct MainTabView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // nav_header_main.xml is 160dp tall including Android's 24dp status bar,
         // which here is the drawer's own top inset above this frame.
-        .frame(height: 136, alignment: .bottom)
+        .frame(height: windowMetrics.navigationHeaderHeight(belowTopInset: drawerTopInset), alignment: .bottom)
         .background {
             Button { drawerAccountSheet = .backdrop } label: {
                 // Android's header is an ImageView, centerCrop: `sadpanda_low_poly`

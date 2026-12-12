@@ -155,6 +155,7 @@ struct DownloadsScene: View {
                         .accessibilityIdentifier("downloads-stop-all")
                 }
                 Button { popup = .overflow } label: { EhDrawableIcon("abc_ic_menu_overflow_material") }
+                    .buttonStyle(EhToolbarButtonStyle(overflow: true))
                     .accessibilityLabel("更多选项")
                     .accessibilityIdentifier("downloads-overflow")
             }

@@ -72,7 +72,7 @@ struct SearchLayout: View {
 
     // MARK: - Cards (search_category.xml)
 
-    /// CardView.Normal with 2dp margin; a 48dp CategoryTitle row, then the content,
+    /// CardView.Normal (compat padding) with 2dp margin; a 48dp CategoryTitle row, then the content,
     /// `keyline_margin` at the sides and the bottom.
     private func card<Content: View>(_ title: String, titleIdentifier: String? = nil,
                                      @ViewBuilder content: () -> Content) -> some View {
@@ -96,7 +96,10 @@ struct SearchLayout: View {
                 .fill(EhColor.card)
                 .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
         }
-        .padding(2)
+        // The card's 2dp layout margin plus CardView.Normal's compat padding, which keeps
+        // the shadow inside the card's bounds: 4.6 at the sides, 5.6 above and below.
+        .padding(.horizontal, 2 + EhSearchBarMetrics.compatPaddingH)
+        .padding(.vertical, 2 + EhSearchBarMetrics.compatPaddingV)
     }
 
     private var normalCard: some View {

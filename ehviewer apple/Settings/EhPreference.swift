@@ -17,10 +17,12 @@ enum EhPreferenceMetrics {
     /// One-line row height (141 px at 2.625).
     static let oneLineHeight: CGFloat = 54
     static let verticalPadding: CGFloat = 16
-    /// SwitchCompat (`preference_widget_fixed_switch`, padding 16): its thumb ends 36 from the edge.
-    static let switchTrailing: CGFloat = 36
-    /// The seek bar row lays its bar 32 in from both edges.
-    static let seekBarInset: CGFloat = 32
+    /// SwitchCompat (`preference_widget_fixed_switch`): its thumb ends 20 inside the row's
+    /// text inset, 36 from the edge on a phone and 44 from sw600dp (tablet shot 15).
+    static let switchTrailingBeyondInset: CGFloat = 20
+    /// The seek bar's track starts 16 inside the row's text inset on both sides (the
+    /// SeekBar's own padding): 32 from the edges on a phone, 40 from sw600dp.
+    static let seekBarTrackBeyondInset: CGFloat = 16
     // The settings headers' row height and title inset depend on the window:
     // EhWindowMetrics.preferenceHeaderHeight / preferenceHeaderTitleInset.
 }
@@ -117,14 +119,14 @@ struct EhPreferenceText: View {
 }
 
 /// The frame every row shares: the list's text inset (16, 24 from sw600dp), 16 above and
-/// below, at least one line high. `trailing` replaces the inset at the end (a switch).
+/// below, at least one line high. `trailingBeyondInset` widens the end inset (a switch).
 private struct EhPreferenceRowFrame: ViewModifier {
-    var trailing: CGFloat? = nil
+    var trailingBeyondInset: CGFloat = 0
     @Environment(\.ehWindowMetrics) private var windowMetrics
     func body(content: Content) -> some View {
         content
             .padding(.leading, windowMetrics.toolbarContentInset)
-            .padding(.trailing, trailing ?? windowMetrics.toolbarContentInset)
+            .padding(.trailing, windowMetrics.toolbarContentInset + trailingBeyondInset)
             .padding(.vertical, EhPreferenceMetrics.verticalPadding)
             .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.oneLineHeight, alignment: .leading)
             .contentShape(Rectangle())
@@ -191,7 +193,7 @@ struct EhSwitchPreference: View {
                 EhPreferenceText(title: title, summary: shown)
                 EhAndroidSwitch(isOn: isOn)
             }
-            .modifier(EhPreferenceRowFrame(trailing: EhPreferenceMetrics.switchTrailing))
+            .modifier(EhPreferenceRowFrame(trailingBeyondInset: EhPreferenceMetrics.switchTrailingBeyondInset))
         }
         .buttonStyle(EhPreferenceRowButtonStyle())
         .disabled(!enabled)
@@ -246,6 +248,7 @@ struct EhSeekBarPreference: View {
     /// What VoiceOver and tests read; Android shows no value.
     var accessibilityValue: (Int) -> String = { "\($0)" }
     var enabled = true
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -255,11 +258,11 @@ struct EhSeekBarPreference: View {
                 .ehPreferenceInset(.horizontal)
                 .padding(.top, EhPreferenceMetrics.verticalPadding)
                 .accessibilityHidden(true)
-            // The bar's track starts 14 into the control, so it lies 32 in from both edges.
+            // The bar's track starts 14 into the control.
             EhSeekBar(range: range, value: $value, isEnabled: enabled, thumbOnly: true,
                       accessibilityLabel: title, accessibilityValue: accessibilityValue(value))
                 .frame(height: 20)
-                .padding(.horizontal, EhPreferenceMetrics.seekBarInset - 14)
+                .padding(.horizontal, windowMetrics.toolbarContentInset + EhPreferenceMetrics.seekBarTrackBeyondInset - 14)
                 .padding(.bottom, 15)
                 .accessibilityIdentifier(identifier ?? "")
         }

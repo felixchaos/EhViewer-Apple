@@ -87,7 +87,7 @@ final class TabletAndroidMetricsUITests: XCTestCase {
 
     /// GalleryListScene's columns: `gallery_list_column_width_short` (320) columns
     /// (STRATEGY_MIN_SIZE) of the width left by `gallery_list_margin_h`, 3 in landscape
-    /// (1194 − 2 × 76) and 2 in portrait (834 − 2 × 20); the reached card survives both turns.
+    /// (1180 − 2 × 76 on an 11-inch iPad) and 2 in portrait (820 − 2 × 20); the reached card survives both turns.
     @MainActor func testListColumnsFollowRotationAndKeepTheReachedCard() throws {
         continueAfterFailure = false
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -117,10 +117,11 @@ final class TabletAndroidMetricsUITests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed,
                        "Rotation lost the reached card: \(app.debugDescription)")
+        // The fixture slips one extra gallery into the list, so count column edges rather
+        // than pairing neighbouring ids.
         let twoColumns = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let row = card(10).frame.minY
-            return abs(card(11).frame.minY - row) < 3 && card(11).frame.minX > card(10).frame.maxX
-                && abs(card(10).frame.minX - app.frame.minX - 20) < 1.5
+            let edges = Set((6..<12).map { (card($0).frame.minX - app.frame.minX).rounded() })
+            return edges.count == 2 && abs((edges.min() ?? 0) - 20) < 1.5
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [twoColumns], timeout: 5), .completed, app.debugDescription)
 

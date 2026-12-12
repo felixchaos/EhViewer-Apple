@@ -29,9 +29,9 @@ struct EhPopupMenuItem: Identifiable {
 }
 
 enum EhPopupMenuMetrics {
-    /// The popup overlaps the toolbar, 4dp below the status bar and 4dp from the end (shot 28).
+    /// The popup overlaps the toolbar, 4dp below the status bar (shot 28), and ends where the
+    /// ActionMenuView ends (`EhWindowMetrics.toolbarActionsEndInset`, 4 / 12 from sw600dp).
     static let top: CGFloat = 4
-    static let trailing: CGFloat = 4
     /// MenuPopup widths: at least 112dp (`abc_popup_menu_*`), at most
     /// `EhWindowMetrics.popupMenuMaxWidth` (half the window or `abc_config_prefDialogWidth`).
     static let minWidth: CGFloat = 112
@@ -71,7 +71,7 @@ struct EhPopupMenu: View {
             } else {
                 card(minWidth: EhPopupMenuMetrics.minWidth)
                     .padding(.top, EhPopupMenuMetrics.top)
-                    .padding(.trailing, EhPopupMenuMetrics.trailing)
+                    .padding(.trailing, windowMetrics.toolbarActionsEndInset)
             }
         }
     }

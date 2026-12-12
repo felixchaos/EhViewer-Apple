@@ -160,12 +160,14 @@ struct EhSimpleRating: View {
 
 extension View {
     /// CardView.Reactive: `contentColorReactive` (its activated colour while checked),
-    /// 2dp corners, 2dp elevation and a 2dp margin.
+    /// 2dp corners, 2dp elevation and a 2dp margin, plus CardView.Normal's compat padding
+    /// (2.6 at the sides, 3.6 above and below) that keeps the shadow inside the item.
     func ehReactiveCard(activated: Bool = false) -> some View {
         background(activated ? EhColor.cardActivated : EhColor.card, in: RoundedRectangle(cornerRadius: 2))
             .clipShape(RoundedRectangle(cornerRadius: 2))
             .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
-            .padding(2)
+            .padding(.horizontal, 2 + EhSearchBarMetrics.compatPaddingH)
+            .padding(.vertical, 2 + EhSearchBarMetrics.compatPaddingV)
     }
 }
 
