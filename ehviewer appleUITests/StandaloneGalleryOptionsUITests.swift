@@ -48,7 +48,8 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         let row = app.galleryRow(titled: "Synthetic Gallery")
         // The download page (DownloadSetupView), Android's download-label dialog as a page.
         let downloadPage = app.buttons["download-setup-back"].firstMatch
-        let favoritePicker = app.navigationBars["选择收藏夹"]
+        // CommonOperations.addToFavorites' 添加收藏 list dialog; a tap outside cancels it.
+        let favoritePicker = app.descendants(matching: .any)["favorite-slot-dialog"].firstMatch
 
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-download"].firstMatch.tap()
@@ -61,13 +62,13 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-favorite"].firstMatch.tap()
         XCTAssertTrue(favoritePicker.waitForExistence(timeout: 6))
-        favoritePicker.buttons["取消"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
         XCTAssertTrue(favoritePicker.waitForNonExistence(timeout: 5))
 
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-favorite"].firstMatch.tap()
         XCTAssertTrue(favoritePicker.waitForExistence(timeout: 6), "Cancel must not add the gallery or change the default.")
-        app.buttons["本地收藏"].firstMatch.tap()
+        app.buttons["favorite-slot-dialog-item-0"].firstMatch.tap()
         XCTAssertTrue(favoritePicker.waitForNonExistence(timeout: 5))
         row.press(forDuration: 0.8)
         let removeFavorite = app.buttons["gallery-row-favorite"].firstMatch

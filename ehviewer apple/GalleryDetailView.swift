@@ -243,10 +243,6 @@ struct GalleryDetailView: View {
         Binding(get: { navigation.child }, set: { if $0 == nil { navigation.childPopped() } })
     }
 
-    private var versionPresentation: Binding<GalleryDetailNavigation.VersionPicker?> {
-        Binding(get: { navigation.versionPicker }, set: { if $0 == nil { navigation.dismissPicker() } })
-    }
-
     private var detailScope: GalleryDetailScope {
         GalleryDetailScope(gid: gallery.gid, token: gallery.token,
                            session: GalleryActionService.shared.cloudFavoriteContext)
@@ -305,11 +301,21 @@ struct GalleryDetailView: View {
         #if os(iOS)
         .overlay(alignment: .topLeading) { backButton(onBand: state == .content && backOverBand) }
         #endif
-        .overlayPreferenceValue(GalleryDetailMenuAnchor.self) { anchor in
-            menuOverlay(anchor)
+        // Android's PopupMenu and AlertDialogs are windows of their own: the window layer.
+        .ehWindowOverlay(isPresented: showsMenu) { menu }
+        .ehWindowOverlay(isPresented: dialog != nil) {
+            if let dialog { dialogView(dialog) }
         }
-        .galleryDialog(item: $dialog) { dialogView($0) }
-        .galleryDialog(item: $ratingRoute) { ratingDialog($0) }
+        .ehWindowOverlay(isPresented: ratingRoute != nil) {
+            if let ratingRoute { ratingDialog(ratingRoute) }
+        }
+        .ehWindowOverlay(isPresented: navigation.versionPicker != nil) {
+            if let picker = navigation.versionPicker { versionPicker(picker) }
+        }
+        .ehWindowOverlay(isPresented: showFavoritePicker) { favoritePicker }
+        .ehWindowOverlay(isPresented: resourceRoute != nil) {
+            if let resourceRoute { resourceDialog(resourceRoute) }
+        }
         .onChange(of: detailCoverURL) { _, url in
             if displayedCover?.source != url { displayedCover = nil }
         }
@@ -325,15 +331,6 @@ struct GalleryDetailView: View {
         .sheet(item: $coverPreview) { cover in
             DetailCoverPreview(url: cover.url) { coverPreview = nil }
                 .frame(minWidth: 520, minHeight: 520)
-        }
-        #endif
-        #if os(iOS)
-        .fullScreenCover(item: versionPresentation, onDismiss: finishVersionPresentation) { picker in
-            versionPicker(picker).presentationBackground(.clear)
-        }
-        #else
-        .sheet(item: versionPresentation, onDismiss: finishVersionPresentation) { picker in
-            versionPicker(picker)
         }
         #endif
         .ehStackDestination(item: childDestination) { detailChild($0) }
@@ -370,29 +367,6 @@ struct GalleryDetailView: View {
         #endif
         .onChange(of: detailScope) { _, scope in
             if ratingRoute?.scope != scope { ratingRoute = nil }
-        }
-        .sheet(isPresented: $showFavoritePicker) {
-            FavoriteSlotPicker(
-                onSelect: { slot in
-                    showFavoritePicker = false
-                    if slot == -1 {
-                        // 本地收藏 (对齐 Android FAV_CAT_LOCAL)
-                        vm.addLocalFavorite(gallery: gallery)
-                    } else {
-                        Task { await vm.addFavorite(gid: gallery.gid, token: gallery.token, slot: slot) }
-                    }
-                },
-                onCancel: { showFavoritePicker = false }
-            )
-            .presentationDetents([.medium])
-        }
-        .sheet(item: $resourceRoute) { route in
-            switch route {
-            case .torrent(let gid, let token, let url):
-                TorrentListView(gid: gid, token: token, torrentUrl: url)
-            case .archive(let gid, let token, let url, let purpose):
-                ArchiveDownloadView(gid: gid, token: token, archiveUrl: url, purpose: purpose)
-            }
         }
     }
 
@@ -552,8 +526,7 @@ struct GalleryDetailView: View {
     /// band's other icons, drawn in `drawableColorPrimary` once the page scrolls past it.
     private func backButton(onBand: Bool) -> some View {
         Button(action: goBack) {
-            Image("v_arrow_left_dark_x24")
-                .renderingMode(.template)
+            EhDrawableIcon("v_arrow_left_dark_x24")
                 .foregroundStyle(onBand ? EhColor.onPrimary : EhColor.drawablePrimary)
                 .shadow(color: .black.opacity(onBand ? 0.35 : 0), radius: 2)
                 .frame(width: 48, height: 48)
@@ -565,36 +538,17 @@ struct GalleryDetailView: View {
     }
     #endif
 
-    /// The popup menu (A.4.3), anchored over the three-dot button.
-    @ViewBuilder
-    private func menuOverlay(_ anchor: Anchor<CGRect>?) -> some View {
-        if showsMenu, let anchor {
-            GeometryReader { proxy in
-                let frame = proxy[anchor]
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { showsMenu = false }
-                        .accessibilityHidden(true)
-                    menu
-                        .fixedSize()
-                        .alignmentGuide(.leading) { $0[.trailing] - frame.maxX }
-                        .alignmentGuide(.top) { _ in -frame.minY }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-        }
-    }
-
+    /// The three-dot PopupMenu (A.4.3, menu/scene_gallery_detail.xml). The button sits at the
+    /// band's top end, where the popup opens over it.
     private var menu: some View {
         let url = canonicalGalleryURL(for: gallery)
-        return GalleryPopupMenu(items: [
-            .init(title: "刷新", identifier: "gallery-detail-refresh",
-                  enabled: vm.canRefreshDetail && url != nil) {
+        return EhPopupMenu(items: [
+            EhPopupMenuItem(id: "gallery-detail-refresh", title: "刷新",
+                            isEnabled: vm.canRefreshDetail && url != nil) {
                 showsMenu = false
                 Task { await vm.loadDetail(gid: gallery.gid, token: gallery.token, forceReload: true) }
             },
-            .init(title: "在其他应用中打开", identifier: "gallery-detail-browser", enabled: url != nil) {
+            EhPopupMenuItem(id: "gallery-detail-browser", title: "在其他应用中打开", isEnabled: url != nil) {
                 showsMenu = false
                 guard let url else { return }
                 #if os(iOS)
@@ -603,22 +557,57 @@ struct GalleryDetailView: View {
                 NSWorkspace.shared.open(url)
                 #endif
             },
-        ], identifier: "gallery-detail-menu")
+        ], identifier: "gallery-detail-menu") { showsMenu = false }
     }
 
+    /// GalleryUpdateDialog.showSelectDialog: 新版本, a single-choice list with nothing checked;
+    /// a pick opens that version's detail, a tap outside cancels.
     private func versionPicker(_ picker: GalleryDetailNavigation.VersionPicker) -> some View {
-        GalleryVersionPicker(versions: picker.versions, onSelect: { version in
-            navigation.chooseVersion(id: picker.id, destination: galleryDestination(
-                GalleryInfo(gid: version.gid, token: version.token, title: version.name,
-                            posted: version.posted.isEmpty ? nil : version.posted)
-            ))
-        }, onCancel: {
-            navigation.dismissPicker(id: picker.id)
-        })
+        EhListDialog(
+            title: "新版本",
+            // GalleryDetailParser: the link text, then the page's ", added <time>" text node.
+            items: picker.versions.map { $0.posted.isEmpty ? $0.name : "\($0.name), added \($0.posted)" },
+            checked: -1,
+            identifier: "gallery-versions",
+            onSelect: { index in
+                let version = picker.versions[index]
+                navigation.chooseVersion(id: picker.id, destination: galleryDestination(
+                    GalleryInfo(gid: version.gid, token: version.token, title: version.name,
+                                posted: version.posted.isEmpty ? nil : version.posted)
+                ))
+                navigation.pickerDidDismiss(workspaceIsActive: workspaceIsActive)
+            },
+            onCancel: {
+                navigation.dismissPicker(id: picker.id)
+                navigation.pickerDidDismiss(workspaceIsActive: workspaceIsActive)
+            })
     }
 
-    private func finishVersionPresentation() {
-        navigation.pickerDidDismiss(workspaceIsActive: workspaceIsActive)
+    private var favoritePicker: some View {
+        FavoriteSlotPicker(
+            onSelect: { slot in
+                showFavoritePicker = false
+                if slot == -1 {
+                    // 本地收藏 (对齐 Android FAV_CAT_LOCAL)
+                    vm.addLocalFavorite(gallery: gallery)
+                } else {
+                    Task { await vm.addFavorite(gid: gallery.gid, token: gallery.token, slot: slot) }
+                }
+            },
+            onCancel: { showFavoritePicker = false })
+    }
+
+    @ViewBuilder
+    private func resourceDialog(_ route: GalleryResourceRoute) -> some View {
+        let close = { resourceRoute = nil }
+        switch route {
+        case .torrent(let gid, let token, let url):
+            TorrentListDialog(gid: gid, token: token, torrentUrl: url, onClose: close)
+        case .archive(let gid, let token, let url, .hath):
+            HathArchiveDialog(gid: gid, token: token, archiveUrl: url, onClose: close)
+        case .archive(let gid, let token, let url, .archive):
+            ArchiverDialog(gid: gid, token: token, archiveUrl: url, onClose: close)
+        }
     }
 
     private func galleryDestination(_ target: GalleryInfo) -> WorkspaceGalleryDestination {
@@ -766,21 +755,20 @@ struct GalleryDetailView: View {
                 ratingRoute = nil
                 Task { await vm.rateGallery(route, rating: rating) }
             }
-        )
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        .overlay(alignment: .top) {
+        ) {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if EhOfflineUIFixture.ratingSessionFixture {
                 Button("切换测试会话") {
                     EhOfflineUIFixture.rotateRatingSession(gid: route.scope.gid, token: route.scope.token)
                 }
                 .accessibilityIdentifier("gallery-rating-fixture-switch-session")
-                .padding(.top, 32)
             }
+            #endif
         }
-        #endif
+        .id(route.id)
     }
 
-    private func showArchive(_ detail: GalleryDetail, purpose: ArchiveDownloadView.Purpose) {
+    private func showArchive(_ detail: GalleryDetail, purpose: GalleryArchivePurpose) {
         guard resourceRoute == nil else { return }
         guard vm.hasGalleryCredentials else { EhToast.info("请先登录"); return }
         guard let url = detail.archiveUrl, !url.isEmpty else {
@@ -962,64 +950,74 @@ struct GalleryDetailView: View {
         let close = { self.dialog = nil }
         switch dialog {
         case .tag(let fullTag):
-            let copy = GalleryDialogButton(title: "复制", identifier: "gallery-tag-copy") { close(); copyTag(fullTag) }
+            // GalleryListSceneDialog.showTagLongPressDialog: 查看定义 and 添加屏蔽项, then 复制
+            // (neutral), 订阅 and 排除 when signed in; only 复制 for a guest.
             let signedIn = AccountProfileStore.shared.isSignedIn
-            GalleryAlertDialog(
+            let copy = EhDialogButton("复制", identifier: "gallery-tag-copy", neutral: signedIn) {
+                close(); copyTag(fullTag)
+            }
+            let buttons = signedIn
+                ? [copy,
+                   EhDialogButton("订阅", identifier: "gallery-tag-watch") { close(); subscribeTag(fullTag, hidden: false) },
+                   EhDialogButton("排除", identifier: "gallery-tag-hide") { close(); subscribeTag(fullTag, hidden: true) }]
+                : [copy]
+            EhListDialog(
                 title: tagDialogTitle(fullTag),
-                items: [
-                    .init(title: "查看定义", identifier: "gallery-tag-definition") {
-                        close()
-                        let tag = fullTag.split(separator: ":", maxSplits: 1).last.map(String.init) ?? fullTag
-                        if let url = URL(string: EhURL.tagDefinitionUrl(tag: tag)) {
-                            #if os(iOS)
-                            UIApplication.shared.open(url)
-                            #else
-                            NSWorkspace.shared.open(url)
-                            #endif
-                        }
-                    },
-                    .init(title: "添加屏蔽项", identifier: "gallery-tag-filter") { self.dialog = .filterTag(fullTag) },
-                ],
-                neutral: signedIn ? copy : nil,
-                negative: signedIn
-                    ? .init(title: "订阅", identifier: "gallery-tag-watch") { close(); subscribeTag(fullTag, hidden: false) }
-                    : copy,
-                positive: signedIn
-                    ? .init(title: "排除", identifier: "gallery-tag-hide") { close(); subscribeTag(fullTag, hidden: true) }
-                    : nil,
-                identifier: "gallery-tag-dialog", onCancel: close)
+                items: ["查看定义", "添加屏蔽项"],
+                identifier: "gallery-tag-dialog",
+                buttons: buttons,
+                onSelect: { index in
+                    if index == 1 { self.dialog = .filterTag(fullTag); return }
+                    close()
+                    let tag = fullTag.split(separator: ":", maxSplits: 1).last.map(String.init) ?? fullTag
+                    if let url = URL(string: EhURL.tagDefinitionUrl(tag: tag)) {
+                        #if os(iOS)
+                        UIApplication.shared.open(url)
+                        #else
+                        NSWorkspace.shared.open(url)
+                        #endif
+                    }
+                },
+                onCancel: close)
         case .filterTag(let fullTag):
-            GalleryAlertDialog(
+            EhMessageDialog(
                 message: "屏蔽标签“\(fullTag)”？",
-                positive: .init(title: "确定", identifier: "gallery-filter-confirm") {
+                identifier: "gallery-filter-dialog",
+                buttons: [EhDialogButton("确定", identifier: "gallery-filter-confirm") {
                     close()
                     let name = SubscriptionTagStore.canonicalName(fullTag)
                     if !name.isEmpty { addFilter(mode: 2, text: name) }
-                },
-                identifier: "gallery-filter-dialog", onCancel: close)
+                }],
+                onCancel: close)
         case .filterUploader(let uploader):
-            GalleryAlertDialog(
+            EhMessageDialog(
                 message: "屏蔽上传者“\(uploader)”？",
-                negative: .init(title: "取消", action: close),
-                positive: .init(title: "确定", identifier: "gallery-filter-confirm") {
-                    close()
-                    addFilter(mode: 1, text: uploader)
-                },
-                identifier: "gallery-filter-dialog", onCancel: close)
+                identifier: "gallery-filter-dialog",
+                buttons: [
+                    EhDialogButton("取消", action: close),
+                    EhDialogButton("确定", identifier: "gallery-filter-confirm") {
+                        close()
+                        addFilter(mode: 1, text: uploader)
+                    },
+                ],
+                onCancel: close)
         case .removeDownload(let gid, let identity, let root):
-            GalleryAlertDialog(
+            EhMessageDialog(
                 title: "移除下载项",
                 message: "从下载列表移除 \(headerGallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle)) ？",
-                negative: .init(title: "取消", identifier: "gallery-download-remove-cancel", action: close),
-                positive: .init(title: "确定", identifier: "gallery-download-remove-confirm") {
-                    close()
-                    Task {
-                        let outcome = await AppDownloadRuntime.manager.deleteConfirmedDownloads(
-                            matching: [gid: identity], in: root, withFiles: false)
-                        outcome.reportFailure()
-                    }
-                },
-                identifier: "gallery-download-remove-dialog", onCancel: close)
+                identifier: "gallery-download-remove-dialog",
+                buttons: [
+                    EhDialogButton("取消", identifier: "gallery-download-remove-cancel", action: close),
+                    EhDialogButton("确定", identifier: "gallery-download-remove-confirm") {
+                        close()
+                        Task {
+                            let outcome = await AppDownloadRuntime.manager.deleteConfirmedDownloads(
+                                matching: [gid: identity], in: root, withFiles: false)
+                            outcome.reportFailure()
+                        }
+                    },
+                ],
+                onCancel: close)
         }
     }
 
@@ -1045,22 +1043,8 @@ struct GalleryDetailView: View {
     // MARK: - Failure tip (scene_gallery_detail.xml `tip`)
 
     private func failureTip(_ message: String) -> some View {
-        Button {
+        EhTip(text: message, identifier: "gallery-detail-tip") {
             Task { await vm.loadDetail(gid: gallery.gid, token: gallery.token) }
-        } label: {
-            VStack(spacing: 8) {
-                Image("big_sad_pandroid")
-                    .renderingMode(.template)
-                    .foregroundStyle(EhColor.drawableSecondary)
-                Text(verbatim: message)
-                    .font(.system(size: 18))
-                    .foregroundStyle(EhColor.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(width: 228)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("gallery-detail-tip")
     }
 }

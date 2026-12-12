@@ -18,18 +18,20 @@ nonisolated enum FavoriteSlotPickerPurpose: Equatable {
     }
 }
 
+/// CommonOperations.addToFavorites: ListCheckBoxDialogBuilder titled 添加收藏 with 本地收藏 and
+/// the ten cloud folders, and 记住收藏夹 under them. Checked, the folder becomes the default and
+/// later favourites skip the dialog; unchecked, the default is cleared. A tap outside cancels.
+/// Moving favourites (FavoritesScene) lists the cloud folders only, under 移动收藏.
+/// Shown in the window layer (`ehWindowOverlay`).
 struct FavoriteSlotPicker: View {
     let onSelect: (Int) -> Void
     let onCancel: () -> Void
     var purpose: FavoriteSlotPickerPurpose = .addFavorite
 
-    /// 「记住这个收藏夹，下次不再询问」。
-    ///
-    /// 对齐 Android CommonOperations.addToFavorites：它用的是
-    /// ListCheckBoxDialogBuilder，勾选后把所选 slot 存进 defaultFavSlot，
-    /// 之后收藏直接落到那个夹子不再弹窗；不勾则把默认清成 INVALID。
-    /// 我们此前完全没有这个开关，用户每次收藏都要选一遍。
     @State private var remember = false
+
+    /// Row index → slot: 本地收藏 is FAV_CAT_LOCAL (-1), then folders 0-9.
+    private var slots: [Int] { (purpose.allowsLocalFolder ? [-1] : []) + Array(0..<10) }
 
     private func finish(_ slot: Int?) {
         if let update = purpose.defaultSlotUpdate(selectedSlot: slot, remember: remember) {
@@ -43,70 +45,14 @@ struct FavoriteSlotPicker: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                // 本地收藏 (对齐 Android FAV_CAT_LOCAL = -1)
-                if purpose.allowsLocalFolder {
-                    Button {
-                        finish(-1)
-                    } label: {
-                        HStack {
-                            Image(systemName: "internaldrive")
-                                .foregroundStyle(.secondary)
-                            Text("本地收藏")
-                                .foregroundStyle(.primary)
-                            Spacer()
-                        }
-                    }
-                }
-
-                // 云端收藏 0-9 (对齐 Android favCatArray)
-                ForEach(0..<10) { slot in
-                    Button {
-                        finish(slot)
-                    } label: {
-                        HStack {
-                            Image(systemName: "heart.fill")
-                                .foregroundStyle(favSlotColor(slot))
-                            Text(AppSettings.shared.favCatName(slot))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            let count = AppSettings.shared.favCount(slot)
-                            if count > 0 {
-                                Text("\(count)")
-                                    .foregroundStyle(.secondary)
-                                    .font(.subheadline)
-                            }
-                        }
-                    }
-                }
-
-                if purpose.allowsRemember {
-                    Section {
-                        Toggle("记住这个收藏夹，下次不再询问", isOn: $remember)
-                    } footer: {
-                        Text("后续收藏将加入所选收藏夹。可在「我的 → 设置 → 收藏」恢复「每次询问」。")
-                    }
-                }
-            }
-            .navigationTitle("选择收藏夹")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { finish(nil) }
-                }
-            }
-        }
-    }
-
-    static func favSlotColor(_ slot: Int) -> Color {
-        let colors: [Color] = [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .brown, .gray]
-        return slot >= 0 && slot < colors.count ? colors[slot] : .secondary
-    }
-
-    private func favSlotColor(_ slot: Int) -> Color {
-        Self.favSlotColor(slot)
+        EhListDialog(
+            title: purpose.allowsRemember ? "添加收藏" : "移动收藏",
+            items: slots.map { $0 < 0 ? "本地收藏" : AppSettings.shared.favCatName($0) },
+            identifier: "favorite-slot-dialog",
+            checkBox: purpose.allowsRemember
+                ? EhListDialogCheckBox(title: "记住收藏夹", isOn: $remember, identifier: "favorite-slot-remember")
+                : nil,
+            onSelect: { finish(slots[$0]) },
+            onCancel: { finish(nil) })
     }
 }

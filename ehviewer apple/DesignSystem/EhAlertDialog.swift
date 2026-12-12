@@ -13,21 +13,24 @@
 
 import SwiftUI
 
-/// One of the dialog's buttons, laid out at the end with the positive one last.
+/// One of the dialog's buttons, laid out at the end with the positive one last. A neutral
+/// button (`setNeutralButton`) sits at the start of the bar instead.
 struct EhDialogButton {
     let title: String
     var identifier: String?
     var isEnabled = true
     /// A presented dialog closes before the action, unless the action validates first.
     var dismisses = true
+    var isNeutral = false
     let action: () -> Void
 
     init(_ title: String, identifier: String? = nil, isEnabled: Bool = true, dismisses: Bool = true,
-         action: @escaping () -> Void = {}) {
+         neutral: Bool = false, action: @escaping () -> Void = {}) {
         self.title = title
         self.identifier = identifier
         self.isEnabled = isEnabled
         self.dismisses = dismisses
+        self.isNeutral = neutral
         self.action = action
     }
 }
@@ -99,8 +102,11 @@ struct EhAlertDialog<Content: View>: View {
                 Spacer().frame(height: 8)
             } else {
                 HStack(spacing: 8) {
+                    ForEach(buttons.indices.filter { buttons[$0].isNeutral }, id: \.self) { index in
+                        button(buttons[index])
+                    }
                     Spacer(minLength: 0)
-                    ForEach(buttons.indices, id: \.self) { index in
+                    ForEach(buttons.indices.filter { !buttons[$0].isNeutral }, id: \.self) { index in
                         button(buttons[index])
                     }
                 }
@@ -170,14 +176,23 @@ struct EhMessageDialog: View {
     }
 }
 
+/// The CheckBox under a list (ListCheckBoxDialogBuilder, dialog_list_checkbox_builder.xml).
+struct EhListDialogCheckBox {
+    let title: String
+    @Binding var isOn: Bool
+    var identifier: String? = nil
+}
+
 /// AlertDialog.setItems / setSingleChoiceItems: one 48dp row per item; a tap picks it and
 /// closes. `checked` draws the radio buttons of a single-choice list (ListPreference adds 取消).
+/// `checkBox` adds ListCheckBoxDialogBuilder's CheckBox under the rows.
 struct EhListDialog: View {
     let title: String?
     let items: [String]
     var checked: Int? = nil
     var identifier: String? = nil
     var buttons: [EhDialogButton] = []
+    var checkBox: EhListDialogCheckBox? = nil
     let onSelect: (Int) -> Void
     var onCancel: () -> Void = {}
     @Environment(\.ehDialogDismiss) private var dismiss
@@ -192,7 +207,28 @@ struct EhListDialog: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: EhDialogMetrics.rowHeight * 8)
             .fixedSize(horizontal: false, vertical: true)
+            if let checkBox { checkBoxRow(checkBox) }
         }
+    }
+
+    private func checkBoxRow(_ box: EhListDialogCheckBox) -> some View {
+        Button { box.isOn.toggle() } label: {
+            HStack(spacing: 12) {
+                EhCheckMark(isOn: box.isOn)
+                Text(box.title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(EhColor.textPrimary)
+            }
+            .frame(maxWidth: .infinity, minHeight: EhDialogMetrics.rowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // `dialogPreferredPadding` at the sides, `abc_dialog_padding_top_material` below.
+        .padding(.horizontal, EhDialogMetrics.padding)
+        .padding(.bottom, 10)
+        .accessibilityAddTraits(box.isOn ? .isSelected : [])
+        .accessibilityValue(box.isOn ? "已选中" : "未选中")
+        .accessibilityIdentifier(box.identifier ?? "")
     }
 
     private func row(_ index: Int) -> some View {
@@ -305,6 +341,26 @@ struct EhRadioMark: View {
             }
         }
         .frame(width: 20, height: 20)
+        .accessibilityHidden(true)
+    }
+}
+
+/// An AppCompat CheckBox: a 2dp-rounded box, `colorControlActivated` with a white tick when on.
+struct EhCheckMark: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2)
+                .strokeBorder(isOn ? EhColor.accent : EhColor.textSecondary, lineWidth: 2)
+            if isOn {
+                RoundedRectangle(cornerRadius: 2).fill(EhColor.accent)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .heavy))
+                    .foregroundStyle(EhColor.windowBackground)
+            }
+        }
+        .frame(width: 18, height: 18)
         .accessibilityHidden(true)
     }
 }

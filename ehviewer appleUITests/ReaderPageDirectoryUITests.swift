@@ -153,12 +153,11 @@ final class ReaderPageDirectoryUITests: XCTestCase {
 
         func jump(to page: String) {
             app.buttons["gallery-preview-image-open"].tap()
-            let alert = app.alerts["跳转至预览页"]
-            XCTAssertTrue(alert.waitForExistence(timeout: 5))
-            let field = alert.textFields.firstMatch
-            field.tap()
+            // The app's one AlertDialog family (EhTextFieldDialog), focused when it opens.
+            let field = app.textFields["gallery-preview-image-field"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.typeText(page)
-            alert.buttons["跳转"].tap()
+            app.buttons["gallery-preview-image-jump"].firstMatch.tap()
         }
 
         // Batch 4 (one-based) is deliberately slow on its first request.

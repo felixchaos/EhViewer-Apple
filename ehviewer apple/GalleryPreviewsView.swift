@@ -127,7 +127,7 @@ struct GalleryPreviewsView: View {
                 batchDraft = vm.batchForPosition(scrollPosition) + 1
                 showBatchPicker = true
             } label: {
-                Image("v_go_to_dark_x24").renderingMode(.template)
+                EhDrawableIcon("v_go_to_dark_x24")
             }
             .disabled(totalPages <= 1)
             .accessibilityLabel("跳页")
@@ -142,54 +142,60 @@ struct GalleryPreviewsView: View {
             .accessibilityLabel("跳转到图片页码")
             .accessibilityIdentifier("gallery-preview-image-open")
         }
-        .galleryDialog(item: Binding(get: { showBatchPicker ? GoToDialogID() : nil },
-                                     set: { if $0 == nil { showBatchPicker = false } })) { _ in
-            goToDialog
-        }
-        .alert("跳转至预览页", isPresented: $showJumpSheet) {
-            TextField("1 - \(galleryPages)", text: $jumpText)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            Button("跳转") {
-                guard let page = validJumpPage else { return }
-                beginJump(.image(page - 1))
-            }
-            .disabled(validJumpPage == nil)
-            Button("取消", role: .cancel) {}
-        }
+        .ehWindowOverlay(isPresented: showBatchPicker) { goToDialog }
+        .ehWindowOverlay(isPresented: showJumpSheet) { imageJumpDialog }
         .ehReaderModal($readerLaunch)
     }
     
-    private struct GoToDialogID: Identifiable { var id: Int { 0 } }
-
     /// dialog_go_to.xml in an AlertDialog titled 跳页: 1, a slider over the preview pages and
     /// their count; OK only, a tap outside cancels.
     private var goToDialog: some View {
-        GalleryDialogFrame(identifier: "gallery-preview-go-to", onCancel: { showBatchPicker = false }) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("跳页")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(EhColor.textPrimary)
-                    .padding([.horizontal, .top], GalleryDialogMetrics.padding)
-                HStack(spacing: 0) {
-                    Text(verbatim: "1").frame(width: 32)
-                    Slider(value: Binding(get: { Double(batchDraft) }, set: { batchDraft = Int($0.rounded()) }),
-                           in: 1...Double(max(2, totalPages)), step: 1)
-                        .frame(height: 48)
-                        .accessibilityIdentifier("gallery-preview-batch-slider")
-                        .accessibilityValue("第 \(batchDraft) 批")
-                    Text(verbatim: "\(totalPages)").frame(width: 32)
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(EhColor.textPrimary)
-                .padding([.horizontal, .top], 16)
-                GalleryDialogButtonBar(positive: .init(title: "确定", identifier: "gallery-preview-batch-apply") {
-                    showBatchPicker = false
-                    beginJump(.batch(batchDraft - 1))
-                })
+        EhAlertDialog(title: "跳页", identifier: "gallery-preview-go-to",
+                      buttons: [EhDialogButton("确定", identifier: "gallery-preview-batch-apply") {
+                          showBatchPicker = false
+                          beginJump(.batch(batchDraft - 1))
+                      }],
+                      onCancel: { showBatchPicker = false }) {
+            HStack(spacing: 0) {
+                Text(verbatim: "1").frame(width: 32)
+                Slider(value: Binding(get: { Double(batchDraft) }, set: { batchDraft = Int($0.rounded()) }),
+                       in: 1...Double(max(2, totalPages)), step: 1)
+                    .tint(EhColor.accent)
+                    .frame(height: 48)
+                    .accessibilityIdentifier("gallery-preview-batch-slider")
+                    .accessibilityValue("第 \(batchDraft) 批")
+                Text(verbatim: "\(totalPages)").frame(width: 32)
             }
+            .font(.system(size: 14))
+            .foregroundStyle(EhColor.textPrimary)
+            .padding(.horizontal, 16)
         }
+    }
+
+    /// The iOS image-number jump, in the same AlertDialog family as 跳页.
+    private var imageJumpDialog: some View {
+        #if os(iOS)
+        EhTextFieldDialog(title: "跳转至预览页", text: $jumpText, hint: "1 - \(galleryPages)",
+                          keyboard: .numberPad, identifier: "gallery-preview-image-dialog",
+                          fieldIdentifier: "gallery-preview-image-field", buttons: imageJumpButtons,
+                          onCancel: { showJumpSheet = false })
+        #else
+        EhTextFieldDialog(title: "跳转至预览页", text: $jumpText, hint: "1 - \(galleryPages)",
+                          identifier: "gallery-preview-image-dialog",
+                          fieldIdentifier: "gallery-preview-image-field", buttons: imageJumpButtons,
+                          onCancel: { showJumpSheet = false })
+        #endif
+    }
+
+    private var imageJumpButtons: [EhDialogButton] {
+        [
+            EhDialogButton("取消", identifier: "gallery-preview-image-cancel") { showJumpSheet = false },
+            EhDialogButton("跳转", identifier: "gallery-preview-image-jump", isEnabled: validJumpPage != nil) {
+                guard let page = validJumpPage else { return }
+                showJumpSheet = false
+                beginJump(.image(page - 1))
+            },
+        ]
     }
 
     @ViewBuilder

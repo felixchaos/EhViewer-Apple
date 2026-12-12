@@ -443,7 +443,7 @@ struct FavoritesView: View {
             Image(systemName: isSelectMode ? "checkmark.circle.fill" : "ellipsis.circle")
         }
         .accessibilityIdentifier("local-favorite-actions")
-        .sheet(isPresented: $showMoveSheet) {
+        .ehWindowOverlay(isPresented: showMoveSheet) {
             FavoriteSlotPicker(
                 onSelect: { slot in
                     showMoveSheet = false
@@ -453,7 +453,6 @@ struct FavoritesView: View {
                 onCancel: { showMoveSheet = false },
                 purpose: .moveToCloud
             )
-            .presentationDetents([.medium])
         }
         .confirmationDialog("确认删除 \(selectedGids.count) 个收藏？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("删除", role: .destructive) {

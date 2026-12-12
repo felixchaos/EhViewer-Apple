@@ -16,43 +16,43 @@ struct GalleryRatingDraft {
     }
 }
 
-/// dialog_rate.xml in an AlertDialog titled 评分: the rating word (16sp) over an editable
-/// GalleryRatingBar, then 取消 / 确定 (GalleryDetailScene.RateDialogHelper).
-struct GalleryRatingDialog: View {
+/// dialog_rate.xml as the content of the AlertDialog titled 评分: the rating word (16sp)
+/// over an editable GalleryRatingBar, then 取消 / 确定 (GalleryDetailScene.RateDialogHelper).
+struct GalleryRatingDialog<Accessory: View>: View {
     let onCancel: () -> Void
     let onConfirm: (Float) -> Void
+    /// Test-only controls the offline fixture lays into the dialog.
+    @ViewBuilder var accessory: () -> Accessory
     @State private var draft: GalleryRatingDraft
 
-    private static let starSize: CGFloat = 48
+    private static var starSize: CGFloat { 48 }
 
-    init(average: Float, onCancel: @escaping () -> Void, onConfirm: @escaping (Float) -> Void) {
+    init(average: Float, onCancel: @escaping () -> Void, onConfirm: @escaping (Float) -> Void,
+         @ViewBuilder accessory: @escaping () -> Accessory) {
         _draft = State(initialValue: GalleryRatingDraft(average: average))
         self.onCancel = onCancel
         self.onConfirm = onConfirm
+        self.accessory = accessory
     }
 
     var body: some View {
-        GalleryDialogFrame(identifier: "gallery-rating-dialog", onCancel: onCancel) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("评分")
-                    .font(.system(size: 20, weight: .medium))
+        EhAlertDialog(title: "评分", identifier: "gallery-rating-dialog",
+                      buttons: [
+                          EhDialogButton("取消", identifier: "gallery-rating-cancel", action: onCancel),
+                          EhDialogButton("确定", identifier: "gallery-rating-confirm") { onConfirm(draft.value) },
+                      ],
+                      onCancel: onCancel) {
+            VStack(spacing: 16) {
+                accessory()
+                Text(verbatim: GalleryRatingText.word(draft.value))
+                    .font(.system(size: 16))
                     .foregroundStyle(EhColor.textPrimary)
-                    .padding([.horizontal, .top], GalleryDialogMetrics.padding)
-                    .accessibilityAddTraits(.isHeader)
-                VStack(spacing: 16) {
-                    Text(verbatim: GalleryRatingText.word(draft.value))
-                        .font(.system(size: 16))
-                        .foregroundStyle(EhColor.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("gallery-rating-draft")
-                    ratingBar
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 20)
-                GalleryDialogButtonBar(
-                    negative: .init(title: "取消", identifier: "gallery-rating-cancel", action: onCancel),
-                    positive: .init(title: "确定", identifier: "gallery-rating-confirm") { onConfirm(draft.value) })
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("gallery-rating-draft")
+                ratingBar
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
         }
     }
 
@@ -82,5 +82,11 @@ struct GalleryRatingDialog: View {
         let old = draft.steps
         draft.change(to: step)
         if draft.steps != old { Haptics.select() }
+    }
+}
+
+extension GalleryRatingDialog where Accessory == EmptyView {
+    init(average: Float, onCancel: @escaping () -> Void, onConfirm: @escaping (Float) -> Void) {
+        self.init(average: average, onCancel: onCancel, onConfirm: onConfirm) { EmptyView() }
     }
 }

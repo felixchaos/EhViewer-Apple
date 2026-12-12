@@ -563,31 +563,49 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["gallery-detail-download"].firstMatch.isHittable)
         let anchor = torrent.frame.minY
 
+        // Android's resource dialogs close by a tap outside (no buttons).
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
         torrent.tap()
-        let torrentBar = app.navigationBars["种子"]
-        XCTAssertTrue(torrentBar.waitForExistence(timeout: 8))
-        let retry = app.buttons["gallery-torrent-retry"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: 8))
-        retry.tap()
-        XCTAssertTrue(app.staticTexts["Field Atlas fixture"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["2025-05-06"].firstMatch.isHittable)
-        app.buttons["gallery-torrent-close"].firstMatch.tap()
+        let torrentDialog = app.descendants(matching: .any)["gallery-torrent-dialog"].firstMatch
+        XCTAssertTrue(torrentDialog.waitForExistence(timeout: 8), app.debugDescription)
+        // The fixture's first request fails: the dialog shows the readable error instead of rows.
+        XCTAssertTrue(app.descendants(matching: .any)["gallery-torrent-message"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["gallery-torrent-item-0"].exists)
+        outside.tap()
+        XCTAssertTrue(torrentDialog.waitForNonExistence(timeout: 5))
+        // Opening it again requests the list again (TorrentDownloadController.showTorrentList).
+        torrent.tap()
+        let torrentRow = app.buttons["gallery-torrent-item-0"].firstMatch
+        XCTAssertTrue(torrentRow.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(torrentRow.label.contains("Field Atlas fixture"))
+        XCTAssertTrue(torrentRow.label.contains("上传时间: 2025-05-06"))
+        XCTAssertTrue(torrentRow.isHittable)
+        outside.tap()
+        XCTAssertTrue(torrentDialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(torrent.isHittable)
         XCTAssertEqual(torrent.frame.minY, anchor, accuracy: 3)
 
         archive.tap()
-        XCTAssertTrue(app.navigationBars["归档下载"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["24 MB · 12 GP"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["1280 px · 14 MB"].exists)
-        app.buttons["gallery-archive-close"].firstMatch.tap()
+        let archiver = app.descendants(matching: .any)["gallery-archiver-dialog"].firstMatch
+        XCTAssertTrue(archiver.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["下载花费:  12 GP"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["预计大小:  24 MB"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["gallery-archiver-original"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["gallery-hath-item-0"].exists)
+        outside.tap()
+        XCTAssertTrue(archiver.waitForNonExistence(timeout: 5))
         for _ in 0..<3 where actions.exists && hath.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         XCTAssertTrue(hath.isHittable)
 
         hath.tap()
-        XCTAssertTrue(app.navigationBars["H@H 下载"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["1280 px · 14 MB"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["24 MB · 12 GP"].exists)
-        app.buttons["gallery-archive-close"].firstMatch.tap()
+        let hathDialog = app.descendants(matching: .any)["gallery-hath-dialog"].firstMatch
+        XCTAssertTrue(hathDialog.waitForExistence(timeout: 8), app.debugDescription)
+        let hathRow = app.buttons["gallery-hath-item-0"].firstMatch
+        XCTAssertTrue(hathRow.waitForExistence(timeout: 8))
+        XCTAssertEqual(hathRow.label, "1280 px · 14 MB")
+        XCTAssertFalse(app.staticTexts["下载花费:  12 GP"].exists)
+        outside.tap()
+        XCTAssertTrue(hathDialog.waitForNonExistence(timeout: 5))
         for _ in 0..<3 where actions.exists && share.frame.minX < app.frame.minX { actions.swipeRight() }
         XCTAssertTrue(torrent.isHittable)
         XCTAssertEqual(torrent.frame.minY, anchor, accuracy: 3)
@@ -629,20 +647,24 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(torrent.isHittable, app.debugDescription)
         XCTAssertTrue(torrent.label.contains("0"))
         torrent.tap()
-        XCTAssertTrue(app.staticTexts["无种子"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["gallery-torrent-retry"].exists)
-        app.buttons["gallery-torrent-close"].firstMatch.tap()
+        let torrentDialog = app.descendants(matching: .any)["gallery-torrent-dialog"].firstMatch
+        let empty = app.descendants(matching: .any)["gallery-torrent-message"].firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(empty.label, "没有种子")
+        XCTAssertFalse(app.buttons["gallery-torrent-item-0"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        XCTAssertTrue(torrentDialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(archive.isHittable, app.debugDescription)
         archive.tap()
         let login = app.staticTexts["请先登录"].firstMatch
-        XCTAssertTrue(login.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.navigationBars["归档下载"].exists)
+        XCTAssertTrue(app.waitForToast("请先登录"))
+        XCTAssertFalse(app.descendants(matching: .any)["gallery-archiver-dialog"].exists)
         XCTAssertTrue(login.waitForNonExistence(timeout: 5))
         let actions = app.scrollViews["gallery-detail-actions"].firstMatch
         for _ in 0..<3 where actions.exists && hath.frame.maxX > app.frame.maxX { actions.swipeLeft() }
         hath.tap()
-        XCTAssertTrue(login.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.navigationBars["H@H 下载"].exists)
+        XCTAssertTrue(app.waitForToast("请先登录"))
+        XCTAssertFalse(app.descendants(matching: .any)["gallery-hath-dialog"].exists)
         XCTAssertTrue(torrent.exists)
         #else
         throw XCTSkip("Requires iOS")
@@ -868,20 +890,21 @@ final class DetailTagLayoutUITests: XCTestCase {
         let entry = openGalleryVersionDetail(app)
         let entryY = entry.frame.minY
         entry.tap()
-        let cancel = app.buttons["gallery-version-cancel"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 8), app.debugDescription)
-        let first = app.buttons["gallery-version-900010019005"].firstMatch
-        let second = app.buttons["gallery-version-900010019006"].firstMatch
+        // GalleryUpdateDialog: 新版本, one single-choice row per newer version, a tap outside cancels.
+        let dialog = app.descendants(matching: .any)["gallery-versions"].firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 8), app.debugDescription)
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'gallery-versions-item-'"))
+        let first = app.buttons["gallery-versions-item-0"].firstMatch
+        let second = app.buttons["gallery-versions-item-1"].firstMatch
         XCTAssertTrue(first.label.contains("Atlas Revised"))
         XCTAssertTrue(first.label.contains("2026-01-02 12:00"))
         XCTAssertTrue(second.label.contains("Atlas Field Edition"))
         XCTAssertTrue(second.label.contains("2026-03-04 13:00"))
         XCTAssertLessThan(first.frame.minY, second.frame.minY)
-        XCTAssertFalse(app.buttons["gallery-version-900010019008"].exists)
-        XCTAssertFalse(app.buttons["gallery-version-900010019001"].exists)
-        XCTAssertEqual(app.buttons.matching(identifier: "gallery-version-900010019006").count, 1)
-        cancel.tap()
-        XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        // Only the newer versions: not the gallery itself, nor the version listed twice.
+        XCTAssertEqual(rows.count, 2, app.debugDescription)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)).tap()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 8))
         let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
         XCTAssertEqual(title.label, "Field Atlas [Spring] & Sky+")
         XCTAssertEqual(entry.frame.minY, entryY, accuracy: 3)
@@ -910,8 +933,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         let entry = openGalleryVersionDetail(app)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         entry.tap()
-        let row = app.buttons["gallery-version-900010019005"].firstMatch
+        let row = app.buttons["gallery-versions-item-0"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.label.contains("Atlas Revised"))
         XCTAssertTrue(row.isHittable)
         row.tap()
         let title = app.topScene.buttons["gallery-detail-copy-title"].firstMatch
@@ -1010,7 +1034,8 @@ final class DetailTagLayoutUITests: XCTestCase {
         let chip = app.buttons["field map fixture"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 8))
         chip.press(forDuration: 0.8)
-        let block = app.buttons["gallery-tag-filter"].firstMatch
+        // The tag dialog's 添加屏蔽项 row (GalleryListSceneDialog.showTagLongPressDialog).
+        let block = app.buttons["gallery-tag-dialog-item-1"].firstMatch
         XCTAssertTrue(block.waitForExistence(timeout: 6), app.debugDescription)
         block.tap()
         let confirm = app.buttons["gallery-filter-confirm"].firstMatch

@@ -639,7 +639,7 @@ private struct DownloadsRemoveDialog: View {
                     .foregroundStyle(EhColor.textSecondary)
                 Button { removesFiles.toggle() } label: {
                     HStack(spacing: 12) {
-                        DownloadsCheckMark(isOn: removesFiles)
+                        EhCheckMark(isOn: removesFiles)
                         Text("删除图片文件")
                             .font(.system(size: EhDialogMetrics.messageSize))
                             .foregroundStyle(EhColor.textPrimary)
@@ -655,26 +655,6 @@ private struct DownloadsRemoveDialog: View {
             .padding(.horizontal, EhDialogMetrics.padding)
             .padding(.bottom, 8)
         }
-    }
-}
-
-/// An AppCompat CheckBox: a 2dp-rounded box, `colorControlActivated` with a white tick when on.
-private struct DownloadsCheckMark: View {
-    let isOn: Bool
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 2)
-                .strokeBorder(isOn ? EhColor.accent : EhColor.textSecondary, lineWidth: 2)
-            if isOn {
-                RoundedRectangle(cornerRadius: 2).fill(EhColor.accent)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(EhColor.windowBackground)
-            }
-        }
-        .frame(width: 18, height: 18)
-        .accessibilityHidden(true)
     }
 }
 

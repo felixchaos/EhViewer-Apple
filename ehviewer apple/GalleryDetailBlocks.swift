@@ -163,10 +163,7 @@ struct GalleryDetailActionsBlock: View {
     /// A TextView with its 48dp icon above (drawablePadding 8dp), `textColorPrimary`.
     private func label(_ icon: String, _ title: String) -> some View {
         VStack(spacing: 8) {
-            Image(icon)
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: 48, height: 48)
+            EhDrawableIcon(icon, size: 48)
                 .foregroundStyle(EhColor.drawableThemePrimary)
                 .accessibilityHidden(true)
             Text(verbatim: title)

@@ -402,22 +402,24 @@ struct GalleryListView: View {
                 viewModel.applyCloudFavoriteChange(gid: gid, slot: slot, mode: mode)
             }
         }
-        .sheet(item: $pendingFavorite) { gallery in
-            FavoriteSlotPicker(
-                onSelect: { slot in
-                    pendingFavorite = nil
-                    Task {
-                        if slot == -1 {
-                            GalleryActionService.shared.addLocalFavorite(gallery: gallery)
-                        } else {
-                            try? await GalleryActionService.shared.addFavorite(
-                                gid: gallery.gid, token: gallery.token, slot: slot
-                            )
+        .ehWindowOverlay(isPresented: pendingFavorite != nil) {
+            if let gallery = pendingFavorite {
+                FavoriteSlotPicker(
+                    onSelect: { slot in
+                        pendingFavorite = nil
+                        Task {
+                            if slot == -1 {
+                                GalleryActionService.shared.addLocalFavorite(gallery: gallery)
+                            } else {
+                                try? await GalleryActionService.shared.addFavorite(
+                                    gid: gallery.gid, token: gallery.token, slot: slot
+                                )
+                            }
                         }
-                    }
-                },
-                onCancel: { pendingFavorite = nil }
-            )
+                    },
+                    onCancel: { pendingFavorite = nil }
+                )
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
             let reload = viewModel.retireAccountRows(mode: effectiveMode)

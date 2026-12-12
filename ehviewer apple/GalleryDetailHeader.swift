@@ -175,8 +175,7 @@ struct GalleryDetailHeader: View {
     private var menuButton: some View {
         Button(action: actions.menu) {
             // `v_dots_vertical_secondary_dark_x24`: #4DFFFFFF.
-            Image("v_dots_vertical_secondary_dark_x24")
-                .renderingMode(.template)
+            EhDrawableIcon("v_dots_vertical_secondary_dark_x24")
                 .foregroundStyle(EhColor.onPrimary)
                 .frame(width: GalleryDetailHeaderMetrics.menuButton.width,
                        height: GalleryDetailHeaderMetrics.menuButton.height)
@@ -185,7 +184,6 @@ struct GalleryDetailHeader: View {
         .buttonStyle(.plain)
         .accessibilityLabel("更多")
         .accessibilityIdentifier("gallery-detail-menu-compact")
-        .anchorPreference(key: GalleryDetailMenuAnchor.self, value: .bounds) { $0 }
     }
 
     // MARK: new_version, action_card
@@ -239,14 +237,6 @@ struct GalleryDetailHeader: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Where the three-dot button is, for the popup menu that opens over it.
-struct GalleryDetailMenuAnchor: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
     }
 }
 

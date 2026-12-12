@@ -82,9 +82,11 @@ struct GalleryCommentsView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if canComment, let mode = composing { editPanel(mode) }
             }
-            .galleryDialog(item: $itemDialog) { itemDialogView($0) }
-            .galleryDialog(item: $voteStatus) { status in
-                CommentVoteStatusDialog(status: status) { voteStatus = nil }
+            .ehWindowOverlay(isPresented: itemDialog != nil) {
+                if let itemDialog { itemDialogView(itemDialog) }
+            }
+            .ehWindowOverlay(isPresented: voteStatus != nil) {
+                if let voteStatus { CommentVoteStatusDialog(status: voteStatus) { self.voteStatus = nil } }
             }
             .ehPushedPageHeader("画廊评论") {
                 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -145,17 +147,7 @@ struct GalleryCommentsView: View {
                 .ehTopAlignedPage()
         } else if vm.comments.isEmpty && !vm.hasMore {
             // `tip`: big_sad_pandroid over 暂时没有评论.
-            VStack(spacing: 8) {
-                Image("big_sad_pandroid")
-                    .renderingMode(.template)
-                    .foregroundStyle(EhColor.drawableSecondary)
-                Text("暂时没有评论")
-                    .font(.system(size: 18))
-                    .foregroundStyle(EhColor.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(width: 228)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            EhTip(text: "暂时没有评论", identifier: "gallery-comments-tip")
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -225,34 +217,38 @@ struct GalleryCommentsView: View {
 
     // MARK: - Item dialog (C.4)
 
+    /// GalleryCommentsScene.showCommentDialog: an untitled AlertDialog.setItems list.
     private func itemDialogView(_ comment: GalleryComment) -> some View {
-        let close = { itemDialog = nil }
-        var items: [GalleryAlertDialog.Item] = [
-            .init(title: "复制评论文字") {
-                close()
+        var items: [(title: String, action: () -> Void)] = [
+            ("复制评论文字", {
                 GalleryActionService.shared.copyGalleryText(GalleryCommentText.plain(comment.comment))
                 EhToast.success("已复制到剪切板")
-            },
-            .init(title: "加入黑名单") { close(); blacklist(comment) },
+            }),
+            ("加入黑名单", { blacklist(comment) }),
         ]
         if canComment && comment.editable {
-            items.append(.init(title: "修改评论") { close(); editRequest = comment })
+            items.append(("修改评论", { editRequest = comment }))
         }
         let canVote = canComment && voteRequest == nil && !vm.isLoading
         if canVote && comment.voteUpAble {
-            items.append(.init(title: comment.voteUpEd ? "不再深表赞同" : "深表赞同") {
-                close(); voteRequest = CommentVoteRequest(id: comment.id, direction: 1)
-            })
+            items.append((comment.voteUpEd ? "不再深表赞同" : "深表赞同", {
+                voteRequest = CommentVoteRequest(id: comment.id, direction: 1)
+            }))
         }
         if canVote && comment.voteDownAble {
-            items.append(.init(title: comment.voteDownEd ? "不是垃圾评论" : "垃圾评论") {
-                close(); voteRequest = CommentVoteRequest(id: comment.id, direction: -1)
-            })
+            items.append((comment.voteDownEd ? "不是垃圾评论" : "垃圾评论", {
+                voteRequest = CommentVoteRequest(id: comment.id, direction: -1)
+            }))
         }
         if let state = comment.voteState, !state.isEmpty {
-            items.append(.init(title: "查看投票情况") { close(); voteStatus = CommentVoteStatus(state) })
+            items.append(("查看投票情况", { voteStatus = CommentVoteStatus(state) }))
         }
-        return GalleryAlertDialog(items: items, identifier: "gallery-comment-dialog", onCancel: close)
+        return EhListDialog(title: nil, items: items.map(\.title), identifier: "gallery-comment-dialog",
+                            onSelect: { index in
+                                itemDialog = nil
+                                items[index].action()
+                            },
+                            onCancel: { itemDialog = nil })
     }
 
     /// Android stores the commenter in its BlackList table and drops the row at once. The
@@ -313,8 +309,7 @@ struct GalleryCommentsView: View {
                 // prepareNewComment: back to a new comment; the text stays.
                 composing = .new
             } label: {
-                Image("v_reply_dark_x24")
-                    .renderingMode(.template)
+                EhDrawableIcon("v_reply_dark_x24")
                     .foregroundStyle(EhColor.fabIcon)
                     .frame(width: 56, height: 56)
                     .background(EhColor.fabMain, in: Circle())
@@ -348,8 +343,7 @@ struct GalleryCommentsView: View {
                     .focused($inputFocused)
                     .accessibilityIdentifier("gallery-comment-input")
                 Button(action: send) {
-                    Image(mode.isEditing ? "v_pencil_dark_x24" : "v_send_dark_x24")
-                        .renderingMode(.template)
+                    EhDrawableIcon(mode.isEditing ? "v_pencil_dark_x24" : "v_send_dark_x24")
                         .foregroundStyle(EhColor.onPrimary)
                         .frame(width: 56, height: 56)
                         .contentShape(Rectangle())
@@ -458,17 +452,18 @@ struct CommentVoteStatus: Identifiable {
     }
 }
 
+/// The vote list: an untitled AlertDialog with one 48dp row per voter, the vote at the end.
 private struct CommentVoteStatusDialog: View {
     let status: CommentVoteStatus
     let onCancel: () -> Void
 
     var body: some View {
-        GalleryDialogFrame(identifier: "gallery-comment-vote-status", onCancel: onCancel) {
+        EhAlertDialog(identifier: "gallery-comment-vote-status", onCancel: onCancel) {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(status.rows.indices, id: \.self) { index in
                         if index > 0 {
-                            EhColor.divider.frame(height: 1).padding(.horizontal, GalleryDialogMetrics.padding)
+                            EhColor.divider.frame(height: 1).padding(.horizontal, EhDialogMetrics.padding)
                         }
                         HStack {
                             Text(verbatim: status.rows[index].user)
@@ -477,14 +472,16 @@ private struct CommentVoteStatusDialog: View {
                             Text(verbatim: status.rows[index].vote)
                                 .foregroundStyle(EhColor.textSecondary)
                         }
-                        .font(.system(size: 16))
+                        .font(.system(size: EhDialogMetrics.messageSize))
                         .lineLimit(1)
-                        .padding(.horizontal, GalleryDialogMetrics.padding)
-                        .frame(minHeight: 48)
+                        .padding(.horizontal, EhDialogMetrics.padding)
+                        .frame(minHeight: EhDialogMetrics.rowHeight)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.top, 8)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 420)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
