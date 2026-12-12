@@ -3,8 +3,9 @@
 //  ehviewer apple
 //
 //  Android GalleryActivity's "菜单" dialog (dialog_gallery_menu.xml,
-//  docs/android-spec/reader.md G): fifteen rows in Android's order, applied only on 确定.
-//  Tapping outside discards the changes.
+//  docs/android-spec/reader.md G): an AlertDialog with the fifteen rows in Android's order,
+//  applied only on 确定. Tapping outside discards the changes. The reader theme is dark, so
+//  the dialog is #323232 (#000000 in Black) whatever the app's theme is.
 //
 
 #if os(iOS)
@@ -13,7 +14,7 @@ import EhSettings
 
 /// The dialog's values until 确定.
 struct ReaderMenuDraft: Equatable {
-    var screenRotation: Int
+    var screenRotation: ReaderScreenRotation
     var readingDirection: ReadingDirection
     var scaleMode: ScaleMode
     var startPosition: StartPosition
@@ -30,7 +31,7 @@ struct ReaderMenuDraft: Equatable {
     var lightness: Int
 
     @MainActor init(settings: AppSettings, direction: ReadingDirection) {
-        screenRotation = settings.screenRotation
+        screenRotation = settings.readerScreenRotation
         readingDirection = direction
         scaleMode = settings.readerScaleMode
         startPosition = settings.readerStartPosition
@@ -49,7 +50,7 @@ struct ReaderMenuDraft: Equatable {
 
     /// Writes only what changed, so reopening and confirming never rewrites a backup.
     @MainActor func apply(to settings: AppSettings) {
-        if settings.screenRotation != screenRotation { settings.screenRotation = screenRotation }
+        settings.readerScreenRotation = screenRotation
         settings.readerScaleMode = scaleMode
         settings.readerStartPosition = startPosition
         if settings.autoPageInterval != autoPageInterval { settings.autoPageInterval = autoPageInterval }
@@ -66,22 +67,7 @@ struct ReaderMenuDraft: Equatable {
     }
 }
 
-/// 屏幕方向 entries. Android's fourth, 自动旋转, forces the sensor over the system
-/// rotation lock, which iOS does not allow an app to do.
-enum ReaderScreenRotation: Int, CaseIterable {
-    case system = 0, portrait = 1, landscape = 2
-
-    var label: String {
-        switch self {
-        case .system: "系统默认"
-        case .portrait: "竖屏"
-        case .landscape: "横屏"
-        }
-    }
-}
-
 struct ReaderMenuDialog: View {
-    let isBlackTheme: Bool
     let direction: ReadingDirection
     let onApply: (ReaderMenuDraft) -> Void
     let onDismiss: () -> Void
@@ -89,16 +75,13 @@ struct ReaderMenuDialog: View {
     @State private var draft: ReaderMenuDraft?
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.6)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onDismiss)
-                .accessibilityLabel("关闭菜单")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("reader-menu-scrim")
+        EhAlertDialog(title: "菜单", identifier: "reader-menu",
+                      buttons: [EhDialogButton("确定", identifier: "reader-menu-ok") {
+                          if let draft { onApply(draft) }
+                      }],
+                      onCancel: onDismiss) {
             if let binding = Binding($draft) {
-                card(binding)
+                ReaderIndicatingScrollView { rows(binding) }
             }
         }
         .onAppear {
@@ -106,106 +89,67 @@ struct ReaderMenuDialog: View {
         }
     }
 
-    private var cardColor: Color {
-        isBlackTheme ? Color(white: 0x21 / 255) : Color(white: 0x42 / 255)
-    }
-
-    private func card(_ draft: Binding<ReaderMenuDraft>) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("菜单")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
-                .padding(.bottom, 12)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    picker("屏幕方向", id: "screen-rotation",
-                           selection: draft.screenRotation, options: ReaderScreenRotation.allCases.map { ($0.rawValue, $0.label) })
-                    divider
-                    picker("阅读方向", id: "direction",
-                           selection: draft.readingDirection, options: ReadingDirection.allCases.map { ($0, $0.label) })
-                    divider
-                    picker("页面缩放", id: "page-scaling",
-                           selection: draft.scaleMode, options: ScaleMode.allCases.map { ($0, $0.label) })
-                    divider
-                    picker("开页位置", id: "start-position",
-                           selection: draft.startPosition, options: StartPosition.allCases.map { ($0, $0.label) })
-                    divider
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("自动翻页(秒)")
-                        EhSeekBar(range: 0...15, value: draft.autoPageInterval, tint: .reader,
-                                  accessibilityLabel: "自动翻页(秒)",
-                                  accessibilityValue: "\(draft.wrappedValue.autoPageInterval) 秒")
-                            .accessibilityIdentifier("reader-menu-auto-page-interval")
-                    }
-                    .padding(.vertical, 8)
-                    divider
-                    toggle("屏幕常亮", id: "keep-screen-on", isOn: draft.keepScreenOn)
-                    divider
-                    toggle("显示时钟", id: "show-clock", isOn: draft.showClock)
-                    divider
-                    toggle("显示进度", id: "show-progress", isOn: draft.showProgress)
-                    divider
-                    toggle("显示电量", id: "show-battery", isOn: draft.showBattery)
-                    divider
-                    toggle("显示页面间隔", id: "page-interval", isOn: draft.showPageInterval)
-                    divider
-                    toggle("使用音量键翻页", id: "volume-page", isOn: draft.volumePage)
-                    if draft.wrappedValue.volumePage {
-                        toggle("反转音量键翻页方向", id: "reverse-volume", isOn: draft.reverseVolumePage)
-                            .font(.system(size: 12))
-                            .padding(.leading, 16)
-                    }
-                    divider
-                    toggle("全屏", id: "fullscreen", isOn: draft.fullscreen)
-                    divider
-                    toggle("自定义屏幕亮度", id: "custom-lightness", isOn: draft.customLightness)
-                    EhSeekBar(range: 0...200, value: draft.lightness,
-                              isEnabled: draft.wrappedValue.customLightness, tint: .reader,
-                              accessibilityLabel: "屏幕亮度")
-                        .opacity(draft.wrappedValue.customLightness ? 1 : 0.38)
-                        .padding(.vertical, 8)
-                        .accessibilityIdentifier("reader-menu-lightness")
+    /// The LinearLayout: `keyline_margin` padding, a transparent `spacer_keyline` (16dp)
+    /// between rows.
+    private func rows(_ draft: Binding<ReaderMenuDraft>) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            picker("屏幕方向", id: "screen-rotation", selection: draft.screenRotation,
+                   options: ReaderScreenRotation.allCases.map { ($0, $0.label) })
+            picker("阅读方向", id: "direction", selection: draft.readingDirection,
+                   options: ReadingDirection.allCases.map { ($0, $0.label) })
+            picker("页面缩放", id: "page-scaling", selection: draft.scaleMode,
+                   options: ScaleMode.allCases.map { ($0, $0.label) })
+            picker("开页位置", id: "start-position", selection: draft.startPosition,
+                   options: StartPosition.allCases.map { ($0, $0.label) })
+            ReaderWeightedRow(weights: [1, 2]) {
+                Text("自动翻页(秒)")
+                    .font(.system(size: 14))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // SeekBar max 15, no value label.
+                EhSeekBar(range: AppSettings.autoPageIntervalRange, value: draft.autoPageInterval, tint: .reader,
+                          accessibilityLabel: "自动翻页(秒)",
+                          accessibilityValue: "\(draft.wrappedValue.autoPageInterval) 秒")
+                    .frame(height: Self.seekBarHeight)
+                    .accessibilityIdentifier("reader-menu-auto-page-interval")
+            }
+            toggle("屏幕常亮", id: "keep-screen-on", isOn: draft.keepScreenOn)
+            toggle("显示时钟", id: "show-clock", isOn: draft.showClock)
+            toggle("显示进度", id: "show-progress", isOn: draft.showProgress)
+            toggle("显示电量", id: "show-battery", isOn: draft.showBattery)
+            toggle("显示页面间隔", id: "page-interval", isOn: draft.showPageInterval)
+            toggle("使用音量键翻页", id: "volume-page", isOn: draft.volumePage)
+            // The sub-switch's LinearLayout stays when the switch is GONE, so its dividers
+            // still leave 16dp more (shot 13); with the switch it is weights 2 : 20 : 1, 12sp.
+            if draft.wrappedValue.volumePage {
+                ReaderWeightedRow(weights: [2, 20, 1]) {
+                    Color.clear.frame(width: 0, height: 0)
+                    toggle("反转音量键翻页方向", id: "reverse-volume", isOn: draft.reverseVolumePage, size: 12)
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .font(.system(size: 16))
-                .foregroundStyle(.white)
-                .tint(Color(ReaderPalette.ring))
-                .padding(.horizontal, 24)
+            } else {
+                Color.clear.frame(height: 0).accessibilityHidden(true)
             }
-            HStack {
-                Spacer()
-                Button("确定") { onApply(draft.wrappedValue) }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color(ReaderPalette.ring))
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("reader-menu-ok")
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            toggle("全屏", id: "fullscreen", isOn: draft.fullscreen)
+            toggle("自定义屏幕亮度", id: "custom-lightness", isOn: draft.customLightness)
+            EhSeekBar(range: AppSettings.screenLightnessRange, value: draft.lightness,
+                      isEnabled: draft.wrappedValue.customLightness, tint: .reader,
+                      accessibilityLabel: "屏幕亮度")
+                .frame(height: Self.seekBarHeight)
+                .accessibilityIdentifier("reader-menu-lightness")
         }
-        .frame(maxWidth: 400)
-        .frame(maxHeight: 560)
-        .background(RoundedRectangle(cornerRadius: 4).fill(cardColor))
-        .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
-        // The card's own frame, without the margin around it, which belongs to the scrim.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("reader-menu")
-        .padding(.horizontal, 24)
-        .padding(.vertical, 40)
+        .foregroundStyle(EhColor.textPrimary)
+        .padding(16)
     }
 
-    private var divider: some View {
-        Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-    }
+    /// A SeekBar's own height (wrap_content): about 22dp; the control keeps its touch band.
+    private static let seekBarHeight: CGFloat = 22
 
-    /// A SwitchCompat row: the whole row toggles, the switch at its end.
-    private func toggle(_ title: String, id: String, isOn: Binding<Bool>) -> some View {
+    /// A SwitchCompat row (48dp at least, 14sp text): the whole row toggles, the switch at its end.
+    private func toggle(_ title: String, id: String, isOn: Binding<Bool>, size: CGFloat = 14) -> some View {
         Button { isOn.wrappedValue.toggle() } label: {
             HStack(spacing: 16) {
                 Text(title)
+                    .font(.system(size: size))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 EhAndroidSwitch(isOn: isOn.wrappedValue)
             }
@@ -221,20 +165,87 @@ struct ReaderMenuDialog: View {
         .accessibilityIdentifier("reader-menu-\(id)")
     }
 
-    /// The title and its CuteSpinner, one third to two thirds (layout_weight 1 and 2).
+    /// The 14sp title and its CuteSpinner (16sp, wrap_content height), one third to two thirds
+    /// (layout_weight 1 and 2).
     private func picker<Value: Hashable>(_ title: String, id: String, selection: Binding<Value>,
                                          options: [(Value, String)]) -> some View {
-        GeometryReader { geometry in
-            HStack(spacing: 0) {
-                Text(title)
-                    .frame(width: geometry.size.width / 3, alignment: .leading)
-                EhSpinner(options: options.map { (value: $0.0, title: $0.1) }, selection: selection,
-                          identifier: "reader-menu-\(id)", color: EhRole(0xFFFFFFFF))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: geometry.size.height)
+        ReaderWeightedRow(weights: [1, 2]) {
+            Text(title)
+                .font(.system(size: 14))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            EhSpinner(options: options.map { (value: $0.0, title: $0.1) }, selection: selection,
+                      identifier: "reader-menu-\(id)", color: EhColor.textPrimary,
+                      fillsWidth: true, minHeight: 24)
         }
-        .frame(height: 48)
+    }
+}
+
+/// A horizontal LinearLayout whose children have `layout_width="0dp"` and these weights:
+/// each gets its share of the width, the row is as tall as the tallest, children centred.
+private struct ReaderWeightedRow: Layout {
+    let weights: [CGFloat]
+
+    init(weights: [CGFloat]) { self.weights = weights }
+
+    private func widths(_ total: CGFloat, count: Int) -> [CGFloat] {
+        let used = Array(weights.prefix(count)) + Array(repeating: 0, count: max(0, count - weights.count))
+        let sum = max(used.reduce(0, +), 1)
+        return used.map { total * $0 / sum }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        let shares = widths(width, count: subviews.count)
+        let height = zip(subviews, shares).map { $0.sizeThatFits(.init(width: $1, height: nil)).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (subview, share) in zip(subviews, widths(bounds.width, count: subviews.count)) {
+            let size = subview.sizeThatFits(.init(width: share, height: nil))
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                          proposal: .init(width: share, height: size.height))
+            x += share
+        }
+    }
+}
+
+/// com.hippo.widget.IndicatingScrollView: as tall as its content up to the room the dialog
+/// has, with a 1dp `dividerColor` line at the top while the content is scrolled down, and at
+/// the bottom while more is below (shots 13, 13g).
+private struct ReaderIndicatingScrollView<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var contentFrame: CGRect = .zero
+    @State private var viewport: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content()
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { contentFrame = proxy.frame(in: .named(Self.space)) }
+                            .onChange(of: proxy.frame(in: .named(Self.space))) { _, frame in contentFrame = frame }
+                    }
+                }
+        }
+        .coordinateSpace(name: Self.space)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: contentFrame.height > 0 ? contentFrame.height : nil)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewport = $0 }
+        .overlay(alignment: .top) {
+            if contentFrame.minY < -0.5 { indicator }
+        }
+        .overlay(alignment: .bottom) {
+            if contentFrame.maxY > viewport + 0.5 { indicator }
+        }
+    }
+
+    private static var space: String { "reader-menu-scroll" }
+
+    private var indicator: some View {
+        Rectangle().fill(EhColor.divider).frame(height: 1).accessibilityHidden(true)
     }
 }
 #endif

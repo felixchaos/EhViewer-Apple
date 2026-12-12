@@ -133,11 +133,10 @@ struct ImageReaderView: View {
             brightnessMask
 
             if showsGuide && vm.totalPages > 0 { guideOverlay }
-
-            if showsMenu {
-                ReaderMenuDialog(isBlackTheme: isBlackTheme, direction: direction,
-                                 onApply: applyMenu, onDismiss: { showsMenu = false })
-            }
+        }
+        // GalleryMenuHelper's AlertDialog, 菜单.
+        .ehWindowOverlay(isPresented: showsMenu) {
+            ReaderMenuDialog(direction: direction, onApply: applyMenu, onDismiss: { showsMenu = false })
         }
         // GalleryActivity.showPageDialog: 第 N 页 over its four items.
         .ehWindowOverlay(isPresented: pressedPage != nil) {
@@ -251,7 +250,8 @@ struct ImageReaderView: View {
             if let image = vm.image(at: index) {
                 contents[index] = .image(image)
             } else if vm.errorPages.contains(index) {
-                contents[index] = .failed(vm.errorMessages[index] ?? "加载失败")
+                // The provider's error, else error_unknown (GA:376 setDefaultErrorString).
+                contents[index] = .failed(vm.errorMessages[index] ?? "奇怪的错误")
             } else {
                 let progress = vm.downloadProgress[index].flatMap { $0.isFinite && $0 > 0 ? min(1, $0) : nil }
                 contents[index] = .waiting(progress: progress)
@@ -367,11 +367,11 @@ struct ImageReaderView: View {
             autoPageEnabled.toggle()
             panelCycle = UUID()
         } label: {
-            Image(systemName: autoPageEnabled ? "pause.circle" : "play.fill")
-                .font(.system(size: 22))
-                .foregroundStyle(.white)
-                .frame(width: 45, height: 45)
-                .background(Circle().fill(panelColor))
+            // ImageView 45dp: ic_start_play_24 / ic_pause_circle in textColorThemePrimary,
+            // which the reader theme sets to textColorSecondary.
+            EhDrawableIcon(autoPageEnabled ? "ic_pause_circle" : "ic_start_play_24", size: 45)
+                .foregroundStyle(Color(ReaderPalette.secondaryText))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("reader-auto-page-toggle")
@@ -408,8 +408,9 @@ struct ImageReaderView: View {
                 .frame(width: 32)
                 .accessibilityIdentifier(rtl ? "reader-seek-current-page" : "reader-seek-last-page")
         }
+        // The labels are plain TextViews: 14sp in textColorSecondary.
         .font(.system(size: 14).monospacedDigit())
-        .foregroundStyle(.white)
+        .foregroundStyle(Color(ReaderPalette.secondaryText))
         .padding(.horizontal, 16)
         .background(panelColor.ignoresSafeArea(edges: .bottom))
     }
@@ -752,7 +753,7 @@ private struct ReaderInfoHeader: View {
                 Spacer(minLength: 0)
                 if settings.showClock {
                     TimelineView(.everyMinute) { context in
-                        Text(context.date, format: .dateTime.hour().minute())
+                        Text(verbatim: ReaderClockFormat.string(from: context.date))
                             .accessibilityIdentifier("reader-hud-clock")
                     }
                 }
@@ -772,19 +773,76 @@ private struct ReaderInfoHeader: View {
         .allowsHitTesting(false)
     }
 
+    /// BatteryView: BatteryDrawable, 4dp drawable padding, then "N%". The text turns red_500 at
+    /// 15 % or less unless charging; while charging below 100 % the drawable fills in a loop.
     @ViewBuilder private var battery: some View {
         if let sample = ReaderBatteryStatus.shared.sample {
-            let low = sample.percentage <= 15 && !sample.charging
+            let low = sample.percentage <= ReaderBatteryDrawable.warnLimit && !sample.charging
             HStack(spacing: 4) {
-                Image(systemName: sample.charging ? "battery.100percent.bolt"
-                      : "battery.\(min(100, (sample.percentage + 12) / 25 * 25))percent")
-                    .accessibilityHidden(true)
+                if sample.charging && sample.percentage < 100 {
+                    // mCharger: +2 every 200 ms, never in the warning colour.
+                    TimelineView(.periodic(from: .now, by: 0.2)) { context in
+                        let step = Int(context.date.timeIntervalSinceReferenceDate / 0.2) % 51
+                        ReaderBatteryDrawable(level: step * 2, warns: false)
+                    }
+                } else {
+                    ReaderBatteryDrawable(level: sample.percentage,
+                                          warns: sample.percentage <= ReaderBatteryDrawable.warnLimit)
+                }
                 Text(verbatim: "\(sample.percentage)%")
+                    .foregroundStyle(low ? Color(ReaderPalette.error) : Color(ReaderPalette.secondaryText))
             }
-            .foregroundStyle(low ? Color(ReaderPalette.error) : Color(ReaderPalette.secondaryText))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("reader-hud-battery")
         }
+    }
+}
+
+/// com.hippo.drawable.BatteryDrawable at the header's text size (14 tall, 14 / 0.618 wide): top,
+/// bottom and right strokes, a head, and a fill from the open left edge to the level.
+private struct ReaderBatteryDrawable: View {
+    static let warnLimit = 15
+    let level: Int
+    let warns: Bool
+
+    var body: some View {
+        let height: CGFloat = 14
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let stroke = (sqrt(w * w + h * h) * 0.06).rounded(.down)
+            let turn1 = w * 6 / 7
+            let turn2 = h / 3
+            let fill = stroke + (turn1 - 2 * stroke) * CGFloat(min(100, max(0, level))) / 100
+            var path = Path()
+            path.addRect(CGRect(x: 0, y: 0, width: turn1, height: stroke))
+            path.addRect(CGRect(x: 0, y: h - stroke, width: turn1, height: stroke))
+            path.addRect(CGRect(x: turn1 - stroke, y: stroke, width: stroke, height: h - 2 * stroke))
+            path.addRect(CGRect(x: turn1, y: turn2, width: w - turn1, height: h - 2 * turn2))
+            path.addRect(CGRect(x: 0, y: stroke, width: fill, height: h - 2 * stroke))
+            context.fill(path, with: .color(warns ? Color(ReaderPalette.error) : Color(ReaderPalette.secondaryText)))
+        }
+        .frame(width: (height / 0.618).rounded(.down), height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+/// TextClock: `hh:mm a`, or `HH:mm` when the system uses a 24-hour clock (TC:40-44, 108-118).
+enum ReaderClockFormat {
+    private static let twelveHour: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "hh:mm a"
+        return formatter
+    }()
+
+    private static let twentyFourHour: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    static func string(from date: Date) -> String {
+        let uses12Hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") ?? false
+        return (uses12Hour ? twelveHour : twentyFourHour).string(from: date)
     }
 }
 

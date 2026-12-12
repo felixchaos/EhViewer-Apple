@@ -178,8 +178,9 @@ final class ReaderPageCell: UIView {
         let number = numberLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         var blockHeight = number.height
         var errorSize = CGSize.zero
+        // gallery_progress_size 56dp, gallery_page_info_interval 24dp.
         let ringSize: CGFloat = 56
-        let spacing: CGFloat = 12
+        let spacing: CGFloat = 24
         switch content {
         case .waiting: blockHeight += spacing + ringSize
         case .failed:
@@ -213,11 +214,11 @@ final class ReaderProgressRing: UIView {
         accessibilityLabel = "正在加载图片"
         for layer in [track, arc] {
             layer.fillColor = UIColor.clear.cgColor
-            layer.lineWidth = 4
             layer.lineCap = .round
             self.layer.addSublayer(layer)
         }
-        track.strokeColor = ReaderPalette.ring.withAlphaComponent(0.25).cgColor
+        // GalleryView sets no progress background colour: only the arc shows.
+        track.strokeColor = UIColor.clear.cgColor
         arc.strokeColor = ReaderPalette.ring.cgColor
     }
 
@@ -225,7 +226,11 @@ final class ReaderProgressRing: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let rect = bounds.insetBy(dx: 2, dy: 2)
+        // GLProgressView: a line min(width, height) / 12 wide.
+        let lineWidth = min(bounds.width, bounds.height) / 12
+        track.lineWidth = lineWidth
+        arc.lineWidth = lineWidth
+        let rect = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
         let path = UIBezierPath(arcCenter: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
                                 startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: true).cgPath
         track.frame = bounds
