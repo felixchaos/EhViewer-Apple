@@ -604,6 +604,14 @@ final class TabletSidebarUITests: XCTestCase {
         editor.typeText(raw)
         let detect = app.buttons["cookie-login-detect"].firstMatch
         XCTAssertTrue(detect.waitForExistence(timeout: 5))
+        // A landscape phone keeps little room above the keyboard: bring the button above it.
+        let keyboard = app.keyboards.firstMatch
+        for _ in 0..<3 where detect.frame.minY < scroll.frame.minY {
+            scroll.swipeDown(velocity: .slow)
+        }
+        for _ in 0..<3 where keyboard.exists && detect.frame.maxY > keyboard.frame.minY && scroll.frame.height > 60 {
+            scroll.swipeUp(velocity: .slow)
+        }
         detect.tap()
     }
     #endif

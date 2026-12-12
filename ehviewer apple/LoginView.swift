@@ -670,11 +670,16 @@ struct CookieLoginView: View {
     /// text, as Android's `inputType="text"`), then the 从剪切板导入 / 确定 button bar.
     private var page: some View {
         VStack(spacing: 0) {
-            EhDrawableIcon("v_cookie_brown_x48", size: 48)
-                // `brown_500`
-                .foregroundStyle(EhRole(0xFF795548))
-                .padding(windowMetrics.keylineMargin)
-                .accessibilityHidden(true)
+            // A landscape phone keeps under 180 pt above the keyboard: while the cookie text is
+            // edited the icon and the button bar give their room to it.
+            if !draftFocused {
+                EhDrawableIcon("v_cookie_brown_x48", size: 48)
+                    // `brown_500`
+                    .foregroundStyle(EhRole(0xFF795548))
+                    .padding(windowMetrics.keylineMargin)
+                    .accessibilityHidden(true)
+            }
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Cookie 是存储在浏览器里的一小块数据。如果您不清楚 Cookie 什么或者怎么获取 Cookie，最好搜索一下。\n\n请输入特定的 Cookie 来登录。")
@@ -717,6 +722,19 @@ struct CookieLoginView: View {
 
                     if showsEditor {
                         VStack(alignment: .trailing, spacing: 4) {
+                            // Above the text, so it stays in sight above the keyboard.
+                            Button { fillFields(from: draft) } label: {
+                                Text("识别并填入")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(EhColor.primary)
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 40)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("cookie-login-detect")
+                            .id("cookie-login-detect")
+                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             TextEditor(text: $draft)
                                 .focused($draftFocused)
                                 .scrollContentBackground(.hidden)
@@ -737,17 +755,6 @@ struct CookieLoginView: View {
                                 }
                                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
                                 .accessibilityIdentifier("cookie-login-text")
-                            Button { fillFields(from: draft) } label: {
-                                Text("识别并填入")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(EhColor.primary)
-                                    .padding(.horizontal, 8)
-                                    .frame(minHeight: 40)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("cookie-login-detect")
-                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                 }
@@ -758,7 +765,17 @@ struct CookieLoginView: View {
             .frame(maxWidth: windowMetrics.singleMaxWidth)
             .accessibilityIdentifier("cookie-login-scroll")
             .scrollDismissesKeyboard(.interactively)
-            buttonBar
+            // adjustResize: the detect button and the text stay above the keyboard.
+            .onChange(of: draftFocused) { _, focused in
+                guard focused else { return }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation { proxy.scrollTo("cookie-login-detect", anchor: .top) }
+                }
+            }
+            }
+            // While the cookie text is edited the keyboard needs the room; 确定 waits for 识别并填入.
+            if !draftFocused { buttonBar }
         }
         .padding(windowMetrics.keylineMargin)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -843,6 +860,8 @@ struct CookieLoginView: View {
 
     private func fillFields(from text: String) {
         let parsed = EhCookieTextParser.parse(text)
+        // The keyboard goes, so the status and the button bar show again.
+        draftFocused = false
         guard let id = parsed.memberId, let hash = parsed.passHash else {
             status = .incomplete
             return
