@@ -58,7 +58,9 @@ final class UConfigPage: NSObject, WKNavigationDelegate {
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
+        #if os(iOS)
         view.isOpaque = false
+        #endif
         webView = view
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
