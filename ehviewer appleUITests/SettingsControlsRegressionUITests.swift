@@ -111,9 +111,10 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         back(in: app)
         reveal()
         XCTAssertTrue(value.contains("15 秒"), value)
+        // Android's SeekBar starts at 0 (auto-turn then never turns).
         slider.adjust(toNormalizedSliderPosition: 0)
-        XCTAssertTrue(value.hasPrefix("1 秒"), value)
-        slider.adjust(toNormalizedSliderPosition: 1.0 / 14.0)
+        XCTAssertTrue(value.hasPrefix("0 秒"), value)
+        slider.adjust(toNormalizedSliderPosition: 2.0 / 15.0)
     }
 
     @MainActor func testDownloadTimeoutChoicesPersistAndCanDisableTheAppLimit() {

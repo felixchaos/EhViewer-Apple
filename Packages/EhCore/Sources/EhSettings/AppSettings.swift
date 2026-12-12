@@ -502,7 +502,8 @@ public final class AppSettings: @unchecked Sendable {
 
     // Preserve intervals from existing Apple installs and backup archives.
     public static let autoPageIntervalRange = 0...15
-    public static let autoPageSliderRange = 1...15
+    /// read_settings.xml's SeekBar: 0 to 15 (0 keeps auto-turn idle, as on Android).
+    public static let autoPageSliderRange = autoPageIntervalRange
     public static let defaultAutoPageInterval = 2
     static let autoPageIntervalKey = "auto_page_interval"
 
