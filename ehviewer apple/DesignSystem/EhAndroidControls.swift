@@ -78,13 +78,18 @@ struct EhSeekTint {
     var progress: EhRole
     var track: EhRole
     var thumb: EhRole
+    /// The pressed thumb's halo (`colorControlHighlight`).
+    var highlight: EhRole = EhColor.controlHighlight
 
     /// AppCompat on the app theme: `colorControlActivated` over the unselected drawable colour.
     static let seekBar = EhSeekTint(progress: EhColor.accent, track: EhColor.drawableSecondary, thumb: EhColor.accent)
     /// Style `Slider`: `widgetColorThemeAccent` over its `dark=false` track, 26 % black.
     static let slider = EhSeekTint(progress: EhColor.fabMini, track: EhRole(0x42000000), thumb: EhColor.fabMini)
     /// AppTheme.Gallery, a dark theme whatever the app's: teal over 30 % white.
-    static let reader = EhSeekTint(progress: EhRole(0xFF009688), track: EhRole(0x4DFFFFFF), thumb: EhRole(0xFF009688))
+    /// The track is `colorControlNormal` (70 % white) at the 30 % disabled alpha, 21 % white;
+    /// the pressed halo samples 14 % white (shots android-reader 11, 12, 13).
+    static let reader = EhSeekTint(progress: EhRole(0xFF009688), track: EhRole(0x36FFFFFF), thumb: EhRole(0xFF009688),
+                                   highlight: EhRole(0x24FFFFFF))
 }
 
 /// An Android seek bar over whole steps. `value` follows the finger; `onEnd` reports the value a
@@ -175,6 +180,7 @@ private struct EhSeekControlView: UIViewRepresentable {
         control.thumbOnly = thumbOnly
         control.isEnabled = isEnabled
         control.colors = (tint.progress.uiColor(palette), tint.track.uiColor(palette), tint.thumb.uiColor(palette))
+        control.highlightColor = tint.highlight.uiColor(palette)
         if !control.isTracking {
             control.setValue(Float(min(max(value, range.lowerBound), range.upperBound)), animated: false)
         }
@@ -196,10 +202,22 @@ final class EhSeekControl: UISlider {
     var colors: (progress: UIColor, track: UIColor, thumb: UIColor) = (.systemTeal, .systemGray, .systemTeal) {
         didSet { applyColors() }
     }
+    var highlightColor: UIColor = .clear {
+        didSet { halo.backgroundColor = highlightColor }
+    }
+    override var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            applyColors()
+            setNeedsLayout()
+        }
+    }
 
     private let trackLayer = CALayer()
     private let progressLayer = CALayer()
     private let thumbView = UIView()
+    /// SeekBar's pressed state: a 32 pt halo around a thumb grown from 12 to 18 pt.
+    private let halo = UIView()
     private let bubble = UIView()
     private let bubbleShape = CAShapeLayer()
     private let bubbleLabel = UILabel()
@@ -209,6 +227,11 @@ final class EhSeekControl: UISlider {
     private static let thickness: CGFloat = 2
     private static let radius: CGFloat = 6
     private static let bubbleSize = CGSize(width: 26, height: 32)
+    private static let haloRadius: CGFloat = 16
+    private static let pressedThumbScale: CGFloat = 1.5
+    /// A disabled SeekBar draws its thumb as a 7 pt ring in a gap of the track.
+    private static let disabledRingRadius: CGFloat = 3.6
+    private static let disabledGap: CGFloat = 6
 
     /// Where the track starts and ends: Slider keeps its thumb inside; SeekBar leaves room for it.
     private var inset: CGFloat { style == .slider ? Self.radius : 14 }
@@ -225,6 +248,11 @@ final class EhSeekControl: UISlider {
         clipsToBounds = false
         layer.addSublayer(trackLayer)
         layer.addSublayer(progressLayer)
+        halo.isUserInteractionEnabled = false
+        halo.bounds = CGRect(x: 0, y: 0, width: 2 * Self.haloRadius, height: 2 * Self.haloRadius)
+        halo.layer.cornerRadius = Self.haloRadius
+        halo.alpha = 0
+        addSubview(halo)
         thumbView.isUserInteractionEnabled = false
         thumbView.layer.cornerRadius = Self.radius
         addSubview(thumbView)
@@ -264,14 +292,25 @@ final class EhSeekControl: UISlider {
         return path.cgPath
     }
 
+    private var showsDisabledRing: Bool { style == .seekBar && !isEnabled }
+
     private func applyColors() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        trackLayer.backgroundColor = colors.track.cgColor
-        progressLayer.backgroundColor = colors.progress.cgColor
+        if showsDisabledRing {
+            // Disabled: no progress colour; the track dims and the thumb is a ring.
+            let track = colors.track.withAlphaComponent(colors.track.cgColor.alpha * 0.4)
+            trackLayer.backgroundColor = track.cgColor
+            progressLayer.backgroundColor = track.cgColor
+            thumbView.layer.borderColor = colors.track.withAlphaComponent(min(1, colors.track.cgColor.alpha * 1.45)).cgColor
+        } else {
+            trackLayer.backgroundColor = colors.track.cgColor
+            progressLayer.backgroundColor = colors.progress.cgColor
+        }
         bubbleShape.fillColor = colors.thumb.cgColor
         CATransaction.commit()
-        thumbView.backgroundColor = colors.thumb
+        thumbView.backgroundColor = showsDisabledRing ? .clear : colors.thumb
+        thumbView.layer.borderWidth = showsDisabledRing ? 1.5 : 0
     }
 
     // MARK: Drawing
@@ -297,12 +336,24 @@ final class EhSeekControl: UISlider {
         let x = thumbX(fraction)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        trackLayer.frame = CGRect(x: inset, y: midY - Self.thickness / 2,
-                                  width: max(0, bounds.width - 2 * inset), height: Self.thickness)
-        layoutProgress(x)
+        if showsDisabledRing {
+            // The two halves of the track stop short of the ring.
+            let gap = Self.disabledGap
+            progressLayer.frame = CGRect(x: inset, y: midY - Self.thickness / 2,
+                                         width: max(0, x - gap - inset), height: Self.thickness)
+            trackLayer.frame = CGRect(x: x + gap, y: midY - Self.thickness / 2,
+                                      width: max(0, bounds.width - inset - x - gap), height: Self.thickness)
+        } else {
+            trackLayer.frame = CGRect(x: inset, y: midY - Self.thickness / 2,
+                                      width: max(0, bounds.width - 2 * inset), height: Self.thickness)
+            layoutProgress(x)
+        }
         CATransaction.commit()
-        thumbView.bounds = CGRect(x: 0, y: 0, width: 2 * Self.radius, height: 2 * Self.radius)
+        let thumbRadius = showsDisabledRing ? Self.disabledRingRadius : Self.radius
+        thumbView.bounds = CGRect(x: 0, y: 0, width: 2 * thumbRadius, height: 2 * thumbRadius)
+        thumbView.layer.cornerRadius = thumbRadius
         thumbView.center = CGPoint(x: x, y: midY)
+        halo.center = thumbView.center
         // The bubble's tip sits 2 above the thumb's top edge.
         bubble.center = CGPoint(x: x, y: midY - Self.radius - 2)
     }
@@ -328,6 +379,7 @@ final class EhSeekControl: UISlider {
         let x = thumbX(fraction)
         UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
             self.thumbView.center.x = x
+            self.halo.center.x = x
             self.bubble.center.x = x
         }
         CATransaction.begin()
@@ -378,7 +430,19 @@ final class EhSeekControl: UISlider {
         sendActions(for: .valueChanged)
     }
 
+    /// SeekBar (not Slider, whose thumb turns into the bubble): while pressed the thumb grows
+    /// and a halo surrounds it (shot android-reader 12).
+    private func setPressed(_ pressed: Bool) {
+        guard style == .seekBar else { return }
+        let scale: CGFloat = pressed ? Self.pressedThumbScale : 1
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+            self.thumbView.transform = CGAffineTransform(scaleX: scale, y: scale)
+            self.halo.alpha = pressed ? 1 : 0
+        }
+    }
+
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        setPressed(true)
         track(touch)
         if style == .slider {
             // CheckForShowBubble: the bubble shows once the touch outlasts a tap.
@@ -397,10 +461,12 @@ final class EhSeekControl: UISlider {
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
         if let touch { track(touch) }
         setBubble(visible: false)
+        setPressed(false)
     }
 
     override func cancelTracking(with event: UIEvent?) {
         setBubble(visible: false)
+        setPressed(false)
     }
 
     // MARK: Accessibility: one step per increment, whatever the range.
@@ -494,6 +560,10 @@ struct EhSpinner<Value: Hashable>: View {
     var dialogTitle: String? = nil
     /// `spinnerMode="dialog"` without a prompt: an untitled dialog.
     var opensDialog = false
+    /// `layout_width="match_parent"` (or a weight): the text keeps its 8dp start padding
+    /// and the triangle sits at the end of the spinner's width.
+    var fillsWidth = false
+    var minHeight: CGFloat = 40
     @State private var isOpen = false
     @State private var anchor: CGRect = .zero
     // The dropdown is drawn in the window layer: it keeps the spinner's theme (the reader's
@@ -512,13 +582,16 @@ struct EhSpinner<Value: Hashable>: View {
                     .font(font)
                     .foregroundStyle(color)
                     .lineLimit(1)
+                if fillsWidth { Spacer(minLength: 0) }
                 // abc_spinner_mtrl_am_alpha: a small triangle at the end in `colorControlNormal`.
                 Image(systemName: "arrowtriangle.down.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(color.opacity(0.7))
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: 40)
+            .padding(.leading, fillsWidth ? 8 : 0)
+            .padding(.trailing, fillsWidth ? 18 : 0)
+            .frame(minHeight: minHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
