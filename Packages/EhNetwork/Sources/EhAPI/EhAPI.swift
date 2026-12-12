@@ -1006,36 +1006,10 @@ public actor EhAPI {
         site explicitSite: EhSite? = nil
     ) async throws -> GalleryListResult {
         let site = explicitSite ?? AppSettings.shared.gallerySite
-        let urlString = EhURL.imageLookupUrl(for: site)
-        guard let url = URL(string: urlString) else {
-            throw EhError.invalidUrl
-        }
-
-        // 确保文件名有扩展名
-        let fileName = filename.contains(".") ? filename : filename + ".jpg"
-
-        // 构建 multipart 请求
-        var parts: [MultipartPart] = []
-        parts.append(.file(name: "sfile", filename: fileName, data: imageData, contentType: "image/jpeg"))
-        if useSimilarity {
-            parts.append(.text(name: "fs_similar", value: "on"))
-        }
-        if onlyCovers {
-            parts.append(.text(name: "fs_covers", value: "on"))
-        }
-        if searchExpunged {
-            parts.append(.text(name: "fs_exp", value: "on"))
-        }
-        parts.append(.text(name: "f_sfile", value: "File Search"))
-
         let referer = EhURL.referer(for: site)
-        let origin = EhURL.origin(for: site)
-        let request = EhRequestBuilder.buildMultipartRequest(
-            url: url,
-            parts: parts,
-            referer: referer,
-            origin: origin
-        )
+        let request = try EhRequestBuilder.imageSearch(
+            imageData: imageData, filename: filename, useSimilarity: useSimilarity,
+            onlyCovers: onlyCovers, searchExpunged: searchExpunged, site: site)
 
         let (data, response, revision) = try await noRedirectData(for: request)
 

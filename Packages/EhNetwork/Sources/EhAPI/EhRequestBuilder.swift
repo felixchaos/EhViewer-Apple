@@ -112,39 +112,60 @@ public enum EhRequestBuilder {
     }
 
     /// 构建 Multipart/form-data POST 请求 (用于以图搜图等)
-    /// 对应 Android OkHttp MultipartBody.Builder
+    /// Written the way OkHttp's MultipartBody writes it: a UUID boundary, then for each part its
+    /// Content-Disposition, its Content-Type only when it has one, and its Content-Length.
     public static func buildMultipartRequest(
         url: URL,
         parts: [MultipartPart],
         referer: String? = nil,
-        origin: String? = nil
+        origin: String? = nil,
+        boundary: String = UUID().uuidString
     ) -> URLRequest {
-        let boundary = "----WebKitFormBoundary\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))"
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let origin { request.setValue(origin, forHTTPHeaderField: "Origin") }
 
         var body = Data()
+        func line(_ text: String) { body.append(Data((text + "\r\n").utf8)) }
         for part in parts {
-            body.append("--\(boundary)\r\n".data(using: .utf8)!)
-            body.append("Content-Disposition: form-data; name=\"\(part.name)\"".data(using: .utf8)!)
-            if let filename = part.filename {
-                body.append("; filename=\"\(filename)\"".data(using: .utf8)!)
-            }
-            body.append("\r\n".data(using: .utf8)!)
-            if let contentType = part.contentType {
-                body.append("Content-Type: \(contentType)\r\n".data(using: .utf8)!)
-            }
-            body.append("\r\n".data(using: .utf8)!)
+            line("--\(boundary)")
+            var disposition = "Content-Disposition: form-data; name=\"\(part.name)\""
+            if let filename = part.filename { disposition += "; filename=\"\(filename)\"" }
+            if let extra = part.dispositionSuffix { disposition += extra }
+            line(disposition)
+            if let contentType = part.contentType { line("Content-Type: \(contentType)") }
+            line("Content-Length: \(part.data.count)")
+            line("")
             body.append(part.data)
-            body.append("\r\n".data(using: .utf8)!)
+            line("")
         }
-        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
+        line("--\(boundary)--")
 
         request.httpBody = body
         applyCommonHeaders(&request, referer: referer)
         return request
+    }
+
+    /// EhEngine.imageSearch: `sfile` (its disposition carries `size="40"` and, like OkHttp's
+    /// unparseable "file" media type, no Content-Type), the checked options as "on", then
+    /// `f_sfile=File Search`; posted to image_lookup.php with the site's referer and origin.
+    public static func imageSearch(
+        imageData: Data, filename: String,
+        useSimilarity: Bool, onlyCovers: Bool, searchExpunged: Bool,
+        site: EhSite, boundary: String = UUID().uuidString
+    ) throws -> URLRequest {
+        guard let url = URL(string: EhURL.imageLookupUrl(for: site)) else { throw EhError.invalidUrl }
+        let fileName = filename.contains(".") ? filename : filename + ".jpg"
+        var parts: [MultipartPart] = [
+            MultipartPart(name: "sfile", data: imageData, filename: fileName, dispositionSuffix: "; size=\"40\""),
+        ]
+        if useSimilarity { parts.append(.text(name: "fs_similar", value: "on")) }
+        if onlyCovers { parts.append(.text(name: "fs_covers", value: "on")) }
+        if searchExpunged { parts.append(.text(name: "fs_exp", value: "on")) }
+        parts.append(.text(name: "f_sfile", value: "File Search"))
+        return buildMultipartRequest(url: url, parts: parts, referer: EhURL.referer(for: site),
+                                     origin: EhURL.origin(for: site), boundary: boundary)
     }
 
     /// 构建 URL-encoded POST 请求 (Content-Type: application/x-www-form-urlencoded, raw body string)
@@ -207,20 +228,19 @@ public struct MultipartPart: Sendable {
     public var name: String
     public var filename: String?
     public var contentType: String?
+    /// Written after the name and filename in the part's Content-Disposition.
+    public var dispositionSuffix: String?
     public var data: Data
 
-    public init(name: String, data: Data, filename: String? = nil, contentType: String? = nil) {
+    public init(name: String, data: Data, filename: String? = nil, contentType: String? = nil,
+                dispositionSuffix: String? = nil) {
         self.name = name; self.data = data
         self.filename = filename; self.contentType = contentType
+        self.dispositionSuffix = dispositionSuffix
     }
 
     /// 纯文本部分
     public static func text(name: String, value: String) -> MultipartPart {
-        MultipartPart(name: name, data: value.data(using: .utf8)!)
-    }
-
-    /// 文件部分
-    public static func file(name: String, filename: String, data: Data, contentType: String = "application/octet-stream") -> MultipartPart {
-        MultipartPart(name: name, data: data, filename: filename, contentType: contentType)
+        MultipartPart(name: name, data: Data(value.utf8))
     }
 }
