@@ -153,8 +153,8 @@ struct SettingsDownloadPage: View {
         #endif
     }
 
-    /// 恢复下载项 and 清理下载冗余 (TaskPreference: a progress dialog, then a toast).
-    /// 清空无效的下载项 has no iOS counterpart yet.
+    /// 恢复下载项 and 清理下载冗余 (TaskPreference: a progress dialog, then a toast), and
+    /// 清空无效的下载项 (a confirmation, a progress dialog, then a toast).
     @ViewBuilder
     private var maintenance: some View {
         EhPreference(title: "恢复下载项", summary: "恢复下载目录里的所有下载项",
@@ -189,6 +189,26 @@ struct SettingsDownloadPage: View {
                     ]
                 ))
             }
+        }
+        .ehPreferenceDivider()
+        EhPreference(title: "清空无效的下载项",
+                     summary: "清空任何无效的下载项，尤其是下载未完整的下载项，不会清空已完成的下载项",
+                     identifier: "settings-clean-invalid-downloads", enabled: !vm.isRestoring && !vm.isCleaning) {
+            dialogs?.present(EhMessageDialog(
+                title: "清空无效的下载项",
+                message: "确定清空无效的下载项？",
+                identifier: "settings-clean-invalid-confirm",
+                buttons: [
+                    EhDialogButton("取消"),
+                    EhDialogButton("确定", identifier: "settings-clean-invalid-ok") {
+                        Task {
+                            dialogs?.present(EhProgressDialog(title: "正在清理下载项"))
+                            await vm.cleanInvalidDownloads()
+                            dialogs?.dismiss()
+                        }
+                    },
+                ]
+            ))
         }
         .ehPreferenceDivider()
     }

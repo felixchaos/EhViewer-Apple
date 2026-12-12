@@ -1,5 +1,6 @@
 import Foundation
 import EhModels
+import EhSettings
 
 // Stable app destinations. The legacy labels remain notification payloads and UI titles.
 enum MainTab: String, CaseIterable {
@@ -93,6 +94,9 @@ struct MainTabNavigation {
         case 2:
             browse = BrowseHomeRoute(origin: .toplist)
             selection = usesHomeBrowseContainer ? .home : .toplist
+        case AppSettings.launchPageSubscription:
+            browse = BrowseHomeRoute(origin: .subscription)
+            selection = usesHomeBrowseContainer ? .home : .subscription
         default:
             browse = BrowseHomeRoute(origin: .home)
             selection = .fromLaunchPage(launchPage)

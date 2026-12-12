@@ -57,10 +57,16 @@ final class SettingsViewModel {
 
     // MARK: Proxy
 
-    /// Android's proxy summary: `%1$s %2$s:%3$d` for HTTP, else the type name.
+    /// Android's proxy summary: `%1$s %2$s:%3$d` for HTTP and SOCKS, else the type name; an
+    /// endpoint that is not usable reads as 系统代理, as ProxyPreference.updateSummary does.
     static var proxySummary: String {
         let applied = AppSettings.shared.appliedProxy
-        return applied.mode == 1 ? "HTTP \(applied.host):\(applied.port)" : "系统代理"
+        let name = { (mode: Int) in SettingsProxyDialog.types.first { $0.1 == mode }?.0 ?? "系统代理" }
+        if applied.usesEndpoint {
+            guard (try? applied.validated()) != nil else { return name(ProxySettings.modeSystem) }
+            return "\(name(applied.mode)) \(applied.host):\(applied.port)"
+        }
+        return name(applied.mode)
     }
 
     // MARK: Network diagnostics
@@ -208,6 +214,22 @@ final class SettingsViewModel {
             if result.changed > 0 { details.append("\(result.changed) 个目录已变更，未删除") }
             if result.failed > 0 { details.append("\(result.failed) 个目录未能删除") }
             EhToast.info(details.joined(separator: "；"))
+        } catch {
+            EhToast.failure(Self.maintenanceErrorMessage(error))
+        }
+    }
+
+    /// Android `clean_invalid_download`: runs after its confirmation, then toasts the count.
+    func cleanInvalidDownloads() async {
+        guard !isCleaning, !isRestoring else { return }
+        isCleaning = true
+        defer { isCleaning = false }
+        do {
+            let result = try await AppDownloadRuntime.manager.cleanInvalidDownloads()
+            var details: [String] = []
+            if result.cleaned > 0 { details.append("完成清理 \(result.cleaned) 个下载项") }
+            if result.failed > 0 { details.append("\(result.failed) 个下载项未能清理") }
+            EhToast.info(details.isEmpty ? "没有需要清空的下载项" : details.joined(separator: "；"))
         } catch {
             EhToast.failure(Self.maintenanceErrorMessage(error))
         }

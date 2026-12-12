@@ -64,6 +64,7 @@ struct EhViewerApp: App {
 
         // 初始化 SpiderDen 图片缓存
         SpiderDen.initialize()
+        CrashLogRecorder.apply(enabled: AppSettings.shared.saveCrashLog)
 
         // 数据库维护: 每 7 天自动 VACUUM + WAL checkpoint (V-05 修复)
         // ⚠️ 关键修复: 延迟 10 秒再执行维护，避免 VACUUM 持有 DatabaseQueue 串行锁

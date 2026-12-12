@@ -33,12 +33,20 @@ struct SettingsAdvancedPage: View {
         VStack(spacing: 0) {
             EhSwitchPreference(title: "解析失败时保存页面内容", summary: "页面内容可能含有隐私敏感信息",
                                isOn: $settings.saveParseErrorBody)
-            // 应用崩溃时保存错误日志 is not ported: crash reports belong to the system on iOS.
+            EhSwitchPreference(title: "应用崩溃时保存错误日志", summary: "错误日志可以帮助开发者修正问题",
+                               isOn: Binding(get: { settings.saveCrashLog }, set: { enabled in
+                                   settings.saveCrashLog = enabled
+                                   CrashLogRecorder.apply(enabled: enabled)
+                               }),
+                               identifier: "settings-save-crash-log")
+                .ehPreferenceDivider()
+            // Android's summary names external storage; the iOS log stays in the app until shared.
             EhPreference(title: "导出日志", summary: "保存日志以便分享", identifier: "settings-dump-log") {
                 showsLogExport = true
             }
             .ehPreferenceDivider()
-            // 清除画廊下载路径缓存 is not ported: iOS keeps no download path cache.
+            // 清除画廊下载路径缓存 is not ported: iOS derives each gallery's folder from its gid
+            // and title and keeps no path cache, so the row would have nothing to clear.
             EhPreference(title: "清理内存缓存", summary: "清理缩略图、画廊信息的内存缓存",
                          identifier: "settings-clear-memory-cache") { vm.clearMemoryCache() }
                 .ehPreferenceDivider()
@@ -217,6 +225,7 @@ struct SettingsAdvancedPage: View {
             if report.appliedCount > 0 {
                 GallerySiteSession.reconcileRestoredSettings(previousSite: previousSite)
                 if previousReadCacheSize != settings.readCacheSize { readerCache.capacityDidChange() }
+                CrashLogRecorder.apply(enabled: settings.saveCrashLog)
                 message = "已导入 \(report.appliedCount) 项设置。"
             } else {
                 message = "没有可恢复的设置，未更改现有设置。"
@@ -235,9 +244,10 @@ struct SettingsAdvancedPage: View {
 // MARK: - Proxy dialog
 
 /// ProxyPreference's dialog (`preference_dialog_proxy`): a type spinner, 主机或 IP and 端口.
-/// iOS offers 系统代理 and HTTP; Android's 直接连接 and SOCKS have no URLSession counterpart here.
+/// All four of Android's types: 直接连接 ignores the system proxy settings,
+/// 系统代理 follows them, HTTP and SOCKS route through the endpoint (ProxySettings).
 /// 确定 applies the proxy, which the network layer validates; 取消 discards the draft.
-private struct SettingsProxyDialog: View {
+struct SettingsProxyDialog: View {
     let onApplied: () -> Void
     @State private var mode = AppSettings.shared.appliedProxy.mode
     @State private var host = AppSettings.shared.appliedProxy.host
@@ -248,7 +258,11 @@ private struct SettingsProxyDialog: View {
     @State private var isApplying = false
     @Environment(\.ehDialogs) private var dialogs
 
-    private let types = [("系统代理", 0), ("HTTP", 1)]
+    /// `proxy_types`, in Android's order; the values are the stored Apple modes.
+    static let types = [("直接连接", ProxySettings.modeDirect), ("系统代理", ProxySettings.modeSystem),
+                        ("HTTP", ProxySettings.modeHTTP), ("SOCKS", ProxySettings.modeSOCKS)]
+    private var types: [(String, Int)] { Self.types }
+    private var usesEndpoint: Bool { ProxySettings(mode: mode).usesEndpoint }
 
     var body: some View {
         EhAlertDialog(title: "代理", buttons: [
@@ -296,8 +310,8 @@ private struct SettingsProxyDialog: View {
                     .foregroundStyle(EhColor.danger)
             }
         }
-        .opacity(mode == 1 ? 1 : 0.38)
-        .disabled(mode != 1)
+        .opacity(usesEndpoint ? 1 : 0.38)
+        .disabled(!usesEndpoint)
     }
 
     private func apply() {
@@ -306,7 +320,7 @@ private struct SettingsProxyDialog: View {
         applyError = nil
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let portValue = Int(port.trimmingCharacters(in: .whitespacesAndNewlines))
-        if mode == 1 {
+        if usesEndpoint {
             if trimmedHost.isEmpty { hostError = "文本为空" }
             if !(1...65535).contains(portValue ?? 0) { portError = "无效的端口" }
             guard hostError == nil, portError == nil else { return }

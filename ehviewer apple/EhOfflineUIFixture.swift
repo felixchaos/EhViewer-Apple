@@ -769,6 +769,7 @@ enum EhOfflineUIFixture {
 
     static func seed() {
         seedAvatarInputs()
+        CrashLogRecorder.apply(enabled: AppSettings.shared.saveCrashLog)
         // Every synthetic session starts unlocked so a failed rotation UI
         // assertion cannot leave the next test stuck in the previous lock.
         UserDefaults.standard.set(0, forKey: "screen_rotation")
@@ -907,10 +908,11 @@ enum EhOfflineUIFixture {
         }
         seedColdReader()
         if downloadMaintenanceRoot != nil { seedRetainedDownloadFiles(for: maintenanceGallery(later: false)) }
+        seedInvalidDownload()
         AppSettings.shared.recentFavCat = -1
         AppSettings.shared.defaultFavSlot = -1
         let fixturePage = ProcessInfo.processInfo.environment["EH_FIXTURE_LAUNCH_PAGE"].flatMap(Int.init) ?? 0
-        AppSettings.shared.launchPage = (0...5).contains(fixturePage) ? fixturePage : 0
+        AppSettings.shared.launchPage = (0...6).contains(fixturePage) ? fixturePage : 0
         try? EhDatabase.shared.deleteLocalFavorite(gid: synthetic.gid)
         // The comment blacklist outlives a launch; only a test that checks that keeps it.
         if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_BLACKLIST"] != "1" {
@@ -1172,6 +1174,24 @@ enum EhOfflineUIFixture {
         try? SpiderInfoFile.write(.init(gid: gallery.gid, token: gallery.token, pages: gallery.pages), to: directory)
         try? image.pngData()?.write(to: directory.appendingPathComponent("00000001.png"), options: .atomic)
 
+    }
+
+    /// EH_FIXTURE_INVALID_DOWNLOAD=<uuid>: a registered, "finished" two-page download with one
+    /// page on disk, and an empty gallery folder, for 清空无效的下载项. Returns the title.
+    @discardableResult
+    static func seedInvalidDownload() -> String? {
+        guard let value = ProcessInfo.processInfo.environment["EH_FIXTURE_INVALID_DOWNLOAD"] else { return nil }
+        let suffix = String(value.prefix(8))
+        let offset = Int64(suffix, radix: 16) ?? 0
+        let gallery = GalleryInfo(gid: 940000000000 + offset * 2, token: "fixture",
+                                  title: "Invalid download fixture \(suffix)", pages: 2)
+        // The files first: that helper also drops any record of the gallery.
+        seedRetainedDownloadFiles(for: gallery)
+        try? EhDatabase.shared.insertDownload(.init(gid: gallery.gid, token: gallery.token, title: gallery.bestTitle,
+                                                    pages: gallery.pages, state: 3))
+        let empty = AppDownloadRuntime.manager.galleryDirectory(gid: gallery.gid + 1, title: "Empty fixture \(suffix)")
+        try? FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        return gallery.bestTitle
     }
 
     private static let coverPreviewFixtureURL = URL(string: "https://eh-offline-fixture.invalid/portrait-cover.png")!
@@ -1944,6 +1964,10 @@ enum EhOfflineUIFixture {
         case "/toplist.php":
             return GalleryListResult(galleries: [
                 GalleryInfo(gid: 900010000005, token: "fixture", title: "Synthetic ranking launch")
+            ])
+        case "/watched" where AppSettings.shared.launchPage == AppSettings.launchPageSubscription:
+            return GalleryListResult(galleries: [
+                GalleryInfo(gid: 900010000008, token: "fixture", title: "Synthetic subscription launch")
             ])
         default:
             let gallery = if coldReaderMode?.hasPrefix("missing-") == true {

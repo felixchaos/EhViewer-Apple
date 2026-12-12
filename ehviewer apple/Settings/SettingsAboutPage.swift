@@ -36,19 +36,20 @@ struct SettingsAboutPage: View {
     private var rows: some View {
         Group {
             // `declaration`: a legal notice, not decoration — this is not an E-Hentai app.
-            EhPreference(title: "EhViewer",
-                         summary: "本应用是基于公开网页接口的第三方客户端，与 E-Hentai.org 无隶属或合作关系。内容来自 E-Hentai，本应用不生产或托管内容。")
+            EhPreference(title: "EhViewer", summary: "EhViewer 与 E-Hentai.org 无任何联系")
             EhPreference(title: "作者", summary: "felixchaos") { openURL(URL(string: Self.repository)!) }
                 .ehPreferenceDivider()
-            EhPreference(title: "最新版本", summary: "前往 GitHub 查看发布页面") {
+            // UrlPreference rows: the summary is the address they open.
+            EhPreference(title: "最新版本", summary: Self.repository + "/releases") {
                 openURL(URL(string: Self.repository + "/releases")!)
             }
             .ehPreferenceDivider()
-            EhPreference(title: "问题帮助", summary: "前往 GitHub 提交问题或查看已有回答") {
+            EhPreference(title: "问题帮助", summary: Self.repository + "/issues") {
                 openURL(URL(string: Self.repository + "/issues")!)
             }
             .ehPreferenceDivider()
-            EhPreferenceLink(title: "开源许可", route: .licenses, identifier: "about-licenses")
+            EhPreferenceLink(title: "开源许可", summary: "EhViewer 的诞生离不开许多开源项目",
+                             route: .licenses, identifier: "about-licenses")
                 .ehPreferenceDivider()
             EhPreference(title: "版本号",
                          summary: "v\(updateChecker.currentVersion)（构建 \(updateChecker.currentBuild)）",

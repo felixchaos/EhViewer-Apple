@@ -51,7 +51,8 @@ struct SettingsEhPage: View {
     @ViewBuilder
     private var account: some View {
         if profile.isSignedIn {
-            EhPreference(title: "退出登录", summary: "退出登录后重启应用以便再次登录",
+            // Android's summary asks for a restart; iOS signs in again from this page at once.
+            EhPreference(title: "退出登录", summary: "退出登录后可在此处重新登录",
                          identifier: "settings-sign-out") {
                 dialogs?.present(EhMessageDialog(
                     message: "天哪，我的老伙计，你要退出登录吗？我是说，你真的要退出登录吗？",
@@ -179,11 +180,12 @@ struct SettingsEhPage: View {
 
     @ViewBuilder
     private var list: some View {
-        // Android offers 主页, 订阅, 热门. The iOS shell cannot start on 订阅; it adds
-        // 排行榜, 收藏, 下载 and 历史 (`MainTab.fromLaunchPage`).
+        // Android's 主页, 订阅, 热门 first, then the pages iOS adds (`MainTab.fromLaunchPage`).
+        // Stored values predate 订阅, which therefore keeps its own value.
         EhListPreference(
             title: "启动页",
-            entries: [("主页", 0), ("热门", 1), ("排行榜", 2), ("收藏", 3), ("下载", 4), ("历史", 5)],
+            entries: [("主页", 0), ("订阅", AppSettings.launchPageSubscription), ("热门", 1),
+                      ("排行榜", 2), ("收藏", 3), ("下载", 4), ("历史", 5)],
             selection: $settings.launchPage,
             identifier: "settings-picker-launch-page"
         )
@@ -251,13 +253,14 @@ struct SettingsEhPage: View {
                 Task { await vm.updateTagDatabase() }
             }
             .ehPreferenceDivider()
-            // UrlPreference: the summary is the URL. iOS translates with EhTagTranslation's data.
-            let source = "https://github.com/EhTagTranslation/Database"
-            EhPreference(title: "补充翻译（由 EhTagTranslator 提供）", summary: source) {
-                openURL(URL(string: source)!)
-            }
-            .ehPreferenceDivider()
         }
+        // UrlPreference: the summary is the URL; shown whether or not translations are on.
+        // iOS translates with EhTagTranslation's data, so the link points there.
+        let source = "https://github.com/EhTagTranslation/Database"
+        EhPreference(title: "补充翻译（由 EhTagTranslator 提供）", summary: source) {
+            openURL(URL(string: source)!)
+        }
+        .ehPreferenceDivider()
     }
 
     // MARK: 屏蔽画廊 and the uconfig search filters
@@ -284,7 +287,9 @@ struct SettingsEhPage: View {
             .ehPreferenceDivider()
         EhSwitchPreference(title: "显示画廊评分", isOn: $settings.showGalleryRating)
             .ehPreferenceDivider()
-        // 评论黑名单 (BlackListActivity) has no iOS counterpart yet.
+        EhPreferenceLink(title: "评论黑名单", summary: "根据账号名称屏蔽他人评论", route: .blacklist,
+                         identifier: "settings-blacklist")
+            .ehPreferenceDivider()
         EhSwitchPreference(title: "显示E站事件", isOn: $settings.showEhEvents)
             .ehPreferenceDivider()
         EhSwitchPreference(title: "显示E站配额", isOn: $settings.showEhLimits)

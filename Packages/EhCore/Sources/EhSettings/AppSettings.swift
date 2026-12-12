@@ -279,6 +279,9 @@ public final class AppSettings: @unchecked Sendable {
         }
     }
 
+    /// 订阅 (Android `launch_page` 1). Apple stored 1 for 热门 before it offered 订阅.
+    public static let launchPageSubscription = 6
+
     public var launchPage: Int {
         get {
             trackPreference(\.launchPage)
@@ -651,6 +654,13 @@ public final class AppSettings: @unchecked Sendable {
         get { readPreference(\.saveParseErrorBody) { _defaults.bool(forKey: "save_parse_error_body") } }
         set { updatePreference(\.saveParseErrorBody) { _defaults.set(newValue, forKey: "save_parse_error_body") } }
     }
+
+    /// Android `save_crash_log` (default off): write a crash report into the app's logs.
+    public var saveCrashLog: Bool {
+        get { readPreference(\.saveCrashLog) { _defaults.bool(forKey: Self.saveCrashLogKey) } }
+        set { updatePreference(\.saveCrashLog) { _defaults.set(newValue, forKey: Self.saveCrashLogKey) } }
+    }
+    public static let saveCrashLogKey = "save_crash_log"
 
     public var historyInfoSize: Int {
         get { readPreference(\.historyInfoSize) { max(100, _defaults.object(forKey: "history_info_size") as? Int ?? 100) } }

@@ -383,8 +383,11 @@ struct EhTextFieldDialog: View {
 
 /// `TaskPreference`'s progress dialog: not cancelable, a spinner and 请稍候.
 struct EhProgressDialog: View {
+    /// ProgressDialog.setTitle, when the task names itself (正在清理下载项).
+    var title: String? = nil
+
     var body: some View {
-        EhAlertDialog(cancelable: false) {
+        EhAlertDialog(title: title, cancelable: false) {
             HStack(spacing: 24) {
                 ProgressView()
                 Text("请稍候")

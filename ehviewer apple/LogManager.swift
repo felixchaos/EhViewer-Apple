@@ -42,6 +42,8 @@ public final class LogManager: Sendable {
 
     /// 日志文件目录
     private let logDirectory: URL
+    /// 日志目录 (诊断日志、解析失败现场、崩溃日志)
+    public var directory: URL { logDirectory }
     /// 当前日志文件路径
     private let currentLogFile: URL
     /// 最大单文件大小 (2MB)
@@ -224,7 +226,8 @@ public final class LogManager: Sendable {
 
     /// 删除超出 maxFileCount 的最旧日志
     private func pruneOldFiles() {
-        let files = allLogFiles().filter { $0.lastPathComponent != "ehviewer.log" }
+        // Only rotated archives: crash reports (crash-*.log) stay until the user clears them.
+        let files = allLogFiles().filter { $0.lastPathComponent.hasPrefix("ehviewer_") }
         if files.count > maxFileCount {
             let toDelete = files.suffix(from: maxFileCount)
             for file in toDelete {
