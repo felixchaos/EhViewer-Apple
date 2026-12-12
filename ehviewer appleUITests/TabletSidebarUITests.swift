@@ -1028,6 +1028,8 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SORT"] = "1"
+        // The sort downloads are seeded by the local reader fixture, not left by another test.
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         app.launchArguments = ["-launch_page", "0", "-list_mode", "0"]
         app.launch()
         try XCTSkipUnless(app.frame.width < 500, "Requires a compact phone viewport.")

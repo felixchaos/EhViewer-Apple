@@ -326,14 +326,17 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         }
 
         func rowSpacing() -> CGFloat {
-            let second = app.cells.containing(.staticText, identifier: "Second layout fixture").firstMatch
-            XCTAssertTrue(second.waitForExistence(timeout: 7))
+            // Browse's rows are gallery-list cards in a lazy grid, not List cells.
+            let cards = app.topScene.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'gallery-list-card-'"))
+            let second = cards.containing(NSPredicate(format: "label == %@", "Second layout fixture")).firstMatch
+            XCTAssertTrue(second.waitForExistence(timeout: 7), app.debugDescription)
             let secondY = second.frame.midY
             XCTAssertGreaterThan(secondY, app.frame.minY)
             XCTAssertLessThan(secondY, app.frame.maxY)
             // The resume card can carry the same title; use the list cell
             // directly above the next fixture rather than the first AX match.
-            let first = app.cells.containing(.staticText, identifier: "Synthetic Gallery")
+            let first = cards.containing(NSPredicate(format: "label == %@", "Synthetic Gallery"))
                 .allElementsBoundByIndex.filter { $0.frame.midY < secondY }
                 .max { $0.frame.midY < $1.frame.midY }
             XCTAssertNotNil(first)
