@@ -207,15 +207,20 @@ struct GalleryCommentsView: View {
         .accessibilityIdentifier("gallery-comment-row-\(comment.id)")
     }
 
-    /// UrlOpener.openUrl: a gallery link opens its detail in the app, anything else the browser.
+    /// UrlOpener.openUrl(url, true) through EhUrlOpener.parseUrl: a gallery link opens its detail
+    /// in the app, an image page link the ProgressScene that finds its gallery and opens that
+    /// detail; anything else the browser.
     private func openCommentLink(_ url: URL) -> OpenURLAction.Result {
         #if os(iOS)
-        let target: GalleryInfo? = switch GallerySearchLink(url.absoluteString) {
-        case .detail(let gid, let token)?: GalleryInfo(gid: gid, token: token)
-        default: nil
-        }
-        if let target, let sceneNavigation {
-            sceneNavigation.openGallery(WorkspaceGalleryDestination(gallery: target))
+        if let sceneNavigation, let link = GallerySearchLink(url.absoluteString) {
+            switch link {
+            case .detail(let gid, let token):
+                sceneNavigation.openGallery(WorkspaceGalleryDestination(gallery: GalleryInfo(gid: gid, token: token)))
+            case .page:
+                sceneNavigation.open(EhScenePage {
+                    AnyView(GallerySearchLinkPage(link: link, destination: { WorkspaceGalleryDestination(gallery: $0) }))
+                })
+            }
             return .handled
         }
         #endif
@@ -243,7 +248,8 @@ struct GalleryCommentsView: View {
     private func itemDialogView(_ comment: GalleryComment) -> some View {
         var items: [(title: String, action: () -> Void)] = [
             ("复制评论文字", {
-                GalleryActionService.shared.copyGalleryText(GalleryCommentText.plain(comment.comment))
+                // ClipData.newPlainText(null, comment.comment): the comment as stored, its HTML.
+                GalleryActionService.shared.copyGalleryText(comment.comment)
                 EhToast.success("已复制到剪切板")
             }),
             ("加入黑名单", { blacklist(comment) }),

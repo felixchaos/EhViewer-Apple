@@ -1375,7 +1375,9 @@ enum EhOfflineUIFixture {
         GalleryComment(id: 602, user: "Fixture next author", comment: "Fixture newly loaded reply"),
         GalleryComment(id: 603, user: "Fixture third author", comment: "Fixture third reply"),
         GalleryComment(id: 604, user: "Fixture link author",
-                       comment: #"<a href="https://e-hentai.org/g/900010019002/112233aabb/">Fixture gallery link</a>"#)
+                       comment: #"<a href="https://e-hentai.org/g/900010019002/112233aabb/">Fixture gallery link</a>"#),
+        GalleryComment(id: 605, user: "Fixture page link author",
+                       comment: #"<a href="https://e-hentai.org/s/0a1b2c3d4e/900010019002-3">Fixture page link</a><br>Fixture &amp; more"#)
     ])
 
     static func seedReaderFiles() async -> Bool {
@@ -1724,6 +1726,11 @@ enum EhOfflineUIFixture {
     private static var pageLinkRequests = 0
 
     static func resolveSearchLink(gid: Int64, token: String, index: Int) throws -> String {
+        // The image page link of comment 605 belongs to Original Atlas.
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENTS"] == "refresh",
+           gid == galleryInfoParent.gid, token == "0a1b2c3d4e" {
+            return galleryInfoParent.token
+        }
         guard advancedLinkFixture else { throw URLError(.unsupportedURL) }
         pageLinkRequests += 1
         guard gid == 900010015102, token == "b2c3d4e5f6", index == 6, pageLinkRequests == 2 else {

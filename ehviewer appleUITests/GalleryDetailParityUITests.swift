@@ -101,6 +101,59 @@ final class GalleryDetailParityUITests: XCTestCase {
         XCTAssertFalse(dialog.exists, "A link tap does not open the item dialog.")
     }
 
+    /// 复制评论文字: ClipData.newPlainText(null, comment.comment), the comment as stored (HTML).
+    /// The clipboard is read back by pasting it into the comment field.
+    @MainActor func testCopyCommentPutsTheStoredCommentOnTheClipboard() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(["EH_FIXTURE_COMMENTS": "refresh"], signedIn: true)
+        openDetailComments(app).tap()
+        let load = app.buttons["gallery-comments-load-all"].firstMatch
+        XCTAssertTrue(load.waitForExistence(timeout: 6))
+        load.tap()
+        let row = app.buttons["gallery-comment-row-605"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6), app.debugDescription)
+        // The user line, away from the link.
+        row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 14)).tap()
+        let copy = app.buttons["复制评论文字"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), app.debugDescription)
+        copy.tap()
+        XCTAssertTrue(app.waitForToast("已复制到剪切板"))
+
+        app.buttons["gallery-comments-compose"].firstMatch.tap()
+        let input = app.textViews["gallery-comment-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN %@", ["Paste", "粘贴"])).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
+        paste.tap()
+        let stored = #"<a href="https://e-hentai.org/s/0a1b2c3d4e/900010019002-3">Fixture page link</a><br>Fixture &amp; more"#
+        let pasted = NSPredicate { _, _ in (input.value as? String) == stored }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: pasted, object: nil)], timeout: 5),
+                       .completed, String(describing: input.value))
+    }
+
+    /// EhUrlOpener.parseUrl: an image page link opens ProgressScene, which finds the gallery's
+    /// token and opens that gallery's detail in the app.
+    @MainActor func testCommentPageLinkOpensItsGalleryInTheApp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(["EH_FIXTURE_COMMENTS": "refresh"])
+        openDetailComments(app).tap()
+        let load = app.buttons["gallery-comments-load-all"].firstMatch
+        XCTAssertTrue(load.waitForExistence(timeout: 6))
+        load.tap()
+        let row = app.buttons["gallery-comment-row-605"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(row.label.contains("Fixture page link"), row.label)
+        // The body's first line, above "Fixture & more": 8pt padding under two 14pt lines.
+        row.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 40, dy: row.frame.height - 34)).tap()
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-back"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["gallery-comment-dialog"].exists)
+    }
+
     /// GetEditCommentListener and RefreshCommentListener failures: 修改评论失败 with the reason;
     /// a failed 点击加载更多评论 turns back into that row without a message.
     @MainActor func testCommentFailuresFollowAndroid() {
