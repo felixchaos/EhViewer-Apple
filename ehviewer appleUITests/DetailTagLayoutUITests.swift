@@ -1051,14 +1051,14 @@ final class DetailTagLayoutUITests: XCTestCase {
         let filters = app.buttons["settings-filter"].firstMatch
         app.scrollUntilHittable(filters)
         filters.tap()
-        let rule = app.switches["gallery-filter-rule-artist:field map fixture"].firstMatch
+        // item_filter.xml: a tap on the rule's text turns it off (struck through).
+        let rule = app.buttons["gallery-filter-rule-artist:field map fixture"].firstMatch
         XCTAssertTrue(rule.waitForExistence(timeout: 6), app.debugDescription)
-        for _ in 0..<3 where !rule.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(rule.isHittable, app.debugDescription)
-        XCTAssertEqual(rule.value as? String, "1")
-        // A native Switch's accessibility frame can cover the whole settings row.
-        rule.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: rule)
+        // isHittable is unreliable on the shadowed card: compare frames instead.
+        XCTAssertTrue(app.frame.contains(rule.frame), app.debugDescription)
+        XCTAssertEqual(rule.value as? String, "已启用")
+        rule.tap()
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已停用"), object: rule)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(app.activityTitle("屏蔽画廊").exists, app.debugDescription)
         app.activityBack()

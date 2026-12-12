@@ -509,7 +509,8 @@ final class TabletSidebarUITests: XCTestCase {
 
         let member = app.textFields["cookie-login-member"].firstMatch
         XCTAssertTrue(member.waitForExistence(timeout: 6))
-        XCTAssertTrue(app.secureTextFields["cookie-login-hash"].firstMatch.exists)
+        // scene_cookie_sign_in.xml: plain text fields (`inputType="text"`).
+        XCTAssertTrue(app.textFields["cookie-login-hash"].firstMatch.exists)
         let submit = app.buttons["cookie-login-confirm"].firstMatch
         XCTAssertTrue(submit.exists)
         XCTAssertFalse(submit.isEnabled)

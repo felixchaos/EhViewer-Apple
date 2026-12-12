@@ -36,14 +36,9 @@ final class SubscriptionTagOwnerUITests: XCTestCase {
         XCTAssertTrue(failRow.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(otherRow.exists)
         func deleteRow(_ row: XCUIElement) throws {
-            // The identifier may resolve to a label inside the native row.
-            // Drag through its full-width row, not beyond that label's bounds.
-            let window = app.frame
-            let y = (row.frame.midY - window.minY) / window.height
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: y))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: y))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.08)
-            let delete = app.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除"])).firstMatch
+            // Each row ends with the delete icon of the app's other lists (黑名单, 屏蔽画廊).
+            let id = row.identifier.replacingOccurrences(of: "my-tags-row-", with: "")
+            let delete = app.buttons["my-tags-delete-\(id)"].firstMatch
             XCTAssertTrue(delete.waitForExistence(timeout: 5), app.debugDescription)
             delete.tap()
         }
