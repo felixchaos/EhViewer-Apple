@@ -798,6 +798,7 @@ enum EhOfflineUIFixture {
                                   forKey: "quick_search_tip")
         seedStartupSite()
         seedGalleryFilterFlow()
+        seedImageSearchFlow()
         if reauthenticationFlow {
             AppSettings.shared.showWarning = false
             AppSettings.shared.enableSecurity = false
@@ -1259,6 +1260,18 @@ enum EhOfflineUIFixture {
     /// picker, and the upload answers from here.
     static let imageSearchFixture = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_IMAGE_SEARCH"] == "1"
 
+    static let imageSearchGID: Int64 = 900010031001
+
+    /// The simulator keeps the database between launches: the result gallery starts with no
+    /// download and no history row, so adding it always registers and records afresh.
+    private static func seedImageSearchFlow() {
+        guard imageSearchFixture else { return }
+        let database = EhDatabase.shared
+        try? database.deleteDownload(gid: imageSearchGID)
+        try? database.removeDownloadDirname(gid: imageSearchGID)
+        try? database.deleteHistory(gid: imageSearchGID)
+    }
+
     static func imageSearchPick() -> PickedSearchImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -1283,7 +1296,7 @@ enum EhOfflineUIFixture {
         func flag(_ name: String) -> String { body.contains("name=\"\(name)\"") ? "1" : "0" }
         let jpeg = query.imageData.starts(with: [0xff, 0xd8, 0xff]) && body.contains("filename=\"image.jpg\"")
         let title = "Image match uss=\(flag("fs_similar")) osc=\(flag("fs_covers")) se=\(flag("fs_exp")) jpeg=\(jpeg ? 1 : 0)"
-        return GalleryListResult(galleries: [GalleryInfo(gid: 900010031001, token: "fixture", title: title, pages: 12,
+        return GalleryListResult(galleries: [GalleryInfo(gid: imageSearchGID, token: "fixture", title: title, pages: 12,
                                                           simpleTags: ["artist:image match artist"])],
                                  pages: -1)
     }

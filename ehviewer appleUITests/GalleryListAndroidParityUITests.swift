@@ -93,9 +93,15 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         let download = app.buttons["gallery-row-download"].firstMatch
         XCTAssertTrue(download.waitForExistence(timeout: 5), app.debugDescription)
         download.tap()
+        // Without labels the download starts at once (CommonOperations.startDownload) and its
+        // short toast can be gone before a wait for the label dialog ends, so wait for either.
         let defaultLabel = app.buttons["download-label-dialog-item-0"].firstMatch
-        if defaultLabel.waitForExistence(timeout: 3) { defaultLabel.tap() }
-        XCTAssertTrue(app.waitForToast("已添加至下载列表"), app.debugDescription)
+        let added = app.staticTexts["已添加至下载列表"].firstMatch
+        let registered = app.images["gallery-row-download-registration"].firstMatch
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline, !added.exists, !registered.exists, !defaultLabel.exists {}
+        if defaultLabel.exists { defaultLabel.tap() }
+        XCTAssertTrue(added.exists || registered.waitForExistence(timeout: 5), app.debugDescription)
         app.openDrawerDestination("history")
         XCTAssertTrue(app.topScene.labelled(title).waitForExistence(timeout: 8), app.debugDescription)
     }
