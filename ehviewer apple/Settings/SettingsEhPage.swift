@@ -188,10 +188,10 @@ struct SettingsEhPage: View {
             identifier: "settings-picker-launch-page"
         )
         .ehPreferenceDivider()
-        // 详情 and 缩略图 are Android's; 紧凑 is the iOS-only dense list.
+        // Android's two list modes (settings_eh_list_mode_detail / _thumb).
         EhListPreference(
             title: "列表模式",
-            entries: [("详情", ListMode.list), ("缩略图", ListMode.grid), ("紧凑", ListMode.compact)],
+            entries: [("详情", ListMode.list), ("缩略图", ListMode.grid)],
             selection: $settings.listMode,
             identifier: "settings-picker-gallery-list-mode"
         )
