@@ -2,16 +2,16 @@ import XCTest
 
 final class AccountProfileUITests: XCTestCase {
     @MainActor func testGuestProfileOffersLoginWithoutImplyingSignedIn() {
-        // A guest has no account page: the drawer's account header names no
-        // account and opens login instead (Android).
+        // A guest has no account page: the drawer's account header shows no name
+        // (MainActivity never sets it) and its avatar opens login instead.
         let app = launch(signedIn: false)
         app.openNavigationDrawer()
-        let account = app.buttons["android-drawer-account-name"].firstMatch
-        XCTAssertTrue(account.waitForExistence(timeout: 5))
-        XCTAssertEqual(account.label, "未登录")
-        XCTAssertEqual(app.buttons["android-drawer-account-avatar"].firstMatch.label, "登录")
+        let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
+        XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["android-drawer-account-name"].exists)
+        XCTAssertEqual(avatar.label, "登录")
         XCTAssertFalse(app.staticTexts["已登录"].exists)
-        account.tap()
+        avatar.tap()
         XCTAssertTrue(app.textFields["account-login-username"].firstMatch.waitForExistence(timeout: 6),
                       app.debugDescription)
         XCTAssertFalse(app.buttons["账号"].firstMatch.isHittable)
@@ -117,10 +117,10 @@ final class AccountProfileUITests: XCTestCase {
         XCTAssertTrue(avatarIsPink(), "The image selected through Files must render as the account avatar.")
 
         choose("avatar-02-broken")
-        let warning = app.alerts["头像"].firstMatch
+        let warning = app.buttons["account-avatar-error-ok"].firstMatch
         XCTAssertTrue(warning.waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertTrue(warning.staticTexts["无法读取此图片。"].exists)
-        warning.buttons["确定"].tap()
+        XCTAssertTrue(app.staticTexts["无法读取此图片。"].exists)
+        warning.tap()
         XCTAssertTrue(remove.isHittable)
         XCTAssertTrue(avatarIsPink(), "A bad file must not clear or replace the existing avatar.")
 

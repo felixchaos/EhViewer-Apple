@@ -139,6 +139,13 @@ struct ImageReaderView: View {
                                  onApply: applyMenu, onDismiss: { showsMenu = false })
             }
         }
+        // GalleryActivity.showPageDialog: 第 N 页 over its four items.
+        .ehWindowOverlay(isPresented: pressedPage != nil) {
+            if let page = pressedPage { pageMenu(page) }
+        }
+        // The reader is a window of its own (a full-screen cover): its dialogs and the menu's
+        // Spinner dropdowns take this layer.
+        .ehWindowOverlayHost(replacing: true)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsPanel)
         .statusBarHidden(settings.readingFullscreen && !showsPanel)
         .persistentSystemOverlays(settings.readingFullscreen && !showsPanel ? .hidden : .automatic)
@@ -175,12 +182,6 @@ struct ImageReaderView: View {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard !Task.isCancelled else { return }
             showsPanel = false
-        }
-        .confirmationDialog(pressedPage.map { "第 \($0 + 1) 页" } ?? "",
-                            isPresented: Binding(get: { pressedPage != nil },
-                                                 set: { if !$0 { pressedPage = nil } }),
-                            titleVisibility: .visible, presenting: pressedPage) { page in
-            pageMenu(page)
         }
         .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -389,21 +390,18 @@ struct ImageReaderView: View {
             Text(verbatim: "\(rtl ? total : shown)")
                 .frame(width: 32)
                 .accessibilityIdentifier(rtl ? "reader-seek-last-page" : "reader-seek-current-page")
-            Slider(value: Binding(
-                get: { Double(seekPage ?? vm.currentPage) },
-                set: { seekPage = Int($0.rounded()) }),
-                   in: 0...Double(max(1, total - 1)), step: 1) { editing in
-                if editing {
-                    seekPage = seekPage ?? vm.currentPage
-                } else {
-                    // The page changes on release, with no slide (GA:775-782).
-                    if let target = seekPage { jump(to: target) }
-                    seekPage = nil
-                    panelCycle = UUID()
-                }
-            }
-            .tint(Color(ReaderPalette.ring))
-            .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+            // ReversibleSeekBar, mirrored right to left.
+            EhSeekBar(range: 0...max(1, total - 1),
+                      value: Binding(get: { seekPage ?? vm.currentPage }, set: { seekPage = $0 }),
+                      reversed: rtl, tint: .reader, accessibilityLabel: "阅读进度",
+                      accessibilityValue: "\(shown)",
+                      onBegin: { seekPage = seekPage ?? vm.currentPage },
+                      onEnd: { target in
+                          // The page changes on release, with no slide (GA:775-782).
+                          if let target { jump(to: target) }
+                          seekPage = nil
+                          panelCycle = UUID()
+                      })
             .frame(height: 48)
             .accessibilityIdentifier("reader-seek-slider")
             Text(verbatim: "\(rtl ? shown : total)")
@@ -472,10 +470,18 @@ struct ImageReaderView: View {
 
     @ViewBuilder
     private func pageMenu(_ page: Int) -> some View {
-        Button("刷新") { Task { await vm.retryLoadPage(page) } }
-        Button("分享") { export(page, to: .share) }
-        Button("保存") { export(page, to: .photos) }
-        Button("保存到 …") { export(page, to: .file) }
+        EhListDialog(title: "第 \(page + 1) 页", items: ["刷新", "分享", "保存", "保存到 …"],
+                     identifier: "reader-page-menu",
+                     onSelect: { index in
+                         pressedPage = nil
+                         switch index {
+                         case 0: Task { await vm.retryLoadPage(page) }
+                         case 1: export(page, to: .share)
+                         case 2: export(page, to: .photos)
+                         default: export(page, to: .file)
+                         }
+                     },
+                     onCancel: { pressedPage = nil })
     }
 
     private func export(_ page: Int, to destination: ReaderPageExportSession.Destination) {

@@ -684,11 +684,17 @@ struct CookieLoginView: View {
                 }
             }
         }
-        .alert("警告", isPresented: $showsFormatWarning) {
-            Button("继续登录") { Task { await applyCookies() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("看起来您输入的 Cookie 是错误的，最好检查一下。")
+        .ehWindowOverlay(isPresented: showsFormatWarning) {
+            EhMessageDialog(title: "警告", message: "看起来您输入的 Cookie 是错误的，最好检查一下。",
+                            identifier: "cookie-format-warning-dialog",
+                            buttons: [
+                                EhDialogButton("取消") { showsFormatWarning = false },
+                                EhDialogButton("继续登录") {
+                                    showsFormatWarning = false
+                                    Task { await applyCookies() }
+                                },
+                            ],
+                            onCancel: { showsFormatWarning = false })
         }
     }
 

@@ -19,7 +19,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 0.8)
-        let read = app.buttons["直接阅读"].firstMatch
+        let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         XCTAssertTrue(app.waitForReaderPage("2/3", timeout: 8), app.debugDescription)
@@ -60,7 +60,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         let originalY = row.frame.midY
         row.press(forDuration: 0.8)
 
-        let read = app.buttons["直接阅读"].firstMatch
+        let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         XCTAssertFalse(app.readerProgress.exists, "Long press alone must not open the reader.")
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
@@ -94,7 +94,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         let row = app.staticTexts["First visit fixture"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 0.8)
-        let read = app.buttons["直接阅读"].firstMatch
+        let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
 
@@ -177,7 +177,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         XCTAssertTrue(visibleArea.contains(row.frame.midY))
         let originalY = row.frame.midY
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
-        let read = app.buttons["直接阅读"].firstMatch
+        let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         XCTAssertTrue(app.waitForReader(timeout: 8), app.debugDescription)
@@ -217,7 +217,7 @@ final class GalleryDirectReadUITests: XCTestCase {
         let row = app.staticTexts["Missing page count fixture"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.press(forDuration: 0.8)
-        let read = app.buttons["直接阅读"].firstMatch
+        let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
     }

@@ -93,12 +93,11 @@ struct DrawerBackdropEditor: View {
             }
         }
         .modifier(LocalAppearanceImagePickers(editor: imageImport))
-        .alert("侧栏背景", isPresented: Binding(get: { imageImport.failure != nil }, set: {
-            if !$0 { imageImport.failure = nil }
-        })) {
-            Button("确定") { imageImport.failure = nil }
-        } message: {
-            Text(imageImport.failure ?? "")
+        .ehWindowOverlay(isPresented: imageImport.failure != nil) {
+            EhMessageDialog(title: "侧栏背景", message: imageImport.failure ?? "",
+                            identifier: "drawer-background-error-dialog",
+                            buttons: [EhDialogButton("确定") { imageImport.failure = nil }],
+                            onCancel: { imageImport.failure = nil })
         }
     }
 }

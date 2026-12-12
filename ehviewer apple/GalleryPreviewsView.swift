@@ -156,19 +156,18 @@ struct GalleryPreviewsView: View {
                           beginJump(.batch(batchDraft - 1))
                       }],
                       onCancel: { showBatchPicker = false }) {
+            // 16 above and at the sides; the page numbers are plain TextViews (14sp, primary).
             HStack(spacing: 0) {
                 Text(verbatim: "1").frame(width: 32)
-                Slider(value: Binding(get: { Double(batchDraft) }, set: { batchDraft = Int($0.rounded()) }),
-                       in: 1...Double(max(2, totalPages)), step: 1)
-                    .tint(EhColor.accent)
-                    .frame(height: 48)
+                EhSlider(range: 1...max(2, totalPages), value: $batchDraft, accessibilityLabel: "跳页",
+                         accessibilityValue: "第 \(batchDraft) 批")
                     .accessibilityIdentifier("gallery-preview-batch-slider")
-                    .accessibilityValue("第 \(batchDraft) 批")
                 Text(verbatim: "\(totalPages)").frame(width: 32)
             }
             .font(.system(size: 14))
             .foregroundStyle(EhColor.textPrimary)
             .padding(.horizontal, 16)
+            .padding(.top, 16)
         }
     }
 

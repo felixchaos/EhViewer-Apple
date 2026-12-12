@@ -135,11 +135,10 @@ struct ReaderMenuDialog: View {
                     divider
                     VStack(alignment: .leading, spacing: 4) {
                         Text("自动翻页(秒)")
-                        Slider(value: Binding(get: { Double(draft.wrappedValue.autoPageInterval) },
-                                              set: { draft.wrappedValue.autoPageInterval = Int($0.rounded()) }),
-                               in: 0...15, step: 1)
+                        EhSeekBar(range: 0...15, value: draft.autoPageInterval, tint: .reader,
+                                  accessibilityLabel: "自动翻页(秒)",
+                                  accessibilityValue: "\(draft.wrappedValue.autoPageInterval) 秒")
                             .accessibilityIdentifier("reader-menu-auto-page-interval")
-                            .accessibilityValue("\(draft.wrappedValue.autoPageInterval) 秒")
                     }
                     .padding(.vertical, 8)
                     divider
@@ -163,12 +162,11 @@ struct ReaderMenuDialog: View {
                     toggle("全屏", id: "fullscreen", isOn: draft.fullscreen)
                     divider
                     toggle("自定义屏幕亮度", id: "custom-lightness", isOn: draft.customLightness)
-                    Slider(value: Binding(get: { Double(draft.wrappedValue.lightness) },
-                                          set: { draft.wrappedValue.lightness = Int($0.rounded()) }),
-                           in: 0...200, step: 1)
-                        .disabled(!draft.wrappedValue.customLightness)
+                    EhSeekBar(range: 0...200, value: draft.lightness,
+                              isEnabled: draft.wrappedValue.customLightness, tint: .reader,
+                              accessibilityLabel: "屏幕亮度")
+                        .opacity(draft.wrappedValue.customLightness ? 1 : 0.38)
                         .padding(.vertical, 8)
-                        .accessibilityLabel("屏幕亮度")
                         .accessibilityIdentifier("reader-menu-lightness")
                 }
                 .font(.system(size: 16))
@@ -203,33 +201,40 @@ struct ReaderMenuDialog: View {
         Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
     }
 
+    /// A SwitchCompat row: the whole row toggles, the switch at its end.
     private func toggle(_ title: String, id: String, isOn: Binding<Bool>) -> some View {
-        Toggle(title, isOn: isOn)
+        Button { isOn.wrappedValue.toggle() } label: {
+            HStack(spacing: 16) {
+                Text(title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                EhAndroidSwitch(isOn: isOn.wrappedValue)
+            }
             .frame(minHeight: 48)
-            .accessibilityIdentifier("reader-menu-\(id)")
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // One switch element for VoiceOver and UI tests, labelled by the title.
+        .accessibilityRepresentation {
+            Toggle(isOn: isOn) { Text(title) }
+                .toggleStyle(.switch)
+        }
+        .accessibilityIdentifier("reader-menu-\(id)")
     }
 
+    /// The title and its CuteSpinner, one third to two thirds (layout_weight 1 and 2).
     private func picker<Value: Hashable>(_ title: String, id: String, selection: Binding<Value>,
                                          options: [(Value, String)]) -> some View {
-        HStack {
-            Text(title)
-            Spacer(minLength: 12)
-            Menu {
-                Picker(title, selection: selection) {
-                    ForEach(options, id: \.0) { option in
-                        Text(option.1).tag(option.0)
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(options.first { $0.0 == selection.wrappedValue }?.1 ?? "")
-                    Image(systemName: "arrowtriangle.down.fill").font(.system(size: 8))
-                }
-                .foregroundStyle(.white)
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                Text(title)
+                    .frame(width: geometry.size.width / 3, alignment: .leading)
+                EhSpinner(options: options.map { (value: $0.0, title: $0.1) }, selection: selection,
+                          identifier: "reader-menu-\(id)", color: EhRole(0xFFFFFFFF))
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .accessibilityIdentifier("reader-menu-\(id)")
+            .frame(height: geometry.size.height)
         }
-        .frame(minHeight: 48)
+        .frame(height: 48)
     }
 }
 #endif

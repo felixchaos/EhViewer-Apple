@@ -2261,25 +2261,25 @@ struct ReaderSystemFlagOwnershipTests {
 }
 
 #if os(iOS)
+/// The shared Android seek bar (EhSeekControl), as the reader's progress bar drives it.
 @MainActor
 struct ReaderSeekSliderTests {
     private final class Recording {
+        var value = 0
         var begins = 0
         var previews: [Int] = []
-        var finishes: [Int] = []
-        var cancels = 0
+        var ends: [Int?] = []
 
-        func attach(page: Int, maximum: Int, rtl: Bool) -> (UISlider, TabletReaderSeekSlider.Coordinator) {
-            let slider = TabletReaderSeekSlider(
-                page: page, maximum: maximum, reversesTrack: rtl,
+        func attach(page: Int, maximum: Int, rtl: Bool) -> (EhSeekControl, EhSeekControl.Coordinator) {
+            value = page
+            let coordinator = EhSeekControl.Coordinator(
+                value: { self.value },
+                setValue: { self.value = $0; self.previews.append($0) },
                 onBegin: { self.begins += 1 },
-                onPreview: { self.previews.append($0) },
-                onFinish: { self.finishes.append($0) },
-                onCancel: { self.cancels += 1 }
-            )
-            let coordinator = slider.makeCoordinator()
-            let control = slider.makeControl(coordinator: coordinator)
-            control.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+                onEnd: { self.ends.append($0) })
+            let control = EhSeekControl(style: .seekBar)
+            coordinator.attach(control)
+            control.reversed = rtl
             control.maximumValue = Float(maximum)
             control.value = Float(page)
             return (control, coordinator)
@@ -2291,12 +2291,11 @@ struct ReaderSeekSliderTests {
         let recording = Recording()
         let (control, coordinator) = recording.attach(page: 2, maximum: 4, rtl: rtl)
         control.accessibilityIncrement()
-        #expect(recording.finishes == [3])
+        #expect(recording.ends == [3])
         #expect(control.value == 3)
         control.accessibilityDecrement()
-        #expect(recording.finishes == [3, 2])
+        #expect(recording.ends == [3, 2])
         #expect(control.value == 2)
-        #expect(recording.previews.isEmpty)
         #expect(recording.begins == 0)
         #expect(!coordinator.tracking)
     }
@@ -2306,12 +2305,12 @@ struct ReaderSeekSliderTests {
         let (control, coordinator) = recording.attach(page: 399, maximum: 400, rtl: true)
         control.accessibilityIncrement()
         control.accessibilityIncrement()
-        #expect(recording.finishes == [400])
+        #expect(recording.ends == [400])
         control.accessibilityDecrement()
-        #expect(recording.finishes == [400, 399])
+        #expect(recording.ends == [400, 399])
         control.value = 0
         control.accessibilityDecrement()
-        #expect(recording.finishes == [400, 399])
+        #expect(recording.ends == [400, 399])
         #expect(!coordinator.tracking)
     }
 
@@ -2321,13 +2320,13 @@ struct ReaderSeekSliderTests {
         control.sendActions(for: .touchDown)
         control.value = 3.8
         control.sendActions(for: .valueChanged)
-        #expect(recording.previews == [4])
-        #expect(recording.finishes.isEmpty)
+        #expect(recording.value == 4)
+        #expect(recording.ends.isEmpty)
         control.sendActions(for: .touchCancel)
         #expect(!coordinator.tracking)
         #expect(control.value == 2)
-        #expect(recording.cancels == 1)
-        #expect(recording.finishes.isEmpty)
+        #expect(recording.value == 2)
+        #expect(recording.ends == [nil])
 
         control.sendActions(for: .touchDown)
         control.value = 1.1
@@ -2335,9 +2334,9 @@ struct ReaderSeekSliderTests {
         control.sendActions(for: .touchUpOutside)
         #expect(!coordinator.tracking)
         #expect(recording.begins == 2)
-        #expect(recording.previews == [4, 1])
-        #expect(recording.finishes == [1])
+        #expect(recording.ends == [nil, 1])
         #expect(control.value == 1)
+        #expect(recording.value == 1)
     }
 }
 #endif

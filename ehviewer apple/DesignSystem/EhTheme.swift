@@ -102,6 +102,12 @@ nonisolated enum EhColor {
     static let toolbar = EhRole(light: 0xFF009688, dark: 0xFF323232, black: 0xFF000000)
     /// `ThemeOverlay.AppCompat.Dark.ActionBar`: toolbar title and icons are white in every theme.
     static let onToolbar = EhRole(0xFFFFFFFF)
+    /// SettingsActivity's action bar (AppTheme.Settings, ActionBarStyle `?toolbarColor`): the
+    /// dark theme draws it as MaterialComponents' #121212 surface, not the scenes' #323232.
+    static let settingsToolbar = EhRole(light: 0xFF009688, dark: 0xFF121212, black: 0xFF000000)
+    /// Its title is the theme's `textColorPrimary` (87 %): black over teal in the light theme.
+    /// The back arrow stays white (`v_arrow_left_dark_x24`).
+    static let onSettingsToolbarTitle = EhRole(light: 0xDE000000, dark: 0xDEFFFFFF, black: 0xDEFFFFFF)
     /// `colorPrimaryDark`, painted under the status bar (MainActivity.setStatusBarColor).
     static let statusBar = EhRole(light: 0xFF00796B, dark: 0xFF212121, black: 0xFF000000)
 

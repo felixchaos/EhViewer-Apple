@@ -541,22 +541,26 @@ struct MainTabView: View {
             .accessibilityValue(accountProfile.avatar == nil ? "默认头像" : "本地头像")
             .accessibilityIdentifier("android-drawer-account-avatar")
 
-            Button {
-                if accountProfile.isSignedIn {
+            if accountProfile.isSignedIn {
+                Button {
                     navigation.openDrawerVisit(.profile)
                     setDrawerPresented(false)
-                } else {
-                    drawerAccountSheet = .login
+                } label: {
+                    // nav_header_main.xml: white, `text_small` (14sp).
+                    Text(accountProfile.displayTitle)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
                 }
-            } label: {
-                // nav_header_main.xml: white, `text_small` (14sp).
-                Text(accountProfile.displayTitle)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("android-drawer-account-name")
+            } else {
+                // Signed out, MainActivity never sets the name: the empty TextView keeps its
+                // one 14sp line under the avatar.
+                Text(" ")
                     .font(.system(size: 14))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("android-drawer-account-name")
         }
         .padding(.leading, 32)
         .padding(.trailing, 16)

@@ -85,12 +85,13 @@ struct LocalAccountAvatarEditor: View {
         .buttonStyle(.borderless)
         .modifier(LocalAppearanceImagePickers(editor: imageImport))
         .onChange(of: memberID) { imageImport.retire() }
-        .alert("头像", isPresented: Binding(get: { imageImport.failure != nil }, set: {
-            if !$0 { imageImport.failure = nil }
-        })) {
-            Button("确定") { imageImport.failure = nil }
-        } message: {
-            Text(imageImport.failure ?? "")
+        .ehWindowOverlay(isPresented: imageImport.failure != nil) {
+            EhMessageDialog(title: "头像", message: imageImport.failure ?? "",
+                            identifier: "account-avatar-error-dialog",
+                            buttons: [EhDialogButton("确定", identifier: "account-avatar-error-ok") {
+                                imageImport.failure = nil
+                            }],
+                            onCancel: { imageImport.failure = nil })
         }
     }
 

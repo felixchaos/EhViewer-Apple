@@ -123,13 +123,11 @@ struct DownloadArchivePresentation: ViewModifier {
                     .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
-            .alert("分享失败", isPresented: Binding(
-                get: { session.error != nil },
-                set: { if !$0 { session.clearError() } }
-            )) {
-                Button("好") { session.clearError() }
-            } message: {
-                Text(session.error ?? "")
+            .ehWindowOverlay(isPresented: session.error != nil) {
+                EhMessageDialog(title: "分享失败", message: session.error ?? "",
+                                identifier: "downloads-share-error-dialog",
+                                buttons: [EhDialogButton("好") { session.clearError() }],
+                                onCancel: { session.clearError() })
             }
         #if os(iOS)
         return workspace.sheet(item: item) { archive in

@@ -1201,6 +1201,7 @@ enum EhOfflineUIFixture {
                 ])
             }
         }
+        if placeholderCovers, let placeholder = placeholderCoverPNG(for: url) { return placeholder }
         guard enabled, (galleryInfoMode == "cover-search-missing" && url == coverSearchFixtureURL)
                 || (ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1"
                     && url == coverPreviewFixtureURL) else { return nil }
@@ -1603,7 +1604,76 @@ enum EhOfflineUIFixture {
         ])
     }
 
+    /// `EH_FIXTURE_PLACEHOLDER_COVERS=1`: list galleries without a thumb get a generated
+    /// cover (a colour from the gid, the gid and title drawn on it, a thumb size for the
+    /// aspect ratio), served here without the network. Off by default: tests that assert the
+    /// missing-cover paths, pixel comparisons and cover search keep the coverless fixtures.
+    static var placeholderCovers: Bool {
+        enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_PLACEHOLDER_COVERS"] == "1"
+    }
+    private static let placeholderCoverHost = "eh-placeholder-cover.invalid"
+
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
+        var result = try listResponseBody(url)
+        // `EH_FIXTURE_LIST_PAGES=N`: a numbered list of N pages, for 跳页's page dialog.
+        if result.pages == 0, let pages = Int(ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_PAGES"] ?? ""),
+           pages > 0 {
+            result.pages = pages
+        }
+        guard placeholderCovers else { return result }
+        result.galleries = result.galleries.map(withPlaceholderCover)
+        return result
+    }
+
+    private static func withPlaceholderCover(_ gallery: GalleryInfo) -> GalleryInfo {
+        guard gallery.thumb?.isEmpty ?? true else { return gallery }
+        var gallery = gallery
+        // E-Hentai list thumbs are 250 wide; heights vary from landscape to tall.
+        let heights = [354, 320, 250, 400, 180, 340]
+        let height = heights[Int(UInt64(bitPattern: gallery.gid) % UInt64(heights.count))]
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = placeholderCoverHost
+        components.path = "/\(gallery.gid)/250x\(height).png"
+        components.queryItems = [URLQueryItem(name: "title", value: gallery.title ?? "")]
+        gallery.thumb = components.string
+        gallery.thumbWidth = 250
+        gallery.thumbHeight = height
+        return gallery
+    }
+
+    private static func placeholderCoverPNG(for url: URL) -> Data? {
+        guard url.host == placeholderCoverHost,
+              let gid = Int64(url.pathComponents.dropFirst().first ?? ""),
+              case let dims = url.deletingPathExtension().lastPathComponent.split(separator: "x").compactMap({ Int($0) }),
+              dims.count == 2 else { return nil }
+        let title = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "title" }?.value ?? ""
+        let size = CGSize(width: dims[0], height: dims[1])
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let hue = CGFloat(UInt64(bitPattern: gid) % 360) / 360
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+            UIColor(hue: hue, saturation: 0.45, brightness: 0.78, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(hue: hue, saturation: 0.55, brightness: 0.55, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: size.height * 0.62, width: size.width, height: size.height * 0.38))
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byWordWrapping
+            String(gid).draw(in: CGRect(x: 8, y: 16, width: size.width - 16, height: 40), withAttributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 26, weight: .bold),
+                .foregroundColor: UIColor.white, .paragraphStyle: paragraph,
+            ])
+            title.draw(in: CGRect(x: 12, y: size.height * 0.62 + 10, width: size.width - 24,
+                                  height: size.height * 0.38 - 20), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 22, weight: .medium),
+                .foregroundColor: UIColor.white, .paragraphStyle: paragraph,
+            ])
+        }
+    }
+
+    private static func listResponseBody(_ url: String) throws -> GalleryListResult {
         if ProcessInfo.processInfo.environment["EH_FIXTURE_LIST_JUMP"] == "1",
            let url = URLComponents(string: url) {
             func value(_ name: String) -> String? { url.queryItems?.first { $0.name == name }?.value }
@@ -1618,8 +1688,16 @@ enum EhOfflineUIFixture {
                              nextHref: "https://e-hentai.org/?f_search=neutral%20route&next=jump-fixture-cursor")
             }
             if searched != nil {
+                // A cursor-paged result (pages -1) with a next page, as Android's date jump needs;
+                // a screenful of rows, so the next page waits for a scroll.
                 let title = searched == "neutral route" ? "Search result before jump" : "Unexpected search"
-                return .init(galleries: [.init(gid: 900010026017, token: "fixture", title: title)])
+                let rows = (0..<12).map { index in
+                    GalleryInfo(gid: 900010026100 + Int64(index), token: "fixture",
+                                title: index == 0 ? title : "Before jump row \(index)")
+                }
+                return .init(galleries: [.init(gid: 900010026017, token: "fixture", title: title)] + rows.dropFirst(),
+                             pages: -1,
+                             nextHref: "https://e-hentai.org/?f_search=neutral%20route&next=before-jump-cursor")
             }
             return .init(galleries: [synthetic])
         }
@@ -1961,3 +2039,4 @@ struct EhOfflineReaderFixtureHost: View {
     }
 }
 #endif
+

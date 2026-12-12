@@ -1429,7 +1429,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         if clearResume {
             app.navigationBars["导入安卓资料"].buttons["取消"].tap()
             XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
-            XCTAssertFalse(app.alerts["导入数据成功"].exists)
+            XCTAssertFalse(app.buttons["android-import-outcome-ok"].exists)
             if verifyPersistence {
                 leaveImportSettings()
                 app.openDrawerDestination("history")
@@ -1442,10 +1442,11 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(preview.waitForExistence(timeout: 6))
         }
         app.buttons["导入"].tap()
-        let success = app.alerts["导入数据成功"]
+        let success = app.buttons["android-import-outcome-ok"].firstMatch
         if !success.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Import failed") }
         XCTAssertTrue(success.exists)
-        success.buttons["好"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["导入数据成功"].exists)
+        success.tap()
         leaveImportSettings()
         app.openDrawerDestination("favorites")
         // The mounted scene (or, after the clear, a new one opening on the remembered 收藏夹).

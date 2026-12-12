@@ -179,8 +179,8 @@ private struct SettingsToolbar: View {
         HStack(spacing: 0) {
             if let back {
                 Button(action: back) {
-                    Image(systemName: "arrow.left")
-                        .font(.title3)
+                    EhDrawableIcon("v_arrow_left_dark_x24")
+                        .foregroundStyle(EhColor.onToolbar)
                         .frame(width: 56, height: 56)
                         .contentShape(Rectangle())
                 }
@@ -191,15 +191,15 @@ private struct SettingsToolbar: View {
             Text(title)
                 .font(.system(size: 20, weight: .medium))
                 .lineLimit(1)
+                .foregroundStyle(EhColor.onSettingsToolbarTitle)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("settings-title")
                 .padding(.leading, back == nil ? EhPreferenceMetrics.inset : 16)
             Spacer(minLength: 16)
         }
-        .foregroundStyle(EhColor.onToolbar)
         .frame(height: 56)
         // Not into the safe area: the status bar strip above paints colorPrimaryDark there.
-        .background(EhColor.toolbar, ignoresSafeAreaEdges: [])
+        .background(EhColor.settingsToolbar, ignoresSafeAreaEdges: [])
         // The action bar's elevation shadow over the list.
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)

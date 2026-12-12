@@ -14,8 +14,6 @@ import EhDNS
 struct HostsView: View {
     @State private var entries: [HostEntry] = []
     @State private var showAdd = false
-    @State private var newHost = ""
-    @State private var newIPs = ""
 
     /// IP → 最近一次探测结果
     @State private var latencies: [String: HostLatency] = [:]
@@ -116,46 +114,61 @@ struct HostsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .onAppear { reload() }
-        .alert("添加 host", isPresented: $showAdd) {
-            TextField("域名，如 exhentai.org", text: $newHost)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-            TextField("IP，多个用逗号分隔", text: $newIPs)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-            Button("添加") { add() }
-            Button("取消", role: .cancel) { clearDraft() }
-        } message: {
-            Text("填写可用的 IP 地址。若域名无法连接，删除该记录以恢复默认解析。")
+        .ehWindowOverlay(isPresented: showAdd) {
+            AddHostDialog(onClose: {
+                showAdd = false
+                reload()
+            })
         }
-    }
-
-    private func add() {
-        let host = newHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let ips = newIPs
-            .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " })
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-
-        defer { clearDraft() }
-        guard !host.isEmpty, !ips.isEmpty else { return }
-        EhDNS.shared.setUserHost(host, ips: ips)
-        reload()
-    }
-
-    private func clearDraft() {
-        newHost = ""
-        newIPs = ""
     }
 
     private func reload() {
         entries = EhDNS.shared.allUserHosts()
             .map { HostEntry(host: $0.key, ips: $0.value) }
             .sorted { $0.host < $1.host }
+    }
+}
+
+/// HostsActivity.AddDialog: 添加 host over dialog_hosts.xml's Host and IP fields; 添加
+/// keeps the dialog open to show 无效的 host / 无效的 IP under the field.
+private struct AddHostDialog: View {
+    let onClose: () -> Void
+    @State private var host = ""
+    @State private var ips = ""
+    @State private var hostError: String?
+    @State private var ipError: String?
+    @FocusState private var hostFocused: Bool
+    @FocusState private var ipFocused: Bool
+
+    var body: some View {
+        EhAlertDialog(title: "添加 host", identifier: "hosts-add-dialog",
+                      buttons: [EhDialogButton("添加", identifier: "hosts-add-confirm", dismisses: false) { add() }],
+                      onCancel: onClose) {
+            VStack(spacing: 8) {
+                EhDialogTextField(hint: "Host", text: $host, error: hostError,
+                                  identifier: "hosts-add-host", focused: $hostFocused,
+                                  onSubmit: { ipFocused = true })
+                EhDialogTextField(hint: "IP", text: $ips, error: ipError,
+                                  identifier: "hosts-add-ip", focused: $ipFocused, onSubmit: add)
+            }
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.bottom, 8)
+        }
+        .onAppear { hostFocused = true }
+    }
+
+    private func add() {
+        let name = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Several IPs may be given, separated by commas or spaces.
+        let addresses = ips
+            .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        hostError = name.isEmpty ? "无效的 host" : nil
+        ipError = addresses.isEmpty ? "无效的 IP" : nil
+        guard hostError == nil, ipError == nil else { return }
+        EhDNS.shared.setUserHost(name, ips: addresses)
+        onClose()
     }
 }
 

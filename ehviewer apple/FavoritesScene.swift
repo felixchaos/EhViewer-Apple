@@ -381,7 +381,7 @@ struct FavoritesScene: View {
                          identifier: "favorites-default-slot-dialog",
                          onSelect: { model.chooseDefaultSlot(item: $0) }, onCancel: { model.dialog = nil })
         case .dateJump:
-            FavoritesDateJumpDialog(resultCount: model.resultCount,
+            GalleryDateJumpDialog(resultCount: model.resultCount,
                                     onJump: { model.jump(append: $0) }, onCancel: { model.dialog = nil })
         case .delete:
             EhMessageDialog(title: "删除收藏", message: "删除 \(model.modifyCount) 项收藏？",
@@ -465,9 +465,11 @@ private struct FavoritesListBehavior: ViewModifier {
 }
 
 /// gallery_list_date_jump_dialog.xml → JumpDateSelector: date nodes or a date picker,
-/// the toggle between them, and 立即跳转.
-private struct FavoritesDateJumpDialog: View {
+/// the toggle between them, and 立即跳转. Favorites and the gallery lists show it for a
+/// cursor-paged list (GalleryListScene.showDateJumpDialog, FavoritesScene.showGoToDialog).
+struct GalleryDateJumpDialog: View {
     let resultCount: String?
+    var identifier = "favorites-date-jump"
     let onJump: (String) -> Void
     let onCancel: () -> Void
 
@@ -485,11 +487,11 @@ private struct FavoritesDateJumpDialog: View {
     private static let earliest = DateComponents(calendar: .current, year: 2007, month: 4, day: 20).date ?? .distantPast
 
     var body: some View {
-        EhAlertDialog(title: "跳转选择器", identifier: "favorites-date-jump",
+        EhAlertDialog(title: "跳转选择器", identifier: identifier,
                       buttons: [
                           EhDialogButton(picksDate ? "选择节点" : "选择日期",
-                                         identifier: "favorites-date-jump-mode") { picksDate.toggle() },
-                          EhDialogButton("立即跳转", identifier: "favorites-date-jump-go") { onJump(append) },
+                                         identifier: "\(identifier)-mode") { picksDate.toggle() },
+                          EhDialogButton("立即跳转", identifier: "\(identifier)-go") { onJump(append) },
                       ],
                       onCancel: onCancel) {
             VStack(alignment: .leading, spacing: 12) {
@@ -502,7 +504,7 @@ private struct FavoritesDateJumpDialog: View {
                     DatePicker("", selection: $date, in: Self.earliest...Date(), displayedComponents: .date)
                         .datePickerStyle(.graphical)
                         .labelsHidden()
-                        .accessibilityIdentifier("favorites-date-jump-picker")
+                        .accessibilityIdentifier("\(identifier)-picker")
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .leading)], spacing: 4) {
                         ForEach(Self.nodes, id: \.value) { option in
@@ -518,7 +520,7 @@ private struct FavoritesDateJumpDialog: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(node == option.value ? .isSelected : [])
-                            .accessibilityIdentifier("favorites-date-jump-\(option.value)")
+                            .accessibilityIdentifier("\(identifier)-\(option.value)")
                         }
                     }
                 }

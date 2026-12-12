@@ -55,7 +55,7 @@ final class TabletSidebarUITests: XCTestCase {
         close.tap()
         XCTAssertEqual(background.value as? String, "本地背景")
         XCTAssertNotEqual(defaultPixels, background.screenshot().pngRepresentation)
-        XCTAssertEqual(account.label, "未登录")
+        XCTAssertFalse(account.exists, "Signed out, the header shows no name.")
         XCTAssertEqual(avatar.value as? String, "默认头像")
         try tapCenter(of: scrim, in: app)
         XCTAssertEqual(tile.frame.minX, anchor.minX, accuracy: 2)
@@ -356,9 +356,10 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(mainTabs.waitForExistence(timeout: 9))
         XCTAssertEqual(site.label, "ExHentai")
         reject.tap()
-        let alert = app.alerts["ExHentai 访问失效"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["重新登录"].firstMatch.tap()
+        let relogin = app.buttons["root-sad-panda-login"].firstMatch
+        XCTAssertTrue(app.staticTexts["ExHentai 访问失效"].waitForExistence(timeout: 5))
+        XCTAssertTrue(relogin.waitForExistence(timeout: 5))
+        relogin.tap()
 
         let username = app.textFields["account-login-username"].firstMatch
         XCTAssertTrue(username.waitForExistence(timeout: 7))
@@ -437,8 +438,10 @@ final class TabletSidebarUITests: XCTestCase {
         let anchor = gallery.frame
         try tapCenter(of: app.sceneDrawerButton, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
-        XCTAssertEqual(name.label, "未登录")
-        try tapCenter(of: name, in: app)
+        let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
+        XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists, "Signed out, the header shows no name.")
+        try tapCenter(of: avatar, in: app)
         let username = app.textFields["account-login-username"].firstMatch
         XCTAssertTrue(username.waitForExistence(timeout: 7))
         username.tap()
@@ -474,8 +477,8 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(offlineWeb.waitForExistence(timeout: 6))
         app.navigationBars["网页登录"].buttons.firstMatch.tap()
         app.buttons["account-login-close"].firstMatch.tap()
-        XCTAssertTrue(name.waitForExistence(timeout: 6))
-        XCTAssertEqual(name.label, "未登录")
+        XCTAssertTrue(avatar.waitForExistence(timeout: 6))
+        XCTAssertFalse(name.exists)
         try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
         XCTAssertTrue(gallery.isHittable)
         XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 3)
@@ -495,9 +498,10 @@ final class TabletSidebarUITests: XCTestCase {
         let anchor = gallery.frame
         try tapCenter(of: app.sceneDrawerButton, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertEqual(name.label, "未登录")
-        try tapCenter(of: name, in: app)
+        let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
+        XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists, "Signed out, the header shows no name.")
+        try tapCenter(of: avatar, in: app)
         let route = app.buttons["account-login-method-cookie"].firstMatch
         XCTAssertTrue(route.waitForExistence(timeout: 6))
         route.tap()
@@ -519,8 +523,8 @@ final class TabletSidebarUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(route.waitForExistence(timeout: 6))
         app.buttons["account-login-close"].firstMatch.tap()
-        XCTAssertTrue(name.waitForExistence(timeout: 6))
-        XCTAssertEqual(name.label, "未登录")
+        XCTAssertTrue(avatar.waitForExistence(timeout: 6))
+        XCTAssertFalse(name.exists)
         try tapCenter(of: app.buttons["android-navigation-scrim"].firstMatch, in: app)
         XCTAssertTrue(gallery.isHittable)
         XCTAssertEqual(gallery.frame.minY, anchor.minY, accuracy: 3)
@@ -540,9 +544,10 @@ final class TabletSidebarUITests: XCTestCase {
         let anchor = gallery.frame
         try tapCenter(of: app.sceneDrawerButton, in: app)
         let name = app.buttons["android-drawer-account-name"].firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertEqual(name.label, "未登录")
-        try tapCenter(of: app.buttons["android-drawer-account-avatar"].firstMatch, in: app)
+        let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
+        XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+        XCTAssertFalse(name.exists, "Signed out, the header shows no name.")
+        try tapCenter(of: avatar, in: app)
         let route = app.buttons["account-login-method-cookie"].firstMatch
         XCTAssertTrue(route.waitForExistence(timeout: 6))
         route.tap()
@@ -620,7 +625,12 @@ final class TabletSidebarUITests: XCTestCase {
         let scrim = app.buttons["android-navigation-scrim"].firstMatch
         let edit = app.buttons["account-avatar-photo"].firstMatch
 
-        func expectName(_ label: String) {
+        func expectName(_ label: String?) {
+            guard let label else {
+                // Signed out, the header shows no name.
+                XCTAssertTrue(name.waitForNonExistence(timeout: 5))
+                return
+            }
             let updated = NSPredicate(format: "exists == true AND label == %@", label)
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: updated, object: name)],
                                          timeout: 5), .completed)
@@ -628,7 +638,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         let anchor = gallery.frame
         try tapCenter(of: menu, in: app)
-        expectName("未登录")
+        expectName(nil)
         XCTAssertEqual(avatar.label, "登录")
         XCTAssertEqual(avatar.value as? String, "默认头像")
 
@@ -657,7 +667,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertEqual(avatar.value as? String, "本地头像")
         XCTAssertNotEqual(avatarA, avatar.screenshot().pngRepresentation)
         app.buttons["测试访客"].tap()
-        expectName("未登录")
+        expectName(nil)
         XCTAssertEqual(avatar.value as? String, "默认头像")
         app.buttons["测试 A"].tap()
         expectName("Fixture account A")

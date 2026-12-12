@@ -104,31 +104,36 @@ struct GlobalErrorBoundary: ViewModifier {
                     showError = true
                 }
             }
-            .alert(
-                capturedError?.title ?? "错误",
-                isPresented: $showError
-            ) {
-                Button("确定", role: .cancel) {
-                    capturedError = nil
-                }
-                // 提供"复制详情"按钮, 方便用户反馈
-                if let detail = capturedError?.underlyingError {
-                    Button("复制错误详情") {
-                        let text = String(describing: detail)
-                        #if os(iOS)
-                        UIPasteboard.general.string = text
-                        #elseif os(macOS)
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
-                        #endif
-                        capturedError = nil
-                    }
-                }
-            } message: {
-                if let msg = capturedError?.message {
-                    Text(msg)
-                }
+            .ehWindowOverlay(isPresented: showError) {
+                EhMessageDialog(title: capturedError?.title ?? "错误", message: capturedError?.message ?? "",
+                                identifier: "global-error-dialog",
+                                buttons: errorButtons,
+                                onCancel: dismissError)
             }
+    }
+
+    private func dismissError() {
+        showError = false
+        capturedError = nil
+    }
+
+    private var errorButtons: [EhDialogButton] {
+        var buttons: [EhDialogButton] = []
+        // 提供"复制详情"按钮, 方便用户反馈
+        if let detail = capturedError?.underlyingError {
+            buttons.append(EhDialogButton("复制错误详情", neutral: true) {
+                let text = String(describing: detail)
+                #if os(iOS)
+                UIPasteboard.general.string = text
+                #elseif os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                #endif
+                dismissError()
+            })
+        }
+        buttons.append(EhDialogButton("确定") { dismissError() })
+        return buttons
     }
 }
 

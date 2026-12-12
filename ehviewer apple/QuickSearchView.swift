@@ -128,6 +128,10 @@ private enum QuickSearchTitle {
 struct QuickSearchDrawerContent: View {
     private let catalog = SavedSearchCatalog.shared
     @State private var pendingDeletion: [QuickSearchRecord] = []
+    /// The search 添加书签 is naming, and the name typed so far.
+    @State private var pendingSave: QuickSearchRecord?
+    @State private var saveName = ""
+    @State private var saveError: String?
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
     #endif
@@ -153,15 +157,7 @@ struct QuickSearchDrawerContent: View {
                             titleSwitch: EhDrawerToolbarSwitch(identifier: "gallery-right-quick-search",
                                                                destination: "订阅", action: onSubscriptions)) {
                 // The drawer saves the applied request, not an unsubmitted edit.
-                Button {
-                    guard let currentSearch else { return }
-                    do {
-                        try catalog.save(currentSearch)
-                        Haptics.success()
-                    } catch {
-                        EhToast.failure("书签保存失败")
-                    }
-                } label: { EhDrawableIcon("v_plus_dark_x24") }
+                Button { requestSave() } label: { EhDrawableIcon("v_plus_dark_x24") }
                 .disabled(currentSearch == nil)
                 .accessibilityLabel("添加书签")
                 .accessibilityIdentifier("quick-search-save-current")
@@ -189,7 +185,7 @@ struct QuickSearchDrawerContent: View {
             } else {
                 List {
                     ForEach(shown, id: \.id) { search in
-                        let title = search.name ?? QuickSearchTitle.translateKeyword(search.keyword) ?? "未命名"
+                        let title = Self.title(search)
                         let scope = BrowseQuickSearchSnapshot.scopeTitle(search)
                         HStack(spacing: 8) {
                             Button {
@@ -251,22 +247,70 @@ struct QuickSearchDrawerContent: View {
         #if os(iOS)
         .onChange(of: shown.isEmpty) { if shown.isEmpty { editMode = .inactive } }
         #endif
-        .alert("删除书签", isPresented: Binding(
-            get: { !pendingDeletion.isEmpty },
-            set: { if !$0 { pendingDeletion = [] } }
-        ), presenting: pendingDeletion) { records in
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
-                do { try catalog.delete(ids: records.compactMap(\.id)) }
-                catch { EhToast.failure("未能删除书签") }
-            }
-        } message: { records in
-            if records.count == 1, let record = records.first {
-                Text("删除“\(record.name ?? record.keyword ?? "未命名")”？")
-            } else {
-                Text("删除 \(records.count) 个书签？")
-            }
+        .ehWindowOverlay(isPresented: pendingSave != nil) {
+            EhTextFieldDialog(title: "添加书签", text: $saveName, hint: "书签栏", error: saveError,
+                              identifier: "quick-search-add-dialog", fieldIdentifier: "quick-search-add-name",
+                              buttons: [EhDialogButton("确定", identifier: "quick-search-add-confirm",
+                                                       dismisses: false) { commitSave() }],
+                              onCancel: { pendingSave = nil })
         }
+        .ehWindowOverlay(isPresented: !pendingDeletion.isEmpty) {
+            let record = pendingDeletion.first
+            EhMessageDialog(title: "删除书签",
+                            message: "删除“\(record.map(Self.title) ?? "")”？",
+                            identifier: "quick-search-delete-dialog",
+                            buttons: [EhDialogButton("确定", identifier: "quick-search-delete-confirm") {
+                                let ids = pendingDeletion.compactMap(\.id)
+                                pendingDeletion = []
+                                do { try catalog.delete(ids: ids) }
+                                catch { EhToast.failure("未能删除书签") }
+                            }],
+                            onCancel: { pendingDeletion = [] })
+        }
+    }
+
+    private static func title(_ search: QuickSearchRecord) -> String {
+        search.name ?? QuickSearchTitle.translateKeyword(search.keyword) ?? "未命名"
+    }
+
+    /// GalleryListScene's add item: a search the bar already holds is not added twice; otherwise
+    /// EditTextDialogBuilder asks for its name, prefilled with the list's title.
+    private func requestSave() {
+        guard let currentSearch else { return }
+        if let existing = catalog.records.first(where: { Self.sameSearch($0, currentSearch) }) {
+            EhToast.info("已存在相同的书签，名称为“\(Self.title(existing))”。")
+            return
+        }
+        saveName = Self.title(currentSearch)
+        saveError = nil
+        pendingSave = currentSearch
+    }
+
+    private func commitSave() {
+        guard var record = pendingSave else { return }
+        let name = saveName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            saveError = "名称为空"
+            return
+        }
+        if catalog.records.contains(where: { Self.title($0) == name }) {
+            saveError = "已存在相同名称"
+            return
+        }
+        record.name = name
+        pendingSave = nil
+        do {
+            try catalog.save(record)
+            Haptics.success()
+        } catch {
+            EhToast.failure("书签保存失败")
+        }
+    }
+
+    private static func sameSearch(_ a: QuickSearchRecord, _ b: QuickSearchRecord) -> Bool {
+        a.mode == b.mode && a.category == b.category && (a.keyword ?? "") == (b.keyword ?? "")
+            && a.advanceSearch == b.advanceSearch && a.minRating == b.minRating
+            && a.pageFrom == b.pageFrom && a.pageTo == b.pageTo
     }
 }
 

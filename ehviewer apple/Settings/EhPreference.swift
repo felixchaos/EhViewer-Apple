@@ -11,9 +11,6 @@
 //
 
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 /// Page-local metrics of Android's preference screens.
 enum EhPreferenceMetrics {
@@ -243,10 +240,11 @@ struct EhSeekBarPreference: View {
                 .padding(.horizontal, EhPreferenceMetrics.inset)
                 .padding(.top, EhPreferenceMetrics.verticalPadding)
                 .accessibilityHidden(true)
-            EhSeekBar(range: range, value: $value, enabled: enabled, title: title,
-                      accessibilityValue: accessibilityValue(value))
+            // The bar's track starts 14 into the control, so it lies 32 in from both edges.
+            EhSeekBar(range: range, value: $value, isEnabled: enabled, thumbOnly: true,
+                      accessibilityLabel: title, accessibilityValue: accessibilityValue(value))
                 .frame(height: 20)
-                .padding(.horizontal, EhPreferenceMetrics.seekBarInset - EhSeekBarMetrics.thumbSlop)
+                .padding(.horizontal, EhPreferenceMetrics.seekBarInset - 14)
                 .padding(.bottom, 15)
                 .accessibilityIdentifier(identifier ?? "")
         }
@@ -254,106 +252,3 @@ struct EhSeekBarPreference: View {
         .opacity(enabled ? 1 : 0.38)
     }
 }
-
-private enum EhSeekBarMetrics {
-    /// The thumb image is wider than its 12 pt dot, so it is easier to grab.
-    static let thumbSlop: CGFloat = 10
-}
-
-#if canImport(UIKit)
-/// AppCompat `SeekBar`: a 2 pt track, accent progress and a 12 pt accent thumb. A UIKit
-/// slider, so a vertical drag that starts on the bar still scrolls the page.
-private struct EhSeekBar: UIViewRepresentable {
-    let range: ClosedRange<Int>
-    @Binding var value: Int
-    let enabled: Bool
-    let title: String
-    let accessibilityValue: String
-    @Environment(\.ehPalette) private var palette
-
-    func makeUIView(context: Context) -> EhSeekBarSlider {
-        let slider = EhSeekBarSlider()
-        slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
-        return slider
-    }
-
-    func updateUIView(_ slider: EhSeekBarSlider, context: Context) {
-        context.coordinator.parent = self
-        slider.minimumValue = Float(range.lowerBound)
-        slider.maximumValue = Float(range.upperBound)
-        if !slider.isTracking { slider.value = Float(min(max(value, range.lowerBound), range.upperBound)) }
-        slider.isEnabled = enabled
-        let accent = EhColor.accent.uiColor(palette)
-        slider.minimumTrackTintColor = accent
-        slider.maximumTrackTintColor = EhColor.drawableSecondary.uiColor(palette)
-        slider.setThumb(accent)
-        slider.accessibilityLabel = title
-        slider.accessibilityValue = accessibilityValue
-        // The hosted slider does not report its disabled state by itself.
-        slider.accessibilityTraits = enabled ? .adjustable : [.adjustable, .notEnabled]
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var parent: EhSeekBar
-        init(parent: EhSeekBar) { self.parent = parent }
-
-        @objc func changed(_ slider: UISlider) {
-            // Whole steps, as Android's SeekBar has.
-            let stepped = Int(slider.value.rounded())
-            slider.value = Float(stepped)
-            if stepped != parent.value { parent.value = stepped }
-        }
-    }
-}
-
-final class EhSeekBarSlider: UISlider {
-    private var thumbColor: UIColor?
-
-    func setThumb(_ color: UIColor) {
-        guard color != thumbColor else { return }
-        thumbColor = color
-        let side = 12 + 2 * EhSeekBarMetrics.thumbSlop
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            color.setFill()
-            UIBezierPath(ovalIn: CGRect(x: EhSeekBarMetrics.thumbSlop, y: EhSeekBarMetrics.thumbSlop,
-                                        width: 12, height: 12)).fill()
-        }
-        setThumbImage(image, for: .normal)
-        setThumbImage(image, for: .highlighted)
-        setThumbImage(image, for: .disabled)
-    }
-
-    /// Only the thumb takes touches. A UIControl that takes a touch keeps the scroll view
-    /// from panning, so a drag that starts on the bar elsewhere scrolls the page.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let thumb = thumbRect(forBounds: bounds, trackRect: trackRect(forBounds: bounds), value: value)
-        return thumb.insetBy(dx: -8, dy: -8).contains(point)
-    }
-
-    /// Android's 2 pt track instead of UIKit's 4.
-    override func trackRect(forBounds bounds: CGRect) -> CGRect {
-        let rect = super.trackRect(forBounds: bounds)
-        return CGRect(x: rect.minX, y: bounds.midY - 1, width: rect.width, height: 2)
-    }
-}
-#else
-private struct EhSeekBar: View {
-    let range: ClosedRange<Int>
-    @Binding var value: Int
-    let enabled: Bool
-    let title: String
-    let accessibilityValue: String
-
-    var body: some View {
-        Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
-               in: Double(range.lowerBound)...Double(range.upperBound), step: 1) { Text(title) }
-            .labelsHidden()
-            .tint(EhColor.accent)
-            .disabled(!enabled)
-            .accessibilityValue(accessibilityValue)
-    }
-}
-#endif

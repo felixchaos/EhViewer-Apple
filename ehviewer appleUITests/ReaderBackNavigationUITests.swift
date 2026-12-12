@@ -119,7 +119,7 @@ final class ReaderBackNavigationUITests: XCTestCase {
         let menu = app.sceneDrawerButton
         let startedWithChrome = menu.isHittable
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
-        let read = app.buttons["直接阅读"].firstMatch
+        let read = app.buttons["gallery-row-read-directly"].firstMatch
         XCTAssertTrue(read.waitForExistence(timeout: 6))
         read.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         XCTAssertTrue(waitForShownPage(app, 1), "直接阅读 opens the reader on page 1.")

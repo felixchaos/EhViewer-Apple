@@ -150,14 +150,18 @@ struct RootView: View {
             guard flowStep == .main else { return }
             refreshAccountFollowUp()
         }
-        .alert("ExHentai 可用", isPresented: $showExHAlert) {
-            Button("切换到 ExHentai") {
-                guard offeredSiteRevision == EhCookieManager.shared.sessionRevision else { return }
-                GallerySiteSession.selectInApp(.exHentai)
-            }
-            Button("保持 E-Hentai", role: .cancel) {}
-        } message: {
-            Text("账号具备 ExHentai 访问权限。是否切换站点？")
+        .ehWindowOverlay(isPresented: showExHAlert) {
+            EhMessageDialog(title: "ExHentai 可用", message: "账号具备 ExHentai 访问权限。是否切换站点？",
+                            identifier: "root-exhentai-dialog",
+                            buttons: [
+                                EhDialogButton("保持 E-Hentai") { showExHAlert = false },
+                                EhDialogButton("切换到 ExHentai") {
+                                    showExHAlert = false
+                                    guard offeredSiteRevision == EhCookieManager.shared.sessionRevision else { return }
+                                    GallerySiteSession.selectInApp(.exHentai)
+                                },
+                            ],
+                            onCancel: { showExHAlert = false })
         }
         // Sad Panda / igneous 失效警告 (V-15)
         .onReceive(NotificationCenter.default.publisher(for: .ehSadPandaDetected).receive(on: DispatchQueue.main)) { note in
@@ -170,24 +174,36 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .ehDiskFull)) { _ in
             showDiskFullAlert = true
         }
-        .alert("磁盘空间不足", isPresented: $showDiskFullAlert) {
-            Button("我知道了", role: .cancel) {}
-        } message: {
-            Text("磁盘空间不足，所有下载已暂停。释放空间后手动恢复下载。")
+        .ehWindowOverlay(isPresented: showDiskFullAlert) {
+            EhMessageDialog(title: "磁盘空间不足", message: "磁盘空间不足，所有下载已暂停。释放空间后手动恢复下载。",
+                            identifier: "root-disk-full-dialog",
+                            buttons: [EhDialogButton("我知道了") { showDiskFullAlert = false }],
+                            onCancel: { showDiskFullAlert = false })
         }
-        .alert("ExHentai 访问失效", isPresented: $showSadPandaAlert) {
-            Button("重新登录") {
-                guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
-                GallerySiteSession.selectInApp(.eHentai)
-                startupGate.beginLogin(requiresExplicitLogin: true)
-                flowStep = .login
-            }
-            Button("切换到 E-Hentai", role: .cancel) {
-                guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
-                GallerySiteSession.selectInApp(.eHentai)
-            }
-        } message: {
-            Text("已清除失效的 igneous Cookie。重新登录以恢复 ExHentai 访问，或切换至 E-Hentai。")
+        .ehWindowOverlay(isPresented: showSadPandaAlert) {
+            EhMessageDialog(title: "ExHentai 访问失效",
+                            message: "已清除失效的 igneous Cookie。重新登录以恢复 ExHentai 访问，或切换至 E-Hentai。",
+                            identifier: "root-sad-panda-dialog",
+                            buttons: [
+                                EhDialogButton("切换到 E-Hentai") {
+                                    showSadPandaAlert = false
+                                    guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
+                                    GallerySiteSession.selectInApp(.eHentai)
+                                },
+                                EhDialogButton("重新登录", identifier: "root-sad-panda-login") {
+                                    showSadPandaAlert = false
+                                    guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
+                                    GallerySiteSession.selectInApp(.eHentai)
+                                    startupGate.beginLogin(requiresExplicitLogin: true)
+                                    flowStep = .login
+                                },
+                            ],
+                            onCancel: {
+                                // A tap outside is the old alert's cancel role: stay signed in on E-Hentai.
+                                showSadPandaAlert = false
+                                guard rejectedSiteRevision == EhCookieManager.shared.sessionRevision else { return }
+                                GallerySiteSession.selectInApp(.eHentai)
+                            })
         }
         // Also sets the widget tint, so onboarding (site choice, warning, login) gets it too.
         .ehAppAppearance()
@@ -217,18 +233,21 @@ struct RootView: View {
             checkClipboardForGalleryUrl()
         }
         #endif
-        .alert("剪切板里有画廊链接", isPresented: $showClipboardAlert) {
-            Button("查看") {
-                if flowStep == .main, let gallery = clipboardGallery {
-                    clipboardInbox.submit(gallery)
-                }
-                clipboardGallery = nil
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            if let gallery = clipboardGallery {
-                Text("剪切板含有画廊链接 (GID: \(gallery.gid))，是否打开？")
-            }
+        .ehWindowOverlay(isPresented: showClipboardAlert) {
+            EhMessageDialog(title: "剪切板里有画廊链接",
+                            message: clipboardGallery.map { "剪切板含有画廊链接 (GID: \($0.gid))，是否打开？" } ?? "",
+                            identifier: "root-clipboard-dialog",
+                            buttons: [
+                                EhDialogButton("取消") { showClipboardAlert = false },
+                                EhDialogButton("查看") {
+                                    showClipboardAlert = false
+                                    if flowStep == .main, let gallery = clipboardGallery {
+                                        clipboardInbox.submit(gallery)
+                                    }
+                                    clipboardGallery = nil
+                                },
+                            ],
+                            onCancel: { showClipboardAlert = false })
         }
     }
     

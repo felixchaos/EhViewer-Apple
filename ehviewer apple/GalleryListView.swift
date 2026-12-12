@@ -10,6 +10,7 @@ import EhModels
 import EhAPI
 import EhSettings
 import EhDatabase
+import EhDownload
 #if os(macOS)
 import AppKit
 #else
@@ -103,7 +104,8 @@ struct GalleryListView: View {
     #endif
     /// 跳页模式切换 (对齐 Android JumpDateSelector: DATE_PICKER_TYPE / DATE_NODE_TYPE)
     /// 跳页模式: 0 = 快捷跳转, 1 = 日期选择, 2 = 页码跳转
-    @State private var jumpMode: Int = 0
+    @State private var pageJumpText = ""
+    @State private var pageJumpError: String?
 
     /// 标签导航路径 — iPad 双栏布局中支持标签推入左侧
     @State private var sidebarPath = NavigationPath()
@@ -154,6 +156,13 @@ struct GalleryListView: View {
     static let toplistPeriods: [(tl: Int, title: String)] = [
         (15, "有史以来"), (13, "过去一年"), (12, "过去一个月"), (11, "昨天"),
     ]
+
+    /// EhTopListScene's `top_list_spinner`, a `spinnerMode="dialog"` Spinner.
+    private static func toplistPeriodSpinner(_ period: Binding<Int>) -> some View {
+        EhSpinner(options: toplistPeriods.map { (value: $0.tl, title: $0.title) }, selection: period,
+                  identifier: "toplist-period-menu", font: .system(size: 14, weight: .medium),
+                  dialogTitle: "排行时间")
+    }
 
     private var selectionBinding: Binding<GalleryInfo?> {
         let underlying = externalSelection ?? $selectedGallery
@@ -566,9 +575,7 @@ struct GalleryListView: View {
         }
         .ehNavigationStackUnlessScene(opensScenes)
         // ★ 已移除 compactContent 级 .task — 避免与 body .task 重复加载，由 body .task 统一管理
-        .sheet(isPresented: $viewModel.showJumpDialog) {
-            jumpSheet
-        }
+        .ehWindowOverlay(isPresented: viewModel.showJumpDialog) { jumpDialog }
     }
 
     /// 被推入导航栈时的内容 — 不包装 NavigationStack，避免嵌套
@@ -627,9 +634,7 @@ struct GalleryListView: View {
                 viewModel.loadGalleries(mode: effectiveMode)
             }
         }
-        .sheet(isPresented: $viewModel.showJumpDialog) {
-            jumpSheet
-        }
+        .ehWindowOverlay(isPresented: viewModel.showJumpDialog) { jumpDialog }
     }
 
     private var navigationTitle: String {
@@ -744,7 +749,8 @@ struct GalleryListView: View {
                         GalleryRow(gallery: gallery, showJpnTitle: showJpn, showsContextMenu: !isBatchSelecting,
                                    isActivated: selected,
                                    onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
-                                   onRequestFavorite: toggleFavorite, onTagTap: searchTag)
+                                   onRequestFavorite: toggleFavorite, onTagTap: searchTag,
+                                   onOpen: { showGallery(galleryDestination($0)) })
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { tapCard(gallery, isBatchSelecting: isBatchSelecting) }
@@ -813,11 +819,12 @@ struct GalleryListView: View {
                 galleryGridRows { gallery in
                     // Two value-based links in one native row can both push.
                     // Route explicitly from this card's own hit region instead.
-                    Button { showGallery(galleryDestination(gallery)) } label: {
-                        makeGridCard(gallery)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
+                    makeGridCard(gallery)
+                        .contentShape(Rectangle())
+                        .onTapGesture { showGallery(galleryDestination(gallery)) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
                 }
             } else {
                 ForEach(viewModel.galleries, id: \.gid) { gallery in
@@ -828,7 +835,8 @@ struct GalleryListView: View {
                                onRequestRead: onRequestDirectRead,
                                onRequestDownload: requestDownload,
                                onRequestFavorite: toggleFavorite,
-                               onTagTap: searchTag)
+                               onTagTap: searchTag,
+                               onOpen: { showGallery(galleryDestination($0)) })
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if isBatchSelecting, let sel = selectionBindings?.selected {
@@ -884,13 +892,15 @@ struct GalleryListView: View {
                     .padding(.vertical, 40)
                 }
                 GalleryWaterfallView(galleries: viewModel.galleries, thumbnailSize: thumbnailSize) { gallery, size in
-                    Button { showGallery(galleryDestination(gallery)) } label: {
-                        GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
-                                   presentation: .grid, onRequestRead: onRequestDirectRead,
-                                   onRequestDownload: requestDownload, onRequestFavorite: toggleFavorite,
-                                   onTagTap: searchTag, waterfallCoverSize: size)
-                    }
-                    .buttonStyle(.plain)
+                    // Not a Button: it would open the detail after the long press too.
+                    GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
+                               presentation: .grid, onRequestRead: onRequestDirectRead,
+                               onRequestDownload: requestDownload, onRequestFavorite: toggleFavorite,
+                               onTagTap: searchTag, onOpen: { showGallery(galleryDestination($0)) },
+                               waterfallCoverSize: size)
+                    .onTapGesture { showGallery(galleryDestination(gallery)) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
                     .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
                 }
@@ -957,7 +967,8 @@ struct GalleryListView: View {
         GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
                    presentation: .grid,
                    onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
-                   onRequestFavorite: toggleFavorite, onTagTap: searchTag)
+                   onRequestFavorite: toggleFavorite, onTagTap: searchTag,
+                   onOpen: { showGallery(galleryDestination($0)) })
     }
 
     // 嵌入模式内容（无导航包装器，用于三栏布局的 content 列）
@@ -999,11 +1010,12 @@ struct GalleryListView: View {
                         let presentation = AppSettings.shared.listMode
                         if presentation == .grid {
                             galleryGridRows { gallery in
-                                Button { selectionBinding.wrappedValue = gallery } label: {
-                                    makeGridCard(gallery)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(selectionBinding.wrappedValue?.gid == gallery.gid ? .isSelected : [])
+                                makeGridCard(gallery)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { selectionBinding.wrappedValue = gallery }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityAddTraits(selectionBinding.wrappedValue?.gid == gallery.gid ? .isSelected : [])
                             }
                         } else {
                             ForEach(viewModel.galleries, id: \.gid) { gallery in
@@ -1044,9 +1056,7 @@ struct GalleryListView: View {
                 selectedQuickSearch = nil
             }
         }
-        .sheet(isPresented: $viewModel.showJumpDialog) {
-            jumpSheet
-        }
+        .ehWindowOverlay(isPresented: viewModel.showJumpDialog) { jumpDialog }
     }
 
     // MARK: - 搜索栏 (对齐 Android SearchBar，从 toolbar 移到 body header 以获得完整宽度)
@@ -1277,21 +1287,7 @@ struct GalleryListView: View {
 
     private var toplistPeriodAccessory: AnyView? {
         guard let toplistPeriod else { return nil }
-        return AnyView(
-            Menu {
-                Picker("排行时间", selection: toplistPeriod) {
-                    ForEach(Self.toplistPeriods, id: \.tl) { period in
-                        Text(period.title).tag(period.tl)
-                    }
-                }
-            } label: {
-                Text(Self.toplistPeriods.first { $0.tl == toplistPeriod.wrappedValue }?.title ?? "排行时间")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityIdentifier("toplist-period-menu")
-        )
+        return AnyView(Self.toplistPeriodSpinner(toplistPeriod).frame(minHeight: 44))
     }
 
     /// Android hides the primary FAB while searching (GalleryListScene.selectActionFab).
@@ -1315,7 +1311,7 @@ struct GalleryListView: View {
             },
             EhFabItem(id: "go-to", drawable: "v_go_to_dark_x24", label: "跳页") {
                 isFabExpanded = false
-                if canGoTo { viewModel.showJumpDialog = true }
+                if canGoTo { requestGoTo() }
             },
             EhFabItem(id: "refresh", drawable: "v_refresh_dark_x24", label: "刷新") {
                 isFabExpanded = false
@@ -1381,19 +1377,7 @@ struct GalleryListView: View {
                 onCancel: { restoreAppliedSearchField() }
             )
             if let toplistPeriod, !isSearchFocused {
-                Menu {
-                    Picker("排行时间", selection: toplistPeriod) {
-                        ForEach(Self.toplistPeriods, id: \.tl) { period in
-                            Text(period.title).tag(period.tl)
-                        }
-                    }
-                } label: {
-                    Text(Self.toplistPeriods.first { $0.tl == toplistPeriod.wrappedValue }?.title ?? "排行时间")
-                        .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("toplist-period-menu")
+                Self.toplistPeriodSpinner(toplistPeriod).frame(minHeight: 44)
             }
             if browseSource != nil || usesBrowseRowNavigation, !isSearchFocused {
                 if workspaceRoute?.origin.cloudSlot == nil {
@@ -1412,7 +1396,7 @@ struct GalleryListView: View {
                 // (Android keeps it in the FAB; ported with the list page.)
                 if browseSource == nil {
                     Button {
-                        viewModel.showJumpDialog = true
+                        requestGoTo()
                     } label: {
                         Label("跳页", systemImage: "arrow.up.arrow.down")
                             .labelStyle(.iconOnly)
@@ -1811,7 +1795,7 @@ struct GalleryListView: View {
 
                 // 跳页 (对齐 Android showGoToDialog: 统一使用跳页 Sheet，支持页码/日期/快捷跳转)
                 Button {
-                    viewModel.showJumpDialog = true
+                    requestGoTo()
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
                 }
@@ -1875,188 +1859,55 @@ struct GalleryListView: View {
         }
     }
 
-    // MARK: - 跳页 Sheet (对齐 Android JumpDateSelector: 日期 / 快捷节点 双模式)
+    // MARK: - 跳页 (GalleryListScene.showGoToDialog)
 
-    /// 快捷跳转节点 (对齐 Android JumpDateSelector DATE_NODE_TYPE)
-    private static let jumpNodes: [(label: String, value: String)] = [
-        ("1 天", "1d"), ("3 天", "3d"),
-        ("1 周", "1w"), ("2 周", "2w"),
-        ("1 月", "1m"), ("6 月", "6m"),
-        ("1 年", "1y"), ("2 年", "2y"),
-    ]
-    @State private var selectedJumpNode: String = "1d"
-
-    /// 把 "2w" 这样的相对跨度换算成实际日期，显示在快捷项下面
-    private static func targetDateHint(for node: String) -> String {
-        guard let unit = node.last,
-              let amount = Int(node.dropLast()) else { return "" }
-        var component = DateComponents()
-        switch unit {
-        case "d": component.day = -amount
-        case "w": component.day = -amount * 7
-        case "m": component.month = -amount
-        case "y": component.year = -amount
-        default: return ""
+    /// A numbered list asks for the page (showPageJumpDialog); a cursor-paged one (mPages < 0)
+    /// opens the date jump selector, unless it has nowhere further to go.
+    private func requestGoTo() {
+        if viewModel.totalPages <= 0, viewModel.nextHref?.isEmpty ?? true {
+            EhToast.info("当前列表没有更多数据")
+            return
         }
-        guard let date = Calendar.current.date(byAdding: component, to: Date()) else { return "" }
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd"
-        return f.string(from: date)
+        pageJumpText = ""
+        pageJumpError = nil
+        viewModel.showJumpDialog = true
     }
 
-    private var jumpSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    // 模式切换 (对齐 Android JumpDateSelector 的 toggle 按钮)
-                    EhSegmented(
-                        items: viewModel.totalPages > 0
-                            ? [(0, "快捷"), (1, "按日期"), (2, "按页码")]
-                            : [(0, "快捷"), (1, "按日期")],
-                        selection: $jumpMode
-                    )
-                    .padding(.horizontal, EhSpacing.page)
-                    .padding(.top, 8)
-
-                    if jumpMode == 0 {
-                        // 快捷节点 (对齐 Android JumpDateSelector RadioGroup)
-                        VStack(spacing: 12) {
-                            Text("选择时间范围快速跳转")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-
-                            LazyVGrid(columns: [
-                                GridItem(.flexible()),
-                                GridItem(.flexible()),
-                            ], spacing: 10) {
-                                ForEach(Self.jumpNodes, id: \.value) { node in
-                                    Button {
-                                        selectedJumpNode = node.value
-                                    } label: {
-                                        VStack(spacing: 2) {
-                                            Text(node.label)
-                                                .font(EhFont.body)
-                                            // 「1 周」不如「跳到 08-21」直观：
-                                            // 用户脑子里想的是日期，不是相对天数
-                                            Text(Self.targetDateHint(for: node.value))
-                                                .font(EhFont.mono(11))
-                                                .foregroundStyle(EhColor.textTertiary)
-                                        }
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 10)
-                                            .background(
-                                                selectedJumpNode == node.value
-                                                    ? EhColor.accent.opacity(0.14)
-                                                    : EhColor.controlHighlight
-                                            )
-                                            .foregroundStyle(
-                                                selectedJumpNode == node.value
-                                                    ? EhColor.accent
-                                                    : EhColor.textPrimary
-                                            )
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 8)
-                                                    .stroke(
-                                                        selectedJumpNode == node.value
-                                                            ? EhColor.accent
-                                                            : EhColor.accent.opacity(0),
-                                                        lineWidth: 1.5
-                                                    )
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.horizontal)
-                        }
-                    } else if jumpMode == 1 {
-                        // 日期选择器 (对齐 Android JumpDateSelector DATE_PICKER_TYPE)
-                        Text("选择日期跳转到对应时间的画廊")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        DatePicker(
-                            "跳转日期",
-                            selection: $viewModel.jumpDate,
-                            in: ...Date(),
-                            displayedComponents: .date
-                        )
-                        .datePickerStyle(.graphical)
-                        .padding(.horizontal)
-                    } else if jumpMode == 2 {
-                        // 页码跳转
-                        VStack(spacing: 12) {
-                            Text("输入页码跳转 (1-\(viewModel.totalPages))")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-
-                            TextField("页码", text: $viewModel.goToPageInput)
-                                #if os(iOS)
-                                .keyboardType(.numberPad)
-                                #endif
-                                .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 200)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal)
-                        }
-                    }
-
-                    // 前/后页快捷按钮 (仅收藏模式)
-                    if viewModel.isFavoritesMode {
-                        HStack(spacing: 16) {
-                            if let prevHref = viewModel.prevHref {
-                                Button {
-                                    viewModel.showJumpDialog = false
-                                    viewModel.goToFavoritesHref(prevHref, mode: effectiveMode)
-                                } label: {
-                                    Label("上一页", systemImage: "chevron.left")
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                            if let nextHref = viewModel.nextHref {
-                                Button {
-                                    viewModel.showJumpDialog = false
-                                    viewModel.goToFavoritesHref(nextHref, mode: effectiveMode)
-                                } label: {
-                                    Label("下一页", systemImage: "chevron.right")
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                    }
-                }
-                .padding(.bottom, 16)
-            }
-            .navigationTitle("跳页")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { viewModel.showJumpDialog = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("跳转") {
-                        viewModel.showJumpDialog = false
-                        if jumpMode == 0 {
-                            viewModel.goToJump("jump=\(selectedJumpNode)", mode: effectiveMode)
-                        } else if jumpMode == 1 {
-                            viewModel.goToDate(viewModel.jumpDate, mode: effectiveMode)
-                        } else if jumpMode == 2 {
-                            if let page = Int(viewModel.goToPageInput), page >= 1,
-                               page <= viewModel.totalPages {
-                                viewModel.goToPage(page - 1, mode: effectiveMode)
-                            }
-                            viewModel.goToPageInput = ""
-                        }
-                    }
-                }
-            }
+    @ViewBuilder
+    private var jumpDialog: some View {
+        let close = { viewModel.showJumpDialog = false }
+        if viewModel.totalPages > 0 {
+            EhTextFieldDialog(title: "跳页", text: $pageJumpText,
+                              hint: "第 \(viewModel.pageForTop + 1) 页，共 \(viewModel.totalPages) 页",
+                              error: pageJumpError, keyboard: .numberPad,
+                              identifier: "gallery-list-page-jump", fieldIdentifier: "gallery-list-page-jump-field",
+                              buttons: [EhDialogButton("确定", identifier: "gallery-list-page-jump-go",
+                                                       dismisses: false) { commitPageJump() }],
+                              onCancel: close)
+        } else {
+            GalleryDateJumpDialog(resultCount: viewModel.resultCount, identifier: "gallery-list-date-jump",
+                                  onJump: { append in
+                                      guard !append.isEmpty else { return }
+                                      close()
+                                      viewModel.goToJump(append, mode: effectiveMode)
+                                  },
+                                  onCancel: close)
         }
-        .presentationDetents([.medium, .large])
     }
 
+    private func commitPageJump() {
+        guard let page = Int(pageJumpText.trimmingCharacters(in: .whitespaces)) else {
+            pageJumpError = "非法数字"
+            return
+        }
+        guard page >= 1, page <= viewModel.totalPages else {
+            pageJumpError = "越界"
+            return
+        }
+        pageJumpError = nil
+        viewModel.showJumpDialog = false
+        viewModel.goToPage(page - 1, mode: effectiveMode)
+    }
 
     private var allLoadedGalleriesHidden: Bool {
         viewModel.galleries.isEmpty && viewModel.filteredOutCount > 0
@@ -2147,12 +1998,21 @@ struct GalleryRow: View {
     var onRequestFavorite: (GalleryInfo) -> Void = { _ in }
     /// 点标签直接按这个标签搜
     var onTagTap: ((String) -> Void)? = nil
+    /// The dialog's thumb opens the detail, as a tap on the row does.
+    var onOpen: ((GalleryInfo) -> Void)? = nil
     var waterfallCoverSize: CGSize? = nil
+    @State private var showsItemDialog = false
 
     @ViewBuilder
     var body: some View {
         if showsContextMenu {
-            rowContent.contextMenu { contextActions }
+            rowContent
+                .onLongPressGesture(minimumDuration: 0.5) {
+                    Haptics.impact()
+                    showsItemDialog = true
+                }
+                .accessibilityAction(named: Text("更多操作")) { showsItemDialog = true }
+                .ehWindowOverlay(isPresented: showsItemDialog) { itemDialog }
         } else {
             rowContent
         }
@@ -2222,61 +2082,150 @@ struct GalleryRow: View {
         .contentShape(Rectangle())
     }
 
-    @ViewBuilder
-    private var contextActions: some View {
-        if let onRequestRead {
+    private var itemDialog: some View {
+        GalleryItemDialog(gallery: gallery, showJpnTitle: showJpnTitle,
+                          onRead: onRequestRead, onDownload: onRequestDownload,
+                          onFavorite: onRequestFavorite, onTag: onTagTap, onOpen: onOpen,
+                          onClose: { showsItemDialog = false })
+    }
+}
+
+/// GalleryListScene.onItemLongClick: an AlertDialog whose custom title is
+/// gallery_item_dialog_coustom_title.xml (the title, which copies itself; the 80 x 120 thumb,
+/// which opens the detail; the tag chips, which search), over SelectItemWithIconAdapter's
+/// 阅读 / 下载 (删除下载) / 收藏 (移除收藏).
+struct GalleryItemDialog: View {
+    let gallery: GalleryInfo
+    let showJpnTitle: Bool
+    let onRead: ((GalleryInfo) -> Void)?
+    let onDownload: (GalleryInfo) -> Void
+    let onFavorite: (GalleryInfo) -> Void
+    let onTag: ((String) -> Void)?
+    let onOpen: ((GalleryInfo) -> Void)?
+    let onClose: () -> Void
+
+    private enum Item { case read, download, favorite }
+    /// 删除下载's confirmation, once the list dialog is gone.
+    @State private var removal: (identity: UUID, root: URL)?
+
+    var body: some View {
+        if let removal {
+            EhMessageDialog(
+                title: "移除下载项",
+                message: "从下载列表移除 \(title) ？",
+                identifier: "gallery-row-download-remove-dialog",
+                buttons: [EhDialogButton("确定", identifier: "gallery-row-download-remove-confirm") {
+                    onClose()
+                    let gid = gallery.gid
+                    Task {
+                        let outcome = await AppDownloadRuntime.manager.deleteConfirmedDownloads(
+                            matching: [gid: removal.identity], in: removal.root, withFiles: false)
+                        outcome.reportFailure()
+                    }
+                }],
+                onCancel: onClose)
+        } else {
+            list
+        }
+    }
+
+    private var title: String { gallery.suitableTitle(preferJpn: showJpnTitle) }
+
+    private var list: some View {
+        let downloaded = GalleryStatusCache.shared.isDownloaded(gid: gallery.gid)
+        let favourited = GalleryStatusCache.shared.isFavorited(gallery)
+        var items: [(Item, String, String, String)] = []
+        if onRead != nil { items.append((.read, "阅读", "v_book_open_x24", "gallery-row-read-directly")) }
+        items.append(downloaded ? (.download, "删除下载", "v_delete_x24", "gallery-row-download")
+                                : (.download, "下载", "v_download_x24", "gallery-row-download"))
+        items.append(favourited ? (.favorite, "移除收藏", "v_heart_broken_x24", "gallery-row-favorite")
+                                : (.favorite, "收藏", "v_heart_x24", "gallery-row-favorite"))
+        return EhListDialog(title: nil, items: items.map(\.1), icons: items.map(\.2),
+                            header: AnyView(header), identifier: "gallery-row-dialog",
+                            itemIdentifiers: items.map(\.3),
+                            onSelect: { index in
+                                switch items[index].0 {
+                                case .read:
+                                    onClose()
+                                    onRead?(gallery)
+                                case .download where downloaded:
+                                    Task { await prepareRemoval() }
+                                case .download:
+                                    onClose()
+                                    onDownload(gallery)
+                                case .favorite:
+                                    onClose()
+                                    onFavorite(gallery)
+                                }
+                            },
+                            onCancel: onClose)
+    }
+
+    private func prepareRemoval() async {
+        let manager = AppDownloadRuntime.manager
+        let root = manager.finishedDeletionRoot
+        let tasks = await manager.getAllTasks()
+        guard let task = tasks.first(where: { $0.gallery.gid == gallery.gid }),
+              root.path == manager.finishedDeletionRoot.path else {
+            onClose()
+            return
+        }
+        removal = (task.recordIdentity, root)
+    }
+
+    private var header: some View {
+        VStack(spacing: 0) {
+            // title_text: 18sp, centred, at most three lines, 6dp from the top.
             Button {
-                onRequestRead(gallery)
+                GalleryActionService.shared.copyGalleryText(title)
+                EhToast.info("标题文本已复制")
             } label: {
-                Label("直接阅读", systemImage: "book")
+                Text(title)
+                    .font(.system(size: 18))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, minHeight: EhDialogMetrics.rowHeight)
+                    .padding(.top, 6)
+                    .padding(.horizontal, EhDialogMetrics.padding)
+                    .contentShape(Rectangle())
             }
-            .accessibilityIdentifier("gallery-row-read-directly")
-        }
-
-        // Android's list thumb pops up the tags; here they sit in the long-press menu.
-        if let onTagTap, let tags = gallery.simpleTags, !tags.isEmpty {
-            Menu {
-                ForEach(Array(tags.enumerated()), id: \.offset) { entry in
-                    Button(EhGalleryRow.tagLabel(entry.element)) { onTagTap(entry.element) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("gallery-row-dialog-title")
+            HStack(alignment: .top, spacing: 0) {
+                Button { onClose(); onOpen?(gallery) } label: {
+                    EhCoverThumbnail(url: gallery.thumb, size: CGSize(width: 80, height: 120), cornerRadius: 0)
+                        .frame(width: 80, height: 120)
+                        .clipped()
                 }
-            } label: {
-                Label("标签", systemImage: "tag")
+                .buttonStyle(.plain)
+                .disabled(onOpen == nil)
+                .accessibilityLabel("查看详情")
+                .accessibilityIdentifier("gallery-row-dialog-thumb")
+                ScrollView {
+                    GalleryTagFlowLayout {
+                        ForEach(chips, id: \.tag) { chip in
+                            Button { onClose(); onTag?(chip.tag) } label: {
+                                GalleryTagChip(text: chip.label, fill: EhColor.tagBackground)
+                            }
+                            .buttonStyle(.plain)
+                            // 暂无预览标签 is a plain chip, not a dimmed button.
+                            .allowsHitTesting(onTag != nil && !chip.tag.isEmpty)
+                        }
+                    }
+                    .padding(.leading, 5)
+                    .padding(.top, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 120)
             }
+            .padding(.horizontal, EhDialogMetrics.padding)
         }
+    }
 
-        // 下载
-        Button {
-            onRequestDownload(gallery)
-        } label: {
-            Label("下载", systemImage: "arrow.down.circle")
-        }
-        .accessibilityIdentifier("gallery-row-download")
-
-        // 收藏 / 取消收藏
-        Button {
-            onRequestFavorite(gallery)
-        } label: {
-            let favorited = GalleryStatusCache.shared.isFavorited(gallery)
-            Label(favorited ? "移除收藏" : "收藏",
-                  systemImage: favorited ? "heart.slash" : "heart")
-        }
-        .accessibilityIdentifier("gallery-row-favorite")
-
-        Divider()
-
-        // 复制链接
-        Button {
-            GalleryActionService.shared.copyLink(gid: gallery.gid, token: gallery.token)
-        } label: {
-            Label("复制链接", systemImage: "doc.on.doc")
-        }
-
-        // 分享 (仅 iOS)
-        #if os(iOS)
-        ShareLink(item: URL(string: GalleryActionService.shared.galleryURL(gid: gallery.gid, token: gallery.token))!) {
-            Label("分享", systemImage: "square.and.arrow.up")
-        }
-        #endif
+    private var chips: [(tag: String, label: String)] {
+        guard let tags = gallery.simpleTags, !tags.isEmpty else { return [("", "暂无预览标签")] }
+        return tags.map { ($0, EhGalleryRow.tagLabel($0)) }
     }
 }
 
@@ -2501,9 +2450,11 @@ class GalleryListViewModel {
     var noWatchedTags = false
     var hasMore = false
     var totalPages = 0 // 总页数 (对齐 Android mHelper.mPages)
-    var goToPageInput: String = "" // 跳页输入
-    var showJumpDialog = false // 跳页对话框 (日期模式，对齐 Android GoToDialog)
-    var jumpDate = Date() // 跳页日期
+    var showJumpDialog = false // 跳页对话框 (对齐 Android showGoToDialog)
+    /// SearchNav's 找到 N 个结果, shown by the date jump selector.
+    private(set) var resultCount: String?
+    /// The page shown at the top, for 跳页's hint (getPageForTop).
+    var pageForTop: Int { currentPage }
 
     /// 收藏夹分页导航链接 (searchnav 模式: prev/next)
     var prevHref: String?
@@ -2882,6 +2833,7 @@ class GalleryListViewModel {
         if case .page(let page) = plan.cursor { currentPage = page }
         if case .replace = plan.writes { noWatchedTags = result.noWatchedTags }
         totalPages = result.pages
+        if case .replace = plan.writes { resultCount = result.resultCount }
         prevHref = result.prevHref
         hasMore = plan.cursor.allowsNext(result, source: plan.source)
         nextHref = hasMore ? result.nextHref : nil

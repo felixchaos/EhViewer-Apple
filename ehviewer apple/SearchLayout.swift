@@ -269,21 +269,10 @@ struct SearchLayout: View {
     /// search_min_rating: an always-shown Spinner whose closed state is the entry in
     /// simple_spinner_item's 16sp; it opens the four entries.
     private var ratingSpinner: some View {
-        Menu {
-            Picker("", selection: $state.minRating) {
-                ForEach(2...5, id: \.self) { stars in
-                    Text(Self.ratingTitle(stars)).tag(stars)
-                }
-            }
-        } label: {
-            Text(Self.ratingTitle(state.minRating))
-                .font(.system(size: 16))
-                .foregroundStyle(EhColor.textPrimary)
-                .frame(minHeight: 48, alignment: .leading)
-                .padding(.leading, 8)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        EhSpinner(options: (2...5).map { (value: $0, title: Self.ratingTitle($0)) }, selection: $state.minRating,
+                  identifier: "search-min-rating")
+            .frame(minHeight: 48, alignment: .leading)
+            .padding(.leading, 8)
     }
 
     /// The strings table keys each entry whole ("2 stars"), not as a format.

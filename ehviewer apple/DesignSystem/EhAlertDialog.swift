@@ -75,6 +75,8 @@ struct EhAlertDialog<Content: View>: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
+        // A Spinner in the dialog opens its dropdown over the dialog.
+        .ehWindowOverlaySublayer()
         .transition(.opacity)
     }
 
@@ -185,12 +187,18 @@ struct EhListDialogCheckBox {
 
 /// AlertDialog.setItems / setSingleChoiceItems: one 48dp row per item; a tap picks it and
 /// closes. `checked` draws the radio buttons of a single-choice list (ListPreference adds 取消).
-/// `checkBox` adds ListCheckBoxDialogBuilder's CheckBox under the rows.
+/// `checkBox` adds ListCheckBoxDialogBuilder's CheckBox under the rows. `icons` are
+/// SelectItemWithIconAdapter's drawables, 16dp before each text; `header` is a custom title
+/// view (setCustomTitle) drawn in place of the title.
 struct EhListDialog: View {
     let title: String?
     let items: [String]
+    var icons: [String]? = nil
+    var header: AnyView? = nil
     var checked: Int? = nil
     var identifier: String? = nil
+    /// Per-row identifiers, in place of `<identifier>-item-<index>`.
+    var itemIdentifiers: [String]? = nil
     var buttons: [EhDialogButton] = []
     var checkBox: EhListDialogCheckBox? = nil
     let onSelect: (Int) -> Void
@@ -199,6 +207,7 @@ struct EhListDialog: View {
 
     var body: some View {
         EhAlertDialog(title: title, identifier: identifier, buttons: buttons, onCancel: onCancel) {
+            if let header { header }
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(items.indices, id: \.self) { index in row(index) }
@@ -237,9 +246,14 @@ struct EhListDialog: View {
             onSelect(index)
         } label: {
             // select_dialog_singlechoice_material: the radio 26dp in, the text 27dp after it.
-            HStack(spacing: 27) {
+            HStack(spacing: checked == nil ? 16 : 27) {
                 if let checked {
                     EhRadioMark(isOn: index == checked)
+                }
+                if let icons, icons.indices.contains(index) {
+                    EhDrawableIcon(icons[index])
+                        .foregroundStyle(EhColor.drawablePrimary)
+                        .accessibilityHidden(true)
                 }
                 Text(items[index])
                     .font(.system(size: EhDialogMetrics.messageSize))
@@ -255,7 +269,54 @@ struct EhListDialog: View {
         .buttonStyle(.plain)
         .accessibilityLabel(items[index])
         .accessibilityAddTraits(index == checked ? .isSelected : [])
-        .accessibilityIdentifier(identifier.map { "\($0)-item-\(index)" } ?? "")
+        .accessibilityIdentifier(itemIdentifiers?[index] ?? identifier.map { "\($0)-item-\(index)" } ?? "")
+    }
+}
+
+/// A TextInputLayout (Widget.MaterialComponents.TextInputLayout.FilledBox) in a dialog: a
+/// tinted box with an underline, the hint inside it and the error under it.
+struct EhDialogTextField: View {
+    let hint: String
+    @Binding var text: String
+    var error: String? = nil
+    #if os(iOS)
+    var keyboard: UIKeyboardType = .default
+    #endif
+    let identifier: String
+    var errorIdentifier: String? = nil
+    var focused: FocusState<Bool>.Binding
+    var onSubmit: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(hint, text: $text)
+                .font(.system(size: EhDialogMetrics.messageSize))
+                .foregroundStyle(EhColor.textPrimary)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(.never)
+                #endif
+                .focused(focused)
+                .onSubmit(onSubmit)
+                .padding(.horizontal, 16)
+                .frame(height: 56)
+                .background(EhColor.controlHighlight.opacity(0.6))
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(error != nil ? EhColor.danger : focused.wrappedValue ? EhColor.primary : EhColor.textSecondary)
+                        .frame(height: focused.wrappedValue || error != nil ? 2 : 1)
+                }
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
+                .accessibilityIdentifier(identifier)
+            if let error {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(EhColor.danger)
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier(errorIdentifier ?? "")
+            }
+        }
     }
 }
 
@@ -277,37 +338,23 @@ struct EhTextFieldDialog: View {
 
     var body: some View {
         EhAlertDialog(title: title, identifier: identifier, buttons: buttons, onCancel: onCancel) {
-            VStack(alignment: .leading, spacing: 4) {
-                // Widget.MaterialComponents.TextInputLayout.FilledBox: a tinted box with an underline.
-                TextField(hint, text: $text)
-                    .font(.system(size: EhDialogMetrics.messageSize))
-                    .foregroundStyle(EhColor.textPrimary)
-                    #if os(iOS)
-                    .keyboardType(keyboard)
-                    #endif
-                    .focused($focused)
-                    .padding(.horizontal, 16)
-                    .frame(height: 56)
-                    .background(EhColor.controlHighlight.opacity(0.6))
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(focused ? EhColor.primary : EhColor.textSecondary)
-                            .frame(height: focused ? 2 : 1)
-                    }
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
-                    .accessibilityIdentifier(fieldIdentifier)
-                if let error {
-                    Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(EhColor.danger)
-                        .padding(.horizontal, 16)
-                        .accessibilityIdentifier("\(identifier)-error")
-                }
-            }
-            .padding(.horizontal, EhDialogMetrics.padding)
-            .padding(.bottom, 12)
+            field
+                .padding(.horizontal, EhDialogMetrics.padding)
+                .padding(.bottom, 12)
         }
         .onAppear { focused = true }
+    }
+
+    private var field: some View {
+        #if os(iOS)
+        EhDialogTextField(hint: hint, text: $text, error: error, keyboard: keyboard,
+                          identifier: fieldIdentifier, errorIdentifier: "\(identifier)-error",
+                          focused: $focused)
+        #else
+        EhDialogTextField(hint: hint, text: $text, error: error,
+                          identifier: fieldIdentifier, errorIdentifier: "\(identifier)-error",
+                          focused: $focused)
+        #endif
     }
 }
 

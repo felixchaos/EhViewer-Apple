@@ -75,10 +75,17 @@ struct AndroidLibraryImportControl: View {
                 .interactiveDismissDisabled(isWorking)
             }
         }
-        .alert(outcomeTitle, isPresented: $showsOutcome) {
-            Button("好", role: .cancel) { outcomeTitle = "" }
-        } message: {
-            Text(outcomeBody)
+        .ehWindowOverlay(isPresented: showsOutcome) {
+            EhMessageDialog(title: outcomeTitle, message: outcomeBody,
+                            identifier: "android-import-outcome-dialog",
+                            buttons: [EhDialogButton("好", identifier: "android-import-outcome-ok") {
+                                showsOutcome = false
+                                outcomeTitle = ""
+                            }],
+                            onCancel: {
+                                showsOutcome = false
+                                outcomeTitle = ""
+                            })
         }
     }
 

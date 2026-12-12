@@ -82,6 +82,12 @@ extension View {
         modifier(EhWindowOverlayHost(replacing: replacing))
     }
 
+    /// A layer of a surface that is itself in the window layer (a dialog), for the popups it
+    /// opens, such as a Spinner's dropdown. Dialogs it presents still go to the window's presenter.
+    func ehWindowOverlaySublayer() -> some View {
+        modifier(EhWindowOverlayHost(replacing: true, keepsPresenter: true))
+    }
+
     /// Shows `content` in the window layer while `isPresented`. Only the active scene's
     /// surfaces are shown: hidden scenes stay in the shell's stack.
     func ehWindowOverlay<Content: View>(isPresented: Bool,
@@ -92,6 +98,7 @@ extension View {
 
 private struct EhWindowOverlayHost: ViewModifier {
     let replacing: Bool
+    var keepsPresenter = false
     @Environment(\.ehDialogs) private var inherited
     @State private var presenter = EhDialogPresenter()
     @State private var isShowing = false
@@ -99,6 +106,16 @@ private struct EhWindowOverlayHost: ViewModifier {
     func body(content: Content) -> some View {
         if inherited != nil && !replacing {
             content
+        } else if keepsPresenter, let inherited {
+            content
+                .accessibilityHidden(isShowing)
+                .onPreferenceChange(EhWindowOverlayShownKey.self) { isShowing = $0 }
+                .overlayPreferenceValue(EhWindowOverlayKey.self) { entries in
+                    ZStack {
+                        ForEach(entries) { entry in entry.view }
+                    }
+                    .environment(\.ehDialogs, inherited)
+                }
         } else {
             content
                 .accessibilityHidden(isShowing || presenter.current != nil)

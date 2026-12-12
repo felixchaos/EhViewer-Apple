@@ -52,12 +52,22 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         let favoritePicker = app.descendants(matching: .any)["favorite-slot-dialog"].firstMatch
 
         row.press(forDuration: 0.8)
-        app.buttons["gallery-row-download"].firstMatch.tap()
-        // Its label list shows only for a gallery not yet downloaded; the reader fixtures on
-        // the same simulator download this Synthetic Gallery, so the page is what is shared.
-        XCTAssertTrue(downloadPage.waitForExistence(timeout: 6), app.debugDescription)
-        downloadPage.tap()
-        XCTAssertTrue(downloadPage.waitForNonExistence(timeout: 5))
+        let download = app.buttons["gallery-row-download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 5), app.debugDescription)
+        if download.label == "删除下载" {
+            // The reader fixtures on the same simulator download this Synthetic Gallery; then
+            // Android's item is 删除下载, confirmed by 移除下载项 (cancelled here).
+            download.tap()
+            let confirm = app.buttons["gallery-row-download-remove-confirm"].firstMatch
+            XCTAssertTrue(confirm.waitForExistence(timeout: 6), app.debugDescription)
+            app.tapOutsideDialog()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        } else {
+            download.tap()
+            XCTAssertTrue(downloadPage.waitForExistence(timeout: 6), app.debugDescription)
+            downloadPage.tap()
+            XCTAssertTrue(downloadPage.waitForNonExistence(timeout: 5))
+        }
 
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-favorite"].firstMatch.tap()
@@ -82,10 +92,12 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         let original = app.staticTexts["Search result before jump"].firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 8))
 
+        // A cursor-paged list opens the date jump selector (GalleryListScene.showDateJumpDialog).
         app.tapListFab("go-to")
-        let jump = app.navigationBars["跳页"].buttons["跳转"].firstMatch
-        XCTAssertTrue(jump.waitForExistence(timeout: 6))
-        jump.tap()
+        let node = app.buttons["gallery-list-date-jump-1d"].firstMatch
+        XCTAssertTrue(node.waitForExistence(timeout: 6), app.debugDescription)
+        node.tap()
+        app.buttons["gallery-list-date-jump-go"].firstMatch.tap()
 
         let updated = app.staticTexts["Manual jump result"].firstMatch
         let following = app.staticTexts["Same search next page"].firstMatch

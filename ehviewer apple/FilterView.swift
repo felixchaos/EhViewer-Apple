@@ -89,8 +89,9 @@ struct FilterView: View {
                     .accessibilityLabel("添加屏蔽项")
             }
         }
-        .sheet(isPresented: $showAddSheet) {
-            AddFilterSheet { text, mode in apply(.add(mode: mode, text: text)) }
+        .ehWindowOverlay(isPresented: showAddSheet) {
+            AddFilterDialog(onAdd: { text, mode in apply(.add(mode: mode, text: text)) },
+                            onClose: { showAddSheet = false })
         }
     }
 
@@ -159,14 +160,18 @@ struct FilterRow: View {
     }
 }
 
-// MARK: - Add Filter Sheet
+// MARK: - Add Filter Dialog
 
-struct AddFilterSheet: View {
+/// FilterActivity.showAddFilterDialog: 添加屏蔽项 with dialog_add_filter.xml, the mode
+/// Spinner over the text field; 添加 keeps the dialog open to show 文本为空.
+struct AddFilterDialog: View {
     let onAdd: (String, Int) -> Bool
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
 
     @State private var filterText = ""
     @State private var filterMode = 2  // 默认标签过滤
+    @State private var error: String?
+    @FocusState private var focused: Bool
 
     private let filterModes: [(Int, String)] = [
         (0, "标题"),
@@ -178,52 +183,30 @@ struct AddFilterSheet: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("屏蔽项文本") {
-                    TextField("输入要过滤的文本", text: $filterText)
-
-                    Picker("过滤类型", selection: $filterMode) {
-                        ForEach(filterModes, id: \.0) { mode, name in
-                            Text(name).tag(mode)
-                        }
-                    }
-                }
-
-                Section {
-                    Text(filterDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        EhAlertDialog(title: "添加屏蔽项", identifier: "filter-add-dialog",
+                      buttons: [EhDialogButton("添加", identifier: "filter-add-confirm", dismisses: false) { add() }],
+                      onCancel: onClose) {
+            VStack(alignment: .leading, spacing: 16) {
+                EhSpinner(options: filterModes.map { (value: $0.0, title: $0.1) }, selection: $filterMode,
+                          identifier: "filter-add-mode")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                EhDialogTextField(hint: "屏蔽项文本", text: $filterText, error: error,
+                                  identifier: "filter-add-text", focused: $focused, onSubmit: add)
             }
-            .navigationTitle("添加屏蔽项")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
-                        if onAdd(filterText, filterMode) { dismiss() }
-                    }
-                    .disabled(filterText.isEmpty)
-                }
-            }
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.bottom, 8)
         }
+        .onAppear { focused = true }
     }
 
-    private var filterDescription: String {
-        switch filterMode {
-        case 0: return "含有此文本的标题将被过滤"
-        case 1: return "此上传者的画廊将被过滤"
-        case 2: return "含有此标签的画廊将被过滤 (格式: namespace:tag)"
-        case 3: return "过滤含此命名空间标签的画廊"
-        case 4: return "过滤含此上传者标签的画廊"
-        case 5: return "此语言的画廊将被过滤"
-        default: return ""
+    private func add() {
+        let text = filterText.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else {
+            error = "文本为空"
+            return
         }
+        error = nil
+        if onAdd(text, filterMode) { onClose() }
     }
 }
 

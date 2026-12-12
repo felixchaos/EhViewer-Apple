@@ -28,6 +28,12 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
         let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", keyword, "订阅")).firstMatch
         XCTAssertFalse(saved.exists, "This execution must save its own query, not find an older fixture.")
         save.tap()
+        // 添加书签 names the search, prefilled with its keyword.
+        let name = app.textFields["quick-search-add-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(name.value as? String, keyword)
+        app.buttons["quick-search-add-confirm"].firstMatch.tap()
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5))
         func revealSaved() throws -> XCUICoordinate {
             let list = app.collectionViews["quick-search-records"].firstMatch
             XCTAssertTrue(list.waitForExistence(timeout: 6), app.debugDescription)
@@ -123,13 +129,14 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
             let remove = app.buttons["删除 Order Fixture Two"].firstMatch
             XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
             remove.tap()
-            XCTAssertTrue(app.alerts["删除书签"].waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(app.staticTexts["删除“Order Fixture Two”？"].waitForExistence(timeout: 5), app.debugDescription)
         }
         requestDeletion()
-        app.alerts.firstMatch.buttons["取消"].tap()
+        app.tapOutsideDialog()
+        XCTAssertTrue(app.buttons["quick-search-delete-confirm"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(two.waitForExistence(timeout: 5))
         requestDeletion()
-        app.alerts.firstMatch.buttons["删除"].tap()
+        app.buttons["quick-search-delete-confirm"].firstMatch.tap()
         XCTAssertTrue(two.waitForNonExistence(timeout: 5))
         XCTAssertTrue(three.exists)
         #endif

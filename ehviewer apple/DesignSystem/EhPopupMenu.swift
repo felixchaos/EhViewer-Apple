@@ -43,7 +43,11 @@ struct EhPopupMenu: View {
     var title: String? = nil
     let items: [EhPopupMenuItem]
     let identifier: String
+    /// A Spinner's dropdown (ListPopupWindow) opens at its spinner, given in global coordinates:
+    /// under it, at least as wide, and above it where the window has no room below.
+    var anchor: CGRect? = nil
     let onDismiss: () -> Void
+    @State private var cardSize: CGSize = .zero
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -52,13 +56,26 @@ struct EhPopupMenu: View {
                 .ignoresSafeArea()
                 .onTapGesture(perform: onDismiss)
                 .accessibilityHidden(true)
-            card
-                .padding(.top, EhPopupMenuMetrics.top)
-                .padding(.trailing, EhPopupMenuMetrics.trailing)
+            if let anchor {
+                GeometryReader { geometry in
+                    let window = geometry.frame(in: .global)
+                    let fitsBelow = anchor.maxY + cardSize.height <= window.maxY - 8
+                    let y = fitsBelow ? anchor.maxY : max(window.minY + 8, anchor.minY - cardSize.height)
+                    let x = min(anchor.minX, window.maxX - cardSize.width - 8)
+                    card(minWidth: max(EhPopupMenuMetrics.minWidth, anchor.width))
+                        .onGeometryChange(for: CGSize.self, of: { $0.size }) { cardSize = $0 }
+                        .offset(x: max(window.minX + 8, x) - window.minX, y: y - window.minY)
+                }
+                .ignoresSafeArea()
+            } else {
+                card(minWidth: EhPopupMenuMetrics.minWidth)
+                    .padding(.top, EhPopupMenuMetrics.top)
+                    .padding(.trailing, EhPopupMenuMetrics.trailing)
+            }
         }
     }
 
-    private var card: some View {
+    private func card(minWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
                 Text(title)
@@ -72,7 +89,7 @@ struct EhPopupMenu: View {
             ForEach(items) { item in row(item) }
         }
         .padding(.vertical, 8)
-        .frame(minWidth: EhPopupMenuMetrics.minWidth, maxWidth: EhPopupMenuMetrics.maxWidth, alignment: .leading)
+        .frame(minWidth: minWidth, maxWidth: max(minWidth, EhPopupMenuMetrics.maxWidth), alignment: .leading)
         .fixedSize()
         // The elevation shadow belongs to the card, not to every row's text.
         .background {

@@ -394,17 +394,10 @@ struct DownloadsScene: View {
             }
             .fixedSize()
             Spacer(minLength: 0)
-            Menu {
-                ForEach(AppSettings.downloadPageSizes, id: \.self) { size in
-                    Button("\(size)条/页") { model.setPageSize(size) }
-                }
-            } label: {
-                Text("\(model.pageSize)条/页")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(minHeight: 40)
-            }
-            .accessibilityIdentifier("downloads-page-size")
+            // PaginationIndicator's per_page_count_spinner.
+            EhSpinner(options: AppSettings.downloadPageSizes.map { (value: $0, title: "\($0)条/页") },
+                      selection: Binding(get: { model.pageSize }, set: { model.setPageSize($0) }),
+                      identifier: "downloads-page-size", font: .system(size: 14))
         }
         .font(.system(size: 14))
         .foregroundStyle(EhColor.textPrimary)

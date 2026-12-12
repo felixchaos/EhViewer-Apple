@@ -1763,31 +1763,8 @@ struct ImageReaderView: View {
         .padding(.bottom, 8)
     }
 
-    @ViewBuilder
     private var readerSeekControl: some View {
-        #if os(iOS)
-        if usesSplitReaderControls {
-            TabletReaderSeekSlider(
-                page: vm.currentPage, maximum: max(1, vm.totalPages - 1),
-                reversesTrack: readingDirection == .rightToLeft,
-                onBegin: {
-                    seekValue = Double(vm.currentPage)
-                    isSeeking = true
-                },
-                onPreview: { seekValue = Double($0) },
-                onFinish: { target in finishReaderSeek(target) },
-                onCancel: {
-                    isSeeking = false
-                    readerSeekCycle = UUID()
-                }
-            )
-            .frame(height: 32)
-        } else {
-            legacyReaderSeekControl
-        }
-        #else
         legacyReaderSeekControl
-        #endif
     }
 
     private var legacyReaderSeekControl: some View {

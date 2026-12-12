@@ -256,26 +256,9 @@ private struct SettingsProxyDialog: View {
             EhDialogButton("确定", identifier: "settings-proxy-ok", dismisses: false) { apply() },
         ]) {
             VStack(alignment: .leading, spacing: 12) {
-                Menu {
-                    ForEach(types, id: \.1) { type in
-                        Button(type.0) { mode = type.1 }
-                    }
-                } label: {
-                    HStack {
-                        Text(types.first { $0.1 == mode }?.0 ?? "系统代理")
-                            .font(.system(size: 16))
-                            .foregroundStyle(EhColor.textPrimary)
-                        Spacer()
-                        Image(systemName: "arrowtriangle.down.fill")
-                            .font(.system(size: 8))
-                            .foregroundStyle(EhColor.textSecondary)
-                    }
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("代理类型")
-                .accessibilityValue(types.first { $0.1 == mode }?.0 ?? "")
-                .accessibilityIdentifier("settings-proxy-type")
+                EhSpinner(options: types.map { (value: $0.1, title: $0.0) }, selection: $mode,
+                          identifier: "settings-proxy-type", label: "代理类型")
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                 field("主机或 IP", text: $host, error: hostError, identifier: "settings-proxy-host", numeric: false)
                 field("端口", text: $port, error: portError, identifier: "settings-proxy-port", numeric: true)
                 if let applyError {
