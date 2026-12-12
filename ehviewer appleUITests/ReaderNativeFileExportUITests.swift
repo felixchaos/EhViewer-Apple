@@ -195,15 +195,14 @@ final class ReaderNativeFileExportUITests: XCTestCase {
                 return
             }
             if elementCancel.exists, !elementCancel.frame.isEmpty {
-                // It lives in the picker's remote view, which XCTest cannot hit-test.
-                elementCancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                tapRemoteCancel(elementCancel, in: app)
                 return
             }
             guard let previous = [back, historyBack].first(where: usable) else { break }
             previous.tap()
         }
         if elementCancel.exists, !elementCancel.frame.isEmpty {
-            elementCancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            tapRemoteCancel(elementCancel, in: app)
             return
         }
         if picker.exists {
@@ -213,5 +212,17 @@ final class ReaderNativeFileExportUITests: XCTestCase {
             if picker.waitForNonExistence(timeout: 4) { return }
         }
         XCTFail("No native Files Cancel action: \(app.debugDescription)")
+    }
+
+    /// The picker's Cancel lives in its remote view, which XCTest cannot hit-test. At compact
+    /// width iOS 27 folds it into the view-options menu: the control opens that menu, whose
+    /// last item (an xmark) is the actual Cancel. Without it the menu and picker stay open.
+    private static func tapRemoteCancel(_ control: XCUIElement, in app: XCUIApplication) {
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let menuCancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"]))
+            .containing(.image, identifier: "xmark").firstMatch
+        if menuCancel.waitForExistence(timeout: 2), !menuCancel.frame.isEmpty {
+            menuCancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
     }
 }

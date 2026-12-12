@@ -43,7 +43,7 @@ final class AccountProfileUITests: XCTestCase {
         NativeFilesPickerRegression.cancel(in: app, picker: picker)
         XCTAssertTrue(picker.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(fromPhoto.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["UID 970001"].isHittable)
+        XCTAssertTrue(app.staticTexts["UID 970001"].isHittable, app.debugDescription)
     }
 
     @MainActor func testAvatarFilesRoundTripRejectsBrokenImageAndRemovesOnRelaunch() throws {
