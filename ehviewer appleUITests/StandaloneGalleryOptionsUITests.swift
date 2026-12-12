@@ -62,7 +62,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         row.press(forDuration: 0.8)
         app.buttons["gallery-row-favorite"].firstMatch.tap()
         XCTAssertTrue(favoritePicker.waitForExistence(timeout: 6))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+        app.tapOutsideDialog()
         XCTAssertTrue(favoritePicker.waitForNonExistence(timeout: 5))
 
         row.press(forDuration: 0.8)
