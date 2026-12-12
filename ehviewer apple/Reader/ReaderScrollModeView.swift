@@ -5,7 +5,8 @@
 //  Android ScrollLayoutManager for 从上至下 (docs/android-spec/reader.md C.6, D.1-D.3).
 //  Pages are fit to the width at the current zoom (1x-2x), separated by 28dp with
 //  显示页面间隔. Unloaded pages are 256dp high. The current page is the first page any
-//  part of which is on screen. Side taps move by about one screen.
+//  part of which is on screen. Side taps move by about one screen. The strip does not
+//  bounce: its ends glow, as GLEdgeView does (ReaderEdgeGlow).
 //
 
 #if os(iOS)
@@ -44,6 +45,13 @@ final class ReaderScrollModeView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private var pinchStartZoom: CGFloat = 1
     private var touchStoppedFling = false
     private var zoomAnimation: CADisplayLink?
+    private let edgeGlow = ReaderEdgeGlow()
+    /// ScrollLayoutManager.mDeltaX / mDeltaY: how far a drag has pushed past an end.
+    private var edgeDelta = CGVector.zero
+    private var lastPanTranslation = CGPoint.zero
+    /// The last scroll position and time, for the speed a fling hits an end with.
+    private var lastScroll: (offset: CGPoint, time: CFTimeInterval)?
+    private var flingVelocity = CGVector.zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -52,9 +60,13 @@ final class ReaderScrollModeView: UIView, UIScrollViewDelegate, UIGestureRecogni
         scrollView.showsVerticalScrollIndicator = false
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
-        scrollView.alwaysBounceVertical = true
+        scrollView.bounces = false
         scrollView.decelerationRate = .normal
         addSubview(scrollView)
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(handleStripPan(_:)))
+        edgeGlow.frame = bounds
+        edgeGlow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(edgeGlow)
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         pinch.delegate = self
@@ -125,7 +137,10 @@ final class ReaderScrollModeView: UIView, UIScrollViewDelegate, UIGestureRecogni
     @discardableResult
     func pageUp() -> Bool {
         let y = scrollView.contentOffset.y
-        guard y > 0.5 else { return false }
+        guard y > 0.5 else {
+            if pageCount > 0 { edgeGlow.overScroll(.top) }
+            return false
+        }
         let height = bounds.height
         let maxOffset = height - interval
         let visible = visiblePages()
@@ -149,7 +164,10 @@ final class ReaderScrollModeView: UIView, UIScrollViewDelegate, UIGestureRecogni
     func pageDown() -> Bool {
         let y = scrollView.contentOffset.y
         let height = bounds.height
-        guard y < maxY - 0.5 else { return false }
+        guard y < maxY - 0.5 else {
+            if pageCount > 0 { edgeGlow.overScroll(.bottom) }
+            return false
+        }
         let maxOffset = height - interval
         let visible = visiblePages()
         var delta = height / 2
@@ -305,11 +323,79 @@ final class ReaderScrollModeView: UIView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        trackFling()
         guard !isLaying else { return }
         // A clamped jump still reports the page it asked for.
         if requestedPage != nil { bindVisibleCells(); return }
         bindVisibleCells()
         updateCurrentPage(report: true)
+    }
+
+    // MARK: Edges (SLM overScrollEdge 570-599, Fling.onFinish 1150-1163)
+
+    @objc private func handleStripPan(_ pan: UIPanGestureRecognizer) {
+        let translation = pan.translation(in: self)
+        switch pan.state {
+        case .began:
+            lastPanTranslation = translation
+            edgeDelta = .zero
+        case .changed:
+            // Android's sign: positive when the finger moves left / up.
+            let dx = -(translation.x - lastPanTranslation.x)
+            let dy = -(translation.y - lastPanTranslation.y)
+            lastPanTranslation = translation
+            let offset = scrollView.contentOffset
+            let maxX = max(0, scrollView.contentSize.width - bounds.width)
+            let pushX: CGFloat = (offset.x <= 0.5 && dx < 0) || (offset.x >= maxX - 0.5 && dx > 0) ? dx : 0
+            let pushY: CGFloat = (offset.y <= 0.5 && dy < 0) || (offset.y >= maxY - 0.5 && dy > 0) ? dy : 0
+            if pushX == 0 && pushY == 0 {
+                edgeDelta = .zero
+            } else {
+                overScrollEdge(dx: pushX, dy: pushY, at: pan.location(in: self))
+            }
+        default:
+            edgeGlow.releaseAll()
+        }
+    }
+
+    private func overScrollEdge(dx: CGFloat, dy: CGFloat, at location: CGPoint) {
+        edgeDelta.dx += dx
+        edgeDelta.dy += dy
+        if edgeDelta.dx < 0 {
+            edgeGlow.pull(-edgeDelta.dx, position: location.y, edge: .left)
+            if !edgeGlow.isFinished(.right) { edgeGlow.release(.right) }
+        } else if edgeDelta.dx > 0 {
+            edgeGlow.pull(edgeDelta.dx, position: location.y, edge: .right)
+            if !edgeGlow.isFinished(.left) { edgeGlow.release(.left) }
+        }
+        if edgeDelta.dy < 0 {
+            edgeGlow.pull(-edgeDelta.dy, position: location.x, edge: .top)
+            if !edgeGlow.isFinished(.bottom) { edgeGlow.release(.bottom) }
+        } else if edgeDelta.dy > 0 {
+            edgeGlow.pull(edgeDelta.dy, position: location.x, edge: .bottom)
+            if !edgeGlow.isFinished(.top) { edgeGlow.release(.top) }
+        }
+    }
+
+    /// A fling that stops at the top or bottom is absorbed by that end's glow.
+    private func trackFling() {
+        let now = CACurrentMediaTime()
+        let offset = scrollView.contentOffset
+        defer { lastScroll = (offset, now) }
+        guard scrollView.isDecelerating, let last = lastScroll, now > last.time else {
+            flingVelocity = .zero
+            return
+        }
+        let dt = CGFloat(now - last.time)
+        let velocity = CGVector(dx: (offset.x - last.offset.x) / dt, dy: (offset.y - last.offset.y) / dt)
+        if velocity.dy != 0 { flingVelocity = velocity }
+        if offset.y <= 0, flingVelocity.dy < 0 {
+            edgeGlow.absorb(velocity: flingVelocity.dy, edge: .top)
+            flingVelocity = .zero
+        } else if offset.y >= maxY, maxY > 0, flingVelocity.dy > 0 {
+            edgeGlow.absorb(velocity: flingVelocity.dy, edge: .bottom)
+            flingVelocity = .zero
+        }
     }
 
     // MARK: Zoom (SLM:549-563, 795-830)

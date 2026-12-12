@@ -63,6 +63,10 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
     private var scrolledInGesture = false
     private var touchStoppedAnimation = false
     private var animation: ReaderAnimation?
+    /// PagerLayoutManager.mDeltaX / mDeltaY: how far a drag has pushed past an edge.
+    private var edgeDelta = CGVector.zero
+    private var touchLocation = CGPoint.zero
+    private let edgeGlow = ReaderEdgeGlow()
 
     private var pixelsPerPoint: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
 
@@ -91,6 +95,10 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: longPress)
         addGestureRecognizer(tap)
+
+        edgeGlow.frame = bounds
+        edgeGlow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(edgeGlow)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -145,10 +153,14 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
         setNeedsLayout()
     }
 
-    /// The left tap zone, a key or auto-turn: the page changes with no slide (C.5).
+    /// The left tap zone, a key or auto-turn: the page changes with no slide (C.5). With no
+    /// page there, the edge glows instead (PLM onPageLeft / onPageRight).
     @discardableResult
     func turnLeft() -> Bool {
-        guard leftIndex != nil else { return false }
+        guard leftIndex != nil else {
+            if pageCount > 0 { edgeGlow.overScroll(.left) }
+            return false
+        }
         stopAnimation()
         offset = 0
         pageLeft()
@@ -158,7 +170,10 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
 
     @discardableResult
     func turnRight() -> Bool {
-        guard rightIndex != nil else { return false }
+        guard rightIndex != nil else {
+            if pageCount > 0 { edgeGlow.overScroll(.right) }
+            return false
+        }
         stopAnimation()
         offset = 0
         pageRight()
@@ -196,7 +211,7 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
             let cell = spareCells.popLast() ?? ReaderPageCell()
             cell.bind(index: index)
             if let content = contents[index] { cell.update(content) }
-            addSubview(cell)
+            insertSubview(cell, belowSubview: edgeGlow)
             cells[index] = cell
         }
     }
@@ -261,12 +276,26 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Touches
 
+    /// PagerLayoutManager.onUp: every edge glow recedes when the last finger lifts.
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if event?.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true {
+            edgeGlow.releaseAll()
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        edgeGlow.releaseAll()
+        super.touchesCancelled(touches, with: event)
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // PagerLayoutManager.onDown: a touch stops every animation, and a tap that did so
         // is not a tap (PLM:426-431, 781-783).
         if event?.allTouches?.count == touches.count {
             scrolledInGesture = false
             touchStoppedAnimation = animation != nil
+            edgeDelta = .zero
         }
         stopAnimation()
         super.touchesBegan(touches, with: event)
@@ -296,6 +325,7 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
         case .changed:
             guard !isPinching else { return }
             let translation = pan.translation(in: self)
+            touchLocation = pan.location(in: self)
             let dx = -(translation.x - lastTranslation.x)
             let dy = -(translation.y - lastTranslation.y)
             lastTranslation = translation
@@ -303,6 +333,7 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
             scrolledInGesture = true
             scrollInternal(dx: dx, dy: dy)
         case .ended, .cancelled, .failed:
+            edgeGlow.releaseAll()
             guard !isPinching else { return }
             let velocity = pan.velocity(in: self)
             if offset == 0 {
@@ -333,22 +364,48 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
                 remainX = remain.dx
                 remainY = remain.dy
                 canImageScroll = false
+                edgeDelta = .zero
             } else if remainX == 0 ||
                         (leftIndex == nil && offset == 0 && remainX < 0) ||
                         (rightIndex == nil && offset == 0 && remainX > 0) {
-                // On the edge: Android plays an edge glow here.
+                // On the edge.
+                overScrollEdge(dx: remainX, dy: remainY)
                 remainX = 0
                 remainY = 0
             } else if canScrollBetweenPages {
                 remainX = scrollBetweenPages(remainX)
                 canImageScroll = true
+                edgeDelta = .zero
             } else {
                 remainX = 0
                 remainY = 0
+                edgeDelta = .zero
             }
         }
         setNeedsLayout()
         layoutIfNeeded()
+    }
+
+    /// PagerLayoutManager.overScrollEdge (596-628): the accumulated push pulls the glow at
+    /// that edge, and releases the opposite one. Up and down only for a page taller than the screen.
+    private func overScrollEdge(dx: CGFloat, dy: CGFloat) {
+        edgeDelta.dx += dx
+        edgeDelta.dy += dy
+        if edgeDelta.dx < 0 {
+            edgeGlow.pull(-edgeDelta.dx, position: touchLocation.y, edge: .left)
+            if !edgeGlow.isFinished(.right) { edgeGlow.release(.right) }
+        } else if edgeDelta.dx > 0 {
+            edgeGlow.pull(edgeDelta.dx, position: touchLocation.y, edge: .right)
+            if !edgeGlow.isFinished(.left) { edgeGlow.release(.left) }
+        }
+        guard let geometry = currentCell?.geometry, geometry.dst.height > geometry.viewPixels.height else { return }
+        if edgeDelta.dy < 0 {
+            edgeGlow.pull(-edgeDelta.dy, position: touchLocation.x, edge: .top)
+            if !edgeGlow.isFinished(.bottom) { edgeGlow.release(.bottom) }
+        } else if edgeDelta.dy > 0 {
+            edgeGlow.pull(edgeDelta.dy, position: touchLocation.x, edge: .bottom)
+            if !edgeGlow.isFinished(.top) { edgeGlow.release(.top) }
+        }
     }
 
     /// Scrolls the current image; returns what it could not take, in points.
@@ -430,8 +487,16 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
             let dt = now - last
             last = now
             let remain = self.scrollImage(dx: v.dx * dt, dy: v.dy * dt)
-            if remain.dx != 0 { v.dx = 0 }
-            if remain.dy != 0 { v.dy = 0 }
+            // Fling.onFinish: a fling that ends on an edge with no page beyond it is absorbed.
+            if remain.dx != 0 {
+                if v.dx < 0, self.leftIndex == nil { self.edgeGlow.absorb(velocity: v.dx, edge: .left) }
+                if v.dx > 0, self.rightIndex == nil { self.edgeGlow.absorb(velocity: v.dx, edge: .right) }
+                v.dx = 0
+            }
+            if remain.dy != 0 {
+                self.edgeGlow.absorb(velocity: v.dy, edge: v.dy < 0 ? .top : .bottom)
+                v.dy = 0
+            }
             // UIScrollView's normal deceleration, the platform's fling.
             let decay = pow(0.998, dt * 1000)
             v.dx *= decay
