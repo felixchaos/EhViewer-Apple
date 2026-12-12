@@ -171,11 +171,11 @@ final class GalleryRightDrawerUITests: XCTestCase {
         XCTAssertFalse(close.exists)
         app.openDrawerDestination("home")
         XCTAssertTrue(anchor.waitForExistence(timeout: 8))
-        // In the list's own gap between the SearchBar and the first row: a slow pull that
-        // stays over one cover is that cover's click, on Android as here.
+        // Above the SearchBar, clear of every cover: a pull that starts on (or a few points
+        // from) a cover is that cover's click here, and on Android while it stays inside it.
         let bar = app.buttons["search-bar-title"].firstMatch
-        XCTAssertGreaterThan(anchor.frame.minY - bar.frame.maxY, 6, app.debugDescription)
-        let y = ((bar.frame.maxY + anchor.frame.minY) / 2 - app.frame.minY) / app.frame.height
+        XCTAssertGreaterThan(bar.frame.minY - app.frame.minY, 40, app.debugDescription)
+        let y = ((bar.frame.minY - app.frame.minY) / 2) / app.frame.height
         let before = anchor.frame
         pull(105, at: y)
         XCTAssertFalse(close.exists, "Only the screen edge opens the right drawer.")
