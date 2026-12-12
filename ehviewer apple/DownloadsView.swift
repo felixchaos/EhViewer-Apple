@@ -402,7 +402,7 @@ struct DownloadsView: View {
             ), presenting: localCoverInfo) { _ in
                 Button("好", role: .cancel) { localCoverInfo = nil }
             } message: { gallery in
-                Text("此项目从本地存储导入。\n\n\(gallery.bestTitle) · \(gallery.pages) 页")
+                Text("这是从本地存储中导入的项目\n\n\(gallery.bestTitle) · \(gallery.pages) 页")
             }
 
         }

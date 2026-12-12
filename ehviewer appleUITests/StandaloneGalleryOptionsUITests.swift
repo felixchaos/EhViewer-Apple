@@ -73,7 +73,7 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         row.press(forDuration: 0.8)
         let removeFavorite = app.buttons["gallery-row-favorite"].firstMatch
         XCTAssertTrue(removeFavorite.waitForExistence(timeout: 5))
-        XCTAssertEqual(removeFavorite.label, "取消收藏")
+        XCTAssertEqual(removeFavorite.label, "移除收藏")
     }
 
     @MainActor func testManualJumpReplacesRowsAndNextCursorKeepsTheSearch() {

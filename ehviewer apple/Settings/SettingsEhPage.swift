@@ -58,7 +58,7 @@ struct SettingsEhPage: View {
                     buttons: [EhDialogButton("是的，我是说，真的") {
                         Task {
                             await vm.logout()
-                            EhToast.info("已退出登录")
+                            EhToast.info("已退出登录，重启应用以便再次登录")
                         }
                     }]
                 ))

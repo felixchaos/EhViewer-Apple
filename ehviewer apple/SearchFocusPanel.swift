@@ -30,13 +30,13 @@ struct SearchFocusPanel: View {
                 sectionHeader("更多方式")
                 entryRow(
                     symbol: "bookmark",
-                    title: "快速搜索",
+                    title: "书签栏",
                     subtitle: "保存好的搜索条件，一点即用",
                     action: onOpenQuickSearch
                 )
                 entryRow(
                     symbol: "tag",
-                    title: "标签选择器",
+                    title: "标签检索",
                     subtitle: "按命名空间选择标签",
                     action: onOpenTagSelector
                 )
@@ -44,7 +44,7 @@ struct SearchFocusPanel: View {
                     symbol: isAdvancedActive
                         ? "line.3.horizontal.decrease.circle.fill"
                         : "line.3.horizontal.decrease.circle",
-                    title: "高级搜索",
+                    title: "高级选项",
                     subtitle: isAdvancedActive ? "已设置筛选条件" : "分类、评分、页数范围",
                     tint: isAdvancedActive ? EhColor.accent : EhColor.textSecondary,
                     action: onOpenAdvancedSearch

@@ -83,7 +83,7 @@ struct LoginView: View {
                             .onSubmit { focus = .password }
                             .submitScope()
                         if invalidField == .username {
-                            Text("请输入用户名").font(EhFont.caption).foregroundStyle(EhColor.danger)
+                            Text("用户名不可为空").font(EhFont.caption).foregroundStyle(EhColor.danger)
                                 .accessibilityIdentifier("account-login-username-required")
                         }
 
@@ -116,7 +116,7 @@ struct LoginView: View {
                             .accessibilityIdentifier("account-login-password-visibility")
                         }
                         if invalidField == .password {
-                            Text("请输入密码").font(EhFont.caption).foregroundStyle(EhColor.danger)
+                            Text("密码不可为空").font(EhFont.caption).foregroundStyle(EhColor.danger)
                                 .accessibilityIdentifier("account-login-password-required")
                         }
                     }
@@ -149,9 +149,9 @@ struct LoginView: View {
                             .accessibilityIdentifier("account-login-submit")
                     }
 
-                    routeButton("网页登录", method: .web)
-                    routeButton("Cookie 登录", method: .cookie)
-                    Button("以访客身份浏览", action: enterGuestMode)
+                    routeButton("通过网页登录", method: .web)
+                    routeButton("通过 Cookie 登录", method: .cookie)
+                    Button("游客模式", action: enterGuestMode)
                         .accessibilityIdentifier("account-login-guest")
                 }
                 .buttonStyle(.plain)
@@ -595,7 +595,7 @@ struct CookieLoginView: View {
                     .foregroundStyle(EhColor.primary)
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
-                Text("填写论坛 Cookie，或从剪贴板导入。igneous 为可选字段。")
+                Text("填写论坛 Cookie，或从剪切板导入。igneous 为可选字段。")
                     .font(EhFont.caption)
                     .foregroundStyle(EhColor.textSecondary)
                 VStack(alignment: .leading, spacing: 12) {
@@ -684,11 +684,11 @@ struct CookieLoginView: View {
                 }
             }
         }
-        .alert("Cookie 格式异常", isPresented: $showsFormatWarning) {
+        .alert("警告", isPresented: $showsFormatWarning) {
             Button("继续登录") { Task { await applyCookies() } }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会员 ID 应为数字，密码哈希通常为 32 位小写字母或数字。")
+            Text("看起来您输入的 Cookie 是错误的，最好检查一下。")
         }
     }
 
@@ -711,7 +711,7 @@ struct CookieLoginView: View {
                 .labelStyle(.titleAndIcon)
                 .accessibilityIdentifier("cookie-login-paste")
                 #else
-                Button("从剪贴板导入") {
+                Button("从剪切板导入") {
                     guard let text = NSPasteboard.general.string(forType: .string) else { return }
                     fillFields(from: text)
                 }

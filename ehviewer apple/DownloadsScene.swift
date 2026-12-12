@@ -546,7 +546,7 @@ struct DownloadsScene: View {
                               onCancel: { isSearchDialogPresented = false })
         } else if let gallery = model.importInfo {
             EhMessageDialog(title: "本地导入信息",
-                            message: "此项目从本地存储导入。\n\n\(gallery.bestTitle) · \(gallery.pages) 页",
+                            message: "这是从本地存储中导入的项目\n\n\(gallery.bestTitle) · \(gallery.pages) 页",
                             identifier: "downloads-import-info",
                             buttons: [EhDialogButton("好") { model.importInfo = nil }],
                             onCancel: { model.importInfo = nil })

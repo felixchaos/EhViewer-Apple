@@ -44,7 +44,7 @@ struct MyTagsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView {
-                    Label("无订阅标签", systemImage: "tag")
+                    Label("订阅内容为空", systemImage: "tag")
                 } description: {
                     Text("「订阅」显示匹配标签的新画廊。")
                 } actions: {

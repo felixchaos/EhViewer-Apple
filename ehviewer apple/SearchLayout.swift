@@ -67,7 +67,7 @@ struct SearchLayout: View {
         }
     }
 
-    private static let searchTip = "全站搜索：就是搜索。\n\n订阅搜索：在订阅中搜索。\n\n按上传者搜索：列出该上传者上传的画廊。其他选项会被忽略。\n\n按标签搜索：列出含有该标签的画廊。其他选项会被忽略。"
+    private static let searchTip = "一般搜索：就是搜索。\n\n订阅搜索：在订阅中搜索。\n\n指定上传者：列出该上传者上传的画廊。其他选项会被忽略。\n\n指定标签：列出含有该标签的画廊。其他选项会被忽略。"
 
     // MARK: - Cards (search_category.xml)
 

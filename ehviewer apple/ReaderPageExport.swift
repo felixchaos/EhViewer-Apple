@@ -221,7 +221,7 @@ struct ReaderPageExportPresentation: ViewModifier {
                                          contentTypes: [file?.source.type ?? .image],
                                          defaultFilename: file?.source.basename) { result in
             guard let id = file?.id, session.finishFile(id) else { return }
-            if case .failure = result { EhToast.failure("无法存储图片", in: session.feedback) }
+            if case .failure = result { EhToast.failure("无法保存图片", in: session.feedback) }
         } onCancellation: {
             guard let id = file?.id, session.finishFile(id) else { return }
             onFileCancellation()

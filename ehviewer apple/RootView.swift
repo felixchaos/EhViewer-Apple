@@ -217,8 +217,8 @@ struct RootView: View {
             checkClipboardForGalleryUrl()
         }
         #endif
-        .alert("检测到画廊链接", isPresented: $showClipboardAlert) {
-            Button("打开") {
+        .alert("剪切板里有画廊链接", isPresented: $showClipboardAlert) {
+            Button("查看") {
                 if flowStep == .main, let gallery = clipboardGallery {
                     clipboardInbox.submit(gallery)
                 }
@@ -227,7 +227,7 @@ struct RootView: View {
             Button("取消", role: .cancel) {}
         } message: {
             if let gallery = clipboardGallery {
-                Text("剪贴板含有画廊链接 (GID: \(gallery.gid))，是否打开？")
+                Text("剪切板含有画廊链接 (GID: \(gallery.gid))，是否打开？")
             }
         }
     }

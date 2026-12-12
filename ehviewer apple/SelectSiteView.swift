@@ -11,7 +11,7 @@ struct SelectSiteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("选择站点")
+                Text("你想选择哪个画廊站点？")
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("select-site-title")
@@ -27,7 +27,7 @@ struct SelectSiteView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if showsSelectionError {
-                    Text("请选择站点")
+                    Text("请选择一个站点")
                         .font(EhFont.caption)
                         .foregroundStyle(EhColor.danger)
                         .accessibilityIdentifier("select-site-required")

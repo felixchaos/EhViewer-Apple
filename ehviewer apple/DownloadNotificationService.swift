@@ -75,7 +75,7 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
         // 停止所有下载的操作
         let stopAllAction = UNNotificationAction(
             identifier: "STOP_ALL",
-            title: "停止全部",
+            title: "全部停止",
             options: [.destructive]
         )
 
@@ -210,17 +210,17 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
 
         if completedItems.count == 1 {
             // 单个下载完成
-            content.title = success ? "下载完成" : "下载失败"
+            content.title = success ? "下载结束" : "下载失败"
             content.body = title
         } else {
             // 多个下载完成
-            content.title = "下载完成"
+            content.title = "下载结束"
             if finishedCount > 0 && failedCount > 0 {
-                content.body = "\(finishedCount) 个成功，\(failedCount) 个失败"
+                content.body = "\(finishedCount) 项下载成功，\(failedCount) 项下载失败"
             } else if finishedCount > 0 {
-                content.body = "\(finishedCount) 个画廊下载完成"
+                content.body = "\(finishedCount) 项下载成功"
             } else {
-                content.body = "\(failedCount) 个画廊下载失败"
+                content.body = "\(failedCount) 项下载失败"
             }
 
             // 使用收件箱样式显示列表
@@ -246,8 +246,8 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
 
     func on509Error() {
         let content = UNMutableNotificationContent()
-        content.title = "下载限制"
-        content.body = "图片配额已用尽（509）。可稍后重试或增加配额。"
+        content.title = "509 警告"
+        content.body = "图片配额已用尽。请停止下载，休息一下。"
         content.categoryIdentifier = "ERROR_509"
         content.sound = .default
 

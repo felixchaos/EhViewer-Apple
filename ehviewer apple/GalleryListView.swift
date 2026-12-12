@@ -152,7 +152,7 @@ struct GalleryListView: View {
     private var detailSearchTitle: String?
 
     static let toplistPeriods: [(tl: Int, title: String)] = [
-        (15, "全部时间"), (13, "过去一年"), (12, "过去一月"), (11, "昨天"),
+        (15, "有史以来"), (13, "过去一年"), (12, "过去一个月"), (11, "昨天"),
     ]
 
     private var selectionBinding: Binding<GalleryInfo?> {
@@ -2257,7 +2257,7 @@ struct GalleryRow: View {
             onRequestFavorite(gallery)
         } label: {
             let favorited = GalleryStatusCache.shared.isFavorited(gallery)
-            Label(favorited ? "取消收藏" : "收藏",
+            Label(favorited ? "移除收藏" : "收藏",
                   systemImage: favorited ? "heart.slash" : "heart")
         }
         .accessibilityIdentifier("gallery-row-favorite")

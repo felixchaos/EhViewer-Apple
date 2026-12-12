@@ -1473,7 +1473,7 @@ public enum EhError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidUrl: return "无效的链接"
+        case .invalidUrl: return "无效链接"
         case .sadPanda: return "Sad Panda — 请登录或检查 Cookie"
         case .kokomade: return "今回はここまで — 访问受限"
         case .httpError(let code, _): return "HTTP 错误 \(code)"
@@ -1484,7 +1484,7 @@ public enum EhError: LocalizedError, Sendable {
         case .imageLimitReached: return "509 — 图片配额已用尽"
         case .noHathClient: return "没有可用的 H@H 客户端"
         case .cancelled: return "请求已取消"
-        case .igneousWrong: return "igneous cookie 无效，请重新登录或检查 ExHentai 权限"
+        case .igneousWrong: return "错误的igneous\n检查账号里站权限后重新登录"
         case .offensive: return "该画廊包含攻击性内容，需确认后访问"
         case .pining: return "该画廊已被删除 (pining for the fjords)"
         case .galleryUnavailable: return "该画廊不可用"

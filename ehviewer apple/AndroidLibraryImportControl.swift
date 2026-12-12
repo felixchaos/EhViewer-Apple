@@ -120,7 +120,7 @@ struct AndroidLibraryImportControl: View {
                 let summary = try await Task.detached(priority: .userInitiated) {
                     try EhDatabase.shared.importAndroidLibrary(candidate.source, historyLimit: historyLimit)
                 }.value
-                outcomeTitle = summary.importableCount > 0 ? "导入完成" : "无新增记录"
+                outcomeTitle = summary.importableCount > 0 ? "导入数据成功" : "无新增记录"
                 outcomeBody = "本地收藏：\(Self.describe(summary.favorites))\n阅读历史：\(Self.describe(summary.history))"
                 if summary.history.overHistoryLimit > 0 {
                     outcomeBody += "\n另有 \(summary.history.overHistoryLimit) 条历史超出上限，未导入。"

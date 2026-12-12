@@ -123,7 +123,7 @@ final class BrowseQuickSearchSnapshotUITests: XCTestCase {
             let remove = app.buttons["删除 Order Fixture Two"].firstMatch
             XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
             remove.tap()
-            XCTAssertTrue(app.alerts["删除快速搜索？"].waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(app.alerts["删除书签"].waitForExistence(timeout: 5), app.debugDescription)
         }
         requestDeletion()
         app.alerts.firstMatch.buttons["取消"].tap()

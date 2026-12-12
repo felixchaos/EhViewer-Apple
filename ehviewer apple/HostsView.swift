@@ -96,7 +96,7 @@ struct HostsView: View {
                 Button {
                     showAdd = true
                 } label: {
-                    Label("添加记录", systemImage: "plus")
+                    Label("添加 host", systemImage: "plus")
                 }
 
                 if !entries.isEmpty {
@@ -109,14 +109,14 @@ struct HostsView: View {
                 }
             }
         }
-        .navigationTitle("自定义 Hosts")
+        .navigationTitle("自定义 hosts.txt")
         .task { await probeAll() }
         .refreshable { await probeAll() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .onAppear { reload() }
-        .alert("添加记录", isPresented: $showAdd) {
+        .alert("添加 host", isPresented: $showAdd) {
             TextField("域名，如 exhentai.org", text: $newHost)
                 .autocorrectionDisabled()
                 #if os(iOS)

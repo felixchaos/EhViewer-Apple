@@ -251,7 +251,7 @@ struct QuickSearchDrawerContent: View {
         #if os(iOS)
         .onChange(of: shown.isEmpty) { if shown.isEmpty { editMode = .inactive } }
         #endif
-        .alert("删除快速搜索？", isPresented: Binding(
+        .alert("删除书签", isPresented: Binding(
             get: { !pendingDeletion.isEmpty },
             set: { if !$0 { pendingDeletion = [] } }
         ), presenting: pendingDeletion) { records in

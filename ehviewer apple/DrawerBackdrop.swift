@@ -64,7 +64,7 @@ struct DrawerBackdropEditor: View {
     var body: some View {
         NavigationStack {
             List {
-                Button("从照片选取") { imageImport.pick(.photos, write: backdrop.beginImport()) }
+                Button("从相册中选择") { imageImport.pick(.photos, write: backdrop.beginImport()) }
                     .accessibilityIdentifier("drawer-background-photo")
                 Button("从文件选取") { imageImport.pick(.files, write: backdrop.beginImport()) }
                     .accessibilityIdentifier("drawer-background-file")

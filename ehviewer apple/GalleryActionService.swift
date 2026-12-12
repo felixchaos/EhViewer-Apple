@@ -150,16 +150,16 @@ final class GalleryActionService {
                 readLocal: { try EhDatabase.shared.containsLocalFavorite(gid: gid) },
                 removeLocal: {
                     try self.removeLocalFavorite(gid: gid)
-                    EhToast.success("已移出本地收藏")
+                    EhToast.success("移除收藏")
                 },
                 removeCloud: {
                     try await self.mutateCloudFavorite(gid: gid, token: token, slot: -1, context: context) {
-                        EhToast.success("已取消云端收藏")
+                        EhToast.success("移除收藏")
                     }
                 }
             )
         } catch {
-            if isCurrentCloudFavoriteContext(context) { EhToast.failure("取消收藏失败") }
+            if isCurrentCloudFavoriteContext(context) { EhToast.failure("移除收藏失败") }
             throw error
         }
     }
@@ -218,7 +218,7 @@ final class GalleryActionService {
     private func showDownloadOutcome(_ outcome: DownloadManager.StartOutcome) {
         switch outcome {
         case .enqueued, .resumed:
-            EhToast.success(outcome == .enqueued ? "已加入下载队列" : "已恢复下载任务")
+            EhToast.success(outcome == .enqueued ? "已添加至下载列表" : "已恢复下载任务")
         case .alreadyWaiting:
             EhToast.info("任务已在下载队列中")
         case .alreadyDownloading:

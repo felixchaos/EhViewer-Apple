@@ -148,7 +148,7 @@ final class BrowseSearchScopeUITests: XCTestCase {
         advanced.tap()
         let pages = app.buttons["advanced-search-page-range"].firstMatch
         reveal(pages, in: app)
-        XCTAssertEqual(pages.label, "页数范围")
+        XCTAssertEqual(pages.label, "页数：")
         pages.tap()
         let from = app.textFields["advanced-search-page-from"].firstMatch
         reveal(from, in: app)

@@ -123,7 +123,7 @@ struct ProfileView: View {
                             if isResetting {
                                 ProgressView().controlSize(.small)
                             } else {
-                                Text("花费 \(quota.resetCost) GP")
+                                Text("花费 \(quota.resetCost) GP 重置")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }

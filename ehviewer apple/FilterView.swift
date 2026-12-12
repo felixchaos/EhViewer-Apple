@@ -70,7 +70,7 @@ struct FilterView: View {
 
             if store.snapshot.rules.isEmpty {
                 Section {
-                    Text("无过滤规则。可新增规则，或在画廊详情长按标签并选择「屏蔽这个标签」。")
+                    Text("这里是屏蔽列表")
                         .font(EhFont.caption)
                         .foregroundStyle(EhColor.textSecondary)
                 }
@@ -79,14 +79,14 @@ struct FilterView: View {
         #if os(iOS)
         .listStyle(.insetGrouped)
         #endif
-        .navigationTitle("过滤器")
+        .navigationTitle("屏蔽画廊")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showAddSheet = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("新增规则")
+                    .accessibilityLabel("添加屏蔽项")
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -125,10 +125,10 @@ struct FilterView: View {
 
     static func modeTitle(_ mode: Int) -> String {
         switch mode {
-        case 0: return "标题包含"
+        case 0: return "标题"
         case 1: return "上传者"
         case 2: return "标签"
-        case 3: return "标签命名空间"
+        case 3: return "标签组"
         case 4: return "上传者标签"
         case 5: return "语言"
         default: return "其它"
@@ -172,7 +172,7 @@ struct AddFilterSheet: View {
         (0, "标题"),
         (1, "上传者"),
         (2, "标签"),
-        (3, "标签命名空间"),
+        (3, "标签组"),
         (4, "上传者标签"),
         (5, "语言")
     ]
@@ -180,7 +180,7 @@ struct AddFilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("过滤内容") {
+                Section("屏蔽项文本") {
                     TextField("输入要过滤的文本", text: $filterText)
 
                     Picker("过滤类型", selection: $filterMode) {
@@ -196,7 +196,7 @@ struct AddFilterSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("添加过滤器")
+            .navigationTitle("添加屏蔽项")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

@@ -209,12 +209,12 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         delete.tap()
 
         let restore = app.buttons["settings-restore-downloads"].firstMatch
-        let removed = app.staticTexts["已清除 1 个冗余目录"].firstMatch
+        let removed = app.staticTexts["完成冗余清理，共清理 1 项"].firstMatch
         XCTAssertTrue(removed.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<5 where !restore.isHittable { app.swipeDown() }
         XCTAssertTrue(restore.isHittable)
         restore.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 个"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 项"))
             .firstMatch.waitForExistence(timeout: 6))
 
         app.settingsBack()

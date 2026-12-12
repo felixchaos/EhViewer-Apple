@@ -36,7 +36,7 @@ struct WarningView: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("startup-warning-reject")
 
-                    Button("同意并继续", action: onAccept)
+                    Button("接受", action: onAccept)
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("startup-warning-accept")

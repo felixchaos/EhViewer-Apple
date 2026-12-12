@@ -166,10 +166,10 @@ final class SettingsViewModel {
         do {
             let result = try await AppDownloadRuntime.manager.restoreUnregisteredDownloads()
             var details: [String] = []
-            if result.restored > 0 { details.append("成功恢复 \(result.restored) 个下载项目") }
+            if result.restored > 0 { details.append("成功恢复 \(result.restored) 项") }
             if result.unreadable > 0 { details.append("\(result.unreadable) 个目录的下载信息无法读取") }
             if result.failed > 0 { details.append("\(result.failed) 个下载项目未能恢复") }
-            EhToast.info(details.isEmpty ? "没有需要恢复的下载项目" : details.joined(separator: "；"))
+            EhToast.info(details.isEmpty ? "未找到可恢复下载项" : details.joined(separator: "；"))
         } catch {
             EhToast.failure(Self.maintenanceErrorMessage(error))
         }
@@ -183,7 +183,7 @@ final class SettingsViewModel {
         do {
             let preview = try await AppDownloadRuntime.manager.previewUnregisteredDownloadCleanup()
             guard preview.count > 0 else {
-                EhToast.info("没有未登记的下载目录")
+                EhToast.info("未发现冗余")
                 return nil
             }
             return preview
@@ -204,7 +204,7 @@ final class SettingsViewModel {
         defer { isCleaning = false }
         do {
             let result = try await AppDownloadRuntime.manager.cleanUnregisteredDownloads(preview)
-            var details = ["已清除 \(result.deleted) 个冗余目录"]
+            var details = ["完成冗余清理，共清理 \(result.deleted) 项"]
             if result.changed > 0 { details.append("\(result.changed) 个目录已变更，未删除") }
             if result.failed > 0 { details.append("\(result.failed) 个目录未能删除") }
             EhToast.info(details.joined(separator: "；"))

@@ -67,7 +67,7 @@ struct LocalAccountAvatarEditor: View {
             .accessibilityIdentifier("account-avatar-edit")
 
             if showOptions {
-                choice("从照片选取", id: "account-avatar-photo") {
+                choice("从相册中选择", id: "account-avatar-photo") {
                     imageImport.pick(.photos, write: profile.beginAvatarImport(for: memberID))
                 }
                 choice("从文件选取", id: "account-avatar-file") {

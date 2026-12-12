@@ -195,7 +195,7 @@ struct ProfileHomeView: View {
             // 「过滤器」而非「筛选器」：这里管理的是**屏蔽**规则（把不想看的挡掉），
             // 「筛选」在中文里更像是从结果里挑出想要的，方向相反。
             // 图标同样换成表示"挡掉"的斜杠眼，不用漏斗。
-            quickEntry(.filters, symbol: "eye.slash", title: "过滤器")
+            quickEntry(.filters, symbol: "eye.slash", title: "屏蔽画廊")
             quickEntry(.hosts, symbol: "globe", title: "Hosts")
             // 站内公告受 showEhEvents 控制（对齐 Android show_eh_events）
             if AppSettings.shared.showEhEvents {
