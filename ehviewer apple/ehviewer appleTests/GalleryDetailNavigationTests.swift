@@ -23,11 +23,10 @@ struct GalleryDetailNavigationTests {
         #expect(parent.child == .comments)
     }
 
-    @Test func pickerCommitsOnlyAfterDismissalAndKeepsTheOrigin() throws {
+    @Test func pickerCommitsOnlyAfterDismissal() throws {
         let nav = GalleryDetailNavigation()
-        let origin = TagWorkspaceOrigin(scope: .localFavorites, query: "fixture")
         let target = WorkspaceGalleryDestination(
-            gallery: GalleryInfo(gid: version.gid, token: version.token, title: version.name), origin: origin)
+            gallery: GalleryInfo(gid: version.gid, token: version.token, title: version.name))
         nav.showVersions([version])
         let picker = try #require(nav.versionPicker)
         nav.chooseVersion(id: picker.id, destination: target)
@@ -44,7 +43,7 @@ struct GalleryDetailNavigationTests {
     @Test func cancelledPickerCallbacksCannotChooseForAReopenedPicker() throws {
         let nav = GalleryDetailNavigation()
         let target = WorkspaceGalleryDestination(
-            gallery: GalleryInfo(gid: version.gid, token: version.token, title: version.name), origin: .browse)
+            gallery: GalleryInfo(gid: version.gid, token: version.token, title: version.name))
         nav.showVersions([version])
         let original = try #require(nav.versionPicker)
         nav.dismissPicker(id: original.id)

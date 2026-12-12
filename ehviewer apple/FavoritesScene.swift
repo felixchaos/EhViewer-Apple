@@ -32,8 +32,8 @@ struct FavoritesScene: View {
     @State private var isPullRefreshing = false
     @AppStorage(EhLibraryGuide.collections.rawValue) private var showsCollectionsGuide = true
 
-    init(workspaceRoute: TagWorkspaceRoute? = nil) {
-        _model = State(initialValue: FavoritesSceneModel(workspaceRoute: workspaceRoute))
+    init() {
+        _model = State(initialValue: FavoritesSceneModel())
     }
 
     /// The local list and the drawer's count are read only while the page is on screen.

@@ -531,111 +531,25 @@ nonisolated struct DownloadLocalSearch {
     }
 }
 
-/// Route-local knowledge from the detail that supplied the clicked tag.
-nonisolated struct WorkspaceDetailTags: Hashable {
-    let context: CloudFavoriteContext
-    private(set) var entries: [Int64: Entry] = [:]
-
-    nonisolated struct Entry: Hashable {
-        let token: String
-        let tags: [String]
-    }
-
-    mutating func record(_ gallery: GalleryInfo, tags: [String]) {
-        entries[gallery.gid] = .init(token: gallery.token, tags: tags)
-    }
-
-    func tags(for gallery: GalleryInfo) -> [String]? {
-        guard let entry = entries[gallery.gid], entry.token == gallery.token else { return nil }
-        return entry.tags
-    }
-
-    static func qualified(_ groups: [GalleryTagGroup]) -> [String] {
-        groups.flatMap { group in group.tags.map { "\(group.groupName):\($0)" } }
-    }
-}
-
+/// What a pinned gallery list loads: the tag a detail page opened, or a cloud
+/// 收藏夹. GalleryDetailScene.onTagClick always starts a GalleryListScene for
+/// the tag (ListUrlBuilder.MODE_TAG), wherever the detail came from.
 nonisolated struct TagWorkspaceOrigin: Hashable {
     nonisolated enum Scope: Hashable {
         case browse
-        case watched
         case cloudFavorites(Int)
-        case localFavorites
-        case allFavorites
-        case history
-        case downloads
-        case loadedPopular
-        case loadedToplist
-
-        var title: String {
-            switch self {
-            case .browse: "浏览"
-            case .watched: "订阅"
-            case .cloudFavorites(let slot): slot < 0 ? "云端收藏" : "收藏夹 \(slot + 1)"
-            case .localFavorites: "本地收藏"
-            case .allFavorites: "全部收藏"
-            case .history: "阅读历史"
-            case .downloads: "下载"
-            case .loadedPopular: "已加载的热门"
-            case .loadedToplist: "已加载的排行"
-            }
-        }
-    }
-
-    nonisolated struct DownloadControls: Hashable {
-        let label: String?
-        var labelID: Int64? = nil
-        let status: String
-        let category: DownloadListCategory
-        let order: String
-        let ascending: Bool
     }
 
     let scope: Scope
-    var query = ""
-    var filters = GalleryListRequest.Filters()
-    var candidates: [GalleryInfo] = []
-    var downloadControls: DownloadControls? = nil
-    var downloadQueries: [String] = []
-    var toplistPeriod: Int? = nil
-    var detailTags: WorkspaceDetailTags? = nil
 
     static let browse = Self(scope: .browse)
-
-    func withGallery(_ gallery: GalleryInfo, tagGroups: [GalleryTagGroup],
-                     context: CloudFavoriteContext) -> Self {
-        let qualified = WorkspaceDetailTags.qualified(tagGroups)
-        guard !qualified.isEmpty,
-              let index = candidates.firstIndex(where: { $0.gid == gallery.gid && $0.token == gallery.token })
-        else { return self }
-        var updated = self
-        if scope == .history || scope == .localFavorites || scope == .allFavorites {
-            var snapshot = detailTags.flatMap { $0.context == context ? $0 : nil }
-                ?? WorkspaceDetailTags(context: context)
-            snapshot.record(gallery, tags: qualified)
-            updated.detailTags = snapshot
-        }
-        updated.candidates[index].simpleTags = qualified
-        return updated
-    }
 
     func selecting(_ tag: String) -> TagWorkspaceRoute {
         .init(origin: self, tags: [tag])
     }
 
     var cloudSlot: Int? {
-        switch scope {
-        case .cloudFavorites(let slot): slot
-        case .allFavorites: -1
-        default: nil
-        }
-    }
-
-    var isLocal: Bool {
-        switch scope {
-        case .browse, .watched, .cloudFavorites, .allFavorites: false
-        default: true
-        }
+        if case .cloudFavorites(let slot) = scope { slot } else { nil }
     }
 }
 
@@ -643,13 +557,10 @@ nonisolated struct TagWorkspaceRoute: Hashable {
     let origin: TagWorkspaceOrigin
     let tags: [String]
 
-    var title: String { origin.scope.title }
-
-    /// Additional terms are editable within this layer. Its inherited terms,
-    /// scope and clicked tags cannot be removed by clearing the editor.
+    /// Additional terms are editable within this layer. Its tag cannot be
+    /// removed by clearing the editor.
     func query(adding extra: String = "") -> String {
-        var result = ListUrlBuilder.sanitizeKeyword(origin.query + " " + extra)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = ListUrlBuilder.sanitizeKeyword(extra).trimmingCharacters(in: .whitespacesAndNewlines)
         for tag in tags {
             let exact = GallerySearchQuery.exactTag(tag)
             if !GallerySearchQuery.containsTerm(exact, in: result) {
@@ -659,37 +570,14 @@ nonisolated struct TagWorkspaceRoute: Hashable {
         return result
     }
 
-    func descending(into tag: String, extra: String, filters: GalleryListRequest.Filters) -> Self {
-        var source = origin
-        source.query = query(adding: extra)
-        if origin.isLocal || origin.scope == .allFavorites {
-            source.candidates = localList(extra: extra, filters: filters).galleries
-        }
-        source.filters = filters
-        return .init(origin: source, tags: tags.contains(tag) ? tags : tags + [tag])
-    }
-
-    func retargeted(to scope: TagWorkspaceOrigin.Scope, candidates: [GalleryInfo] = []) -> Self {
-        .init(origin: .init(scope: scope, query: origin.query, filters: origin.filters, candidates: candidates,
-                            downloadControls: origin.downloadControls, downloadQueries: origin.downloadQueries,
-                            toplistPeriod: origin.toplistPeriod, detailTags: origin.detailTags),
-              tags: tags)
-    }
-
     func request(extra: String, filters: GalleryListRequest.Filters) -> GalleryListRequest {
         let keyword = query(adding: extra)
-        var filters = filters
         if let slot = origin.cloudSlot {
             return .init(source: .favorites(slot: slot), favoriteKeyword: keyword, scopedFavorite: true)
         }
-        if origin.scope == .watched {
-            filters.mode = .subscription
-            filters.cacheMode = 1
-        }
-        if origin.scope == .browse, tags.count == 1, origin.query.isEmpty, extra.isEmpty,
-           filters == .init(), let tag = tags.first {
+        if tags.count == 1, extra.isEmpty, filters == .init(), let tag = tags.first {
             // Preserve the established canonical endpoint for an unconstrained
-            // first drill-down; any inherited/additional option uses f_search.
+            // tag list; any additional option uses f_search.
             return .init(source: .tag(keyword: tag))
         }
         return .init(source: .search(keyword: keyword), filters: filters)
@@ -718,66 +606,5 @@ nonisolated struct TagWorkspaceRoute: Hashable {
         if !items.isEmpty { target.queryItems = items }
         target.percentEncodedQuery = target.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return target.url?.absoluteString ?? pinned
-    }
-
-    /// Resolve a fresh committed library snapshot without rebuilding the
-    /// tapped detail from an evictable cache. Only the records actually in the
-    /// library are candidates, and lookup never adds or revives a record.
-    @MainActor func projectLocalLibrary(to scope: TagWorkspaceOrigin.Scope, records: [GalleryInfo],
-                                       query: String, context: CloudFavoriteContext) -> [GalleryInfo] {
-        let evidence = origin.detailTags.flatMap { $0.context == context ? $0 : nil }
-        let candidates = records.map { gallery in
-            var resolved = gallery
-            if let trusted = evidence?.tags(for: gallery) {
-                resolved.simpleTags = trusted
-            } else if let cached = GalleryCache.shared.getDetail(gid: gallery.gid),
-                      cached.info.token == gallery.token {
-                let tags = WorkspaceDetailTags.qualified(cached.tags)
-                if !tags.isEmpty { resolved.simpleTags = tags }
-            }
-            return resolved
-        }
-        return retargeted(to: scope, candidates: candidates)
-            .localList(extra: query, filters: origin.filters).galleries
-    }
-
-    func localList(extra: String, filters: GalleryListRequest.Filters) -> GalleryListResult {
-        let extraTerms = Self.terms(in: origin.query + " " + extra)
-        let results = origin.candidates.filter { gallery in
-            let rawTags = gallery.simpleTags ?? []
-            let canonicalTags = Set(rawTags.map(Self.canonicalTag))
-            guard tags.allSatisfy({ canonicalTags.contains(Self.canonicalTag($0)) }) else { return false }
-            if filters.category > 0, filters.category & gallery.category.rawValue == 0 { return false }
-            if filters.minRating >= 2, gallery.rating < Float(filters.minRating) { return false }
-            if filters.pageFrom > 0, gallery.pages < filters.pageFrom { return false }
-            if filters.pageTo > 0, gallery.pages > filters.pageTo { return false }
-            let names = [gallery.title, gallery.titleJpn, gallery.uploader].compactMap { $0 }
-            return extraTerms.allSatisfy { word in
-                let unquoted = word.replacingOccurrences(of: "\"", with: "")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "$"))
-                if unquoted.contains(":") { return canonicalTags.contains(Self.canonicalTag(unquoted)) }
-                return (names + rawTags).contains { $0.localizedCaseInsensitiveContains(unquoted) }
-            }
-        }
-        return GalleryListResult(galleries: results)
-    }
-
-    private static func terms(in query: String) -> [String] {
-        var terms: [String] = []
-        var tail = query[...].drop(while: \.isWhitespace)
-        while !tail.isEmpty {
-            let (end, _) = GallerySearchQuery.firstTerm(in: tail)
-            terms.append(String(tail[..<end]))
-            tail = tail[end...].drop(while: \.isWhitespace)
-        }
-        return terms
-    }
-
-    private static func canonicalTag(_ tag: String) -> String {
-        let lower = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let split = lower.firstIndex(of: ":") else { return lower }
-        let prefix = String(lower[...split])
-        let value = lower[lower.index(after: split)...]
-        return "\(EhTagDatabase.prefixToNamespace[prefix] ?? String(prefix.dropLast())):\(value)"
     }
 }

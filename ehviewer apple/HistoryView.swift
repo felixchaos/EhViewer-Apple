@@ -12,11 +12,9 @@ import EhDatabase
 import EhSettings
 
 struct HistoryView: View {
-    @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
-    private let workspaceRoute: TagWorkspaceRoute?
     @State private var vm = HistoryViewModel()
     /// An imported gallery has no detail page; it opens in the reader.
     @State private var resumeItem: ReaderLaunch?
@@ -46,9 +44,8 @@ struct HistoryView: View {
         workspaceIsActive && scenePhase == .active ? AppSettings.shared.historyInfoSize : nil
     }
 
-    init(isPushed: Bool = false, workspaceRoute: TagWorkspaceRoute? = nil) {
+    init(isPushed: Bool = false) {
         self.isPushed = isPushed
-        self.workspaceRoute = workspaceRoute
     }
 
     var body: some View {
@@ -106,7 +103,7 @@ struct HistoryView: View {
 
 extension HistoryView {
     fileprivate var content: some View {
-        let records = vm.visibleRecords(in: workspaceRoute)
+        let records = vm.visibleRecords
         return VStack(spacing: 0) {
             // A Toolbar titled 历史 with one action, 全部清除 (menu/scene_history.xml).
             EhPageHeader(title: "历史") {
@@ -161,18 +158,12 @@ extension HistoryView {
         let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
             viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
             scale: displayScale, detailSize: detailCardWidth)
-        let origin = TagWorkspaceOrigin(scope: .history, query: workspaceRoute?.origin.query ?? "",
-                                        candidates: records.map { $0.toGalleryInfo() })
-        let route = workspaceRoute?.retargeted(to: .history, candidates: origin.candidates)
-        let filters = route?.origin.filters ?? .init()
         return ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                      count: max(1, metrics.columns)), spacing: metrics.spacing) {
                 ForEach(records, id: \.gid) { record in
                     let gallery = record.toGalleryInfo()
-                    let destination = WorkspaceGalleryDestination(gallery: gallery, origin: origin,
-                                                                  route: route, extra: "", filters: filters)
-                    historyCard(record, gallery: gallery, destination: destination)
+                    historyCard(record, gallery: gallery, destination: WorkspaceGalleryDestination(gallery: gallery))
                         .id(record.gid)
                 }
             }
@@ -249,8 +240,8 @@ extension HistoryView {
     }
 
     private var historyInnerContent: some View {
-        let records = vm.visibleRecords(in: workspaceRoute)
-        let isFiltered = vm.hasFilter(in: workspaceRoute)
+        let records = vm.visibleRecords
+        let isFiltered = vm.hasFilter
         return VStack(spacing: 0) {
             if isSearching {
                 EhSearchBar(
@@ -267,12 +258,12 @@ extension HistoryView {
                     Image(systemName: isSearching ? "magnifyingglass.circle.fill" : "magnifyingglass")
                 }
                 .accessibilityLabel(isSearching ? "关闭搜索" : "搜索")
-                .accessibilityIdentifier(workspaceRoute == nil ? "history-search-toggle" : "history-workspace-search-toggle")
+                .accessibilityIdentifier("history-search-toggle")
                 .accessibilityHidden(!workspaceIsActive)
                 .disabled(!workspaceIsActive)
                 if workspaceIsActive, !records.isEmpty {
                     Button(role: .destructive) {
-                        pendingClear = vm.clearRequest(in: workspaceRoute)
+                        pendingClear = vm.clearRequest()
                     } label: {
                         if isFiltered { Text("清空筛选结果") } else { Text("清空") }
                     }
@@ -354,17 +345,7 @@ extension HistoryView {
     }
 
     private func historyList(_ records: [HistoryRecord]) -> some View {
-        let origin = TagWorkspaceOrigin(scope: .history, query: workspaceRoute?.origin.query ?? searchText,
-                                        candidates: records.map { $0.toGalleryInfo() })
-        let route = workspaceRoute?.retargeted(to: .history, candidates: origin.candidates)
-        let filters = route?.origin.filters ?? .init()
-        let tagTap: ((String) -> Void)? = workspaceNavigation.map { navigation in
-            { tag in
-                navigation.open(route?.descending(into: tag, extra: searchText, filters: filters)
-                                ?? origin.selecting(tag))
-            }
-        }
-        return List {
+        List {
             ForEach(groupedRecords(records), id: \.title) { group in
                 Section {
                     ForEach(group.records, id: \.gid) { record in
@@ -373,16 +354,14 @@ extension HistoryView {
                         Group {
                             if local {
                                 Button { readImported(record) } label: {
-                                    historyRow(record, gallery: gallery, local: true, tagTap: tagTap)
+                                    historyRow(record, gallery: gallery, local: true)
                                 }
                                 .buttonStyle(.plain)
                             } else {
-                                let destination = WorkspaceGalleryDestination(gallery: gallery, origin: origin,
-                                    route: route, extra: searchText, filters: filters)
                                 ZStack {
-                                    NavigationLink(value: destination) { EmptyView() }
+                                    NavigationLink(value: WorkspaceGalleryDestination(gallery: gallery)) { EmptyView() }
                                         .opacity(0)
-                                    historyRow(record, gallery: gallery, local: false, tagTap: tagTap)
+                                    historyRow(record, gallery: gallery, local: false)
                                 }
                             }
                         }
@@ -401,16 +380,14 @@ extension HistoryView {
         .accessibilityIdentifier("history-compact-list")
     }
 
-    private func historyRow(_ record: HistoryRecord, gallery: GalleryInfo, local: Bool,
-                            tagTap: ((String) -> Void)?) -> some View {
+    private func historyRow(_ record: HistoryRecord, gallery: GalleryInfo, local: Bool) -> some View {
         EhGalleryRow(gallery: gallery,
                      subtitleOverride: local ? "本地图片 · \(formattedTime(record.date))" : formattedTime(record.date),
                      accessory: local ? nil : AnyView(EhRowActionButton(symbol: "play.fill") {
                         readImported(record)
                      }
                      .accessibilityLabel("继续阅读")
-                     .accessibilityIdentifier("history-resume-\(record.gid)")),
-                     onTagTap: tagTap)
+                     .accessibilityIdentifier("history-resume-\(record.gid)")))
     }
 
     @ViewBuilder
@@ -567,26 +544,17 @@ class HistoryViewModel {
     /// in the staged Favorites and Downloads editors.
     func applyLiveQuery(_ query: String) { queryEditor.apply(query) }
 
-    func hasFilter(in workspaceRoute: TagWorkspaceRoute?) -> Bool {
-        workspaceRoute != nil || !searchText.isEmpty
-    }
+    var hasFilter: Bool { !searchText.isEmpty }
 
-    func clearRequest(in workspaceRoute: TagWorkspaceRoute?) -> ClearRequest? {
-        let gids = Set(visibleRecords(in: workspaceRoute).map(\.gid))
+    func clearRequest() -> ClearRequest? {
+        let gids = Set(visibleRecords.map(\.gid))
         guard !gids.isEmpty else { return nil }
         // Freeze the displayed scope before confirmation. An observation may
         // add new matching records while the confirmation is on screen.
-        return hasFilter(in: workspaceRoute) ? .matching(gids) : .all
+        return hasFilter ? .matching(gids) : .all
     }
 
-    func visibleRecords(in workspaceRoute: TagWorkspaceRoute?) -> [HistoryRecord] {
-        if let workspaceRoute {
-            let projected = workspaceRoute.projectLocalLibrary(to: .history,
-                records: records.map { $0.toGalleryInfo() }, query: searchText,
-                context: GalleryActionService.shared.cloudFavoriteContext)
-            let gids = Set(projected.map(\.gid))
-            return records.filter { gids.contains($0.gid) }
-        }
+    var visibleRecords: [HistoryRecord] {
         if searchText.isEmpty {
             return records
         }

@@ -54,21 +54,12 @@ struct BrowseHomeView: View {
         _route = route
         self.workspaceRoute = workspaceRoute
         self.onRequestDirectRead = onRequestDirectRead
-        _toplistPeriod = State(initialValue: workspaceRoute?.origin.toplistPeriod ?? 15)
     }
 
+    /// A tag's gallery list stands on the Home page; another source picked in it is
+    /// ordinary navigation, not a narrowing by the tag.
     private func scopedRoute(for source: BrowseSource) -> TagWorkspaceRoute? {
-        guard let workspaceRoute else { return nil }
-        switch (workspaceRoute.origin.scope, source) {
-        case (.browse, .home), (.watched, .subscription), (.loadedPopular, .popular):
-            return workspaceRoute
-        case (.loadedToplist, .toplist) where workspaceRoute.origin.toplistPeriod ?? 15 == toplistPeriod:
-            return workspaceRoute
-        default:
-            // Explicitly selecting a different source is ordinary navigation
-            // inside this workspace, not an implicit broadening of its seed.
-            return nil
-        }
+        source == .home ? workspaceRoute : nil
     }
 
     private var selection: Binding<BrowseSource> {
@@ -114,7 +105,7 @@ struct BrowseHomeView: View {
     private func list(for source: BrowseSource) -> some View {
         if let workspace = scopedRoute(for: source) {
             GalleryListView(workspace: workspace, onRequestDirectRead: onRequestDirectRead,
-                            browseSource: selection, toplistPeriod: source == .toplist ? $toplistPeriod : nil)
+                            browseSource: selection)
         } else {
         GalleryListView(
             mode: source.listMode(toplistPeriod: toplistPeriod, searchQuery: search.query),

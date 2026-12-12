@@ -22,10 +22,6 @@ final class FavoritesSceneModel {
     static let localSlot = -2
     static let cloudSlot = -1
 
-    /// A tag layer opened from a favorites detail page. It pins the scope;
-    /// the drawer still switches 收藏夹 inside it.
-    let workspaceRoute: TagWorkspaceRoute?
-
     /// -2 本地收藏, -1 云端收藏, 0-9 a cloud 收藏夹.
     private(set) var slot: Int
     /// The applied search (FavListUrlBuilder.mKeyword).
@@ -79,18 +75,10 @@ final class FavoritesSceneModel {
     /// The first row's id after a page jump to the top.
     var scrollAnchor: Int64?
 
-    init(workspaceRoute: TagWorkspaceRoute?) {
-        self.workspaceRoute = workspaceRoute
-        let slot: Int
-        if let workspaceRoute {
-            slot = workspaceRoute.origin.scope == .localFavorites
-                ? Self.localSlot : (workspaceRoute.origin.cloudSlot ?? Self.cloudSlot)
-        } else {
-            // FavoritesScene.onInit: mUrlBuilder.setFavCat(Settings.getRecentFavCat()).
-            let saved = AppSettings.shared.recentFavCat
-            slot = (Self.localSlot...9).contains(saved) ? saved : Self.cloudSlot
-        }
-        self.slot = slot
+    init() {
+        // FavoritesScene.onInit: mUrlBuilder.setFavCat(Settings.getRecentFavCat()).
+        let saved = AppSettings.shared.recentFavCat
+        slot = (Self.localSlot...9).contains(saved) ? saved : Self.cloudSlot
         names = (0..<10).map { AppSettings.shared.favCatName($0) }
         counts = (0..<10).map { AppSettings.shared.favCount($0) }
         // The cloud list's request closure needs `self`; it replaces this placeholder.
@@ -99,7 +87,6 @@ final class FavoritesSceneModel {
     }
 
     var isLocal: Bool { slot == Self.localSlot }
-    var isWorkspace: Bool { workspaceRoute != nil }
 
     /// The current 收藏夹's name (FavoritesScene.updateSearchBar).
     var slotName: String { name(of: slot) }
@@ -112,10 +99,9 @@ final class FavoritesSceneModel {
         }
     }
 
-    /// favorites_title / favorites_title_2. A tag layer shows its pinned terms as the keyword.
+    /// favorites_title / favorites_title_2.
     var title: String {
-        let shown = workspaceRoute?.query(adding: keyword) ?? keyword
-        return shown.isEmpty ? slotName : "\(slotName) - \(shown)"
+        keyword.isEmpty ? slotName : "\(slotName) - \(keyword)"
     }
 
     /// favorites_search_bar_hint.
@@ -149,10 +135,8 @@ final class FavoritesSceneModel {
     // MARK: Loading
 
     private var cloudRoute: TagWorkspaceRoute {
-        let scope = TagWorkspaceOrigin.Scope.cloudFavorites(isLocal ? Self.cloudSlot : slot)
-        // A plain page uses an unpinned route so its keyword is sent with sn/st/sf,
-        // like FavListUrlBuilder.build.
-        return workspaceRoute?.retargeted(to: scope) ?? TagWorkspaceRoute(origin: .init(scope: scope), tags: [])
+        // An unpinned route, so its keyword is sent with sn/st/sf like FavListUrlBuilder.build.
+        TagWorkspaceRoute(origin: .init(scope: .cloudFavorites(isLocal ? Self.cloudSlot : slot)), tags: [])
     }
 
     private var cloudMode: GalleryListRequest.Source { .favorites(slot: isLocal ? Self.cloudSlot : slot) }
@@ -231,30 +215,20 @@ final class FavoritesSceneModel {
 
     struct LocalQuery: Equatable {
         let keyword: String
-        let context: CloudFavoriteContext?
     }
 
     /// What the local list observes, or nil when it is not shown.
     func localQuery(active: Bool) -> LocalQuery? {
         guard active, isLocal else { return nil }
-        return .init(keyword: keyword,
-                     context: isWorkspace ? GalleryActionService.shared.cloudFavoriteContext : nil)
+        return .init(keyword: keyword)
     }
 
     /// onGetFavoritesLocal: all local favorites, or EhDB.searchLocalFavorites(keyword).
-    /// A tag layer reads every record and filters them by its pinned terms and the keyword.
     func observeLocal(_ query: LocalQuery) async {
         do {
-            let search = workspaceRoute == nil ? query.keyword : ""
-            for try await records in EhDatabase.shared.observeLocalFavorites(query: search) {
+            for try await records in EhDatabase.shared.observeLocalFavorites(query: query.keyword) {
                 guard !Task.isCancelled else { return }
-                let galleries = records.map { $0.toGalleryInfo() }
-                if let workspaceRoute, let context = query.context {
-                    localRows = workspaceRoute.projectLocalLibrary(to: .localFavorites, records: galleries,
-                                                                   query: query.keyword, context: context)
-                } else {
-                    localRows = galleries
-                }
+                localRows = records.map { $0.toGalleryInfo() }
                 localError = nil
                 hasLoadedLocal = true
                 pruneChecked()
@@ -373,9 +347,7 @@ final class FavoritesSceneModel {
         lastHref = nil
         favOrder = nil
         resultCount = nil
-        if !isWorkspace {
-            AppSettings.shared.recentFavCat = newSlot
-        }
+        AppSettings.shared.recentFavCat = newSlot
         if !isLocal {
             cloud = makeCloudViewModel()
             cloud.loadGalleries(mode: cloudMode)
@@ -411,20 +383,7 @@ final class FavoritesSceneModel {
     func isChecked(_ gallery: GalleryInfo) -> Bool { checked.contains(gallery.gid) }
 
     func destination(for gallery: GalleryInfo) -> WorkspaceGalleryDestination {
-        if isLocal {
-            let origin = TagWorkspaceOrigin(scope: .localFavorites,
-                                            query: workspaceRoute?.origin.query ?? keyword, candidates: rows)
-            let route = workspaceRoute?.retargeted(to: .localFavorites, candidates: rows)
-            return .init(gallery: gallery, origin: origin, route: route, extra: keyword,
-                         filters: route?.origin.filters ?? .init())
-        }
-        if let workspaceRoute {
-            let origin = cloudRoute.origin
-            return .init(gallery: gallery, origin: origin,
-                         route: .init(origin: origin, tags: workspaceRoute.tags),
-                         extra: keyword, filters: cloud.appliedFilters)
-        }
-        return .init(gallery: gallery, origin: .init(scope: .cloudFavorites(slot), query: keyword))
+        WorkspaceGalleryDestination(gallery: gallery)
     }
 
     // MARK: Selection
@@ -761,7 +720,7 @@ final class FavoritesSceneModel {
             defer {
                 isWorking = false
                 // moveLocalFavoriteToCloud remembers the target 收藏夹; this page still shows 本地收藏.
-                if !isWorkspace { AppSettings.shared.recentFavCat = slot }
+                AppSettings.shared.recentFavCat = slot
             }
             for gallery in galleries {
                 do {

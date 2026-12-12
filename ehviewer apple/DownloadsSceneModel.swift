@@ -72,7 +72,6 @@ final class DownloadsSceneModel {
         let order: DownloadListOrder
     }
 
-    let workspaceRoute: TagWorkspaceRoute?
     let persistsPreferences: Bool
     let notification: DownloadNotificationDestination?
 
@@ -124,26 +123,15 @@ final class DownloadsSceneModel {
     var importFailure: ImportFailure?
 
     private var catalog: DownloadLabelCatalog { .shared }
-    private var inheritedControls: TagWorkspaceOrigin.DownloadControls? { workspaceRoute?.origin.downloadControls }
 
-    init(workspaceRoute: TagWorkspaceRoute?, persistsPreferences: Bool,
-         notification: DownloadNotificationDestination?) {
-        self.workspaceRoute = workspaceRoute
+    init(persistsPreferences: Bool, notification: DownloadNotificationDestination?) {
         self.notification = notification
-        self.persistsPreferences = persistsPreferences && workspaceRoute == nil
+        self.persistsPreferences = persistsPreferences
         let defaults = UserDefaults.standard
         dragEnabled = defaults.bool(forKey: DownloadManualDisplayOrder.enabledKey)
         manualOrderData = defaults.data(forKey: DownloadManualDisplayOrder.storageKey) ?? Data()
         importedArchives = DownloadsImportedArchives.load(from: defaults)
-        if let controls = workspaceRoute?.origin.downloadControls {
-            label = controls.label.flatMap { $0.isEmpty ? nil : $0 }
-            statusFilter = DownloadStatusFilter(rawValue: controls.status) ?? .all
-            categoryFilter = controls.category
-            listOrder = DownloadListOrder(DownloadListOrder.Key(rawValue: controls.order) ?? .queue,
-                                          ascending: controls.ascending)
-        } else {
-            label = DownloadLabelCatalog.shared.recentLabel
-        }
+        label = DownloadLabelCatalog.shared.recentLabel
     }
 
     // MARK: - Queue
@@ -254,32 +242,13 @@ final class DownloadsSceneModel {
 
     private var tasksMatchingLabelKindAndSearch: [DownloadTask] {
         var tasks = listOrder.key == .queue ? tasksInDisplayOrder : availableTasks
-        // An inherited label that was deleted does not widen into another list or bind to a
-        // label recreated under the same name.
-        if let id = inheritedControls?.labelID, !catalog.records.contains(where: { $0.id == id }) { return [] }
-        if let name = shownLabel {
+        if let name = label {
             tasks = tasks.filter { $0.label == name }
         } else {
             tasks = tasks.filter { $0.label?.isEmpty ?? true }
         }
-        if let controls = inheritedControls {
-            let status = DownloadStatusFilter(rawValue: controls.status) ?? .all
-            tasks = tasks.filter { controls.category.includes($0.gallery) && status.includes($0) }
-        }
         if categoryFilter != .all {
             tasks = tasks.filter { categoryFilter.includes($0.gallery) }
-        }
-        if let workspaceRoute {
-            let candidates = tasks.map { task -> GalleryInfo in
-                var gallery = task.gallery
-                if gallery.simpleTags?.isEmpty != false {
-                    gallery.simpleTags = EhDatabase.shared.searchableTags(gid: gallery.gid)
-                }
-                return gallery
-            }
-            let filter = workspaceRoute.retargeted(to: .downloads, candidates: candidates)
-            let ids = Set(filter.localList(extra: "", filters: filter.origin.filters).galleries.map(\.gid))
-            tasks = tasks.filter { ids.contains($0.gallery.gid) }
         }
         if !searchQueries.isEmpty {
             // Until the first match set arrives the list is empty, as Android hides it.
@@ -295,25 +264,9 @@ final class DownloadsSceneModel {
 
     // MARK: - Labels
 
-    /// The parent's label in a nested workspace, "" for 默认.
-    private var inheritedLabel: String? {
-        guard let controls = inheritedControls else { return nil }
-        guard let id = controls.labelID else { return controls.label }
-        return catalog.records.first(where: { $0.id == id })?.label ?? controls.label
-    }
-
-    /// The label the list shows; nil is 默认.
-    private var shownLabel: String? {
-        if let inherited = inheritedLabel { return inherited.isEmpty ? nil : inherited }
-        return label
-    }
-
-    /// A nested workspace keeps its parent's label; the drawer cannot change it.
-    var canChangeLabel: Bool { inheritedControls?.label == nil }
-
     /// `scene_download_title_new`: "<标签名 or 默认>(<当前列表条数>)".
     func title(count: Int) -> String {
-        "\(shownLabel ?? "默认")(\(count))"
+        "\(label ?? "默认")(\(count))"
     }
 
     /// Drawer rows after 默认: the saved labels, then labels that only downloads still carry
@@ -335,7 +288,7 @@ final class DownloadsSceneModel {
 
     func selectLabel(_ name: String?) {
         let name = name.flatMap { $0.isEmpty ? nil : $0 }
-        guard canChangeLabel, name != label else { return }
+        guard name != label else { return }
         label = name
         if persistsPreferences { catalog.recentLabel = name }
         scopeDidChange()
@@ -377,8 +330,7 @@ final class DownloadsSceneModel {
     var sortsByFileSize: Bool { listOrder.key == .fileSize }
 
     private var searchQueries: [String] {
-        ((workspaceRoute?.origin.downloadQueries ?? []) + [appliedSearch])
-            .map { DownloadLocalSearch($0).query }.filter { !$0.isEmpty }
+        [DownloadLocalSearch(appliedSearch).query].filter { !$0.isEmpty }
     }
 
     /// The search dialog's 确定; its 取消 applies an empty search (DownloadSearchController.gotoSearch).
@@ -634,8 +586,7 @@ final class DownloadsSceneModel {
         if OfflineGallery.isImported(gid: gallery.gid, token: gallery.token) {
             importInfo = gallery
         } else {
-            coverDetail = WorkspaceGalleryDestination(gallery: gallery, origin: origin(listing.all),
-                                                      route: workspaceRoute)
+            coverDetail = WorkspaceGalleryDestination(gallery: gallery)
         }
     }
 
@@ -660,28 +611,6 @@ final class DownloadsSceneModel {
         guard pages > 0 else { return nil }
         let saved = ReaderProgressStore().savedPage(for: task.gallery.gid) ?? 0
         return "\(min(max(saved, 0), pages - 1) + 1)/\(pages)"
-    }
-
-    /// Detail opened from a row keeps this list's label, filters and searches for its tags.
-    private func origin(_ shown: [DownloadTask]) -> TagWorkspaceOrigin {
-        let inheritedStatus = inheritedControls.flatMap { DownloadStatusFilter(rawValue: $0.status) } ?? .all
-        let inheritedCategory = inheritedControls?.category ?? .all
-        let pinned = shownLabel ?? ""
-        let controls = TagWorkspaceOrigin.DownloadControls(
-            label: pinned,
-            labelID: inheritedControls?.labelID ?? catalog.records.first(where: { $0.label == pinned })?.id,
-            status: (inheritedStatus == .all ? statusFilter : inheritedStatus).rawValue,
-            category: inheritedCategory == .all ? categoryFilter : inheritedCategory,
-            order: listOrder.key.rawValue, ascending: listOrder.ascending
-        )
-        var origin = TagWorkspaceOrigin(scope: .downloads, query: workspaceRoute?.origin.query ?? "",
-                                        candidates: shown.map(\.gallery), downloadControls: controls)
-        origin.downloadQueries = workspaceRoute?.origin.downloadQueries ?? []
-        if !appliedSearch.isEmpty, !origin.downloadQueries.contains(appliedSearch) {
-            origin.downloadQueries.append(appliedSearch)
-        }
-        if let workspaceRoute { origin.filters = workspaceRoute.origin.filters }
-        return origin
     }
 
     // MARK: - Toolbar and overflow

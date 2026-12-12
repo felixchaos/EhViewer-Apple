@@ -13,20 +13,16 @@ import EhDatabase
 import EhDownload
 
 #if os(iOS)
-/// Android FavoritesScene; a tag layer opened from a favorites detail passes its route.
+/// Android FavoritesScene.
 struct FavoritesView: View {
-    var workspaceRoute: TagWorkspaceRoute? = nil
-
     var body: some View {
-        FavoritesScene(workspaceRoute: workspaceRoute)
+        FavoritesScene()
     }
 }
 #else
 struct FavoritesView: View {
-    @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
-    private let workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     /// selectedSlot: -2 = 本地收藏, -1 = 全部, 0-9 = 云收藏夹
     /// 当前收藏夹。-2 本地 / -1 全部 / 0–9 云端收藏夹。
@@ -67,17 +63,10 @@ struct FavoritesView: View {
     private var externalSelection: Binding<GalleryInfo?>?
     private var isEmbedded: Bool { externalSelection != nil }
 
-    init(workspaceRoute: TagWorkspaceRoute? = nil, selection: Binding<GalleryInfo?>? = nil,
+    init(selection: Binding<GalleryInfo?>? = nil,
          selectedOrigin: ((WorkspaceGalleryDestination) -> Void)? = nil) {
-        self.workspaceRoute = workspaceRoute
         self.externalSelection = selection
         self.selectedOrigin = selectedOrigin
-        if let workspaceRoute {
-            switch workspaceRoute.origin.scope {
-            case .localFavorites: _selectedSlot = State(initialValue: -2)
-            default: _selectedSlot = State(initialValue: workspaceRoute.origin.cloudSlot ?? -1)
-            }
-        }
     }
 
     private var favoriteNames: [String] {
@@ -101,13 +90,11 @@ struct FavoritesView: View {
 
     private struct LocalObservation: Equatable {
         let query: String
-        let detailContext: CloudFavoriteContext?
     }
 
     private var localFavoritesObservation: LocalObservation? {
         guard workspaceIsActive, scenePhase == .active, selectedSlot == -2 || selectedSlot == -1 else { return nil }
-        return .init(query: searchText, detailContext: workspaceRoute == nil
-                     ? nil : GalleryActionService.shared.cloudFavoriteContext)
+        return .init(query: searchText)
     }
 
     @ViewBuilder private var favoritesContent: some View {
@@ -203,7 +190,7 @@ struct FavoritesView: View {
         Button(action: openFavoriteSearch) {
             Label("搜索", systemImage: "magnifyingglass").labelStyle(.iconOnly)
         }
-        .accessibilityIdentifier(workspaceRoute == nil ? "favorites-search-open" : "favorites-workspace-search-open")
+        .accessibilityIdentifier("favorites-search-open")
         .accessibilityHidden(!workspaceIsActive)
         .disabled(!workspaceIsActive || isSelectingFavorites)
     }
@@ -464,7 +451,6 @@ struct FavoritesView: View {
     // MARK: - 本地收藏内容 (对齐 Android FAV_CAT_LOCAL)
 
     private var localFavoritesContent: some View {
-        let origin = localTagOrigin
         return Group {
             if isLoadingLocal && localFavorites.isEmpty {
                 ProgressView("加载中...")
@@ -495,7 +481,7 @@ struct FavoritesView: View {
                             }
                             .buttonStyle(.plain)
                         } else {
-                            localFavoriteLink(record, origin: origin)
+                            localFavoriteLink(record)
                         }
                     }
                     .onDelete { indexSet in
@@ -527,7 +513,6 @@ struct FavoritesView: View {
 
     @ViewBuilder
     private var allFavoritesContent: some View {
-        let origin = localTagOrigin
         // The preview is above the cloud scroller, so cap its height before
         // it can push the category header out of a short landscape window.
         let previewLimit = 5
@@ -551,7 +536,7 @@ struct FavoritesView: View {
                     .padding(.bottom, 8)
 
                     ForEach(localFavorites.prefix(previewLimit), id: \.gid) { record in
-                        localFavoriteLink(record, origin: origin)
+                        localFavoriteLink(record)
                             .padding(.horizontal, 16)
                         Divider().padding(.leading, 104)
                     }
@@ -583,25 +568,16 @@ struct FavoritesView: View {
     @ViewBuilder
     private func cloudFavoritesList(slot: Int) -> some View {
         let hiddenEmpty = slot == -1 && !localFavorites.isEmpty
-        let unifiedSource: TagWorkspaceOrigin? = slot == -1 ? localTagOrigin : nil
         Group {
-            if let workspaceRoute {
-                GalleryListView(workspace: workspaceRoute.retargeted(to: .cloudFavorites(slot)),
-                                selection: externalSelection, selectedOrigin: selectedOrigin,
-                                externalQuery: searchText, embeddedFavorites: !isEmbedded,
-                                hidesEmptyState: hiddenEmpty,
-                                isSelecting: $isCloudSelecting, selectedGids: $cloudSelection,
-                                visibleGalleries: $cloudGalleries, tagOriginOverride: unifiedSource)
-            } else if let sel = externalSelection {
+            if let sel = externalSelection {
                 GalleryListView(mode: .favorites(slot: slot), selection: sel,
                                 searchKeyword: searchText.isEmpty ? nil : searchText, hidesOwnSearchBar: true,
-                                hidesEmptyState: hiddenEmpty, selectedOrigin: selectedOrigin,
-                                tagOriginOverride: unifiedSource)
+                                hidesEmptyState: hiddenEmpty, selectedOrigin: selectedOrigin)
             } else {
                 GalleryListView(mode: .favorites(slot: slot), searchKeyword: searchText.isEmpty ? nil : searchText,
                                 hidesOwnSearchBar: true, hidesEmptyState: hiddenEmpty, embeddedFavorites: true,
                                 isSelecting: $isCloudSelecting, selectedGids: $cloudSelection,
-                                visibleGalleries: $cloudGalleries, tagOriginOverride: unifiedSource)
+                                visibleGalleries: $cloudGalleries)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
@@ -611,26 +587,12 @@ struct FavoritesView: View {
         }
     }
 
-    private var localTagOrigin: TagWorkspaceOrigin {
-        .init(scope: selectedSlot == -1 ? .allFavorites : .localFavorites,
-              query: workspaceRoute?.origin.query ?? searchText,
-              candidates: localFavorites.map { $0.toGalleryInfo() })
-    }
-
     @ViewBuilder
-    private func localFavoriteLink(_ record: LocalFavoriteRecord, origin: TagWorkspaceOrigin) -> some View {
+    private func localFavoriteLink(_ record: LocalFavoriteRecord) -> some View {
         let gallery = record.toGalleryInfo()
-        let route = workspaceRoute?.retargeted(to: origin.scope, candidates: origin.candidates)
-        let filters = route?.origin.filters ?? .init()
-        let destination = WorkspaceGalleryDestination(gallery: gallery, origin: origin,
-                                                      route: route, extra: searchText, filters: filters)
-        let row = EhGalleryRow(gallery: gallery, onTagTap: workspaceNavigation.map { navigation in
-            { tag in
-                navigation.open(route?.descending(into: tag, extra: searchText, filters: filters)
-                                ?? origin.selecting(tag))
-            }
-        })
-        row.contentShape(Rectangle())
+        let destination = WorkspaceGalleryDestination(gallery: gallery)
+        EhGalleryRow(gallery: gallery)
+            .contentShape(Rectangle())
             .onTapGesture { openLocalFavorite(destination) }
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: Text("打开画廊")) { openLocalFavorite(destination) }
@@ -656,18 +618,9 @@ struct FavoritesView: View {
     private func observeLocalFavorites(_ observation: LocalObservation) async {
         isLoadingLocal = true
         do {
-            for try await snapshot in EhDatabase.shared.observeLocalFavorites(
-                query: workspaceRoute == nil ? observation.query : ""
-            ) {
+            for try await snapshot in EhDatabase.shared.observeLocalFavorites(query: observation.query) {
                 guard !Task.isCancelled, localFavoritesObservation == observation else { return }
-                if let workspaceRoute, let context = observation.detailContext {
-                    let projected = workspaceRoute.projectLocalLibrary(to: .localFavorites,
-                        records: snapshot.map { $0.toGalleryInfo() }, query: observation.query, context: context)
-                    let ids = Set(projected.map(\.gid))
-                    localFavorites = snapshot.filter { ids.contains($0.gid) }
-                } else {
-                    localFavorites = snapshot
-                }
+                localFavorites = snapshot
                 isLoadingLocal = false
             }
         } catch {

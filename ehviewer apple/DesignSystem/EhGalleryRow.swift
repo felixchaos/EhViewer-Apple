@@ -80,11 +80,6 @@ struct EhGalleryRow: View {
 
     /// 行右侧的按钮（续读、暂停/重试…）
     var accessory: AnyView? = nil
-    /// 点标签 chip 的去向。nil = chip 只是展示，不可点。
-    ///
-    /// 只有「点了能搜」的页面才传它。收藏、下载、历史三页点标签要跨 Tab
-    /// 跳到首页再搜，那是另一件事，不在这一版里。
-    var onTagTap: ((String) -> Void)? = nil
     /// 当前搜索命中的标签。这些会排到最前面并高亮——
     /// 搜某个标签时，最想确认的就是「这本是因为哪个标签被搜出来的」。
     var highlightedTags: Set<String> = []
@@ -120,35 +115,21 @@ struct EhGalleryRow: View {
         return String(tag[tag.index(after: colon)...])
     }
 
-    /// 标签 chip。可点时用 Button 包起来，并把纵向内边距撑到 6pt——
-    /// 10pt 的字加 2pt 内边距只有 14pt 高，手指按不中。
+    /// A tag chip, shown only.
     /// Android rows show no tags; a matched tag takes the detail page's tag
     /// chip (`tagBackgroundColor`, white text), the rest stay neutral.
-    @ViewBuilder
     private func tagChip(_ tag: String) -> some View {
         let hit = isHighlighted(tag)
-        let label = Text(Self.tagLabel(tag))
+        return Text(Self.tagLabel(tag))
             .font(.system(size: 10, weight: hit ? .semibold : .regular))
             .foregroundStyle(hit ? EhColor.onPrimary : EhColor.textSecondary)
             .lineLimit(1)
             .padding(.horizontal, 6)
-            .padding(.vertical, onTagTap == nil ? 2 : 6)
+            .padding(.vertical, 2)
             .background {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(hit ? EhColor.tagBackground : EhColor.controlHighlight)
             }
-
-        if let onTagTap {
-            Button {
-                Haptics.tap()
-                onTagTap(tag)
-            } label: { label }
-            // .plain 之外的样式会让 List 把整行的点击也算进来
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("gallery-row-tag-" + tag)
-        } else {
-            label
-        }
     }
 
     /// 命中搜索的标签排前面，其余保持原顺序
@@ -363,7 +344,6 @@ extension EhGalleryRow {
         coverAction: CoverAction? = nil,
         textContextMenu: AnyView? = nil,
         accessory: AnyView? = nil,
-        onTagTap: ((String) -> Void)? = nil,
         highlightedTags: Set<String> = [],
         isCompact: Bool = false
     ) {
@@ -398,7 +378,6 @@ extension EhGalleryRow {
             coverAction: coverAction,
             textContextMenu: textContextMenu,
             accessory: accessory,
-            onTagTap: onTagTap,
             highlightedTags: highlightedTags
         )
     }

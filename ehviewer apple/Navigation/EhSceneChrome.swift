@@ -14,8 +14,6 @@ struct EhSceneChrome {
     var canGoBack: Bool
     var goBack: () -> Void
     var openDrawer: () -> Void
-    /// Tags a pushed tag search is scoped to, shown on the page header's subtitle line.
-    var scopeTags: [String] = []
 }
 
 private struct EhSceneChromeKey: EnvironmentKey {

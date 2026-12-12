@@ -69,8 +69,6 @@ struct GalleryListView: View {
     #endif
     @State private var needsSiteRefresh = false
     private var workspaceRoute: TagWorkspaceRoute?
-    private var tagOriginOverride: TagWorkspaceOrigin?
-    private var workspaceExternalQuery: String?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     @State private var viewModel = GalleryListViewModel()
     @State private var showQuickSearch = false
@@ -237,35 +235,18 @@ struct GalleryListView: View {
         self.selectedOrigin = selectedOrigin
     }
 
+    /// The gallery list a tag opens (GalleryDetailScene.onTagClick → GalleryListScene, MODE_TAG).
     init(workspace route: TagWorkspaceRoute, selection: Binding<GalleryInfo?>? = nil,
          selectedOrigin: ((WorkspaceGalleryDestination) -> Void)? = nil,
          onRequestDirectRead: ((GalleryInfo) -> Void)? = nil,
-         externalQuery: String? = nil, embeddedFavorites: Bool = false,
-         hidesEmptyState: Bool = false,
-         isSelecting: Binding<Bool>? = nil, selectedGids: Binding<Set<Int64>>? = nil,
-         visibleGalleries: Binding<[GalleryInfo]>? = nil,
-         browseSource: Binding<BrowseSource>? = nil, toplistPeriod: Binding<Int>? = nil,
-         tagOriginOverride: TagWorkspaceOrigin? = nil) {
+         browseSource: Binding<BrowseSource>? = nil) {
         workspaceRoute = route
-        workspaceExternalQuery = externalQuery
-        self.embeddedFavorites = embeddedFavorites
-        self.hidesOwnSearchBar = externalQuery != nil
-        self.hidesEmptyState = hidesEmptyState
-        self.visibleGalleries = visibleGalleries
         self.browseSource = browseSource
-        self.toplistPeriod = toplistPeriod
-        self.tagOriginOverride = tagOriginOverride
-        if let isSelecting, let selectedGids { self.selectionBindings = (isSelecting, selectedGids) }
         externalSelection = selection
         self.selectedOrigin = selectedOrigin
         self.onRequestDirectRead = onRequestDirectRead
-        let filters = route.origin.filters
-        mode = route.request(extra: externalQuery ?? "", filters: filters).source
-        var advanced = AdvancedSearchState()
-        advanced.restoreListFilters(filters)
-        _advancedSearch = State(initialValue: advanced)
-        _viewModel = State(initialValue: GalleryListViewModel(initialFilters: filters, workspaceRoute: route,
-                                                           initialSearchText: externalQuery ?? ""))
+        mode = route.request(extra: "", filters: .init()).source
+        _viewModel = State(initialValue: GalleryListViewModel(workspaceRoute: route))
     }
 
     /// 收藏搜索模式
@@ -273,8 +254,7 @@ struct GalleryListView: View {
          hidesEmptyState: Bool = false, embeddedFavorites: Bool = false,
          isSelecting: Binding<Bool>? = nil,
          selectedGids: Binding<Set<Int64>>? = nil,
-         visibleGalleries: Binding<[GalleryInfo]>? = nil,
-         tagOriginOverride: TagWorkspaceOrigin? = nil) {
+         visibleGalleries: Binding<[GalleryInfo]>? = nil) {
         self.mode = mode
         self.favSearchKeyword = searchKeyword
         self.externalSelection = nil
@@ -282,7 +262,6 @@ struct GalleryListView: View {
         self.hidesEmptyState = hidesEmptyState
         self.embeddedFavorites = embeddedFavorites
         self.visibleGalleries = visibleGalleries
-        self.tagOriginOverride = tagOriginOverride
         if let isSelecting, let selectedGids {
             self.selectionBindings = (isSelecting, selectedGids)
         }
@@ -291,12 +270,10 @@ struct GalleryListView: View {
     /// 收藏搜索模式 (嵌入)
     init(mode: ListMode, selection: Binding<GalleryInfo?>, searchKeyword: String?,
          hidesOwnSearchBar: Bool = false, hidesEmptyState: Bool = false,
-         selectedOrigin: ((WorkspaceGalleryDestination) -> Void)? = nil,
-         tagOriginOverride: TagWorkspaceOrigin? = nil) {
+         selectedOrigin: ((WorkspaceGalleryDestination) -> Void)? = nil) {
         self.mode = mode
         self.externalSelection = selection
         self.selectedOrigin = selectedOrigin
-        self.tagOriginOverride = tagOriginOverride
         self.favSearchKeyword = searchKeyword
         self.hidesOwnSearchBar = hidesOwnSearchBar
         self.hidesEmptyState = hidesEmptyState
@@ -390,10 +367,6 @@ struct GalleryListView: View {
                 // 用 mode 会忽略它，首次进入收藏搜索页会加载成整个收藏夹
                 viewModel.loadGalleries(mode: effectiveMode)
             }
-        }
-        .onChange(of: workspaceExternalQuery) { _, extra in
-            guard let extra else { return }
-            viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: extra, applying: viewModel.appliedFilters))
         }
         .onChange(of: favSearchKeyword) { _, query in
             guard workspaceRoute == nil, case .favorites = mode else { return }
@@ -1071,8 +1044,7 @@ struct GalleryListView: View {
 
 
     private var searchesSubscriptions: Bool {
-        if let workspaceRoute { return workspaceRoute.origin.scope == .watched }
-        if drawerTag != nil { return false }
+        if workspaceRoute != nil || drawerTag != nil { return false }
         if let standalonePreset { return standalonePreset.initialFilters.mode == .subscription }
         if case .subscription = mode { return true }
         return initialSavedSearch?.initialFilters.mode == .subscription
@@ -1300,7 +1272,7 @@ struct GalleryListView: View {
     /// go to and random do nothing when they cannot act, as on Android.
     private var listFabItems: [EhFabItem] {
         let isToplist: Bool = { if case .toplist = mode { return true }; return false }()
-        let canGoTo = !viewModel.galleries.isEmpty && workspaceRoute?.origin.isLocal != true && !isToplist
+        let canGoTo = !viewModel.galleries.isEmpty && !isToplist
         return [
             EhFabItem(id: "tag-filter", drawable: tagFilterDrawable,
                       label: tagFilterOpen ? "关闭多标签搜索" : "开启多标签搜索") {
@@ -1380,18 +1352,16 @@ struct GalleryListView: View {
                 Self.toplistPeriodSpinner(toplistPeriod).frame(minHeight: 44)
             }
             if browseSource != nil || usesBrowseRowNavigation, !isSearchFocused {
-                if workspaceRoute?.origin.cloudSlot == nil {
-                    Button {
-                        openSearchPanel()
-                    } label: {
-                        Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("gallery-advanced-options")
+                Button {
+                    openSearchPanel()
+                } label: {
+                    Label("高级搜索", systemImage: "line.3.horizontal.decrease.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gallery-advanced-options")
                 // Tag and related lists lost their navigation bar, which held page jump.
                 // (Android keeps it in the FAB; ported with the list page.)
                 if browseSource == nil {
@@ -1404,7 +1374,7 @@ struct GalleryListView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.galleries.isEmpty || workspaceRoute?.origin.isLocal == true)
+                    .disabled(viewModel.galleries.isEmpty)
                     .accessibilityIdentifier("gallery-list-jump")
                 }
                 Button {
@@ -1520,37 +1490,8 @@ struct GalleryListView: View {
         }
     }
 
-    private var tagOrigin: TagWorkspaceOrigin {
-        if let tagOriginOverride { return tagOriginOverride }
-        if let workspaceRoute { return workspaceRoute.origin }
-        switch effectiveMode {
-        case .favorites(let slot):
-            return .init(scope: .cloudFavorites(slot), query: favSearchKeyword ?? "")
-        case .subscription:
-            return .init(scope: .watched, filters: .subscriptionSearch)
-        case .popular:
-            return .init(scope: .loadedPopular, candidates: viewModel.galleries)
-        case .toplist(let period):
-            return .init(scope: .loadedToplist, candidates: viewModel.galleries, toplistPeriod: period)
-        case .tag(let tag):
-            return .init(scope: .browse, query: GallerySearchQuery.exactTag(tag))
-        case .search(let query):
-            let filters = viewModel.appliedFilters
-            return .init(scope: filters.mode == .subscription ? .watched : .browse,
-                         query: query, filters: filters)
-        case .home:
-            return .init(scope: .browse, filters: viewModel.appliedFilters)
-        }
-    }
-
-    private var inheritedTagRoute: TagWorkspaceRoute? {
-        guard let workspaceRoute else { return nil }
-        return .init(origin: tagOrigin, tags: workspaceRoute.tags)
-    }
-
     private func galleryDestination(_ gallery: GalleryInfo) -> WorkspaceGalleryDestination {
-        .init(gallery: gallery, origin: tagOrigin, route: inheritedTagRoute,
-              extra: viewModel.searchText, filters: viewModel.appliedFilters)
+        WorkspaceGalleryDestination(gallery: gallery)
     }
 
     private func searchTag(_ tag: String) {
@@ -1564,12 +1505,10 @@ struct GalleryListView: View {
             return
         }
         guard let workspaceNavigation else { return }
-        let destination = inheritedTagRoute?.descending(into: tag, extra: viewModel.searchText,
-                                                        filters: viewModel.appliedFilters)
-            ?? tagOrigin.selecting(tag)
         isSearchFocused = false
         restoreAppliedSearchField()
-        workspaceNavigation.open(destination)
+        // The same gallery list a detail's tag opens.
+        workspaceNavigation.open(TagWorkspaceOrigin.browse.selecting(tag))
     }
 
     static func exactTagQuery(for tag: String) -> String {
@@ -1586,10 +1525,6 @@ struct GalleryListView: View {
     private func openSearchPanel() {
         guard browsePageVisible && workspaceIsActive else { return }
         isFabExpanded = false
-        if workspaceRoute?.origin.cloudSlot != nil {
-            EhToast.failure("收藏夹搜索仅支持标题和标签等关键词")
-            return
-        }
         if searchPanelDraft == nil { searchPanelDraft = searchPanelSeed }
         searchPanelShown = true
         #if os(iOS)
@@ -1777,8 +1712,7 @@ struct GalleryListView: View {
                 // Standalone destinations must be able to open the form
                 // independently of transient keyboard focus.
                 if browseSource == nil, !hidesOwnSearchBar,
-                   isPushed || isEmbedded || isRegularWidth,
-                   workspaceRoute?.origin.cloudSlot == nil {
+                   isPushed || isEmbedded || isRegularWidth {
                     Button {
                         openSearchPanel()
                     } label: {
@@ -1801,7 +1735,7 @@ struct GalleryListView: View {
                 }
                 .accessibilityLabel("跳页")
                 .accessibilityIdentifier("gallery-list-jump")
-                .disabled(viewModel.galleries.isEmpty || workspaceRoute?.origin.isLocal == true)
+                .disabled(viewModel.galleries.isEmpty)
             }
         }
     }
@@ -2538,7 +2472,6 @@ class GalleryListViewModel {
     /// Keep workspaces, queries and local rows; only clear account-owned data.
     @discardableResult
     func retireAccountRows(mode: GalleryListRequest.Source) -> Bool {
-        guard workspaceRoute?.origin.isLocal != true else { return false }
         if case .favorites = mode {
             listEpoch &+= 1
             isLoading = false
@@ -2546,11 +2479,7 @@ class GalleryListViewModel {
             hasMore = false
             nextHref = nil
             prevHref = nil
-            if let route = workspaceRoute, route.origin.scope == .allFavorites {
-                replaceLoadedGalleries(route.localList(extra: searchText, filters: currentFilters).galleries)
-            } else {
-                replaceLoadedGalleries([])
-            }
+            replaceLoadedGalleries([])
             return true
         }
         for index in loadedGalleries.indices where loadedGalleries[index].favoriteSlot >= 0 {
@@ -2704,7 +2633,7 @@ class GalleryListViewModel {
     }
 
     private enum ListWrites {
-        case replace(mergeLocalFavorites: Bool)
+        case replace
         case append
     }
 
@@ -2743,17 +2672,16 @@ class GalleryListViewModel {
 
     private func firstPagePlan(mode: GalleryListRequest.Source, clearRows: Bool) -> ListPlan {
         let descriptor = listRequestDescriptor(for: mode)
-        let key = listRequest == nil && workspaceRoute?.origin.isLocal != true
-            && workspaceRoute?.origin.scope != .allFavorites ? descriptor.cacheKey(page: 0) : nil
+        let key = listRequest == nil ? descriptor.cacheKey(page: 0) : nil
         return makePlan(url: descriptor.pageURL(0, site: AppSettings.shared.gallerySite), source: descriptor.source,
-                        writes: .replace(mergeLocalFavorites: true), cursor: .page(0),
+                        writes: .replace, cursor: .page(0),
                         clearRows: clearRows, cacheKey: key, markFavoriteSync: true)
     }
 
     @discardableResult
     private func startJump(_ url: String, source: GalleryListRequest.Source, cursor: ListCursor,
                            markFavoriteSync: Bool = true) -> Task<Void, Never> {
-        let plan = makePlan(url: url, source: source, writes: .replace(mergeLocalFavorites: false),
+        let plan = makePlan(url: url, source: source, writes: .replace,
                             cursor: cursor, clearRows: true, markFavoriteSync: markFavoriteSync)
         return Task { await execute(plan) }
     }
@@ -2777,11 +2705,10 @@ class GalleryListViewModel {
         }
         let query = searchText
         let filters = currentFilters
-        let local = workspaceRoute?.origin.isLocal == true
-        let scopedURL = !local ? workspaceRoute?.preservingScope(of: url, extra: query, filters: filters,
-                            site: AppSettings.shared.gallerySite) ?? url : url
+        let scopedURL = workspaceRoute?.preservingScope(of: url, extra: query, filters: filters,
+                                                        site: AppSettings.shared.gallerySite) ?? url
         return ListPlan(epoch: listEpoch, source: source, writes: writes, cursor: cursor, scopedURL: scopedURL,
-                        query: query, filters: filters, account: local ? nil : GalleryActionService.shared.cloudFavoriteContext,
+                        query: query, filters: filters, account: GalleryActionService.shared.cloudFavoriteContext,
                         cacheKey: cacheKey, markFavoriteSync: markFavoriteSync)
     }
 
@@ -2789,12 +2716,7 @@ class GalleryListViewModel {
         guard plan.epoch == listEpoch else { return }
         do {
             try checkListCancellation(plan)
-            let result: GalleryListResult
-            if let route = workspaceRoute, route.origin.isLocal {
-                result = route.localList(extra: plan.query, filters: plan.filters)
-            } else {
-                result = try await fetchListResponse(plan.scopedURL)
-            }
+            let result = try await fetchListResponse(plan.scopedURL)
             guard plan.epoch == listEpoch else { return }
             try checkListCancellation(plan)
             publish(result, from: plan)
@@ -2815,13 +2737,8 @@ class GalleryListViewModel {
 
     private func publish(_ result: GalleryListResult, from plan: ListPlan) {
         switch plan.writes {
-        case .replace(let mergeLocalFavorites):
-            if mergeLocalFavorites, let route = workspaceRoute, route.origin.scope == .allFavorites {
-                let local = route.localList(extra: plan.query, filters: plan.filters).galleries
-                replaceLoadedGalleries(local + result.galleries)
-            } else {
-                replaceLoadedGalleries(result.galleries)
-            }
+        case .replace:
+            replaceLoadedGalleries(result.galleries)
         case .append:
             if appendLoadedGalleries(result.galleries) == 0 && !result.galleries.isEmpty {
                 hasMore = false

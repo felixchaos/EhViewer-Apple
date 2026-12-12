@@ -1699,9 +1699,10 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(initial.exists)
     }
 
-    /// A tag on a cloud favorite's detail opens Favorites narrowed to that tag in the same
-    /// 收藏夹; a search there adds to the tag, and Back returns to the unnarrowed list.
-    @MainActor func testFavoriteChildSearchKeepsCategoryTagAndParentList() {
+    /// GalleryDetailScene.onTagClick starts a GalleryListScene for just that tag, also for a
+    /// detail opened from Favorites: the regular list with its drawer button, not Favorites.
+    /// Back returns to the detail, then to the same 收藏夹.
+    @MainActor func testFavoriteDetailTagOpensGalleryListAndReturnsToFavorites() {
         XCUIDevice.shared.orientation = .portrait
         let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
         chooseCategory(0, in: app)
@@ -1714,20 +1715,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         let tag = app.topScene.buttons["fixture first"].firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
         app.tapToPushScene(tag)
-        let child = app.topScene.staticTexts["Workspace cloud first layer"].firstMatch
-        XCTAssertTrue(child.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.topScene.staticTexts["Unexpected global workspace request"].exists)
-        XCTAssertTrue(header(app).label.hasPrefix(parentTitle + " - "), header(app).label)
-
-        app.searchList("fixture-child-query", submit: false)
-        XCTAssertTrue(child.exists, "A draft does not search.")
-        let match = app.topScene.staticTexts["Workspace child search match"].firstMatch
-        XCTAssertFalse(match.exists)
-        app.topScene.buttons["search-bar-submit"].firstMatch.tap()
-        XCTAssertTrue(match.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.topScene.staticTexts["Incorrect favorites request"].exists)
-        XCTAssertFalse(app.topScene.staticTexts["Unexpected global workspace request"].exists)
-        XCTAssertTrue(header(app).label.contains("fixture-child-query"), header(app).label)
+        // The fixture serves /tag/artist:fixture first with this gallery.
+        let result = app.topScene.staticTexts["Workspace tag gallery list"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(waitForLabel(header(app), "artist:fixture first"), header(app).label)
+        XCTAssertTrue(app.sceneDrawerButton.exists, app.debugDescription)
+        XCTAssertFalse(app.topScene.buttons["favorites-slot-0"].exists)
         app.popScene()
         XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
         app.popScene()

@@ -249,9 +249,8 @@ struct MainTabView: View {
                         #if os(macOS)
                         if let route = workspace.route {
                             if current || navigation.outgoingLayer == workspace.id {
-                                workspaceHeader(route,
-                                                depth: navigation.layers.prefix(while: { $0.id != workspace.id }).filter { $0.route != nil }.count + 1,
-                                                canGoBack: current && workspace.hasBackAction)
+                                drawerVisitHeader(route.tags.joined(separator: " "),
+                                                  canGoBack: current && workspace.hasBackAction)
                                     .accessibilityHidden(!current)
                             } else {
                                 // Match the visible header's layout to keep the
@@ -261,7 +260,7 @@ struct MainTabView: View {
                             }
                         }
                         if let destination = workspace.drawerVisit {
-                            drawerVisitHeader(destination, canGoBack: current && workspace.hasBackAction)
+                            drawerVisitHeader(destination.rawValue, canGoBack: current && workspace.hasBackAction)
                                 .accessibilityHidden(!current)
                         }
                         #endif
@@ -310,8 +309,7 @@ struct MainTabView: View {
                         isPushed: navigation.layers.first?.id != workspace.id,
                         canGoBack: current && workspace.hasBackAction,
                         goBack: popWorkspace,
-                        openDrawer: openDrawer,
-                        scopeTags: workspace.route?.tags ?? []))
+                        openDrawer: openDrawer))
                     .environment(\.ehSceneNavigation, EhSceneNavigation { page in
                         guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
                         moveScenes { navigation.push(page) }
@@ -651,7 +649,8 @@ struct MainTabView: View {
 
     #endif
 
-    private func drawerVisitHeader(_ destination: Tab, canGoBack: Bool) -> some View {
+    /// macOS's header for a pushed layer: a drawer visit or a tag's gallery list.
+    private func drawerVisitHeader(_ title: String, canGoBack: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if canGoBack {
@@ -667,7 +666,7 @@ struct MainTabView: View {
                 } else {
                     Color.clear.frame(width: 44, height: 44)
                 }
-                Text(destination.rawValue)
+                Text(title)
                     .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("drawer-visit-destination")
                 Spacer()
@@ -725,45 +724,6 @@ struct MainTabView: View {
         if reduceMotion { action() }
         else { withAnimation(.easeInOut(duration: 0.28), action) }
     }
-
-    private func workspaceHeader(_ route: TagWorkspaceRoute, depth: Int, canGoBack: Bool) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if canGoBack {
-                    Button(action: popWorkspace) {
-                        Image(systemName: "chevron.backward")
-                            .font(.headline)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回上一工作区")
-                    .accessibilityIdentifier("workspace-back")
-                } else {
-                    // An inactive shell or one displaying an inner detail
-                    // must not advertise a second, non-actionable AX Back.
-                    Color.clear.frame(width: 44, height: 44)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(route.title).font(.subheadline.weight(.semibold))
-                    Text(route.tags.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("workspace-tags")
-                }
-                Spacer(minLength: 8)
-                Text("\(depth + 1)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("工作区第 \(depth + 1) 层")
-                    .accessibilityIdentifier("workspace-depth")
-            }
-            .padding(.trailing, 16)
-            Divider()
-        }
-        .background(EhColor.windowBackground)
-    }
 }
 
 private struct MainTabWorkspace: View {
@@ -807,7 +767,7 @@ private struct MainTabWorkspace: View {
         selectedGalleries[selectedTab] = gallery
         #else
         // A copied gallery link opens as a detail scene, like any other detail.
-        sceneNavigation?.openGallery(WorkspaceGalleryDestination(gallery: gallery, origin: .browse))
+        sceneNavigation?.openGallery(WorkspaceGalleryDestination(gallery: gallery))
         #endif
     }
 
@@ -915,15 +875,7 @@ private struct MainTabWorkspace: View {
         let selection = Binding<GalleryInfo?>(get: { selectedGalleries[tab] }, set: { selectedGalleries[tab] = $0 })
         let selectOrigin: (WorkspaceGalleryDestination) -> Void = { selectedGalleryOrigins[tab] = $0 }
         if let route = workspace.route, workspace.entryTab == tab {
-            if tab == .favorites {
-                FavoritesView(workspaceRoute: route, selection: selection, selectedOrigin: selectOrigin)
-            } else if tab == .history {
-                HistoryView(workspaceRoute: route)
-            } else if tab == .downloads {
-                DownloadsView(workspaceRoute: route)
-            } else {
-                GalleryListView(workspace: route, selection: selection, selectedOrigin: selectOrigin)
-            }
+            GalleryListView(workspace: route, selection: selection, selectedOrigin: selectOrigin)
         } else {
         switch tab {
         case .home:
@@ -958,20 +910,12 @@ private struct MainTabWorkspace: View {
     @ViewBuilder
     private func tabContent(_ tab: Tab) -> some View {
         if let route = workspace.route, workspace.entryTab == tab {
-            if tab == .favorites {
-                FavoritesView(workspaceRoute: route)
-            } else if tab == .history {
-                HistoryView(workspaceRoute: route)
-            } else if tab == .downloads {
-                DownloadsView(workspaceRoute: route)
-            } else {
-                #if os(iOS)
-                BrowseHomeView(route: $workspace.navigation.browse, workspaceRoute: route,
-                               onRequestDirectRead: onRequestDirectRead)
-                #else
-                BrowseHomeView(route: $workspace.navigation.browse, workspaceRoute: route)
-                #endif
-            }
+            #if os(iOS)
+            BrowseHomeView(route: $workspace.navigation.browse, workspaceRoute: route,
+                           onRequestDirectRead: onRequestDirectRead)
+            #else
+            BrowseHomeView(route: $workspace.navigation.browse, workspaceRoute: route)
+            #endif
         } else {
         switch tab {
         case .home:

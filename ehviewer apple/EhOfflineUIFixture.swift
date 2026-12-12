@@ -534,10 +534,8 @@ enum EhOfflineUIFixture {
         return 900020000000 + offset * 10
     }
 
-    private static let downloadWorkspaceFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_WORKSPACES"] == "1"
-
     static var downloadSearchIDs: Set<Int64>? {
-        downloadSearchBase.map { base in Set((0..<(downloadWorkspaceFixture ? 6 : 5)).map { base + Int64($0) }) }
+        downloadSearchBase.map { base in Set((0..<5).map { base + Int64($0) }) }
     }
 
     private static let orphanedDownloadLabel = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_ORPHAN"]
@@ -545,16 +543,13 @@ enum EhOfflineUIFixture {
     private static func seedDownloadSearch() async -> Bool {
         guard let base = downloadSearchBase else { return false }
         let manager = AppDownloadRuntime.manager
-        var values: [(String, String?, [String])] = [
+        let values: [(String, String?, [String])] = [
             ("Crown Match", nil, ["character:ice crown", "language:english"]),
             ("Crown Wrong Namespace", nil, ["artist:ice crown", "language:english"]),
             ("Crown Missing Language", nil, ["character:ice crown", "language:french"]),
             ("Crown Other Label", nil, ["character:ice crown", "language:english"]),
             ("Exact Title", "Joined", ["character:solar wing"])
         ]
-        if downloadWorkspaceFixture {
-            values.append(("Crown Second Match", nil, ["character:ice crown", "language:english"]))
-        }
         let data = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 24)).image { ctx in
             UIColor.blue.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 24))
@@ -567,7 +562,7 @@ enum EhOfflineUIFixture {
         for (index, value) in values.enumerated() {
             let gid = base + Int64(index)
             let gallery = GalleryInfo(gid: gid, token: "fixture", title: value.0, titleJpn: value.1, pages: 1,
-                                      simpleTags: index == 0 && !downloadWorkspaceFixture ? nil : value.2)
+                                      simpleTags: index == 0 ? nil : value.2)
             if index == 0 {
                 try? EhDatabase.shared.saveGalleryTags(gid: gid, groups: [
                     .init(groupName: "character", tags: ["ice crown"]),
@@ -1785,49 +1780,23 @@ enum EhOfflineUIFixture {
                 nextHref: isAppend ? nil : "\(page.scheme ?? "https")://\(page.host ?? "e-hentai.org")/?next=waterfall")
         }
         if workspaceFixture, let components = URLComponents(string: url) {
-            let items = components.queryItems ?? []
-            func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-            let first = "artist:\"fixture first$\""
-            let second = "group:\"fixture second$\""
             if components.path == "/favorites.php" {
-                guard value("favcat") == "0" else { return GalleryListResult() }
+                guard components.queryItems?.first(where: { $0.name == "favcat" })?.value == "0" else {
+                    return GalleryListResult()
+                }
                 if favoriteConflictEnabled {
                     return GalleryListResult(galleries: [retainedFavorite, cleanFavorite])
-                }
-                if let term = value("f_search") {
-                    guard value("st") == "on", term.contains(first) else {
-                        return GalleryListResult(galleries: [.init(title: "Incorrect favorites request")])
-                    }
-                    if term.contains(second) {
-                        return GalleryListResult(galleries: [
-                            .init(gid: workspaceCloudGid + 10, token: "fixture", title: "Workspace narrowed both tags")
-                        ])
-                    }
-                    if term.contains("fixture-child-query") {
-                        return GalleryListResult(galleries: [
-                            .init(gid: workspaceCloudGid + 11, token: "fixture", title: "Workspace child search match")
-                        ])
-                    }
-                    if value("next") == "fixture-scope" {
-                        return GalleryListResult(galleries: [
-                            .init(gid: workspaceCloudGid + 2, token: "fixture",
-                                  title: "Workspace retained cursor", simpleTags: [workspaceB])
-                        ])
-                    }
-                    // Intentionally omit slot and tag values from the supplied
-                    // cursor. The workspace must reattach them before use.
-                    return GalleryListResult(galleries: [
-                        .init(gid: workspaceCloudGid + 1, token: "fixture",
-                              title: "Workspace cloud first layer", simpleTags: [workspaceB])
-                    ], pages: -1, nextHref: "https://e-hentai.org/favorites.php?next=fixture-scope")
                 }
                 return GalleryListResult(galleries: [
                     .init(gid: workspaceCloudGid, token: "fixture",
                           title: "Workspace cloud origin", simpleTags: [workspaceA, workspaceB], favoriteSlot: 0)
                 ])
             }
-            if value("f_search")?.contains(first) == true {
-                return GalleryListResult(galleries: [.init(title: "Unexpected global workspace request")])
+            // A tag on the favorite's detail opens the regular gallery list for that tag.
+            if components.path == "/tag/\(workspaceA)" {
+                return GalleryListResult(galleries: [
+                    .init(gid: workspaceCloudGid + 1, token: "fixture", title: "Workspace tag gallery list")
+                ])
             }
         }
         if url.contains("favorites.php") {

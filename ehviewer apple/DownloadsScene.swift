@@ -42,19 +42,17 @@ struct DownloadsScene: View {
     @State private var removesImageFiles = true
     @State private var isLabelManagerSheetPresented = false
 
-    init(workspaceRoute: TagWorkspaceRoute?, persistsPreferences: Bool,
-         notification: DownloadNotificationDestination?) {
-        _model = State(initialValue: DownloadsSceneModel(workspaceRoute: workspaceRoute,
-                                                         persistsPreferences: persistsPreferences,
+    init(persistsPreferences: Bool, notification: DownloadNotificationDestination?) {
+        _model = State(initialValue: DownloadsSceneModel(persistsPreferences: persistsPreferences,
                                                          notification: notification))
     }
 
     private var observesQueue: Bool { workspaceIsActive && scenePhase == .active }
 
-    /// The drawer opens only on a page that may change its label and is not busy
+    /// The drawer opens only on a page that is not busy
     /// (selection, a fast-scroll drag: DownloadsScene.onStartDragHandler).
     private var canOpenLabelDrawer: Bool {
-        workspaceIsActive && model.canChangeLabel && !model.isSelecting && fastScrollCaptures.isEmpty
+        workspaceIsActive && !model.isSelecting && fastScrollCaptures.isEmpty
     }
 
     var body: some View {

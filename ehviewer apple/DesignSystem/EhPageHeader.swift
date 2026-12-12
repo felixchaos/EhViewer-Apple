@@ -26,13 +26,6 @@ struct EhPageHeader<Trailing: View>: View {
     @Environment(\.ehSceneChrome) private var sceneChrome
     #endif
 
-    private var scopeTags: [String] {
-        #if os(iOS)
-        sceneChrome?.scopeTags ?? []
-        #else
-        []
-        #endif
-    }
 
     private var hasSceneNavigation: Bool {
         #if os(iOS)
@@ -56,18 +49,11 @@ struct EhPageHeader<Trailing: View>: View {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("scene-title")
-                if !scopeTags.isEmpty || subtitle != nil {
-                    HStack(spacing: 6) {
-                        // A pushed tag search names its scope here, in the page's one header.
-                        if !scopeTags.isEmpty {
-                            Text(scopeTags.joined(separator: " · "))
-                                .accessibilityIdentifier("workspace-tags")
-                        }
-                        if let subtitle { Text(subtitle) }
-                    }
-                    .font(EhFont.footnote)
-                    .foregroundStyle(EhColor.onToolbar.opacity(0.7))
-                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(EhFont.footnote)
+                        .foregroundStyle(EhColor.onToolbar.opacity(0.7))
+                        .lineLimit(1)
                 }
             }
             // The title starts 72dp from the edge, 16dp after the 56dp navigation button.

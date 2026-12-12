@@ -157,18 +157,9 @@ final class WorkspaceLayer: Identifiable {
         #else
         var initialNavigation = MainTabNavigation(launchPage: launchPage)
         #endif
-        if let route {
-            let initial: MainTab
-            switch route.origin.scope {
-            case .cloudFavorites, .localFavorites, .allFavorites: initial = .favorites
-            case .history: initial = .history
-            case .downloads: initial = .downloads
-            case .watched: initial = .subscription
-            case .loadedPopular: initial = .popular
-            case .loadedToplist: initial = .toplist
-            case .browse: initial = .home
-            }
-            initialNavigation.select(initial)
+        if route != nil {
+            // A tag opens a gallery list (GalleryDetailScene.onTagClick → GalleryListScene).
+            initialNavigation.select(.home)
             entryTab = initialNavigation.selection
         } else {
             if let destination = rootDestination ?? drawerVisit {

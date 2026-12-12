@@ -71,19 +71,12 @@ extension EnvironmentValues {
     }
 }
 
-/// Carries provenance from a row into its detail without making it depend on
-/// a different tab's current selection or on a globally published query.
+/// The detail a row opens.
 struct WorkspaceGalleryDestination: Hashable {
     let gallery: GalleryInfo
-    let origin: TagWorkspaceOrigin
-    var route: TagWorkspaceRoute? = nil
-    var extra: String = ""
-    var filters = GalleryListRequest.Filters()
 
     @MainActor func view() -> some View {
-        GalleryDetailView(gallery: gallery, tagOrigin: origin, tagRoute: route,
-                          tagExtra: extra, tagFilters: filters)
-            .id(gallery.gid)
+        GalleryDetailView(gallery: gallery).id(gallery.gid)
     }
 }
 
@@ -136,10 +129,6 @@ nonisolated enum GallerySimilarity {
 
 struct GalleryDetailView: View {
     let gallery: GalleryInfo
-    var tagOrigin: TagWorkspaceOrigin = .browse
-    var tagRoute: TagWorkspaceRoute? = nil
-    var tagExtra: String = ""
-    var tagFilters = GalleryListRequest.Filters()
 
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
@@ -611,8 +600,7 @@ struct GalleryDetailView: View {
     }
 
     private func galleryDestination(_ target: GalleryInfo) -> WorkspaceGalleryDestination {
-        WorkspaceGalleryDestination(gallery: target, origin: tagOrigin,
-                                    route: tagRoute, extra: tagExtra, filters: tagFilters)
+        WorkspaceGalleryDestination(gallery: target)
     }
 
     @ViewBuilder
@@ -876,21 +864,10 @@ struct GalleryDetailView: View {
 
     private func openTag(_ fullTag: String) {
         if let workspaceNavigation {
-            let scope = detailScope
-            guard workspaceIsActive, vm.hasCurrentDetail(scope) else { return }
-            let library = tagRoute?.origin.scope ?? tagOrigin.scope
-            if library == .history || library == .downloads {
-                // GalleryDetailScene.onTagClick always starts a GalleryListScene for the tag:
-                // History and Downloads are Toolbar scenes with no tag search of their own.
-                workspaceNavigation.open(TagWorkspaceOrigin.browse.selecting(fullTag))
-            } else if let route = tagRoute {
-                let source = route.origin.withGallery(gallery, tagGroups: vm.tags, context: scope.session)
-                let resolved = TagWorkspaceRoute(origin: source, tags: route.tags)
-                workspaceNavigation.open(resolved.descending(into: fullTag, extra: tagExtra, filters: tagFilters))
-            } else {
-                let source = tagOrigin.withGallery(gallery, tagGroups: vm.tags, context: scope.session)
-                workspaceNavigation.open(source.selecting(fullTag))
-            }
+            guard workspaceIsActive, vm.hasCurrentDetail(detailScope) else { return }
+            // GalleryDetailScene.onTagClick always starts a GalleryListScene for the tag
+            // (MODE_TAG), whichever scene the detail was opened from.
+            workspaceNavigation.open(TagWorkspaceOrigin.browse.selecting(fullTag))
         } else if let tagNavigationAction {
             tagNavigationAction.navigate(fullTag)
         } else {
