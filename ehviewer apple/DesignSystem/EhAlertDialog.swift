@@ -1,0 +1,310 @@
+//
+//  EhAlertDialog.swift
+//  ehviewer apple
+//
+//  Android's AlertDialog, the app's one dialog (AlertDialog.Builder, EditTextDialogBuilder,
+//  setItems / setSingleChoiceItems, ProgressDialog): a 2dp card on `colorBackgroundFloating`
+//  358dp wide on a phone, 24dp paddings, a 20sp title, a 16sp message in `textColorPrimary`,
+//  upper-case `colorPrimary` buttons at the end, over the whole window dimmed to 60 % black
+//  (shots android/light 24, 30, 32, 40, 41). A tap outside cancels it, as Android's
+//  `setCanceledOnTouchOutside` default does. Shown in the window layer (EhWindowOverlay):
+//  by a view's state with `ehWindowOverlay(isPresented:)`, or with `EhDialogPresenter`.
+//
+
+import SwiftUI
+
+/// One of the dialog's buttons, laid out at the end with the positive one last.
+struct EhDialogButton {
+    let title: String
+    var identifier: String?
+    var isEnabled = true
+    /// A presented dialog closes before the action, unless the action validates first.
+    var dismisses = true
+    let action: () -> Void
+
+    init(_ title: String, identifier: String? = nil, isEnabled: Bool = true, dismisses: Bool = true,
+         action: @escaping () -> Void = {}) {
+        self.title = title
+        self.identifier = identifier
+        self.isEnabled = isEnabled
+        self.dismisses = dismisses
+        self.action = action
+    }
+}
+
+enum EhDialogMetrics {
+    /// The dialog leaves 27dp on each side of a 411dp phone (358dp wide), and is at most 560dp.
+    static let sideMargin: CGFloat = 27
+    static let maxWidth: CGFloat = 560
+    /// `abc_dialog_padding_material`.
+    static let padding: CGFloat = 24
+    static let titleSize: CGFloat = 20
+    static let messageSize: CGFloat = 16
+    /// A list row (`listPreferredItemHeightSmall`).
+    static let rowHeight: CGFloat = 48
+    /// `backgroundDimAmount`: white reads #666666 behind the Android dialogs.
+    static let dim = 0.6
+}
+
+struct EhAlertDialog<Content: View>: View {
+    var title: String? = nil
+    var identifier: String? = nil
+    var buttons: [EhDialogButton] = []
+    /// TaskPreference's progress dialog is `setCancelable(false)`.
+    var cancelable = true
+    /// A tap outside or the escape action, after a presented dialog is dismissed.
+    var onCancel: () -> Void = {}
+    @ViewBuilder let content: () -> Content
+    @Environment(\.ehDialogDismiss) private var dismiss
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color.black.opacity(EhDialogMetrics.dim)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: cancel)
+                    .accessibilityHidden(true)
+                card
+                    .frame(width: min(EhDialogMetrics.maxWidth,
+                                      geometry.size.width - 2 * EhDialogMetrics.sideMargin))
+                    .frame(maxHeight: geometry.size.height - 48)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .transition(.opacity)
+    }
+
+    private func cancel() {
+        guard cancelable else { return }
+        dismiss?()
+        onCancel()
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                Text(title)
+                    .font(.system(size: EhDialogMetrics.titleSize, weight: .medium))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, EhDialogMetrics.padding)
+                    .padding(.top, 20)
+                    .padding(.bottom, 14)
+            }
+            content()
+            if buttons.isEmpty {
+                // A list without buttons ends 8dp under its last row (shot 30).
+                Spacer().frame(height: 8)
+            } else {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    ForEach(buttons.indices, id: \.self) { index in
+                        button(buttons[index])
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The elevation shadow belongs to the card, not to every text on it.
+        .background {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(EhColor.windowBackground)
+                .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityIdentifier(identifier ?? "")
+        .accessibilityAction(.escape, cancel)
+    }
+
+    private func button(_ button: EhDialogButton) -> some View {
+        Button {
+            if button.dismisses { dismiss?() }
+            button.action()
+        } label: {
+            // Widget.AppCompat.Button.ButtonBar.AlertDialog: 14sp medium, all caps.
+            Text(button.title.uppercased())
+                .font(.system(size: 14, weight: .medium))
+                .tracking(1.25)
+                .foregroundStyle(EhColor.primary)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 64, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!button.isEnabled)
+        .opacity(button.isEnabled ? 1 : 0.4)
+        .accessibilityLabel(button.title)
+        .accessibilityIdentifier(button.identifier ?? "")
+    }
+}
+
+/// AlertDialog.setMessage: the message under the title (or alone, as 清除所有阅读历史？ is).
+struct EhMessageDialog: View {
+    var title: String? = nil
+    let message: String
+    var identifier: String? = nil
+    let buttons: [EhDialogButton]
+    var onCancel: () -> Void = {}
+
+    var body: some View {
+        EhAlertDialog(title: title, identifier: identifier, buttons: buttons, onCancel: onCancel) {
+            ScrollView {
+                Text(message)
+                    .font(.system(size: EhDialogMetrics.messageSize))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, EhDialogMetrics.padding)
+                    .padding(.top, title == nil ? EhDialogMetrics.padding : 0)
+                    .padding(.bottom, 8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// AlertDialog.setItems / setSingleChoiceItems: one 48dp row per item; a tap picks it and
+/// closes. `checked` draws the radio buttons of a single-choice list (ListPreference adds 取消).
+struct EhListDialog: View {
+    let title: String?
+    let items: [String]
+    var checked: Int? = nil
+    var identifier: String? = nil
+    var buttons: [EhDialogButton] = []
+    let onSelect: (Int) -> Void
+    var onCancel: () -> Void = {}
+    @Environment(\.ehDialogDismiss) private var dismiss
+
+    var body: some View {
+        EhAlertDialog(title: title, identifier: identifier, buttons: buttons, onCancel: onCancel) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(items.indices, id: \.self) { index in row(index) }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: EhDialogMetrics.rowHeight * 8)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func row(_ index: Int) -> some View {
+        Button {
+            dismiss?()
+            onSelect(index)
+        } label: {
+            // select_dialog_singlechoice_material: the radio 26dp in, the text 27dp after it.
+            HStack(spacing: 27) {
+                if let checked {
+                    EhRadioMark(isOn: index == checked)
+                }
+                Text(items[index])
+                    .font(.system(size: EhDialogMetrics.messageSize))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, checked == nil ? EhDialogMetrics.padding : 26)
+            .padding(.trailing, EhDialogMetrics.padding)
+            .frame(minHeight: EhDialogMetrics.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(items[index])
+        .accessibilityAddTraits(index == checked ? .isSelected : [])
+        .accessibilityIdentifier(identifier.map { "\($0)-item-\(index)" } ?? "")
+    }
+}
+
+/// EditTextDialogBuilder: the title, a filled text field with its hint and error, then the
+/// buttons. Android keeps the dialog open to show a validation error under the field.
+struct EhTextFieldDialog: View {
+    let title: String
+    @Binding var text: String
+    let hint: String
+    var error: String? = nil
+    #if os(iOS)
+    var keyboard: UIKeyboardType = .default
+    #endif
+    let identifier: String
+    var fieldIdentifier: String
+    let buttons: [EhDialogButton]
+    var onCancel: () -> Void = {}
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        EhAlertDialog(title: title, identifier: identifier, buttons: buttons, onCancel: onCancel) {
+            VStack(alignment: .leading, spacing: 4) {
+                // Widget.MaterialComponents.TextInputLayout.FilledBox: a tinted box with an underline.
+                TextField(hint, text: $text)
+                    .font(.system(size: EhDialogMetrics.messageSize))
+                    .foregroundStyle(EhColor.textPrimary)
+                    #if os(iOS)
+                    .keyboardType(keyboard)
+                    #endif
+                    .focused($focused)
+                    .padding(.horizontal, 16)
+                    .frame(height: 56)
+                    .background(EhColor.controlHighlight.opacity(0.6))
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(focused ? EhColor.primary : EhColor.textSecondary)
+                            .frame(height: focused ? 2 : 1)
+                    }
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
+                    .accessibilityIdentifier(fieldIdentifier)
+                if let error {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(EhColor.danger)
+                        .padding(.horizontal, 16)
+                        .accessibilityIdentifier("\(identifier)-error")
+                }
+            }
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.bottom, 12)
+        }
+        .onAppear { focused = true }
+    }
+}
+
+/// `TaskPreference`'s progress dialog: not cancelable, a spinner and 请稍候.
+struct EhProgressDialog: View {
+    var body: some View {
+        EhAlertDialog(cancelable: false) {
+            HStack(spacing: 24) {
+                ProgressView()
+                Text("请稍候")
+                    .font(.system(size: EhDialogMetrics.messageSize))
+                    .foregroundStyle(EhColor.textPrimary)
+            }
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.top, EhDialogMetrics.padding)
+            .padding(.bottom, 16)
+        }
+    }
+}
+
+/// An AppCompat RadioButton: a 20dp ring, `colorControlActivated` with a dot when on.
+struct EhRadioMark: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(isOn ? EhColor.accent : EhColor.textSecondary, lineWidth: 2)
+            if isOn {
+                Circle().fill(EhColor.accent).frame(width: 10, height: 10)
+            }
+        }
+        .frame(width: 20, height: 20)
+        .accessibilityHidden(true)
+    }
+}

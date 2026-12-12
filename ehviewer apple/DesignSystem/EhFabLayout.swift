@@ -184,7 +184,7 @@ struct EhFabLayout: View {
         case .symbol(let name):
             Image(systemName: name).font(.system(size: 17, weight: .medium))
         case .drawable(let name):
-            Image(name).resizable().frame(width: 24, height: 24)
+            EhDrawableIcon(name)
         }
     }
 

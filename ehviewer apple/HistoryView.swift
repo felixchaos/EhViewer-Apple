@@ -108,15 +108,13 @@ extension HistoryView {
         return VStack(spacing: 0) {
             // A Toolbar titled 历史 with one action, 全部清除 (menu/scene_history.xml).
             EhPageHeader(title: "历史") {
-                Button { isConfirmingClear = true } label: {
-                    Image(systemName: "clear")
-                }
+                Button { isConfirmingClear = true } label: { EhDrawableIcon("v_clear_all_dark_x24") }
                 .accessibilityLabel("全部清除")
                 .accessibilityIdentifier("history-clear-all")
                 .disabled(!workspaceIsActive)
             }
             if records.isEmpty {
-                EhContentTip(symbol: "clock.arrow.circlepath", text: "这里是阅读历史")
+                EhTip(drawable: "big_history", text: "这里是阅读历史", drawablePadding: 16)
             } else {
                 historyGrid(records)
             }
@@ -125,20 +123,29 @@ extension HistoryView {
         .ehCompactHeader()
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
         .ehGalleryDestination(item: $openedGallery)
-        // showClearAllDialog: a message and one 全部清除 button; iOS adds 取消 as the way out.
-        .alert("清除所有阅读历史？", isPresented: $isConfirmingClear) {
-            Button("取消", role: .cancel) {}
-            Button("全部清除", role: .destructive) { vm.clear(.all) }
-        }
-        // onItemLongClick: a list titled with the gallery, 下载 / 收藏.
-        .confirmationDialog(
-            Text(pressedRecord.map { $0.toGalleryInfo().suitableTitle(preferJpn: AppSettings.shared.showJpnTitle) } ?? ""),
-            isPresented: Binding(get: { pressedRecord != nil }, set: { if !$0 { pressedRecord = nil } }),
-            titleVisibility: .visible, presenting: pressedRecord
-        ) { record in
+        .ehWindowOverlay(isPresented: isConfirmingClear || pressedRecord != nil) { dialog }
+    }
+
+    @ViewBuilder
+    private var dialog: some View {
+        if isConfirmingClear {
+            // showClearAllDialog: a message and one 全部清除 button; a tap outside cancels.
+            EhMessageDialog(message: "清除所有阅读历史？", identifier: "history-clear-dialog",
+                            buttons: [EhDialogButton("全部清除", identifier: "history-clear-confirm") {
+                                isConfirmingClear = false
+                                vm.clear(.all)
+                            }],
+                            onCancel: { isConfirmingClear = false })
+        } else if let record = pressedRecord {
+            // onItemLongClick: a list titled with the gallery, 下载 / 收藏.
             let gallery = record.toGalleryInfo()
-            Button("下载") { download(gallery) }
-            Button("收藏") { favorite(gallery) }
+            EhListDialog(title: gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle),
+                         items: ["下载", "收藏"], identifier: "history-item-dialog",
+                         onSelect: { index in
+                             pressedRecord = nil
+                             if index == 0 { download(gallery) } else { favorite(gallery) }
+                         },
+                         onCancel: { pressedRecord = nil })
         }
     }
 

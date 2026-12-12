@@ -22,7 +22,7 @@ struct SettingsAdvancedPage: View {
     @State private var showsBackupImporter = false
     @State private var backupImportMessage: String?
     @State private var proxySummary = SettingsViewModel.proxySummary
-    @Environment(\.ehPreferenceDialogs) private var dialogs
+    @Environment(\.ehDialogs) private var dialogs
     @Environment(\.openURL) private var openURL
     private var readerCache: ReaderCacheMaintenance { .shared }
     #if os(iOS)
@@ -117,7 +117,7 @@ struct SettingsAdvancedPage: View {
     private var network: some View {
         // `appliedProxy` is not observable: the page re-reads it when the dialog applies one.
         EhPreference(title: "代理", summary: proxySummary, identifier: "settings-proxy") {
-            dialogs?.present(AnyView(SettingsProxyDialog { proxySummary = SettingsViewModel.proxySummary }))
+            dialogs?.present(SettingsProxyDialog { proxySummary = SettingsViewModel.proxySummary })
         }
         .ehPreferenceDivider()
         EhSwitchPreference(title: "内置e-hentai hosts.txt", summary: "应用提供的主机到IP的映射\n可被自定义 hosts.txt 覆盖",
@@ -246,12 +246,12 @@ private struct SettingsProxyDialog: View {
     @State private var portError: String?
     @State private var applyError: String?
     @State private var isApplying = false
-    @Environment(\.ehPreferenceDialogs) private var dialogs
+    @Environment(\.ehDialogs) private var dialogs
 
     private let types = [("系统代理", 0), ("HTTP", 1)]
 
     var body: some View {
-        EhDialogCard(title: "代理", buttons: [
+        EhAlertDialog(title: "代理", buttons: [
             EhDialogButton("取消", identifier: "settings-proxy-cancel"),
             EhDialogButton("确定", identifier: "settings-proxy-ok", dismisses: false) { apply() },
         ]) {

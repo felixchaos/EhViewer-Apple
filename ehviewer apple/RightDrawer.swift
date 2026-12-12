@@ -228,11 +228,14 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                 .frame(maxHeight: .infinity, alignment: .top)
                 // EhDrawerView: a flat `windowBackground` panel; the status bar stays
                 // `colorPrimaryDark` above it.
-                .background(EhColor.windowBackground)
+                // The elevation shadow belongs to the panel, not to every row's text.
+                .background {
+                    EhColor.windowBackground
+                        .shadow(color: .black.opacity(fraction > 1.0 / 6 ? 0.15 : 0), radius: 8, x: -3)
+                }
                 #if os(iOS)
                 .overlay(alignment: .top) { EhStatusBarStrip() }
                 #endif
-                .shadow(color: .black.opacity(fraction > 1.0 / 6 ? 0.15 : 0), radius: 8, x: -3)
                 .overlay(alignment: .leading) {
                     if isOpen { dragTarget(.drawerLip).frame(width: 12) }
                 }

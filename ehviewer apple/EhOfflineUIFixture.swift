@@ -351,6 +351,7 @@ enum EhOfflineUIFixture {
 
     static func galleryRefreshResponse(gid: Int64, forceReload: Bool) async throws -> GalleryDetail? {
         guard enabled else { return nil }
+        if let gallery = fastLibraryGallery(gid: gid) { return .init(info: gallery) }
         guard galleryInfoMode?.hasPrefix("refresh-") == true, gid == galleryInfoChild.gid, forceReload else {
             throw GalleryRefreshFixtureError.rejected
         }
@@ -704,6 +705,20 @@ enum EhOfflineUIFixture {
               category: .manga, pages: 3)
     }
 
+    /// The detail "network" answers for the fast-library galleries. Seeding them into the detail
+    /// cache instead overfilled it (72 details, room for 50): evicted ones failed to load.
+    private static func fastLibraryGallery(gid: Int64) -> GalleryInfo? {
+        guard fastLibraryFixture else { return nil }
+        for (source, base) in [("History", Int64(900010020000)), ("Local Favorite", 900010021000),
+                               ("Cloud Favorite", 900010022000)] {
+            let index = gid - base
+            if (0..<Int64(fastLibraryCount)).contains(index) {
+                return fastLibraryGallery(index: Int(index), source: source, base: base)
+            }
+        }
+        return nil
+    }
+
     private static let historyTagFixtureEnabled =
         ProcessInfo.processInfo.environment["EH_FIXTURE_HISTORY_TAG"] == "1"
     private static let historyTag = "route fixture"
@@ -774,6 +789,11 @@ enum EhOfflineUIFixture {
                 UserDefaults.standard.removeObject(forKey: key)
             }
             UserDefaults.standard.set(token, forKey: "eh_fixture_reader_defaults_token")
+        }
+        // The library's first-run coach marks block every touch; only tests that ask see them.
+        let showsGuides = ProcessInfo.processInfo.environment["EH_FIXTURE_LIBRARY_GUIDES"] == "1"
+        for key in EhLibraryGuide.allCases.map(\.rawValue) {
+            UserDefaults.standard.set(showsGuides, forKey: key)
         }
         seedStartupSite()
         seedGalleryFilterFlow()
@@ -973,10 +993,6 @@ enum EhOfflineUIFixture {
                     try? EhDatabase.shared.insertLocalFavorite(.init(gid: local.gid, token: local.token,
                                                                       title: local.bestTitle, pages: local.pages,
                                                                       date: date))
-                    let remote = fastLibraryGallery(index: index, source: "Cloud Favorite", base: 900010022000)
-                    for gallery in [history, local, remote] {
-                        GalleryCache.shared.putDetail(.init(info: gallery))
-                    }
                 } else {
                     try? EhDatabase.shared.deleteHistory(gid: history.gid)
                     try? EhDatabase.shared.deleteLocalFavorite(gid: local.gid)

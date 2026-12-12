@@ -68,7 +68,7 @@ struct SettingsView: View {
         if isPushed {
             SettingsHeaders(onClose: { dismiss() })
                 .ehSettingsDestinations()
-                .ehPreferenceDialogHost()
+                .ehWindowOverlayHost()
         } else {
             stack
         }
@@ -79,7 +79,7 @@ struct SettingsView: View {
             SettingsHeaders(onClose: onClose)
                 .ehSettingsDestinations()
         }
-        .ehPreferenceDialogHost()
+        .ehWindowOverlayHost()
         .background(EhColor.windowBackground.ignoresSafeArea())
         #if os(iOS)
         .accessibilityAction(.escape) {
@@ -99,10 +99,8 @@ private struct SettingsHeaders: View {
                 ForEach(Array(SettingsPage.allCases.enumerated()), id: \.element) { index, page in
                     NavigationLink(value: SettingsRoute.page(page)) {
                         HStack(spacing: 0) {
-                            Image(page.icon)
-                                .renderingMode(.template)
+                            EhDrawableIcon(page.icon)
                                 .foregroundStyle(EhColor.drawableThemePrimary)
-                                .frame(width: 24, height: 24)
                                 .padding(.leading, EhPreferenceMetrics.inset)
                                 .frame(width: EhPreferenceMetrics.headerTitleInset, alignment: .leading)
                             // TextAppearance.AppCompat.Medium: 18, textColorPrimary.
@@ -143,7 +141,7 @@ struct SettingsPageScreen: View {
                 }
             }
         }
-        .ehPreferenceDialogHost()
+        .ehWindowOverlayHost()
     }
 }
 

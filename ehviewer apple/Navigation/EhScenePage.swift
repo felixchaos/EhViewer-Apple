@@ -53,12 +53,15 @@ extension View {
     /// A sheet is its own surface with its own `NavigationStack`: what it pushes stays in the
     /// sheet, on its stack. Without this the sheet inherits the shell's scene environment and
     /// a page inside it would open scenes behind the sheet or draw scene headers.
+    ///
+    /// A sheet is a window of its own, so its dialogs dim the sheet, not the shell behind it.
     func ehSheetSurface() -> some View {
         #if os(iOS)
         environment(\.ehSceneNavigation, nil)
             .environment(\.ehSceneChrome, nil)
+            .ehWindowOverlayHost(replacing: true)
         #else
-        self
+        ehWindowOverlayHost(replacing: true)
         #endif
     }
 

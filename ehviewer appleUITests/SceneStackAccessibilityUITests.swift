@@ -36,7 +36,10 @@ final class SceneStackAccessibilityUITests: XCTestCase {
         tag.tap()
         XCTAssertTrue(top.staticTexts["workspace-tags"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(top.buttons["gallery-detail-read"].exists, app.debugDescription)
-        XCTAssertEqual(top.buttons.matching(identifier: "scene-drawer").count, 1, app.debugDescription)
+        // The tag search over History is a pushed Toolbar scene: Android's one navigation icon,
+        // the back arrow, and no covered scene's buttons.
+        XCTAssertEqual(top.buttons.matching(identifier: "scene-back").count, 1, app.debugDescription)
+        XCTAssertEqual(top.buttons.matching(identifier: "scene-drawer").count, 0, app.debugDescription)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "scene-covered").count, 2)
 
         // Back uncovers detail, then History.

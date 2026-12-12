@@ -12,7 +12,7 @@ import EhDownload
 struct SettingsDownloadPage: View {
     @Bindable private var settings = AppSettings.shared
     @State private var vm = SettingsViewModel()
-    @Environment(\.ehPreferenceDialogs) private var dialogs
+    @Environment(\.ehDialogs) private var dialogs
 
     var body: some View {
         Group {
@@ -160,7 +160,7 @@ struct SettingsDownloadPage: View {
         EhPreference(title: "恢复下载项", summary: "恢复下载目录里的所有下载项",
                      identifier: "settings-restore-downloads", enabled: !vm.isRestoring && !vm.isCleaning) {
             Task {
-                dialogs?.present(AnyView(EhProgressDialog()), cancelable: false)
+                dialogs?.present(EhProgressDialog())
                 await vm.restoreDownloadItems()
                 dialogs?.dismiss()
             }
@@ -169,12 +169,12 @@ struct SettingsDownloadPage: View {
         EhPreference(title: "清理下载冗余", summary: "清理下载目录中不在下载列表里的图片文件",
                      identifier: "settings-clean-redundancy", enabled: !vm.isRestoring && !vm.isCleaning) {
             Task {
-                dialogs?.present(AnyView(EhProgressDialog()), cancelable: false)
+                dialogs?.present(EhProgressDialog())
                 let preview = await vm.previewRedundancy()
                 dialogs?.dismiss()
                 guard let preview else { return }
                 // Android deletes at once; iOS confirms what it found first.
-                dialogs?.present(AnyView(EhMessageDialog(
+                dialogs?.present(EhMessageDialog(
                     title: "清理下载冗余",
                     message: SettingsViewModel.cleanupConfirmation(preview)
                         + "\n仅删除本次检查列入范围的未登记下载目录，包括此前保留的文件。此操作无法撤销。",
@@ -187,7 +187,7 @@ struct SettingsDownloadPage: View {
                             Task { await vm.confirmCleanRedundancy(preview) }
                         },
                     ]
-                )))
+                ))
             }
         }
         .ehPreferenceDivider()

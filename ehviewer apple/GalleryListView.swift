@@ -555,9 +555,13 @@ struct GalleryListView: View {
             .toolbar { galleryToolbar }
             #if os(iOS)
             .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完成") { isSearchFocused = false }
+                // Only for this list's own search field: a retained list under another scene would
+                // otherwise put 完成 over every keyboard in the window (dialogs included).
+                if isSearchFocused {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("完成") { isSearchFocused = false }
+                    }
                 }
             }
             #endif
@@ -587,22 +591,6 @@ struct GalleryListView: View {
         // ★ 已移除 compactContent 级 .task — 避免与 body .task 重复加载，由 body .task 统一管理
         .sheet(isPresented: $viewModel.showJumpDialog) {
             jumpSheet
-        }
-        .alert("跳页", isPresented: $viewModel.showGoToDialog) {
-            TextField("页码", text: $viewModel.goToPageInput)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            Button("取消", role: .cancel) { viewModel.goToPageInput = "" }
-            Button("确定") {
-                if let page = Int(viewModel.goToPageInput), page >= 1,
-                   page <= viewModel.totalPages {
-                    viewModel.goToPage(page - 1, mode: effectiveMode)
-                }
-                viewModel.goToPageInput = ""
-            }
-        } message: {
-            Text("输入页码 (1-\(viewModel.totalPages))")
         }
     }
 
@@ -650,9 +638,13 @@ struct GalleryListView: View {
         .toolbar { galleryToolbar }
         #if os(iOS)
         .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("完成") { isSearchFocused = false }
+            // Only for this list's own search field: a retained list under another scene would
+            // otherwise put 完成 over every keyboard in the window (dialogs included).
+            if isSearchFocused {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { isSearchFocused = false }
+                }
             }
         }
         #endif
@@ -677,22 +669,6 @@ struct GalleryListView: View {
         }
         .sheet(isPresented: $viewModel.showJumpDialog) {
             jumpSheet
-        }
-        .alert("跳页", isPresented: $viewModel.showGoToDialog) {
-            TextField("页码", text: $viewModel.goToPageInput)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            Button("取消", role: .cancel) { viewModel.goToPageInput = "" }
-            Button("确定") {
-                if let page = Int(viewModel.goToPageInput), page >= 1,
-                   page <= viewModel.totalPages {
-                    viewModel.goToPage(page - 1, mode: effectiveMode)
-                }
-                viewModel.goToPageInput = ""
-            }
-        } message: {
-            Text("输入页码 (1-\(viewModel.totalPages))")
         }
     }
 
@@ -1160,9 +1136,13 @@ struct GalleryListView: View {
         .toolbar { galleryToolbar }
         #if os(iOS)
         .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("完成") { isSearchFocused = false }
+            // Only for this list's own search field: a retained list under another scene would
+            // otherwise put 完成 over every keyboard in the window (dialogs included).
+            if isSearchFocused {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("完成") { isSearchFocused = false }
+                }
             }
         }
         #endif
@@ -1182,22 +1162,6 @@ struct GalleryListView: View {
         }
         .sheet(isPresented: $viewModel.showJumpDialog) {
             jumpSheet
-        }
-        .alert("跳页", isPresented: $viewModel.showGoToDialog) {
-            TextField("页码", text: $viewModel.goToPageInput)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            Button("取消", role: .cancel) { viewModel.goToPageInput = "" }
-            Button("确定") {
-                if let page = Int(viewModel.goToPageInput), page >= 1,
-                   page <= viewModel.totalPages {
-                    viewModel.goToPage(page - 1, mode: effectiveMode)
-                }
-                viewModel.goToPageInput = ""
-            }
-        } message: {
-            Text("输入页码 (1-\(viewModel.totalPages))")
         }
     }
 
@@ -2538,7 +2502,6 @@ class GalleryListViewModel {
     var noWatchedTags = false
     var hasMore = false
     var totalPages = 0 // 总页数 (对齐 Android mHelper.mPages)
-    var showGoToDialog = false // 跳页对话框 (页码模式，仅 TopList 使用)
     var goToPageInput: String = "" // 跳页输入
     var showJumpDialog = false // 跳页对话框 (日期模式，对齐 Android GoToDialog)
     var jumpDate = Date() // 跳页日期

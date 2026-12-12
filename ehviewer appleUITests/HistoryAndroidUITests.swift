@@ -47,11 +47,12 @@ final class HistoryAndroidUITests: XCTestCase {
         XCTAssertTrue(clear.waitForExistence(timeout: 8))
         clear.tap()
         XCTAssertTrue(app.staticTexts["清除所有阅读历史？"].waitForExistence(timeout: 3))
-        // iOS 27 lists each alert action twice (a button inside a button).
-        app.alerts.buttons["取消"].firstMatch.tap()
+        // Android's dialog has only 全部清除; a tap outside cancels it.
+        app.tapOutsideDialog()
+        XCTAssertTrue(app.staticTexts["清除所有阅读历史？"].waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.topScene.descendants(matching: .any)["history-card-900010019000"].firstMatch.exists)
         clear.tap()
-        let confirm = app.alerts.buttons["全部清除"].firstMatch
+        let confirm = app.buttons["history-clear-confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 3))
         confirm.tap()
         XCTAssertTrue(app.topScene.staticTexts["这里是阅读历史"].waitForExistence(timeout: 5))

@@ -161,6 +161,8 @@ nonisolated enum EhColor {
     static let switchThumbNormal = EhRole(light: 0xFFF1F1F1, dark: 0xFFBDBDBD, black: 0xFFBDBDBD)
     /// `iconColor`: FAB and `*_dark_x24` icon fill.
     static let fabIcon = EhRole(0xFFF5F5F5)
+    /// `guideBackgroundColor`: the ShowcaseView coach mark.
+    static let guideBackground = EhRole(light: 0xE5009688, dark: 0xE5303030, black: 0xE5000000)
     /// `progressColor`: the indeterminate ProgressView.
     static let progress = EhRole(light: 0xFFE040FB, dark: 0xFF757575, black: 0xFF616161)
     /// `tagBackgroundColor`: tag chips (white text).

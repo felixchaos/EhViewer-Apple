@@ -11,7 +11,7 @@ import EhSettings
 
 struct SettingsAboutPage: View {
     @Environment(\.openURL) private var openURL
-    @Environment(\.ehPreferenceDialogs) private var dialogs
+    @Environment(\.ehDialogs) private var dialogs
     @AppStorage(AppUpdateChecker.automaticCheckKey) private var automaticallyChecksForUpdates = true
     private var updateChecker: AppUpdateChecker { .shared }
     #if EH_OFFLINE_UI_FIXTURE && os(iOS) && targetEnvironment(simulator)
@@ -90,7 +90,7 @@ struct SettingsAboutPage: View {
             let hint = info.minimumSystemVersionVerified
                 ? AppUpdatePlatform.current.installationHint
                 : "未能确认最低系统版本。安装前请核对发行说明。"
-            dialogs?.present(AnyView(EhMessageDialog(
+            dialogs?.present(EhMessageDialog(
                 title: "发现新版本 v\(info.version)",
                 message: hint,
                 buttons: [
@@ -98,7 +98,7 @@ struct SettingsAboutPage: View {
                     EhDialogButton("查看发行说明", identifier: "about-release-notes") { openReleaseNotes() },
                     EhDialogButton("下载安装包", identifier: "about-download-update-asset") { download(info.downloadURL) },
                 ]
-            )))
+            ))
         case .noNewerRelease:
             EhToast.info("未找到可提供的更高版本。")
         case .noCompatibleRelease:

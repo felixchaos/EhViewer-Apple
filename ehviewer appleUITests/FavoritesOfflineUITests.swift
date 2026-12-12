@@ -364,7 +364,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         let clear = app.topScene.buttons["history-clear-all"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 8), app.debugDescription)
         clear.tap()
-        let confirm = app.alerts.buttons["全部清除"].firstMatch
+        let confirm = app.buttons["history-clear-confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
         confirm.tap()
         XCTAssertTrue(app.topScene.staticTexts["这里是阅读历史"].waitForExistence(timeout: 6), app.debugDescription)
@@ -662,7 +662,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(plain.frame.minX, anchor.minX, accuracy: 3)
 
         tapPosition(of: local)
-        let info = app.alerts["本地导入信息"].firstMatch
+        let info = app.descendants(matching: .any)["downloads-import-info"].firstMatch
         XCTAssertTrue(info.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(info.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Local cover fixture")).firstMatch.exists)
         XCTAssertFalse(detailRead.exists)
@@ -968,10 +968,11 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.openDownloadLabelSettings()
         XCTAssertFalse(app.topScene.buttons["manage-download-label-\(group)"].exists)
         app.topScene.buttons["download-label-manager-add"].firstMatch.tap()
-        let alert = app.alerts["新标签"].firstMatch
+        let alert = app.downloadLabelDialog
         XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(alert.staticTexts["新标签"].exists, app.debugDescription)
         app.replaceDownloadDialogText(group, in: alert)
-        alert.buttons["确定"].firstMatch.tap()
+        alert.buttons["download-label-dialog-ok"].firstMatch.tap()
         XCTAssertTrue(app.downloadLabelSetting("manage-download-label-\(group)").waitForExistence(timeout: 5))
         app.popScene()
         XCTAssertEqual(app.sceneTitle.label, "\(group)(1)")
@@ -1011,19 +1012,21 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         app.openDownloadLabelSettings()
         let row = app.topScene.buttons["manage-download-label-\(label)"].firstMatch
-        let alert = app.alerts["删除标签"].firstMatch
+        let alert = app.descendants(matching: .any)["download-label-delete-dialog"].firstMatch
         func showConfirmation() {
             let delete = app.downloadLabelSetting("manage-download-label-delete-\(label)")
             XCTAssertTrue(delete.isHittable, app.debugDescription)
             delete.tap()
             XCTAssertTrue(alert.waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(alert.staticTexts["删除“\(label)”？"].exists, app.debugDescription)
         }
         showConfirmation()
-        alert.buttons["取消"].firstMatch.tap()
+        // Android's AlertDialog has OK only; a tap outside cancels it.
+        app.tapOutsideDialog()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
         XCTAssertTrue(row.exists)
         showConfirmation()
-        alert.buttons["确定"].firstMatch.tap()
+        alert.buttons["download-label-delete-ok"].firstMatch.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         app.popScene()
 
@@ -1067,17 +1070,22 @@ final class FavoritesOfflineUITests: XCTestCase {
             let sourceRow = app.downloadLabelSetting("manage-download-label-\(source)")
             XCTAssertTrue(sourceRow.isHittable, app.debugDescription)
             sourceRow.tap()
-            let alert = app.alerts["重命名标签"].firstMatch
+            let alert = app.downloadLabelDialog
             XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(alert.staticTexts["重命名标签"].exists, app.debugDescription)
             XCTAssertEqual(alert.textFields.firstMatch.value as? String, source)
             app.replaceDownloadDialogText(name, in: alert)
-            alert.buttons["确定"].firstMatch.tap()
-            XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+            alert.buttons["download-label-dialog-ok"].firstMatch.tap()
         }
+        // RenameLabelDialogHelper keeps the dialog open with the error under the field.
         rename("Reserved Fixture Label")
-        XCTAssertTrue(app.waitForToast("标签已存在"), app.debugDescription)
+        let dialog = app.downloadLabelDialog
+        XCTAssertTrue(dialog.staticTexts["标签已存在"].waitForExistence(timeout: 4), app.debugDescription)
+        app.tapOutsideDialog()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.topScene.buttons["manage-download-label-\(source)"].exists)
         rename(updated)
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.topScene.buttons["manage-download-label-\(updated)"].waitForExistence(timeout: 5),
                       app.debugDescription)
         XCTAssertFalse(app.topScene.buttons["manage-download-label-\(source)"].exists)
@@ -1312,14 +1320,15 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.sceneDrawerButton.waitForExistence(timeout: 10))
 
-        let confirmation = app.alerts["重置所有已下载画廊的阅读进度？"].firstMatch
+        let confirmation = app.descendants(matching: .any)["downloads-reset-dialog"].firstMatch
         func showResetConfirmation() {
             app.pickDownloadsMenu("downloads-overflow", [("downloads-reset-progress", "重置阅读进度")])
             XCTAssertTrue(confirmation.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(confirmation.staticTexts["重置所有已下载画廊的阅读进度？"].exists, app.debugDescription)
         }
         app.openDrawerDestination("downloads")
         showResetConfirmation()
-        confirmation.buttons["取消"].firstMatch.tap()
+        confirmation.buttons["downloads-reset-cancel"].firstMatch.tap()
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         app.popToRootScene()
 
@@ -1976,9 +1985,8 @@ final class FavoritesOfflineUITests: XCTestCase {
         let group = app.buttons[groupName].firstMatch
         move.tap()
         XCTAssertTrue(group.waitForExistence(timeout: 6), app.debugDescription)
-        let cancel = app.sheets.buttons["取消"].firstMatch
-        // An iPad popover has no 取消; a tap outside it dismisses.
-        if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap() }
+        // Android's list dialog has no 取消; a tap outside it cancels.
+        app.tapOutsideDialog()
         XCTAssertTrue(group.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.isSelectingDownloads, "Cancel keeps the selection.")
         XCTAssertTrue(app.downloadCard(titled: "Batch move second fixture").isSelected)
@@ -1999,7 +2007,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         // The label and the downloaded pages have their own lifetimes.
         app.openDownloadLabelSettings()
         let row = app.topScene.buttons["manage-download-label-\(groupName)"].firstMatch
-        let deletion = app.alerts["删除标签"].firstMatch
+        let deletion = app.descendants(matching: .any)["download-label-delete-dialog"].firstMatch
         func showDeletion() {
             let delete = app.downloadLabelSetting("manage-download-label-delete-\(groupName)")
             XCTAssertTrue(delete.isHittable, app.debugDescription)
@@ -2007,10 +2015,11 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(deletion.waitForExistence(timeout: 5))
         }
         showDeletion()
-        deletion.buttons["取消"].firstMatch.tap()
+        app.tapOutsideDialog()
+        XCTAssertTrue(deletion.waitForNonExistence(timeout: 5))
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         showDeletion()
-        deletion.buttons["确定"].firstMatch.tap()
+        deletion.buttons["download-label-delete-ok"].firstMatch.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 6))
         app.popScene()
         XCTAssertTrue(a.waitForExistence(timeout: 8), app.debugDescription)

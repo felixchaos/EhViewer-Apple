@@ -85,12 +85,12 @@ struct EhGalleryListCard: View {
                     // spacer_x6 between the marks, language and pages; centred vertically.
                     HStack(spacing: 6) {
                         if isDownloaded {
-                            Image("v_download_x16").resizable().frame(width: 16, height: 16)
+                            EhDrawableIcon("v_download_x16", size: 16)
                                 .accessibilityLabel("已下载")
                                 .accessibilityIdentifier("gallery-row-download-registration")
                         }
                         if isFavourited {
-                            Image("v_heart_x16").resizable().frame(width: 16, height: 16)
+                            EhDrawableIcon("v_heart_x16", size: 16)
                                 .accessibilityLabel("已收藏")
                                 .accessibilityIdentifier("gallery-row-favorite-membership")
                         }
@@ -165,26 +165,3 @@ extension View {
     }
 }
 
-/// Android's content tip: a large drawable above centred text, 228dp wide
-/// (`tip` in ContentLayout, History and Downloads).
-struct EhContentTip: View {
-    let symbol: String
-    let text: String
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: symbol)
-                .font(.system(size: 96, weight: .light))
-                .foregroundStyle(EhColor.textTertiary)
-                .accessibilityHidden(true)
-            // TextAppearance.AppCompat.Medium: 18sp, secondary text.
-            Text(text)
-                .font(.system(size: 18))
-                .foregroundStyle(EhColor.textSecondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(width: 228)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-}

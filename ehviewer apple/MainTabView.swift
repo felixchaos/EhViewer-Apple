@@ -222,6 +222,9 @@ struct MainTabView: View {
                 }
             }
             #endif
+            // Dialogs, popup menus and guides of every scene, the drawer and settings: over the
+            // whole window, status bar and home indicator included (EhWindowOverlay).
+            .ehWindowOverlayHost()
     }
 
     private var workspaceSurface: some View {
@@ -617,7 +620,7 @@ struct MainTabView: View {
             Label {
                 Text(tab.androidDrawerTitle)
             } icon: {
-                Image(tab.androidDrawerIcon).resizable().frame(width: 24, height: 24)
+                EhDrawableIcon(tab.androidDrawerIcon)
             }
                 .labelStyle(EhDrawerItemLabelStyle(selected: selected))
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)

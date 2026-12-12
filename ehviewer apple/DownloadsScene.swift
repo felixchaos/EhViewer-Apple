@@ -31,8 +31,12 @@ struct DownloadsScene: View {
     @State private var showsLabelDrawer = false
     @State private var isSearchDialogPresented = false
     @State private var searchDraft = ""
-    @State private var isResetConfirming = false
-    @State private var isChoosingDefaultLabel = false
+    @State private var popup: Popup?
+    @State private var dialog: Dialog?
+    @AppStorage(EhLibraryGuide.downloadThumb.rawValue) private var showsThumbGuide = true
+    @AppStorage(EhLibraryGuide.downloadLabels.rawValue) private var showsLabelsGuide = true
+    /// The first card's thumb, the target of the thumb guide.
+    @State private var firstThumbCenter: CGPoint?
     @State private var isImportPickerPresented = false
     @State private var importKind = DownloadsSceneModel.ImportKind.album
     @State private var removesImageFiles = true
@@ -66,7 +70,6 @@ struct DownloadsScene: View {
         .ehTopAlignedPage()
         .ehCompactHeader()
         .overlay(alignment: .bottomTrailing) { fab }
-        .overlay { removeDialog }
         .coordinateSpace(name: DownloadManualDisplayOrder.coordinateSpace)
         .onPreferenceChange(CoverDropFrames.self) { model.coverDropFrames = $0 }
         .onPreferenceChange(CoverDropViewport.self) { model.coverDropViewport = $0 }
@@ -82,6 +85,13 @@ struct DownloadsScene: View {
         }
         .ehFastScrollCapture(in: $fastScrollCaptures)
         .rightDrawer(isOpen: $showsLabelDrawer, allowsEdgeOpening: canOpenLabelDrawer) { labelDrawer }
+        // In the window layer, above the drawer: the default-label list opens over it (shot 30).
+        .ehWindowOverlay(isPresented: popup != nil) { popupMenu }
+        .ehWindowOverlay(isPresented: isDialogShown) { dialogLayer }
+        .ehWindowOverlay(isPresented: isGuideShown) { guide }
+        .onChange(of: workspaceIsActive) { _, active in
+            if !active { popup = nil }
+        }
         .onChange(of: canOpenLabelDrawer) { _, allowed in
             if !allowed { showsLabelDrawer = false }
         }
@@ -106,7 +116,6 @@ struct DownloadsScene: View {
         }
         .ehReaderModal($model.readerLaunch) { model.readerClosed() }
         .ehGalleryDestination(item: $model.coverDetail)
-        .modifier(dialogs)
         .fileImporter(isPresented: $isImportPickerPresented, allowedContentTypes: importTypes) { result in
             model.importFiles(result, kind: importKind)
         }
@@ -117,80 +126,105 @@ struct DownloadsScene: View {
 
     // MARK: - Toolbar (menu/scene_download.xml)
 
+    /// The popup menus of the toolbar; a submenu replaces its parent (MenuPopupHelper).
+    enum Popup { case overflow, sort, status, kind, order }
+
+    /// `stop_all` is `ifRoom`: ActionBarPolicy keeps three action slots under 500dp (sort,
+    /// start all and the overflow, shot 25) and four from 500dp, where it gets its own icon.
+    private var showsStopAllAction: Bool { paneWidth >= 500 }
+
     private func header(count: Int) -> some View {
         EhPageHeader(title: model.title(count: count), navigationDisabled: model.isSelecting) {
             // Menu items are ignored in selection (DownloadsScene.onMenuItemClick).
             Group {
-                Button { model.startAll() } label: {
-                    Image(systemName: "play.fill").frame(minWidth: 28, minHeight: 44).contentShape(Rectangle())
+                Button { popup = .sort } label: { EhDrawableIcon("ic_sort_filter") }
+                    .accessibilityLabel("排序")
+                    .accessibilityIdentifier("downloads-sort-filter")
+                Button { model.startAll() } label: { EhDrawableIcon("v_play_dark_x24") }
+                    .accessibilityLabel("全部开始")
+                    .accessibilityIdentifier("downloads-start-all")
+                if showsStopAllAction {
+                    Button { model.stopAll() } label: { EhDrawableIcon("v_pause_dark_x24") }
+                        .accessibilityLabel("全部停止")
+                        .accessibilityIdentifier("downloads-stop-all")
                 }
-                .accessibilityLabel("全部开始")
-                .accessibilityIdentifier("downloads-start-all")
-                Button { model.stopAll() } label: {
-                    Image(systemName: "pause.fill").frame(minWidth: 28, minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("全部停止")
-                .accessibilityIdentifier("downloads-stop-all")
-                sortFilterMenu
-                overflowMenu
+                Button { popup = .overflow } label: { EhDrawableIcon("abc_ic_menu_overflow_material") }
+                    .accessibilityLabel("更多选项")
+                    .accessibilityIdentifier("downloads-overflow")
             }
             .disabled(model.isSelecting || !workspaceIsActive)
         }
     }
 
-    /// `sort_download_list` (排序): three submenus of single choices.
-    private var sortFilterMenu: some View {
-        Menu {
-            Menu("根据状态过滤") {
-                Picker("根据状态过滤", selection: Binding(get: { model.statusFilter }, set: { model.setStatus($0) })) {
-                    ForEach(DownloadStatusFilter.allCases) { Text($0.rawValue).tag($0) }
+    @ViewBuilder
+    private var popupMenu: some View {
+        switch popup {
+        case .overflow:
+            EhPopupMenu(items: overflowItems, identifier: "downloads-overflow-menu") { popup = nil }
+        case .sort:
+            // sort_download_list: three submenus of single choices.
+            EhPopupMenu(items: [
+                EhPopupMenuItem(id: "downloads-filter-status", title: "根据状态过滤", kind: .submenu) { popup = .status },
+                EhPopupMenuItem(id: "downloads-filter-kind", title: "根据类型过滤", kind: .submenu) { popup = .kind },
+                EhPopupMenuItem(id: "downloads-sort-order", title: "对内容排序", kind: .submenu) { popup = .order },
+            ], identifier: "downloads-sort-menu") { popup = nil }
+        case .status:
+            EhPopupMenu(title: "根据状态过滤", items: DownloadStatusFilter.allCases.map { filter in
+                EhPopupMenuItem(id: "downloads-status-\(filter.rawValue)", title: filter.rawValue,
+                                kind: .radio(isChecked: model.statusFilter == filter)) {
+                    popup = nil
+                    model.setStatus(filter)
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-            .accessibilityIdentifier("downloads-filter-status")
-            Menu("根据类型过滤") {
-                Picker("根据类型过滤", selection: Binding(get: { model.categoryFilter }, set: { model.setCategory($0) })) {
-                    ForEach(DownloadListCategory.options, id: \.self) { Text($0.menuTitle).tag($0) }
+            }, identifier: "downloads-status-menu") { popup = nil }
+        case .kind:
+            EhPopupMenu(title: "根据类型过滤", items: DownloadListCategory.options.map { category in
+                EhPopupMenuItem(id: "downloads-kind-\(category.menuTitle)", title: category.menuTitle,
+                                kind: .radio(isChecked: model.categoryFilter == category)) {
+                    popup = nil
+                    model.setCategory(category)
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-            .accessibilityIdentifier("downloads-filter-kind")
-            Menu("对内容排序") {
-                Picker("对内容排序", selection: Binding(get: { model.listOrder.choice }, set: { model.setOrder($0) })) {
-                    ForEach(DownloadListOrder.choices, id: \.self) { Text($0.menuTitle).tag($0) }
+            }, identifier: "downloads-kind-menu") { popup = nil }
+        case .order:
+            EhPopupMenu(title: "对内容排序", items: DownloadListOrder.choices.map { order in
+                EhPopupMenuItem(id: "downloads-order-\(order.menuTitle)", title: order.menuTitle,
+                                kind: .radio(isChecked: model.listOrder.choice == order)) {
+                    popup = nil
+                    model.setOrder(order)
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-            .accessibilityIdentifier("downloads-sort-order")
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease").frame(minWidth: 28, minHeight: 44).contentShape(Rectangle())
+            }, identifier: "downloads-order-menu") { popup = nil }
+        case nil:
+            EmptyView()
         }
-        .accessibilityLabel("排序")
-        .accessibilityIdentifier("downloads-sort-filter")
     }
 
-    private var overflowMenu: some View {
-        Menu {
-            Button("重置阅读进度") {
-                if model.isSearchRunning { EhToast.info("正在搜索请稍候") } else { isResetConfirming = true }
-            }
-            .accessibilityIdentifier("downloads-reset-progress")
-            Button("搜索画廊", action: openSearch)
-                .accessibilityIdentifier("downloads-search-open")
-            Button("导入本地压缩包") { pickImport(.archive) }
-                .accessibilityIdentifier("downloads-import-archive")
-                .disabled(model.isImporting)
-            Button("导入本地相册") { pickImport(.album) }
-                .accessibilityIdentifier("downloads-import-album")
-                .disabled(model.isImporting)
-        } label: {
-            Image(systemName: "ellipsis").frame(minWidth: 28, minHeight: 44).contentShape(Rectangle())
+    /// The `never` items, after 全部停止 while it has no room of its own.
+    private var overflowItems: [EhPopupMenuItem] {
+        var items: [EhPopupMenuItem] = []
+        if !showsStopAllAction {
+            items.append(EhPopupMenuItem(id: "downloads-stop-all", title: "全部停止") {
+                popup = nil
+                model.stopAll()
+            })
         }
-        .accessibilityLabel("更多选项")
-        .accessibilityIdentifier("downloads-overflow")
+        items += [
+            EhPopupMenuItem(id: "downloads-reset-progress", title: "重置阅读进度") {
+                popup = nil
+                if model.isSearchRunning { EhToast.info("正在搜索请稍候") } else { dialog = .resetProgress }
+            },
+            EhPopupMenuItem(id: "downloads-search-open", title: "搜索画廊") {
+                popup = nil
+                openSearch()
+            },
+            EhPopupMenuItem(id: "downloads-import-archive", title: "导入本地压缩包", isEnabled: !model.isImporting) {
+                popup = nil
+                pickImport(.archive)
+            },
+            EhPopupMenuItem(id: "downloads-import-album", title: "导入本地相册", isEnabled: !model.isImporting) {
+                popup = nil
+                pickImport(.album)
+            },
+        ]
+        return items
     }
 
     private func openSearch() {
@@ -222,8 +256,7 @@ struct DownloadsScene: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("downloads-searching")
         } else {
-            EhContentTip(symbol: "arrow.down.circle", text: "这里是下载项目")
-                .accessibilityIdentifier("downloads-empty")
+            EhTip(drawable: "big_download", text: "这里是下载项目", drawablePadding: 16, identifier: "downloads-empty")
         }
     }
 
@@ -240,6 +273,11 @@ struct DownloadsScene: View {
                                          count: max(1, metrics.columns)), spacing: metrics.spacing) {
                     ForEach(listing.visible, id: \.gallery.gid) { task in
                         card(task, canDrag: canDrag).id(task.gallery.gid)
+                            .background {
+                                if showsThumbGuide && task.gallery.gid == listing.visible.first?.gallery.gid {
+                                    thumbGuideTarget
+                                }
+                            }
                     }
                 }
                 .scrollTargetLayout()
@@ -267,6 +305,15 @@ struct DownloadsScene: View {
         }
         // A new page starts at its top.
         .id(listing.page.index)
+    }
+
+    /// The first card's thumb centre, for guideDownloadThumb.
+    private var thumbGuideTarget: some View {
+        Color.clear.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+            // The card's 2dp margin, then the thumb at its leading edge.
+            let thumb = EhGalleryListCard.thumbSize
+            firstThumbCenter = CGPoint(x: frame.minX + 2 + thumb.width / 2, y: frame.minY + 2 + thumb.height / 2)
+        }
     }
 
     private func card(_ task: DownloadTask, canDrag: Bool) -> some View {
@@ -400,16 +447,17 @@ struct DownloadsScene: View {
     /// DownloadBatchActions.onClickSecondaryFab, top to bottom.
     private var fabItems: [EhFabItem] {
         [
-            EhFabItem(id: "select-all", symbol: "checklist", label: "全选") { model.selectAll() },
-            EhFabItem(id: "start", symbol: "play.fill", label: "开始所选") { model.startSelected() },
-            EhFabItem(id: "stop", symbol: "pause.fill", label: "停止所选") { model.stopSelected() },
-            EhFabItem(id: "delete", symbol: "trash", label: "删除所选") {
+            EhFabItem(id: "select-all", drawable: "v_check_all_dark_x24", label: "全选") { model.selectAll() },
+            EhFabItem(id: "start", drawable: "v_play_dark_x24", label: "开始所选") { model.startSelected() },
+            EhFabItem(id: "stop", drawable: "v_pause_dark_x24", label: "停止所选") { model.stopSelected() },
+            EhFabItem(id: "delete", drawable: "v_delete_dark_x24", label: "删除所选") {
                 removesImageFiles = UserDefaults.standard.removesDownloadImageFiles
                 model.requestDeletion()
             },
-            EhFabItem(id: "move", symbol: "folder", label: "移动") { model.requestMove() },
-            EhFabItem(id: "random", symbol: "shuffle", label: "随机", mirrored: true) { model.readRandom() },
-            EhFabItem(id: "drag", symbol: model.dragEnabled ? "hand.draw.fill" : "hand.draw",
+            EhFabItem(id: "move", drawable: "v_folder_move_dark_x24", label: "移动") { model.requestMove() },
+            EhFabItem(id: "random", drawable: "v_random_dark_x24", label: "随机", mirrored: true) { model.readRandom() },
+            // DRAG_ENABLE picks v_mobile_hand_left_x24, else the crossed-out one.
+            EhFabItem(id: "drag", drawable: model.dragEnabled ? "v_mobile_hand_left_x24" : "v_mobile_hand_left_off_x24",
                       label: model.dragEnabled ? "关闭拖拽" : "开启拖拽") { model.toggleDrag() },
         ]
     }
@@ -419,30 +467,18 @@ struct DownloadsScene: View {
     private var labelDrawer: some View {
         let counts = model.labelCounts
         return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("下载标签")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(EhColor.textPrimary)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Button { isChoosingDefaultLabel = true } label: {
-                    Image(systemName: "tray.and.arrow.down").frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("默认下载标签")
-                .accessibilityIdentifier("downloads-default-label")
-                Button(action: openLabelManager) {
-                    Image(systemName: "gearshape").frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("设置")
-                .accessibilityIdentifier("downloads-manage-labels")
+            // bookmarks_draw.xml: Toolbar 下载标签, menu/drawer_download.xml.
+            EhDrawerToolbar(title: "下载标签") {
+                Button {
+                    popup = nil
+                    dialog = .defaultLabel
+                } label: { EhDrawableIcon("v_download_box_dark_x24") }
+                    .accessibilityLabel("默认下载标签")
+                    .accessibilityIdentifier("downloads-default-label")
+                Button(action: openLabelManager) { EhDrawableIcon("v_settings_dark_x24") }
+                    .accessibilityLabel("设置")
+                    .accessibilityIdentifier("downloads-manage-labels")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(EhColor.drawablePrimary)
-            .font(.system(size: 18))
-            .padding(.leading, 16)
-            .padding(.trailing, 8)
-            .frame(height: 56)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     labelRow(nil, count: counts["", default: 0], id: "downloads-label-default")
@@ -452,20 +488,12 @@ struct DownloadsScene: View {
                 }
             }
         }
-        .confirmationDialog("默认下载标签", isPresented: $isChoosingDefaultLabel, titleVisibility: .visible) {
-            Button("让我选择") { DownloadLabelCatalog.shared.setDefault(.ask) }
-            Button("默认") { DownloadLabelCatalog.shared.setDefault(.ungrouped) }
-            ForEach(model.movableLabels, id: \.label) { record in
-                Button(record.label) { DownloadLabelCatalog.shared.setDefault(.named(record.label)) }
-            }
-            Button("取消", role: .cancel) {}
-        }
     }
 
     /// item_download_label_list: the name, then its count at the end.
     private func labelRow(_ name: String?, count: Int, id: String) -> some View {
         let selected = name == model.label
-        return Button {
+        return EhDrawerListRow(title: name ?? "默认", count: count, isSelected: selected, identifier: id) {
             guard canOpenLabelDrawer else { return }
             if model.isSearchRunning {
                 EhToast.info("正在搜索请稍候")
@@ -474,22 +502,7 @@ struct DownloadsScene: View {
             guard !selected else { return }
             model.selectLabel(name)
             showsLabelDrawer = false
-        } label: {
-            HStack(spacing: 16) {
-                Text(name ?? "默认").lineLimit(1)
-                Spacer(minLength: 0)
-                Text(count.formatted())
-            }
-            .font(.system(size: 16))
-            .foregroundStyle(EhColor.textPrimary)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .overlay(alignment: .bottom) { EhHairline() }
-        .accessibilityIdentifier(id)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// action_settings opens DownloadLabelsScene as a scene of its own.
@@ -504,78 +517,108 @@ struct DownloadsScene: View {
 
     // MARK: - Dialogs
 
-    private var dialogs: DownloadsSceneDialogs {
-        DownloadsSceneDialogs(model: model, isSearchDialogPresented: $isSearchDialogPresented,
-                              searchDraft: $searchDraft, isResetConfirming: $isResetConfirming)
+    enum Dialog { case resetProgress, defaultLabel }
+
+    private var isDialogShown: Bool {
+        model.pendingDeletion != nil || model.pendingMove != nil || dialog != nil || isSearchDialogPresented
+            || model.importInfo != nil || model.importFailure != nil
     }
 
-    /// download_remove_dialog: a checkbox dialog, which an iOS alert cannot hold.
+    /// The AlertDialogs, drawn as Android's (EhAlertDialog).
     @ViewBuilder
-    private var removeDialog: some View {
-        if let request = model.pendingDeletion {
+    private var dialogLayer: some View {
+        if isSearchDialogPresented {
+            // download_search_dialog: 取消 clears the search, 确定 applies it
+            // (DownloadSearchController.gotoSearch).
+            EhTextFieldDialog(title: "搜索画廊", text: $searchDraft, hint: "输入关键字",
+                              identifier: "downloads-search-dialog", fieldIdentifier: "downloads-search-field",
+                              buttons: [
+                                  EhDialogButton("取消", identifier: "downloads-search-cancel") {
+                                      isSearchDialogPresented = false
+                                      model.applySearch("")
+                                  },
+                                  EhDialogButton("确定", identifier: "downloads-search-apply") {
+                                      isSearchDialogPresented = false
+                                      model.applySearch(searchDraft)
+                                  },
+                              ],
+                              onCancel: { isSearchDialogPresented = false })
+        } else if let gallery = model.importInfo {
+            EhMessageDialog(title: "本地导入信息",
+                            message: "此项目从本地存储导入。\n\n\(gallery.bestTitle) · \(gallery.pages) 页",
+                            identifier: "downloads-import-info",
+                            buttons: [EhDialogButton("好") { model.importInfo = nil }],
+                            onCancel: { model.importInfo = nil })
+        } else if let failure = model.importFailure {
+            EhMessageDialog(title: failure.kind == .archive ? "压缩包导入失败" : "相册导入失败",
+                            message: failure.message, identifier: "downloads-import-failure",
+                            buttons: [EhDialogButton("好") { model.importFailure = nil }],
+                            onCancel: { model.importFailure = nil })
+        } else if let request = model.pendingDeletion {
             DownloadsRemoveDialog(count: request.targets.count, removesFiles: $removesImageFiles,
                                   onCancel: { model.pendingDeletion = nil },
                                   onConfirm: { model.confirmDeletion(request, removingFiles: removesImageFiles) })
+        } else if let request = model.pendingMove {
+            // download_move_dialog_title: 默认, then every label.
+            let labels = model.movableLabels
+            EhListDialog(title: "移动", items: ["默认"] + labels.map(\.label), identifier: "downloads-move-dialog",
+                         onSelect: { index in
+                             model.move(request, toGroupID: index == 0 ? nil : labels[index - 1].id)
+                         },
+                         onCancel: { model.pendingMove = nil })
+        } else if dialog == .resetProgress {
+            EhMessageDialog(message: "重置所有已下载画廊的阅读进度？", identifier: "downloads-reset-dialog",
+                            buttons: [
+                                EhDialogButton("取消", identifier: "downloads-reset-cancel") { dialog = nil },
+                                EhDialogButton("确定", identifier: "downloads-reset-confirm") {
+                                    dialog = nil
+                                    model.resetReadingProgress()
+                                },
+                            ],
+                            onCancel: { dialog = nil })
+        } else if dialog == .defaultLabel {
+            // DownloadLabelDraw: 让我选择, 默认, then every label.
+            let labels = model.movableLabels
+            EhListDialog(title: "默认下载标签", items: ["让我选择", "默认"] + labels.map(\.label),
+                         identifier: "downloads-default-label-dialog",
+                         onSelect: { index in
+                             dialog = nil
+                             switch index {
+                             case 0: DownloadLabelCatalog.shared.setDefault(.ask)
+                             case 1: DownloadLabelCatalog.shared.setDefault(.ungrouped)
+                             default: DownloadLabelCatalog.shared.setDefault(.named(labels[index - 2].label))
+                             }
+                         },
+                         onCancel: { dialog = nil })
+        }
+    }
+
+    // MARK: - Guides (DownloadGuideHelper)
+
+    private var isGuideShown: Bool {
+        (showsThumbGuide && firstThumbCenter != nil)
+            || (showsLabelsGuide && (!showsThumbGuide || model.listing.visible.isEmpty))
+    }
+
+    /// guideDownloadThumb on the first card, then guideDownloadLabels, whose 知道了 opens the
+    /// 下载标签 drawer.
+    @ViewBuilder
+    private var guide: some View {
+        if showsThumbGuide, let firstThumbCenter {
+            EhShowcaseGuide(title: "画廊详情", text: "点击缩略图查看画廊详情", target: firstThumbCenter,
+                            identifier: "downloads-thumb-guide") { showsThumbGuide = false }
+        } else if showsLabelsGuide && (!showsThumbGuide || model.listing.visible.isEmpty) {
+            EhShowcaseGuide(title: "下载标签", text: "从右侧滑动打开下载标签面板",
+                            identifier: "downloads-labels-guide") {
+                showsLabelsGuide = false
+                if canOpenLabelDrawer { showsLabelDrawer = true }
+            }
         }
     }
 }
 
-/// The scene's alerts and lists, kept out of its body.
-private struct DownloadsSceneDialogs: ViewModifier {
-    @Bindable var model: DownloadsSceneModel
-    @Binding var isSearchDialogPresented: Bool
-    @Binding var searchDraft: String
-    @Binding var isResetConfirming: Bool
-
-    func body(content: Content) -> some View {
-        content
-            // download_search_dialog: 取消 clears the search, 确定 applies it
-            // (DownloadSearchController.gotoSearch).
-            .alert("搜索画廊", isPresented: $isSearchDialogPresented) {
-                TextField("输入关键字", text: $searchDraft)
-                    .accessibilityIdentifier("downloads-search-field")
-                Button("取消", role: .cancel) { model.applySearch("") }
-                    .accessibilityIdentifier("downloads-search-cancel")
-                Button("确定") { model.applySearch(searchDraft) }
-                    .accessibilityIdentifier("downloads-search-apply")
-            }
-            .alert("重置所有已下载画廊的阅读进度？", isPresented: $isResetConfirming) {
-                Button("取消", role: .cancel) {}
-                Button("确定") { model.resetReadingProgress() }
-                    .accessibilityIdentifier("downloads-reset-confirm")
-            }
-            .confirmationDialog("移动", isPresented: Binding(
-                get: { model.pendingMove != nil },
-                set: { if !$0 { model.pendingMove = nil } }
-            ), titleVisibility: .visible, presenting: model.pendingMove) { request in
-                Button("默认") { model.move(request, toGroupID: nil) }
-                ForEach(model.movableLabels, id: \.label) { record in
-                    Button(record.label) { model.move(request, toGroupID: record.id) }
-                }
-                Button("取消", role: .cancel) { model.pendingMove = nil }
-            }
-            .alert("本地导入信息", isPresented: Binding(
-                get: { model.importInfo != nil },
-                set: { if !$0 { model.importInfo = nil } }
-            ), presenting: model.importInfo) { _ in
-                Button("好", role: .cancel) { model.importInfo = nil }
-            } message: { gallery in
-                Text("此项目从本地存储导入。\n\n\(gallery.bestTitle) · \(gallery.pages) 页")
-            }
-            .alert(model.importFailure.map { $0.kind == .archive ? "压缩包导入失败" : "相册导入失败" } ?? "",
-                   isPresented: Binding(
-                       get: { model.importFailure != nil },
-                       set: { if !$0 { model.importFailure = nil } }
-                   ), presenting: model.importFailure) { _ in
-                Button("好", role: .cancel) { model.importFailure = nil }
-            } message: { failure in
-                Text(failure.message)
-            }
-    }
-}
-
-/// Android's CheckBoxDialogBuilder for 移除下载项: a message, 删除图片文件 and OK. Android
-/// cancels by a tap outside; this adds 取消 as well.
+/// Android's CheckBoxDialogBuilder for 移除下载项: the message, 删除图片文件 and OK. Android
+/// cancels by a tap outside; 取消 is kept as well.
 private struct DownloadsRemoveDialog: View {
     let count: Int
     @Binding var removesFiles: Bool
@@ -583,28 +626,21 @@ private struct DownloadsRemoveDialog: View {
     let onConfirm: () -> Void
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.32)
-                .ignoresSafeArea()
-                .onTapGesture(perform: onCancel)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("移除下载项")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(EhColor.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 16)
+        EhAlertDialog(title: "移除下载项", identifier: "downloads-remove-dialog",
+                      buttons: [
+                          EhDialogButton("取消", identifier: "downloads-remove-cancel", action: onCancel),
+                          EhDialogButton("确定", identifier: "downloads-remove-confirm", action: onConfirm),
+                      ],
+                      onCancel: onCancel) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("从下载列表移除 \(count) 项？")
-                    .font(.system(size: 16))
+                    .font(.system(size: EhDialogMetrics.messageSize))
                     .foregroundStyle(EhColor.textSecondary)
-                    .padding(.bottom, 12)
                 Button { removesFiles.toggle() } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: removesFiles ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 20))
-                            .foregroundStyle(removesFiles ? EhColor.accent : EhColor.textSecondary)
+                        DownloadsCheckMark(isOn: removesFiles)
                         Text("删除图片文件")
-                            .font(.system(size: 16))
+                            .font(.system(size: EhDialogMetrics.messageSize))
                             .foregroundStyle(EhColor.textPrimary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -614,29 +650,30 @@ private struct DownloadsRemoveDialog: View {
                 .accessibilityAddTraits(removesFiles ? .isSelected : [])
                 .accessibilityValue(removesFiles ? "已选中" : "未选中")
                 .accessibilityIdentifier("downloads-remove-files")
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Button("取消", action: onCancel)
-                        .accessibilityIdentifier("downloads-remove-cancel")
-                    Button("确定", action: onConfirm)
-                        .accessibilityIdentifier("downloads-remove-confirm")
-                }
-                // AlertDialog buttons are `colorPrimary`.
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(EhColor.primary)
-                .buttonStyle(.borderless)
-                .controlSize(.large)
-                .padding(.top, 8)
             }
-            .padding(24)
-            .frame(maxWidth: 320)
-            .background(EhColor.card, in: RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
-            .padding(.horizontal, 32)
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityIdentifier("downloads-remove-dialog")
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.bottom, 8)
         }
+    }
+}
+
+/// An AppCompat CheckBox: a 2dp-rounded box, `colorControlActivated` with a white tick when on.
+private struct DownloadsCheckMark: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2)
+                .strokeBorder(isOn ? EhColor.accent : EhColor.textSecondary, lineWidth: 2)
+            if isOn {
+                RoundedRectangle(cornerRadius: 2).fill(EhColor.accent)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .heavy))
+                    .foregroundStyle(EhColor.windowBackground)
+            }
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
     }
 }
 

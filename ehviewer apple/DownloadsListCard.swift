@@ -235,9 +235,9 @@ struct DownloadsListCard: View {
 
     private var actionButton: some View {
         Button(action: isQueued ? onStop : onStart) {
-            Image(systemName: isQueued ? "pause.fill" : "play.fill")
-                .font(.system(size: 18))
-                .foregroundStyle(EhColor.textSecondary)
+            // 40dp with 8dp padding around v_play_x24 / v_pause_x24 (`drawableColorPrimary`).
+            EhDrawableIcon(isQueued ? "v_pause_x24" : "v_play_x24")
+                .foregroundStyle(EhColor.drawablePrimary)
                 .frame(width: 40, height: 40)
                 .contentShape(Rectangle())
         }

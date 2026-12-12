@@ -40,6 +40,7 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
     @Environment(\.ehPalette) private var palette
     let surface: WorkspaceFastScrollSurface
     let enabled: Bool
+    let topInset: CGFloat
 
     func body(content: Content) -> some View {
         content.overlay {
@@ -47,7 +48,8 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
             // after a scene slide: attached mid-slide, it missed the list and never returned.
             if isActive && isSettled && enabled {
                 // HandlerDrawable is tinted `widgetColorThemeAccent`.
-                WorkspaceFastScroller(surface: surface, accent: EhColor.fabMini.uiColor(palette), capture: capture)
+                WorkspaceFastScroller(surface: surface, accent: EhColor.fabMini.uiColor(palette),
+                                      topInset: topInset, capture: capture)
             }
         }
     }
@@ -61,8 +63,11 @@ extension View {
         }
     }
 
-    func ehWorkspaceFastScroll(_ surface: WorkspaceFastScrollSurface, enabled: Bool) -> some View {
-        modifier(WorkspaceFastScrollModifier(surface: surface, enabled: enabled))
+    /// `topInset` is the FastScroller's top padding: 8dp, or `gallery_padding_top_search_bar`
+    /// (64dp) under a SearchBar card, which the handle must not slide beneath (FavoritesScene).
+    func ehWorkspaceFastScroll(_ surface: WorkspaceFastScrollSurface, enabled: Bool,
+                               topInset: CGFloat = 8) -> some View {
+        modifier(WorkspaceFastScrollModifier(surface: surface, enabled: enabled, topInset: topInset))
     }
 }
 
@@ -71,12 +76,17 @@ extension View {
 private struct WorkspaceFastScroller: UIViewRepresentable {
     let surface: WorkspaceFastScrollSurface
     let accent: UIColor
+    let topInset: CGFloat
     let capture: (@MainActor (UUID, Bool) -> Void)?
 
     func makeUIView(context: Context) -> Track { Track() }
 
     func updateUIView(_ track: Track, context: Context) {
         track.capture = capture
+        if track.topInset != topInset {
+            track.topInset = topInset
+            track.setNeedsLayout()
+        }
         track.thumb.mark.backgroundColor = accent
         track.thumb.accessibilityLabel = surface.label
         track.thumb.accessibilityIdentifier = surface.identifier
@@ -118,6 +128,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         private var bindingScheduled = false
         private var grabOffset: CGFloat?
         private var announcedPercent: Int?
+        var topInset: CGFloat = 8
         private let edgeInset: CGFloat = 8
         private let hitHeight: CGFloat = 44
 
@@ -172,7 +183,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         }
 
         private func bindViewport() {
-            guard bounds.height > hitHeight + 2 * edgeInset else { return }
+            guard bounds.height > hitHeight + topInset + edgeInset else { return }
             if let candidate = WorkspaceNativeScrollViewport.resolve(from: self) {
                 connect(to: candidate)
                 return
@@ -210,7 +221,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
                                      (limits.upperBound - limits.lowerBound)))
         }
 
-        private var travel: CGFloat { max(0, bounds.height - 2 * edgeInset - hitHeight) }
+        private var travel: CGFloat { max(0, bounds.height - topInset - edgeInset - hitHeight) }
 
         private func layoutThumb() {
             guard limits != nil, travel > 0 else {
@@ -218,7 +229,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
                 return
             }
             let progress = fraction
-            let y = edgeInset + travel * progress
+            let y = topInset + travel * progress
             let right = scroll.map { min(bounds.maxX, $0.convert($0.bounds, to: self).maxX) } ?? bounds.maxX
             thumb.frame = CGRect(x: right - 30, y: y, width: 30, height: hitHeight)
             let percent = Int((progress * 100).rounded())
@@ -244,7 +255,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
                 grabOffset = y - pan.translation(in: self).y - thumb.frame.minY
                 fallthrough
             case .changed, .ended:
-                if let grabOffset, travel > 0 { move(to: (y - grabOffset - edgeInset) / travel) }
+                if let grabOffset, travel > 0 { move(to: (y - grabOffset - topInset) / travel) }
                 if pan.state == .ended { endCapture() }
             case .cancelled, .failed:
                 endCapture()

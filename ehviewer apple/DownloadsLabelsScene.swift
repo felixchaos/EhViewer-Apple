@@ -3,7 +3,9 @@
 //  ehviewer apple
 //
 //  Android DownloadLabelsScene: a pushed Toolbar page 下载标签 with 添加, one row per label
-//  (delete, the name, a drag handle). Tapping a name renames it.
+//  (delete, the name, a drag handle). Tapping a name renames it. The dialogs are Android's
+//  EditTextDialogBuilder and AlertDialog: OK only, a tap outside cancels, and a validation
+//  error keeps the dialog open under the field (NewLabelDialogHelper / RenameLabelDialogHelper).
 //
 
 #if os(iOS)
@@ -13,61 +15,40 @@ import EhDatabase
 struct DownloadsLabelsScene: View {
     private var catalog: DownloadLabelCatalog { .shared }
 
-    @State private var isAdding = false
-    @State private var newName = ""
-    @State private var renaming: DownloadLabelRecord?
-    @State private var renameText = ""
-    @State private var deleting: DownloadLabelRecord?
+    private enum Dialog {
+        case create
+        case rename(DownloadLabelRecord)
+        case delete(DownloadLabelRecord)
+    }
+
+    @State private var dialog: Dialog?
+    @State private var text = ""
+    @State private var error: String?
 
     var body: some View {
         content
             .ehPushedPageHeader("下载标签") {
                 Button {
-                    newName = ""
-                    isAdding = true
-                } label: {
-                    Image(systemName: "plus").frame(minWidth: 28, minHeight: 44).contentShape(Rectangle())
-                }
+                    open(.create, text: "")
+                } label: { EhDrawableIcon("v_plus_dark_x24") }
                 .accessibilityLabel("添加")
                 .accessibilityIdentifier("download-label-manager-add")
             }
-            .alert("新标签", isPresented: $isAdding) {
-                TextField("下载标签", text: $newName)
-                    .accessibilityIdentifier("download-label-name-field")
-                Button("取消", role: .cancel) {}
-                Button("确定") { create(newName) }
-            }
-            .alert("重命名标签", isPresented: Binding(
-                get: { renaming != nil },
-                set: { if !$0 { renaming = nil } }
-            ), presenting: renaming) { record in
-                TextField("下载标签", text: $renameText)
-                    .accessibilityIdentifier("download-label-name-field")
-                Button("取消", role: .cancel) {}
-                Button("确定") { rename(record, to: renameText) }
-            }
-            .alert("删除标签", isPresented: Binding(
-                get: { deleting != nil },
-                set: { if !$0 { deleting = nil } }
-            ), presenting: deleting) { record in
-                Button("取消", role: .cancel) {}
-                Button("确定", role: .destructive) { delete(record) }
-            } message: { record in
-                Text("删除“\(record.label)”？")
-            }
+            .ehWindowOverlay(isPresented: dialog != nil) { dialogView }
     }
 
     @ViewBuilder
     private var content: some View {
         let records = catalog.records.filter { $0.id != nil }
         if records.isEmpty {
-            EhContentTip(symbol: "tag", text: "这里是下载标签")
-                .accessibilityIdentifier("download-labels-empty")
+            EhTip(drawable: "big_label", text: "这里是下载标签", drawablePadding: 16,
+                  identifier: "download-labels-empty")
         } else {
             List {
                 ForEach(records, id: \.id) { record in
                     row(record)
                         .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
                         .ehPlainListRow()
                 }
                 // The drag handle reorders (RecyclerViewDragDropManager).
@@ -83,23 +64,20 @@ struct DownloadsLabelsScene: View {
         }
     }
 
-    /// item_download_label: delete (48dp), the name (16sp, 48dp high), the drag handle.
+    /// item_download_label: delete (48dp), the name (16sp, 48dp high), the drag handle, a
+    /// divider, all on `contentColorPrimary`.
     private func row(_ record: DownloadLabelRecord) -> some View {
         HStack(spacing: 0) {
-            Button { deleting = record } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 18))
-                    .foregroundStyle(EhColor.textSecondary)
+            Button { open(.delete(record), text: "") } label: {
+                EhDrawableIcon("v_delete_x24")
+                    .foregroundStyle(EhColor.drawablePrimary)
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("删除标签")
             .accessibilityIdentifier("manage-download-label-delete-\(record.label)")
-            Button {
-                renameText = record.label
-                renaming = record
-            } label: {
+            Button { open(.rename(record), text: record.label) } label: {
                 Text(record.label)
                     .font(.system(size: 16))
                     .foregroundStyle(EhColor.textPrimary)
@@ -111,17 +89,55 @@ struct DownloadsLabelsScene: View {
             .buttonStyle(.borderless)
             .accessibilityHint("重命名标签")
             .accessibilityIdentifier("manage-download-label-\(record.label)")
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 18))
-                .foregroundStyle(EhColor.textTertiary)
+            EhDrawableIcon("v_reorder_x24")
+                .foregroundStyle(EhColor.drawablePrimary)
                 .frame(width: 48, height: 48)
                 .accessibilityHidden(true)
+        }
+        .background(EhColor.card)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(EhColor.divider).frame(height: 1).accessibilityHidden(true)
+        }
+    }
+
+    // MARK: - Dialogs
+
+    private func open(_ dialog: Dialog, text: String) {
+        self.text = text
+        error = nil
+        self.dialog = dialog
+    }
+
+    @ViewBuilder
+    private var dialogView: some View {
+        switch dialog {
+        case .create:
+            EhTextFieldDialog(title: "新标签", text: $text, hint: "下载标签", error: error,
+                              identifier: "download-label-dialog", fieldIdentifier: "download-label-name-field",
+                              buttons: [EhDialogButton("确定", identifier: "download-label-dialog-ok") { create(text) }],
+                              onCancel: { dialog = nil })
+        case .rename(let record):
+            EhTextFieldDialog(title: "重命名标签", text: $text, hint: "下载标签", error: error,
+                              identifier: "download-label-dialog", fieldIdentifier: "download-label-name-field",
+                              buttons: [EhDialogButton("确定", identifier: "download-label-dialog-ok") {
+                                  rename(record, to: text)
+                              }],
+                              onCancel: { dialog = nil })
+        case .delete(let record):
+            EhMessageDialog(title: "删除标签", message: "删除“\(record.label)”？",
+                            identifier: "download-label-delete-dialog",
+                            buttons: [EhDialogButton("确定", identifier: "download-label-delete-ok") {
+                                dialog = nil
+                                delete(record)
+                            }],
+                            onCancel: { dialog = nil })
+        case nil:
+            EmptyView()
         }
     }
 
     // MARK: - Mutations (NewLabelDialogHelper / RenameLabelDialogHelper)
 
-    /// Android keeps its dialog open with the error; an iOS alert closes, so it is a toast.
     private func validationError(_ raw: String, except current: String? = nil) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { return "标签文本为空" }
@@ -131,15 +147,19 @@ struct DownloadsLabelsScene: View {
     }
 
     private func create(_ raw: String) {
-        if let error = validationError(raw) { EhToast.failure(error); return }
-        do { try catalog.create(raw) }
-        catch EhDatabase.DownloadLabelMutationError.duplicateName { EhToast.failure("标签已存在") }
-        catch DownloadLabelCatalog.MutationError.invalidName { EhToast.failure("标签名称无效") }
-        catch { EhToast.failure("无法创建标签") }
+        if let message = validationError(raw) { error = message; return }
+        do {
+            try catalog.create(raw)
+            dialog = nil
+        }
+        catch EhDatabase.DownloadLabelMutationError.duplicateName { error = "标签已存在" }
+        catch DownloadLabelCatalog.MutationError.invalidName { error = "标签名称无效" }
+        catch { self.error = "无法创建标签" }
     }
 
     private func rename(_ record: DownloadLabelRecord, to raw: String) {
-        if let error = validationError(raw, except: record.label) { EhToast.failure(error); return }
+        if let message = validationError(raw, except: record.label) { error = message; return }
+        dialog = nil
         Task {
             do { try await catalog.rename(record, to: raw) }
             catch EhDatabase.DownloadLabelMutationError.duplicateName { EhToast.failure("标签已存在") }

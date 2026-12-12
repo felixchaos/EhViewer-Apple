@@ -19,7 +19,7 @@ struct SettingsEhPage: View {
     @Bindable private var settings = AppSettings.shared
     @State private var vm = SettingsViewModel()
     @State private var showsLogin = false
-    @Environment(\.ehPreferenceDialogs) private var dialogs
+    @Environment(\.ehDialogs) private var dialogs
     @Environment(\.openURL) private var openURL
     @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     #if os(iOS)
@@ -54,7 +54,7 @@ struct SettingsEhPage: View {
         if profile.isSignedIn {
             EhPreference(title: "退出登录", summary: "退出登录后重启应用以便再次登录",
                          identifier: "settings-sign-out") {
-                dialogs?.present(AnyView(EhMessageDialog(
+                dialogs?.present(EhMessageDialog(
                     message: "天哪，我的老伙计，你要退出登录吗？我是说，你真的要退出登录吗？",
                     buttons: [EhDialogButton("是的，我是说，真的") {
                         Task {
@@ -62,7 +62,7 @@ struct SettingsEhPage: View {
                             EhToast.info("已退出登录")
                         }
                     }]
-                )))
+                ))
             }
         } else {
             // iOS: a guest signs in here (Android restarts into its sign-in screen instead).
@@ -82,12 +82,12 @@ struct SettingsEhPage: View {
         }
         let names = ["ipb_member_id", "ipb_pass_hash", "igneous"]
         guard names.contains(where: { name in cookies.contains { $0.name == name } }) else {
-            dialogs?.present(AnyView(EhMessageDialog(title: "身份 Cookie", message: "未登录",
-                                                     buttons: [EhDialogButton("确定")])))
+            dialogs?.present(EhMessageDialog(title: "身份 Cookie", message: "未登录",
+                                                     buttons: [EhDialogButton("确定")]))
             return
         }
         let text = names.map { "\($0): \(value($0))" }.joined(separator: "\n")
-        dialogs?.present(AnyView(EhMessageDialog(
+        dialogs?.present(EhMessageDialog(
             title: "身份 Cookie",
             message: "身份 Cookie 可用于登录该账号。\n注意数据安全\n\n" + text,
             buttons: [EhDialogButton("复制") {
@@ -99,7 +99,7 @@ struct SettingsEhPage: View {
                 #endif
                 EhToast.info("已复制到剪切板")
             }]
-        )))
+        ))
     }
 
     // MARK: 画廊站点, EHentai 设置, 我的标签

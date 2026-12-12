@@ -30,6 +30,7 @@ struct FavoritesScene: View {
     @State private var pageJumpText = ""
     @State private var isLoadingMore = false
     @State private var isPullRefreshing = false
+    @AppStorage(EhLibraryGuide.collections.rawValue) private var showsCollectionsGuide = true
 
     init(workspaceRoute: TagWorkspaceRoute? = nil) {
         _model = State(initialValue: FavoritesSceneModel(workspaceRoute: workspaceRoute))
@@ -71,19 +72,13 @@ struct FavoritesScene: View {
         }
         .ehFastScrollCapture(in: $fastScrollCaptures)
         .rightDrawer(isOpen: $model.isDrawerOpen, allowsEdgeOpening: canOpenDrawer) { drawer }
-        .overlay { dialogLayer }
-        .alert("删除收藏", isPresented: isShowing(.delete)) {
-            Button("取消", role: .cancel) { model.cancelModify() }
-            Button("确定") { model.confirmDelete() }
-        } message: {
-            Text("删除 \(model.modifyCount) 项收藏？")
-        }
-        .alert("跳页", isPresented: isShowing(.pageJump)) {
-            TextField(model.pageJumpHint, text: $pageJumpText)
-                .keyboardType(.numberPad)
-                .accessibilityIdentifier("favorites-page-jump-field")
-            Button("取消", role: .cancel) {}
-            Button("确定") { model.jump(toPage: pageJumpText) }
+        .ehWindowOverlay(isPresented: model.dialog != nil) { dialogLayer }
+        .ehWindowOverlay(isPresented: showsCollectionsGuide) {
+            // guideCollections: once, then 知道了 opens the 收藏夹 drawer.
+            EhShowcaseGuide(title: "收藏夹", text: "从右侧滑动来选择收藏夹", identifier: "favorites-guide") {
+                showsCollectionsGuide = false
+                model.isDrawerOpen = true
+            }
         }
         .ehCompactHeader()
         .task { model.start() }
@@ -122,11 +117,6 @@ struct FavoritesScene: View {
         .onReceive(NotificationCenter.default.publisher(for: GallerySiteSession.didChange)) { _ in
             model.siteChanged(active: workspaceIsActive)
         }
-    }
-
-    private func isShowing(_ dialog: FavoritesSceneModel.Dialog) -> Binding<Bool> {
-        Binding(get: { model.dialog == dialog },
-                set: { if !$0 && model.dialog == dialog { model.dialog = nil } })
     }
 
     // MARK: - SearchBar
@@ -189,35 +179,35 @@ struct FavoritesScene: View {
         let selecting = model.isSelecting
         let allChecked = model.isAllChecked
         return [
-            EhFabItem(id: "go-to", symbol: "arrow.up.arrow.down", label: "跳页", isHidden: selecting) {
+            EhFabItem(id: "go-to", drawable: "v_go_to_dark_x24", label: "跳页", isHidden: selecting) {
                 model.goTo()
             },
-            EhFabItem(id: "refresh", symbol: "arrow.clockwise", label: "刷新", isHidden: selecting) {
+            EhFabItem(id: "refresh", drawable: "v_refresh_dark_x24", label: "刷新", isHidden: selecting) {
                 model.isFabExpanded = false
                 model.refresh()
             },
-            EhFabItem(id: "download", symbol: "arrow.down.to.line", label: "下载", isHidden: !selecting) {
+            EhFabItem(id: "download", drawable: "v_download_dark_x24", label: "下载", isHidden: !selecting) {
                 model.download(using: downloadSetup)
             },
-            EhFabItem(id: "delete", symbol: "trash", label: "删除", isHidden: !selecting) {
+            EhFabItem(id: "delete", drawable: "v_delete_dark_x24", label: "删除", isHidden: !selecting) {
                 model.askDelete()
             },
-            EhFabItem(id: "move", symbol: "folder", label: "移动收藏", isHidden: !selecting) {
+            EhFabItem(id: "move", drawable: "v_folder_move_dark_x24", label: "移动收藏", isHidden: !selecting) {
                 model.askMove()
             },
-            EhFabItem(id: "random", symbol: "shuffle", label: "随机打开", isHidden: selecting) {
+            EhFabItem(id: "random", drawable: "v_random_dark_x24", label: "随机打开", isHidden: selecting) {
                 model.randomAll()
             },
             // The same icon mirrored (scaleX = -1): random from the loaded rows.
-            EhFabItem(id: "random-page", symbol: "shuffle", label: "从当前页随机打开", mirrored: true,
+            EhFabItem(id: "random-page", drawable: "v_random_dark_x24", label: "从当前页随机打开", mirrored: true,
                       isHidden: selecting) {
                 model.randomFromPage()
             },
-            EhFabItem(id: "sort", symbol: "line.3.horizontal.decrease", label: "排序", isHidden: selecting) {
+            EhFabItem(id: "sort", drawable: "ic_twotone_sort_24", label: "排序", isHidden: selecting) {
                 model.showSort()
             },
             // v_check ↔ v_check_all as everything gets checked.
-            EhFabItem(id: "select-all", symbol: allChecked ? "checklist.checked" : "checkmark",
+            EhFabItem(id: "select-all", drawable: allChecked ? "v_check_all_dark_x24" : "v_check_dark_x24",
                       label: allChecked ? "全取消" : "全选", isHidden: !selecting) {
                 model.selectAll()
             },
@@ -262,13 +252,7 @@ struct FavoritesScene: View {
     /// The empty or error tip; tapping it refreshes (ContentLayout.java:364).
     private var tip: some View {
         let text = model.errorText.map { $0.isEmpty ? "奇怪的错误" : $0 } ?? "什么都没有找到"
-        return Button { model.refresh() } label: {
-            EhContentTip(symbol: "text.magnifyingglass", text: text)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("favorites-tip")
+        return EhTip(text: text, identifier: "favorites-tip") { model.refresh() }
     }
 
     /// One RecyclerView of gallery cards: the detail-card columns, one on phones.
@@ -354,28 +338,12 @@ struct FavoritesScene: View {
 
     private var drawer: some View {
         VStack(spacing: 0) {
-            // Toolbar titled 收藏夹 with one action, the heart box (menu/drawer_favorites.xml):
-            // `toolbarColor` with white title and icon (bookmarks_draw.xml).
-            HStack(spacing: EhSpacing.meta) {
-                Text("收藏夹")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(EhColor.onToolbar)
-                Spacer()
-                Button { model.dialog = .defaultSlot } label: {
-                    Image(systemName: "heart.square")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(EhColor.onToolbar)
-                .accessibilityLabel("默认收藏夹")
-                .accessibilityIdentifier("favorites-default-slot")
+            // Toolbar 收藏夹 with one action, 默认收藏夹 (menu/drawer_favorites.xml).
+            EhDrawerToolbar(title: "收藏夹") {
+                Button { model.dialog = .defaultSlot } label: { EhDrawableIcon("v_heart_box_dark_x24") }
+                    .accessibilityLabel("默认收藏夹")
+                    .accessibilityIdentifier("favorites-default-slot")
             }
-            .padding(.horizontal, EhSpacing.page)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-            .background(EhColor.toolbar)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     drawerRow(slot: FavoritesSceneModel.localSlot, count: model.localCount)
@@ -389,27 +357,10 @@ struct FavoritesScene: View {
         }
     }
 
-    /// item_drawer_favorites.xml: the name and the count, divided by DividerItemDecoration.
+    /// item_drawer_favorites.xml, divided by DividerItemDecoration.
     private func drawerRow(slot: Int, count: Int) -> some View {
-        VStack(spacing: 0) {
-            Button { model.chooseSlot(slot) } label: {
-                HStack(spacing: 16) {
-                    Text(model.name(of: slot))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(count)")
-                }
-                .font(.system(size: 16))
-                .foregroundStyle(EhColor.textPrimary)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(slot == model.slot ? .isSelected : [])
-            .accessibilityIdentifier("favorites-slot-\(slot)")
-            EhHairline()
-        }
+        EhDrawerListRow(title: model.name(of: slot), count: count, isSelected: slot == model.slot,
+                        identifier: "favorites-slot-\(slot)") { model.chooseSlot(slot) }
     }
 
     // MARK: - Dialogs
@@ -418,20 +369,41 @@ struct FavoritesScene: View {
     private var dialogLayer: some View {
         switch model.dialog {
         case .move:
-            FavoritesChoiceDialog(title: "移动收藏", items: model.moveItems, identifier: "favorites-move",
-                                  onSelect: { model.move(toItem: $0) }, onCancel: { model.cancelModify() })
+            EhListDialog(title: "移动收藏", items: model.moveItems, identifier: "favorites-move",
+                         onSelect: { model.move(toItem: $0) }, onCancel: { model.cancelModify() })
         case .sort:
-            FavoritesChoiceDialog(title: "排序", items: ["按收藏时间", "按上传时间"], checked: model.sortChecked,
-                                  identifier: "favorites-sort",
-                                  onSelect: { model.chooseSort(item: $0) }, onCancel: { model.dialog = nil })
+            EhListDialog(title: "排序", items: ["按收藏时间", "按上传时间"], checked: model.sortChecked,
+                         identifier: "favorites-sort",
+                         onSelect: { model.chooseSort(item: $0) }, onCancel: { model.dialog = nil })
         case .defaultSlot:
-            FavoritesChoiceDialog(title: "默认收藏夹", items: model.defaultSlotItems,
-                                  identifier: "favorites-default-slot-dialog",
-                                  onSelect: { model.chooseDefaultSlot(item: $0) }, onCancel: { model.dialog = nil })
+            EhListDialog(title: "默认收藏夹", items: model.defaultSlotItems,
+                         identifier: "favorites-default-slot-dialog",
+                         onSelect: { model.chooseDefaultSlot(item: $0) }, onCancel: { model.dialog = nil })
         case .dateJump:
             FavoritesDateJumpDialog(resultCount: model.resultCount,
                                     onJump: { model.jump(append: $0) }, onCancel: { model.dialog = nil })
-        case .delete, .pageJump, nil:
+        case .delete:
+            EhMessageDialog(title: "删除收藏", message: "删除 \(model.modifyCount) 项收藏？",
+                            identifier: "favorites-delete-dialog",
+                            buttons: [
+                                EhDialogButton("取消", identifier: "favorites-delete-cancel") { model.cancelModify() },
+                                EhDialogButton("确定", identifier: "favorites-delete-confirm") { model.confirmDelete() },
+                            ],
+                            onCancel: { model.cancelModify() })
+        case .pageJump:
+            // GoToDialog: the page number, 1 to the page count.
+            EhTextFieldDialog(title: "跳页", text: $pageJumpText, hint: model.pageJumpHint,
+                              keyboard: .numberPad, identifier: "favorites-page-jump",
+                              fieldIdentifier: "favorites-page-jump-field",
+                              buttons: [
+                                  EhDialogButton("取消", identifier: "favorites-page-jump-cancel") { model.dialog = nil },
+                                  EhDialogButton("确定", identifier: "favorites-page-jump-go") {
+                                      model.dialog = nil
+                                      model.jump(toPage: pageJumpText)
+                                  },
+                              ],
+                              onCancel: { model.dialog = nil })
+        case nil:
             EmptyView()
         }
     }
@@ -483,66 +455,8 @@ private struct FavoritesListBehavior: ViewModifier {
             .ehTabBarAutoHide(fillsWindow: true)
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await refresh() }
-            .ehWorkspaceFastScroll(.favorites, enabled: rowCount > 1)
-    }
-}
-
-// MARK: - AlertDialog lists
-
-/// AlertDialog.setItems / setSingleChoiceItems: a title over one row per item.
-/// Tapping outside cancels it.
-private struct FavoritesChoiceDialog: View {
-    let title: String
-    let items: [String]
-    /// Single choice: the checked row; nil is a plain list.
-    var checked: Int? = nil
-    let identifier: String
-    let onSelect: (Int) -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        FavoritesDialogFrame(identifier: identifier, onCancel: onCancel) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(EhColor.textPrimary)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 24)
-                    .padding(.bottom, 12)
-                ViewThatFits(in: .vertical) {
-                    rows
-                    ScrollView { rows }
-                }
-                .padding(.bottom, 8)
-            }
-        }
-    }
-
-    private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(items.indices, id: \.self) { index in
-                Button { onSelect(index) } label: {
-                    HStack(spacing: 24) {
-                        if let checked {
-                            Image(systemName: index == checked ? "largecircle.fill.circle" : "circle")
-                                .font(.system(size: 20))
-                                .foregroundStyle(index == checked ? EhColor.accent : EhColor.textSecondary)
-                        }
-                        Text(items[index])
-                            .font(.system(size: 16))
-                            .foregroundStyle(EhColor.textPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 24)
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(index == checked ? .isSelected : [])
-                .accessibilityIdentifier("\(identifier)-item-\(index)")
-            }
-        }
+            // The handle stays below the SearchBar card (FavoritesScene: gallery_padding_top_search_bar).
+            .ehWorkspaceFastScroll(.favorites, enabled: rowCount > 1, topInset: EhSearchBarMetrics.contentTopInset)
     }
 }
 
@@ -567,11 +481,14 @@ private struct FavoritesDateJumpDialog: View {
     private static let earliest = DateComponents(calendar: .current, year: 2007, month: 4, day: 20).date ?? .distantPast
 
     var body: some View {
-        FavoritesDialogFrame(identifier: "favorites-date-jump", onCancel: onCancel) {
+        EhAlertDialog(title: "跳转选择器", identifier: "favorites-date-jump",
+                      buttons: [
+                          EhDialogButton(picksDate ? "选择节点" : "选择日期",
+                                         identifier: "favorites-date-jump-mode") { picksDate.toggle() },
+                          EhDialogButton("立即跳转", identifier: "favorites-date-jump-go") { onJump(append) },
+                      ],
+                      onCancel: onCancel) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("跳转选择器")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(EhColor.textPrimary)
                 if let resultCount, !resultCount.isEmpty {
                     Text("找到 \(resultCount) 个结果")
                         .font(.system(size: 14))
@@ -587,8 +504,7 @@ private struct FavoritesDateJumpDialog: View {
                         ForEach(Self.nodes, id: \.value) { option in
                             Button { node = option.value } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: node == option.value ? "largecircle.fill.circle" : "circle")
-                                        .foregroundStyle(node == option.value ? EhColor.accent : EhColor.textSecondary)
+                                    EhRadioMark(isOn: node == option.value)
                                     Text(option.title)
                                         .foregroundStyle(node == option.value ? EhColor.accent : EhColor.textPrimary)
                                 }
@@ -602,19 +518,9 @@ private struct FavoritesDateJumpDialog: View {
                         }
                     }
                 }
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button(picksDate ? "选择节点" : "选择日期") { picksDate.toggle() }
-                        .accessibilityIdentifier("favorites-date-jump-mode")
-                    Button("立即跳转") { onJump(append) }
-                        .accessibilityIdentifier("favorites-date-jump-go")
-                }
-                // Dialog buttons are `colorPrimary`.
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(EhColor.primary)
-                .buttonStyle(.plain)
             }
-            .padding(24)
+            .padding(.horizontal, EhDialogMetrics.padding)
+            .padding(.bottom, 8)
         }
     }
 
@@ -629,30 +535,4 @@ private struct FavoritesDateJumpDialog: View {
     }
 }
 
-/// A centred dialog card over a dimmed page; a tap outside or Escape cancels it.
-private struct FavoritesDialogFrame<Content: View>: View {
-    let identifier: String
-    let onCancel: () -> Void
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.32)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onCancel)
-                .accessibilityHidden(true)
-            content()
-                .frame(maxWidth: 400, alignment: .leading)
-                .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 40)
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityIdentifier(identifier)
-                .accessibilityAction(.escape, onCancel)
-        }
-    }
-}
 #endif

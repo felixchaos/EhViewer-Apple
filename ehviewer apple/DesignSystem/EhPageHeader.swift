@@ -48,8 +48,7 @@ struct EhPageHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             #if os(iOS)
-            EhSceneNavigationButton(drawerDisabled: navigationDisabled)
-                .padding(.leading, 4)
+            EhSceneNavigationButton(drawerDisabled: navigationDisabled, toolbar: true)
             #endif
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -71,15 +70,18 @@ struct EhPageHeader<Trailing: View>: View {
                     .lineLimit(1)
                 }
             }
-            .padding(.leading, hasSceneNavigation ? 12 : EhSpacing.page)
+            // The title starts 72dp from the edge, 16dp after the 56dp navigation button.
+            .padding(.leading, hasSceneNavigation ? 16 : EhSpacing.page)
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 18) {
+            // ActionMenuView: 48dp action buttons flush with the end.
+            HStack(spacing: 0) {
                 trailing()
             }
             .font(.system(size: 17))
-            .padding(.trailing, EhSpacing.page)
+            .buttonStyle(EhToolbarButtonStyle())
+            .padding(.trailing, 4)
         }
         .foregroundStyle(EhColor.onToolbar)
         .tint(EhColor.onToolbar)
@@ -94,6 +96,18 @@ struct EhPageHeader<Trailing: View>: View {
                 .accessibilityHidden(true)
         }
         .zIndex(1)
+    }
+}
+
+/// A Toolbar action: a 48dp wide, toolbar-high touch target around its 24dp icon.
+struct EhToolbarButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: 48, minHeight: 56)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.5)
     }
 }
 

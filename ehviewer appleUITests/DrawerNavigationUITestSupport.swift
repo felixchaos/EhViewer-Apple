@@ -112,6 +112,11 @@ extension XCUIApplication {
     }
 
     @MainActor func openNavigationDrawer(file: StaticString = #filePath, line: UInt = #line) {
+        // A pushed Toolbar scene (History, Downloads, detail's pages) shows Android's back arrow
+        // only, so the drawer is opened from the scene Back returns to.
+        for _ in 0..<6 where !sceneDrawerButton.waitForExistence(timeout: 2) && sceneBackButton.exists {
+            popScene(file: file, line: line)
+        }
         let menu = sceneDrawerButton
         XCTAssertTrue(menu.waitForExistence(timeout: 8), debugDescription, file: file, line: line)
         menu.tap()
@@ -128,7 +133,13 @@ extension XCUIApplication {
         let item = buttons["adaptive-tab-sidebar-item-\(destination)"].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
         for _ in 0..<3 where !item.isHittable { drawer.swipeUp() }
-        item.tap()
+        if item.isSelected {
+            // Already there (Back led to it): MainActivity ignores a checked item and leaves
+            // the drawer open, so close it by its scrim.
+            coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        } else {
+            item.tap()
+        }
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5), debugDescription, file: file, line: line)
     }
 

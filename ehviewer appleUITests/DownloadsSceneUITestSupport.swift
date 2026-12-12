@@ -1,8 +1,8 @@
 import XCTest
 
 /// 下载 as ported from Android DownloadsScene (docs/android-spec/library.md §B): a Toolbar titled
-/// "<标签 or 默认>(<条数>)" with 全部开始, 全部停止, the sort-filter menu (`downloads-sort-filter`) and
-/// the overflow menu (`downloads-overflow`); cards `download-card-<gid>` in `downloads-grid`
+/// "<标签 or 默认>(<条数>)" with the sort-filter menu (`downloads-sort-filter`), 全部开始, and the
+/// overflow menu (`downloads-overflow`, which holds 全部停止 below 500pt); cards `download-card-<gid>` in `downloads-grid`
 /// (tap reads, the cover `download-cover-<gid>` opens detail, a long press selects); a FAB whose
 /// primary enters and leaves selection, its mini column showing only while selecting; and the
 /// 下载标签 drawer, which only a swipe in from the right edge opens.
@@ -154,12 +154,12 @@ extension XCUIApplication {
     /// (DownloadSearchController.gotoSearch). The field holds the applied search.
     @MainActor func openDownloadSearch(file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         pickDownloadsMenu("downloads-overflow", [("downloads-search-open", "搜索画廊")], file: file, line: line)
-        let dialog = alerts["搜索画廊"].firstMatch
+        let dialog = descendants(matching: .any)["downloads-search-dialog"].firstMatch
         XCTAssertTrue(dialog.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
         return dialog
     }
 
-    /// Replaces the text of an alert's field (搜索画廊, 新标签, 重命名标签) with `text`.
+    /// Replaces the text of a dialog's field (搜索画廊, 新标签, 重命名标签) with `text`.
     @MainActor func replaceDownloadDialogText(_ text: String, in dialog: XCUIElement,
                                               file: StaticString = #filePath, line: UInt = #line) {
         let field = dialog.textFields.firstMatch
@@ -176,6 +176,20 @@ extension XCUIApplication {
         replaceDownloadDialogText(query, in: dialog, file: file, line: line)
         dialog.buttons["确定"].firstMatch.tap()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5), debugDescription, file: file, line: line)
+    }
+
+    // MARK: Android dialogs (EhAlertDialog)
+
+    /// The 新标签 / 重命名标签 text dialog of 下载标签 settings, in the window's overlay layer
+    /// above the scenes.
+    @MainActor var downloadLabelDialog: XCUIElement {
+        descendants(matching: .any)["download-label-dialog"].firstMatch
+    }
+
+    /// Cancels an Android dialog the way Android does: a tap on the dimmed window above it,
+    /// over the toolbar (the status bar takes no taps).
+    @MainActor func tapOutsideDialog() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09)).tap()
     }
 
     // MARK: 移除下载项 (删除所选)

@@ -34,10 +34,15 @@ extension EnvironmentValues {
 /// Android search-bar scenes always show the drawer button and go back with the system Back key
 /// (shell.md §4.4). iOS has no Back key, so a layer that can go back adds a back arrow before the
 /// drawer button. Both sit in the same row; the shell adds no row of its own.
+///
+/// A Toolbar scene (`toolbar`) has Android's one navigation icon instead: ToolbarScene pages
+/// (History, Downloads, DownloadLabels, detail's pages) set `v_arrow_left_dark_x24`, which goes
+/// back. Only a Toolbar scene at the root, with nothing to go back to, shows the drawer button.
 struct EhSceneNavigationButton: View {
     @Environment(\.ehSceneChrome) private var chrome
     /// Pages disable only the drawer (e.g. during batch selection); Back stays with the shell.
     var drawerDisabled = false
+    var toolbar = false
 
     var body: some View {
         if let chrome {
@@ -46,8 +51,10 @@ struct EhSceneNavigationButton: View {
                     iconButton("arrow.left", label: "返回", id: "scene-back", action: chrome.goBack)
                         .disabled(!chrome.canGoBack)
                 }
-                iconButton("line.3.horizontal", label: "打开导航菜单", id: "scene-drawer", action: chrome.openDrawer)
-                    .disabled(drawerDisabled)
+                if !(toolbar && chrome.isPushed) {
+                    iconButton("line.3.horizontal", label: "打开导航菜单", id: "scene-drawer", action: chrome.openDrawer)
+                        .disabled(drawerDisabled)
+                }
             }
         }
     }
@@ -57,7 +64,8 @@ struct EhSceneNavigationButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.title3)
-                .frame(width: 44, height: 48)
+                // The Toolbar's navigation button is 56dp square.
+                .frame(width: toolbar ? 56 : 44, height: toolbar ? 56 : 48)
                 .contentShape(Rectangle())
         }
         // No colour of its own: the Toolbar draws it white, the SearchBar card

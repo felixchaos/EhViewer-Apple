@@ -149,12 +149,11 @@ struct QuickSearchDrawerContent: View {
         return VStack(spacing: 0) {
             // bookmarks_draw.xml: a Toolbar with the bookmarks logo, 书签栏, and the
             // drawer_gallery_list menu (+ always, settings) (BookmarksDraw.java:107-123).
-            GalleryDrawerToolbar(logo: "ic_baseline_bookmarks_24", title: "书签栏",
-                                 id: "gallery-right-quick-search", destination: "订阅",
-                                 onTitle: onSubscriptions) {
+            EhDrawerToolbar(title: "书签栏", logo: "ic_baseline_bookmarks_24",
+                            titleSwitch: EhDrawerToolbarSwitch(identifier: "gallery-right-quick-search",
+                                                               destination: "订阅", action: onSubscriptions)) {
                 // The drawer saves the applied request, not an unsubmitted edit.
-                GalleryDrawerToolbarButton(drawable: "v_plus_dark_x24", label: "保存当前搜索",
-                                           id: "quick-search-save-current") {
+                Button {
                     guard let currentSearch else { return }
                     do {
                         try catalog.save(currentSearch)
@@ -162,17 +161,19 @@ struct QuickSearchDrawerContent: View {
                     } catch {
                         EhToast.failure("快速搜索保存失败")
                     }
-                }
+                } label: { EhDrawableIcon("v_plus_dark_x24") }
                 .disabled(currentSearch == nil)
+                .accessibilityLabel("保存当前搜索")
+                .accessibilityIdentifier("quick-search-save-current")
                 // Android's settings item opens QuickSearchScene to delete and reorder;
                 // here the drawer list itself enters that editing state.
                 #if os(iOS)
-                GalleryDrawerToolbarButton(drawable: "v_settings_dark_x24",
-                                           label: editMode.isEditing ? "完成" : "管理",
-                                           id: "quick-search-manage") {
+                Button {
                     editMode = editMode.isEditing ? .inactive : .active
-                }
+                } label: { EhDrawableIcon("v_settings_dark_x24") }
                 .disabled(shown.isEmpty)
+                .accessibilityLabel(editMode.isEditing ? "完成" : "管理")
+                .accessibilityIdentifier("quick-search-manage")
                 #endif
             }
 
@@ -332,9 +333,10 @@ struct GalleryRightDrawerPages: View {
         let snapshot = tagStore.snapshot
         return VStack(spacing: 0) {
             // subscription_draw.xml: the subscriptions logo and 订阅 (SubscriptionDraw.java:103-114).
-            GalleryDrawerToolbar(logo: "ic_baseline_subscriptions_24", title: "订阅",
-                                 id: "gallery-right-subscriptions", destination: "书签栏",
-                                 onTitle: { switchTo(.quickSearch) }) { EmptyView() }
+            EhDrawerToolbar(title: "订阅", logo: "ic_baseline_subscriptions_24",
+                            titleSwitch: EhDrawerToolbarSwitch(identifier: "gallery-right-subscriptions",
+                                                               destination: "书签栏",
+                                                               action: { switchTo(.quickSearch) })) { EmptyView() }
             if let errorMessage = snapshot.loadError, snapshot.rows == nil {
                 EhStateView(kind: .error(title: "无法加载订阅标签",
                                         message: errorMessage),
@@ -375,62 +377,6 @@ struct GalleryRightDrawerPages: View {
         withAnimation(.easeInOut(duration: 0.24)) { self.page = page }
     }
 
-}
-
-/// The right drawer's Toolbar (bookmarks_draw.xml, subscription_draw.xml): `toolbarColor`,
-/// 56 high, the logo and a 20sp title in white, the menu icons at the end. A tap on the
-/// toolbar turns to the other page (BookmarksDraw.java:137, SubscriptionDraw.java:119).
-private struct GalleryDrawerToolbar<Actions: View>: View {
-    let logo: String
-    let title: String
-    let id: String
-    let destination: String
-    let onTitle: (() -> Void)?
-    @ViewBuilder let actions: () -> Actions
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button { onTitle?() } label: {
-                HStack(spacing: 8) {
-                    Image(logo).resizable().frame(width: 24, height: 24)
-                    Text(title).font(.system(size: 20, weight: .medium))
-                }
-                .padding(.leading, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(onTitle == nil)
-            .accessibilityLabel(title)
-            .accessibilityHint(onTitle == nil ? "" : "切换到\(destination)")
-            .accessibilityIdentifier(id)
-            actions()
-        }
-        .foregroundStyle(EhColor.onToolbar)
-        .frame(height: 56)
-        .background(EhColor.toolbar)
-    }
-}
-
-/// A Toolbar menu item: a 24dp icon in a 48dp target.
-private struct GalleryDrawerToolbarButton: View {
-    let drawable: String
-    let label: String
-    let id: String
-    let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            Image(drawable).resizable().frame(width: 24, height: 24)
-                .opacity(isEnabled ? 1 : 0.4)
-                .frame(width: 48, height: 56)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
-    }
 }
 
 /// The drawer's `tip` TextView: plain centred text.
