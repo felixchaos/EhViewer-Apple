@@ -17,62 +17,63 @@ struct LogExportView: View {
     @State private var exportURL: URL?
 
     var body: some View {
+        #if os(iOS)
+        // A Toolbar activity in the sheet it opens in: back arrow, 导出 and 清除.
+        content.ehToolbarActivity(.sheet)
+        #else
         NavigationStack {
-            VStack(spacing: 0) {
-                // 状态栏
-                HStack {
-                    Label("日志文件: \(logFiles.count) 个", systemImage: "doc.text")
-                    Spacer()
-                    Text(logSize)
-                        .foregroundStyle(.secondary)
-                }
-                .font(.caption)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                .background(EhColor.card)
-
-                // 日志内容预览
-                ScrollView {
-                    Text(logContent)
-                        .font(.system(.caption2, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .textSelection(.enabled)
-                }
-            }
-            .navigationTitle("诊断日志")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
+            content.toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        exportLog()
-                    } label: {
-                        Label("导出", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(logFiles.isEmpty)
-
-                    Button(role: .destructive) {
-                        LogManager.shared.clearLogs()
-                        loadLogs()
-                    } label: {
-                        Label("清除", systemImage: "trash")
-                    }
-                }
             }
-            .task { loadLogs() }
-            #if os(iOS)
-            .sheet(isPresented: $showShareSheet) {
-                if let url = exportURL {
-                    ShareSheet(items: [url])
-                }
-            }
-            #endif
         }
+        #endif
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            // 状态栏
+            HStack {
+                Label("日志文件: \(logFiles.count) 个", systemImage: "doc.text")
+                Spacer()
+                Text(logSize)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(EhColor.card)
+
+            // 日志内容预览
+            ScrollView {
+                Text(logContent)
+                    .font(.system(.caption2, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                    .textSelection(.enabled)
+            }
+        }
+        .ehPushedPageHeader("诊断日志") {
+            Button(action: exportLog) { EhDrawableIcon("v_share_primary_x48") }
+                .accessibilityLabel("导出")
+                .accessibilityIdentifier("log-export-share")
+                .disabled(logFiles.isEmpty)
+            Button {
+                LogManager.shared.clearLogs()
+                loadLogs()
+            } label: { EhDrawableIcon("v_delete_dark_x24") }
+                .accessibilityLabel("清除")
+                .accessibilityIdentifier("log-export-clear")
+        }
+        .task { loadLogs() }
+        #if os(iOS)
+        .sheet(isPresented: $showShareSheet) {
+            if let url = exportURL {
+                ShareSheet(items: [url])
+            }
+        }
+        #endif
     }
 
     private func loadLogs() {

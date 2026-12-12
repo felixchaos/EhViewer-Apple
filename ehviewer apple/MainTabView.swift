@@ -187,24 +187,17 @@ struct MainTabView: View {
                     LoginView(allowsDismiss: true)
                         .presentationDragIndicator(.visible)
                 case .backdrop:
-                    DrawerBackdropEditor(backdrop: drawerBackdrop) { drawerAccountSheet = nil }
+                    DrawerBackdropEditor(backdrop: drawerBackdrop)
                         .presentationDetents([.medium, .large])
                 case .avatar(let member):
-                    NavigationStack {
-                        ScrollView {
-                            LocalAccountAvatarEditor(memberID: member, startsExpanded: true)
-                                .id(member)
-                                .padding(20)
-                        }
-                        .navigationTitle("头像")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("关闭") { drawerAccountSheet = nil }
-                                    .accessibilityIdentifier("drawer-avatar-close")
-                            }
-                        }
+                    // A Toolbar activity in its sheet: the back arrow closes it.
+                    ScrollView {
+                        LocalAccountAvatarEditor(memberID: member, startsExpanded: true)
+                            .id(member)
+                            .padding(20)
                     }
+                    .ehPushedPageHeader("头像")
+                    .ehToolbarActivity(.sheet)
                     .presentationDetents([.medium, .large])
                 }
             }

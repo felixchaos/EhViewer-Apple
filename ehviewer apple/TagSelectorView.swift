@@ -38,71 +38,77 @@ struct TagSelectorView: View {
     private let columns = [GridItem(.adaptive(minimum: 150), spacing: 8)]
 
     var body: some View {
+        #if os(iOS)
+        // TagSelectorActivity: its own Toolbar (toolbarColor, white title), the up arrow
+        // finishing it. Here the sheet it opens in.
+        content.ehToolbarActivity(.sheet)
+        #else
         NavigationStack {
-            VStack(spacing: 0) {
-                if namespaces.isEmpty {
-                    EhStateView(kind: .empty(
-                        symbol: "tag.slash",
-                        title: "标签数据库未下载",
-                        message: "在「设置 → 更新标签翻译数据库」下载。"
-                    ))
-                } else {
-                    namespacePicker
-                    // 用统一搜索框而不是 .searchable：后者在 iOS 26 渲染在
-                    // 屏幕底部，它自带的清除叉会被误认成「确认」按钮，
-                    // 而真正的「加入搜索」在工具栏里反而看不见。
-                    EhSearchBar(
-                        text: $filter,
-                        tokens: $searchTokens,
-                        placeholder: "在本组内筛选",
-                        showsCancelButton: false,
-                        isFocused: $isFilterFocused
-                    )
-                    Divider()
-                    tagGrid
-                }
-            }
-            .navigationTitle("选择标签")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
+            content.toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
             }
-            // 确认动作放底部常驻条而不是工具栏：勾选是在页面中下部完成的，
-            // 手指就在那一带；而且它要显示「已选 N 个」，工具栏塞不下。
-            .safeAreaInset(edge: .bottom) {
-                if !picked.isEmpty {
-                    HStack(spacing: EhSpacing.row) {
-                        Text("已选 \(picked.count) 个")
-                            .font(EhFont.caption)
-                            .foregroundStyle(EhColor.textSecondary)
-                        Spacer()
-                        Button("清空") { picked.removeAll() }
-                            .font(EhFont.caption)
-                            .foregroundStyle(EhColor.textSecondary)
-                        Button(confirmLabel) {
-                            onConfirm(picked)
-                            dismiss()
-                        }
-                        .font(EhFont.button)
-                        .foregroundStyle(EhColor.onPrimary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(Capsule().fill(EhColor.primary))
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, EhSpacing.page)
-                    .padding(.vertical, 10)
-                    .background(EhColor.card)
-                }
-            }
-            .task { await loadNamespaces() }
-            .onChange(of: selectedNamespace) { _, _ in reloadTags() }
-            .onChange(of: filter) { _, _ in reloadTags() }
         }
+        #endif
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            if namespaces.isEmpty {
+                EhStateView(kind: .empty(
+                    symbol: "tag.slash",
+                    title: "标签数据库未下载",
+                    message: "在「设置 → 更新标签翻译数据库」下载。"
+                ))
+            } else {
+                namespacePicker
+                // 用统一搜索框而不是 .searchable：后者在 iOS 26 渲染在
+                // 屏幕底部，它自带的清除叉会被误认成「确认」按钮，
+                // 而真正的「加入搜索」在工具栏里反而看不见。
+                EhSearchBar(
+                    text: $filter,
+                    tokens: $searchTokens,
+                    placeholder: "在本组内筛选",
+                    showsCancelButton: false,
+                    isFocused: $isFilterFocused
+                )
+                Divider()
+                tagGrid
+            }
+        }
+        // 确认动作放底部常驻条而不是工具栏：勾选是在页面中下部完成的，
+        // 手指就在那一带；而且它要显示「已选 N 个」，工具栏塞不下。
+        .safeAreaInset(edge: .bottom) {
+            if !picked.isEmpty {
+                HStack(spacing: EhSpacing.row) {
+                    Text("已选 \(picked.count) 个")
+                        .font(EhFont.caption)
+                        .foregroundStyle(EhColor.textSecondary)
+                    Spacer()
+                    Button("清空") { picked.removeAll() }
+                        .font(EhFont.caption)
+                        .foregroundStyle(EhColor.textSecondary)
+                    Button(confirmLabel) {
+                        onConfirm(picked)
+                        dismiss()
+                    }
+                    .font(EhFont.button)
+                    .foregroundStyle(EhColor.onPrimary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(EhColor.primary))
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, EhSpacing.page)
+                .padding(.vertical, 10)
+                .background(EhColor.card)
+            }
+        }
+        .ehPushedPageHeader("选择标签")
+        .task { await loadNamespaces() }
+        .onChange(of: selectedNamespace) { _, _ in reloadTags() }
+        .onChange(of: filter) { _, _ in reloadTags() }
     }
 
     // MARK: - 分组切换

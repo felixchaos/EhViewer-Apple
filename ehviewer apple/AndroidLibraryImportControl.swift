@@ -40,40 +40,10 @@ struct AndroidLibraryImportControl: View {
             case .failure: showFailure(.cannotRead)
             }
         }
-        .sheet(item: $preview, onDismiss: {
-            // Present results only after the sheet finishes dismissing, including
-            // the case where the transaction returns before its animation.
-            if !outcomeTitle.isEmpty { showsOutcome = true }
-        }) { candidate in
-            NavigationStack {
-                Form {
-                    Section {
-                        Text("仅导入安卓本地收藏和阅读历史。不覆盖已有记录，不导入书签、下载文件或账号资料。")
-                    }
-                    Section("导入预览") {
-                        LabeledContent("本地收藏", value: Self.describe(candidate.summary.favorites))
-                        LabeledContent("阅读历史", value: Self.describe(candidate.summary.history))
-                        if candidate.summary.history.overHistoryLimit > 0 {
-                            Text("\(candidate.summary.history.overHistoryLimit) 条记录超出上限（\(candidate.historyLimit) 条），本次跳过。可在高级设置调整上限。")
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("导入不清除已有历史。之后新增记录仍受上限限制。")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .navigationTitle("导入安卓资料")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { preview = nil }
-                            .disabled(isWorking)
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("导入") { apply(candidate) }
-                            .disabled(isWorking || candidate.summary.importableCount == 0)
-                    }
-                }
-                .interactiveDismissDisabled(isWorking)
-            }
+        // The confirmation step is an AlertDialog over the settings page, as Android confirms
+        // its imports, not a sheet with a navigation bar.
+        .ehWindowOverlay(isPresented: preview != nil) {
+            if let candidate = preview { previewDialog(candidate) }
         }
         .ehWindowOverlay(isPresented: showsOutcome) {
             EhMessageDialog(title: outcomeTitle, message: outcomeBody,
@@ -86,6 +56,49 @@ struct AndroidLibraryImportControl: View {
                                 showsOutcome = false
                                 outcomeTitle = ""
                             })
+        }
+    }
+
+    private func previewDialog(_ candidate: Preview) -> some View {
+        EhAlertDialog(title: "导入安卓资料", identifier: "android-import-preview-dialog",
+                      buttons: [
+                          EhDialogButton("取消", identifier: "android-import-cancel", isEnabled: !isWorking) {
+                              preview = nil
+                          },
+                          EhDialogButton("导入", identifier: "android-import-confirm",
+                                         isEnabled: !isWorking && candidate.summary.importableCount > 0,
+                                         dismisses: false) {
+                              apply(candidate)
+                          },
+                      ],
+                      cancelable: !isWorking,
+                      onCancel: { preview = nil }) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("仅导入安卓本地收藏和阅读历史。不覆盖已有记录，不导入书签、下载文件或账号资料。")
+                    Text("导入预览")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(EhColor.textSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("本地收藏：\(Self.describe(candidate.summary.favorites))")
+                        .accessibilityIdentifier("android-import-preview-favorites")
+                    Text("阅读历史：\(Self.describe(candidate.summary.history))")
+                        .accessibilityIdentifier("android-import-preview-history")
+                    if candidate.summary.history.overHistoryLimit > 0 {
+                        Text("\(candidate.summary.history.overHistoryLimit) 条记录超出上限（\(candidate.historyLimit) 条），本次跳过。可在高级设置调整上限。")
+                            .foregroundStyle(EhColor.textSecondary)
+                    }
+                    Text("导入不清除已有历史。之后新增记录仍受上限限制。")
+                        .foregroundStyle(EhColor.textSecondary)
+                }
+                .font(.system(size: EhDialogMetrics.messageSize))
+                .foregroundStyle(EhColor.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, EhDialogMetrics.padding)
+                .padding(.bottom, 8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -122,7 +135,11 @@ struct AndroidLibraryImportControl: View {
         isWorking = true
         let historyLimit = AppSettings.shared.historyInfoSize
         Task { @MainActor in
-            defer { isWorking = false; preview = nil }
+            defer {
+                isWorking = false
+                preview = nil
+                if !outcomeTitle.isEmpty { showsOutcome = true }
+            }
             do {
                 let summary = try await Task.detached(priority: .userInitiated) {
                     try EhDatabase.shared.importAndroidLibrary(candidate.source, historyLimit: historyLimit)

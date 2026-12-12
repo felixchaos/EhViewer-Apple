@@ -23,7 +23,8 @@ final class TabletSidebarUITests: XCTestCase {
         let account = app.buttons["android-drawer-account-name"].firstMatch
         let sample = app.buttons["drawer-background-sample"].firstMatch
         let reset = app.buttons["drawer-background-reset"].firstMatch
-        let close = app.buttons["drawer-background-close"].firstMatch
+        // 侧栏背景 is a Toolbar activity in its sheet: its back arrow closes it.
+        let close = app.activityBackButton
         let scrim = app.buttons["android-navigation-scrim"].firstMatch
 
         func openEditor() throws {
@@ -317,7 +318,7 @@ final class TabletSidebarUITests: XCTestCase {
         web.tap()
         XCTAssertTrue(hold.waitForExistence(timeout: 6))
         hold.tap()
-        app.navigationBars["网页登录"].buttons.firstMatch.tap()
+        app.activityBack()
         XCTAssertTrue(web.waitForExistence(timeout: 6))
         web.tap()
         XCTAssertTrue(hold.waitForExistence(timeout: 6))
@@ -409,7 +410,7 @@ final class TabletSidebarUITests: XCTestCase {
 
         cookie.tap()
         XCTAssertTrue(app.textFields["cookie-login-member"].firstMatch.waitForExistence(timeout: 7))
-        app.navigationBars["Cookie 登录"].buttons.firstMatch.tap()
+        app.activityBack()
         XCTAssertTrue(username.waitForExistence(timeout: 7))
         XCTAssertEqual(username.value as? String, "fixture-user")
         XCTAssertFalse(mainTabs.exists)
@@ -450,7 +451,7 @@ final class TabletSidebarUITests: XCTestCase {
         web.tap()
         let offlineWeb = app.staticTexts["account-login-local-web"].firstMatch
         XCTAssertTrue(offlineWeb.waitForExistence(timeout: 6))
-        app.navigationBars["网页登录"].buttons.firstMatch.tap()
+        app.activityBack()
         XCTAssertTrue(username.waitForExistence(timeout: 6))
         XCTAssertEqual(username.value as? String, "fixture-user")
 
@@ -475,7 +476,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(fallback.exists)
         fallback.tap()
         XCTAssertTrue(offlineWeb.waitForExistence(timeout: 6))
-        app.navigationBars["网页登录"].buttons.firstMatch.tap()
+        app.activityBack()
         app.buttons["account-login-close"].firstMatch.tap()
         XCTAssertTrue(avatar.waitForExistence(timeout: 6))
         XCTAssertFalse(name.exists)
@@ -518,7 +519,8 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(status.label.hasPrefix("未识别到完整"))
         XCTAssertFalse(submit.isEnabled)
         XCTAssertNotEqual(member.value as? String, "970021")
-        let back = app.navigationBars["Cookie 登录"].buttons.firstMatch
+        XCTAssertTrue(app.activityTitle("Cookie 登录").exists, app.debugDescription)
+        let back = app.activityBackButton
         XCTAssertTrue(back.exists)
         back.tap()
         XCTAssertTrue(route.waitForExistence(timeout: 6))
@@ -621,7 +623,8 @@ final class TabletSidebarUITests: XCTestCase {
         let menu = app.sceneDrawerButton
         let name = app.buttons["android-drawer-account-name"].firstMatch
         let avatar = app.buttons["android-drawer-account-avatar"].firstMatch
-        let close = app.buttons["drawer-avatar-close"].firstMatch
+        // 头像 is a Toolbar activity in its sheet: its back arrow closes it.
+        let close = app.activityBackButton
         let scrim = app.buttons["android-navigation-scrim"].firstMatch
         let edit = app.buttons["account-avatar-photo"].firstMatch
 

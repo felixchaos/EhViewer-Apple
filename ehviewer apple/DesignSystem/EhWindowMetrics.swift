@@ -61,6 +61,9 @@ nonisolated struct EhWindowMetrics: Equatable, Sendable {
     /// `keyline_margin`: 16, 24 from sw600dp.
     var keylineMargin: CGFloat { isSw600 ? 24 : 16 }
 
+    /// `single_max_width`: 260, 480 from sw600dp. The width of the sign-in forms' fields.
+    var singleMaxWidth: CGFloat { isSw600 ? 480 : 260 }
+
     /// `gallery_list_margin_h` and `gallery_grid_margin_h`: 4, 20 from sw600dp, 76 at
     /// sw720dp-land. The side padding of every gallery list and grid.
     var galleryListMarginH: CGFloat { isSw720Land ? 76 : isSw600 ? 20 : 4 }

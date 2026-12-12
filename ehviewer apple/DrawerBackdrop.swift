@@ -58,40 +58,32 @@ final class DrawerBackdrop {
 
 struct DrawerBackdropEditor: View {
     let backdrop: DrawerBackdrop
-    let onClose: () -> Void
     @State private var imageImport = LocalAppearanceImageImport()
 
     var body: some View {
-        NavigationStack {
-            List {
-                Button("从相册中选择") { imageImport.pick(.photos, write: backdrop.beginImport()) }
-                    .accessibilityIdentifier("drawer-background-photo")
-                Button("从文件选取") { imageImport.pick(.files, write: backdrop.beginImport()) }
-                    .accessibilityIdentifier("drawer-background-file")
-                if backdrop.image != nil {
-                    Button("恢复默认", role: .destructive) {
-                        imageImport.retire()
-                        do { try backdrop.restoreDefault() }
-                        catch { imageImport.failure = "无法恢复默认背景。" }
-                    }
-                    .accessibilityIdentifier("drawer-background-reset")
+        List {
+            Button("从相册中选择") { imageImport.pick(.photos, write: backdrop.beginImport()) }
+                .accessibilityIdentifier("drawer-background-photo")
+            Button("从文件选取") { imageImport.pick(.files, write: backdrop.beginImport()) }
+                .accessibilityIdentifier("drawer-background-file")
+            if backdrop.image != nil {
+                Button("恢复默认", role: .destructive) {
+                    imageImport.retire()
+                    do { try backdrop.restoreDefault() }
+                    catch { imageImport.failure = "无法恢复默认背景。" }
                 }
-                #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-                if let sample = EhOfflineUIFixture.drawerBackdropSample {
-                    Button("导入测试背景") { imageImport.importFile(sample, write: backdrop.beginImport()) }
-                        .accessibilityIdentifier("drawer-background-sample")
-                }
-                #endif
+                .accessibilityIdentifier("drawer-background-reset")
             }
-            .navigationTitle("侧栏背景")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭", action: onClose)
-                        .accessibilityIdentifier("drawer-background-close")
-                }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if let sample = EhOfflineUIFixture.drawerBackdropSample {
+                Button("导入测试背景") { imageImport.importFile(sample, write: backdrop.beginImport()) }
+                    .accessibilityIdentifier("drawer-background-sample")
             }
+            #endif
         }
+        // A Toolbar activity in its sheet: the back arrow closes it.
+        .ehPushedPageHeader("侧栏背景")
+        .ehToolbarActivity(.sheet)
         .modifier(LocalAppearanceImagePickers(editor: imageImport))
         .ehWindowOverlay(isPresented: imageImport.failure != nil) {
             EhMessageDialog(title: "侧栏背景", message: imageImport.failure ?? "",

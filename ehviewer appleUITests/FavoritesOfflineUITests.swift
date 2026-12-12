@@ -1438,7 +1438,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         if !preview.waitForExistence(timeout: 8) { attachHierarchy(app, note: "The import selection did not open preview") }
         XCTAssertTrue(preview.exists)
         if clearResume {
-            app.navigationBars["导入安卓资料"].buttons["取消"].tap()
+            app.buttons["android-import-cancel"].firstMatch.tap()
             XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
             XCTAssertFalse(app.buttons["android-import-outcome-ok"].exists)
             if verifyPersistence {
@@ -1494,10 +1494,10 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(importedRead.waitForExistence(timeout: 8))
             selectFile(using: openImportSettings())
             XCTAssertTrue(preview.waitForExistence(timeout: 8))
-            let confirm = app.navigationBars["导入安卓资料"].buttons["导入"]
+            let confirm = app.buttons["android-import-confirm"].firstMatch
             XCTAssertTrue(confirm.exists)
             XCTAssertFalse(confirm.isEnabled, "Importing the same export twice must not add duplicates.")
-            app.navigationBars["导入安卓资料"].buttons["取消"].tap()
+            app.buttons["android-import-cancel"].firstMatch.tap()
             XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
         }
     }

@@ -301,8 +301,9 @@ struct EhListDialog: View {
     }
 }
 
-/// A TextInputLayout (Widget.MaterialComponents.TextInputLayout.FilledBox) in a dialog: a
-/// tinted box with an underline, the hint inside it and the error under it.
+/// A TextInputLayout (Widget.MaterialComponents.TextInputLayout.FilledBox), in a dialog or a
+/// scene's form (the sign-in fields): a tinted box with an underline, the hint inside it and
+/// the error under it.
 struct EhDialogTextField: View {
     let hint: String
     @Binding var text: String
@@ -313,11 +314,14 @@ struct EhDialogTextField: View {
     let identifier: String
     var errorIdentifier: String? = nil
     var focused: FocusState<Bool>.Binding
+    /// `app:passwordToggleEnabled`: a password field whose end icon shows or hides the text.
+    var passwordVisible: Binding<Bool>? = nil
+    var toggleIdentifier: String? = nil
     var onSubmit: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField(hint, text: $text)
+            field
                 .font(.system(size: EhDialogMetrics.messageSize))
                 .foregroundStyle(EhColor.textPrimary)
                 .autocorrectionDisabled()
@@ -327,7 +331,11 @@ struct EhDialogTextField: View {
                 #endif
                 .focused(focused)
                 .onSubmit(onSubmit)
-                .padding(.horizontal, 16)
+                .accessibilityIdentifier(identifier)
+                .padding(.leading, 16)
+                .padding(.trailing, passwordVisible == nil ? 16 : 0)
+                .overlay(alignment: .trailing) { passwordToggle }
+                .padding(.trailing, passwordVisible == nil ? 0 : 48)
                 .frame(height: 56)
                 .background(EhColor.controlHighlight.opacity(0.6))
                 .overlay(alignment: .bottom) {
@@ -336,7 +344,6 @@ struct EhDialogTextField: View {
                         .frame(height: focused.wrappedValue || error != nil ? 2 : 1)
                 }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
-                .accessibilityIdentifier(identifier)
             if let error {
                 Text(error)
                     .font(.system(size: 12))
@@ -344,6 +351,33 @@ struct EhDialogTextField: View {
                     .padding(.horizontal, 16)
                     .accessibilityIdentifier(errorIdentifier ?? "")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var field: some View {
+        if let passwordVisible, !passwordVisible.wrappedValue {
+            SecureField(hint, text: $text)
+        } else {
+            TextField(hint, text: $text)
+        }
+    }
+
+    /// The end icon of a password field, 48 wide, `textColorSecondary` like Material's toggle.
+    @ViewBuilder
+    private var passwordToggle: some View {
+        if let passwordVisible {
+            Button { passwordVisible.wrappedValue.toggle() } label: {
+                Image(systemName: passwordVisible.wrappedValue ? "eye.slash.fill" : "eye.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(EhColor.textSecondary)
+                    .frame(width: 48, height: 56)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: 48)
+            .accessibilityLabel(passwordVisible.wrappedValue ? "隐藏密码" : "显示密码")
+            .accessibilityIdentifier(toggleIdentifier ?? "")
         }
     }
 }

@@ -53,75 +53,116 @@ struct LoginView: View {
     @State private var invalidField: Field?
     @State private var errorMessage: String?
     @State private var blockedByChallenge = false
-    @FocusState private var focus: Field?
+    @FocusState private var usernameFocused: Bool
+    @FocusState private var passwordFocused: Bool
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
     @State private var fixtureSubmissionCount = 0
     #endif
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    Image("AppLogo")
-                        .resizable()
-                        .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.bottom, 6)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        TextField("用户名", text: $username)
-                            .textContentType(.username)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                            .textFieldStyle(.roundedBorder)
-                            .submitLabel(.next)
-                            .focused($focus, equals: .username)
-                            .accessibilityIdentifier("account-login-username")
-                            .onSubmit { focus = .password }
-                            .submitScope()
-                        if invalidField == .username {
-                            Text("用户名不可为空").font(EhFont.caption).foregroundStyle(EhColor.danger)
-                                .accessibilityIdentifier("account-login-username-required")
-                        }
-
-                        HStack(spacing: 8) {
-                            Group {
-                                if showsPassword { TextField("密码", text: $password) }
-                                else { SecureField("密码", text: $password) }
-                            }
-                            .textFieldStyle(.roundedBorder)
-                            .textContentType(.password)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                            .focused($focus, equals: .password)
-                            .accessibilityIdentifier("account-login-password")
-                            .onSubmit(submitPassword)
-                            .submitScope()
-                            Button {
-                                showsPassword.toggle()
-                            } label: {
-                                Label(showsPassword ? "隐藏密码" : "显示密码",
-                                      systemImage: showsPassword ? "eye.slash" : "eye")
-                                    .labelStyle(.iconOnly)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("account-login-password-visibility")
-                        }
-                        if invalidField == .password {
-                            Text("密码不可为空").font(EhFont.caption).foregroundStyle(EhColor.danger)
-                                .accessibilityIdentifier("account-login-password-required")
+            form
+                .overlay {
+                    if isLoading {
+                        ZStack {
+                            Color.black.opacity(0.16).ignoresSafeArea()
+                            ProgressView("正在登录")
+                                .padding(16)
+                                .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4))
+                                .accessibilityIdentifier("account-login-progress")
                         }
                     }
+                }
+                #if os(iOS)
+                // SignInScene is a full-screen scene with no Toolbar (shot 04). Opened over the
+                // app (drawer, settings), Android leaves it with Back: iOS has no Back key, so
+                // a back arrow floats where the Toolbar's would be, as on gallery detail, and
+                // the leading-edge swipe does the same.
+                .toolbar(.hidden, for: .navigationBar)
+                .overlay(alignment: .topLeading) {
+                    if allowsDismiss { closeButton }
+                }
+                .background {
+                    if allowsDismiss {
+                        LeadingEdgeBackBridge(enabled: method == nil && !isLoading, onFinish: { commit, _ in
+                            if commit && !isLoading { dismiss() }
+                        })
+                        .allowsHitTesting(false)
+                    }
+                }
+                .navigationDestination(item: $method) { method in
+                    alternate(method, pushed: true)
+                }
+                #else
+                .navigationTitle("登录")
+                .sheet(item: $method) { method in
+                    alternate(method, pushed: false)
+                }
+                .toolbar {
+                    if allowsDismiss {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { dismiss() }
+                                .accessibilityIdentifier("account-login-close")
+                                .disabled(isLoading)
+                        }
+                    }
+                }
+                #endif
+        }
+        .interactiveDismissDisabled(isLoading)
+        .onDisappear {
+            passwordAttempt?.cancel()
+            passwordAttempt = nil
+            passwordTask?.cancel()
+            passwordTask = nil
+            isLoading = false
+        }
+    }
+
+    /// scene_login.xml: a `fillViewport` ScrollView padded `keyline_margin`; the launcher icon
+    /// (padded `keyline_margin`), the username and password TextInputLayouts at least
+    /// `single_max_width` wide, a weighted Space, the 注册 / 登录 button bar, then the three
+    /// underlined `textColorThemeAccent` links.
+    private var form: some View {
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Image("AppLogo")
+                        .resizable()
+                        .frame(width: 72, height: 72)
+                        .clipShape(Circle())
+                        .padding(windowMetrics.keylineMargin)
+                        .accessibilityHidden(true)
+
+                    VStack(spacing: 0) {
+                        EhDialogTextField(hint: "用户名", text: $username,
+                                          error: invalidField == .username ? "用户名不可为空" : nil,
+                                          identifier: "account-login-username",
+                                          errorIdentifier: "account-login-username-required",
+                                          focused: $usernameFocused,
+                                          onSubmit: { passwordFocused = true })
+                            .textContentType(.username)
+                            .submitLabel(.next)
+                            .submitScope()
+                        EhDialogTextField(hint: "密码", text: $password,
+                                          error: invalidField == .password ? "密码不可为空" : nil,
+                                          identifier: "account-login-password",
+                                          errorIdentifier: "account-login-password-required",
+                                          focused: $passwordFocused,
+                                          passwordVisible: $showsPassword,
+                                          toggleIdentifier: "account-login-password-visibility",
+                                          onSubmit: submitPassword)
+                            .textContentType(.password)
+                            .submitLabel(.done)
+                            .submitScope()
+                    }
+                    // `minWidth = single_max_width`, `wrap_content`: the fields keep that width.
+                    .frame(width: windowMetrics.singleMaxWidth)
                     .onChange(of: username) { if invalidField == .username { invalidField = nil } }
                     .onChange(of: password) { if invalidField == .password { invalidField = nil } }
+
+                    Spacer(minLength: 16)
 
                     if let errorMessage {
                         VStack(spacing: 6) {
@@ -134,85 +175,80 @@ struct LoginView: View {
                                 #endif
                             if blockedByChallenge {
                                 Button("改用网页登录") { open(.web) }
+                                    .foregroundStyle(EhColor.textThemePrimary)
                                     .accessibilityIdentifier("account-login-web-fallback")
                             }
                         }
+                        .padding(.bottom, 8)
                     }
 
-                    HStack(spacing: 14) {
-                        Link("注册", destination: URL(string: EhURL.registerUrl)!)
-                            .buttonStyle(.bordered)
-                            .frame(maxWidth: .infinity)
-                        Button("登录", action: submitPassword)
-                            .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
+                    // buttonPanel: two weighted borderless buttons, 注册 in colorAccent and
+                    // 登录 in colorPrimary, both bold.
+                    HStack(spacing: 0) {
+                        Link(destination: URL(string: EhURL.registerUrl)!) { buttonBarLabel("注册") }
+                            .foregroundStyle(EhColor.accent)
+                        Button(action: submitPassword) { buttonBarLabel("登录") }
+                            .foregroundStyle(EhColor.primary)
                             .accessibilityIdentifier("account-login-submit")
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
 
-                    routeButton("通过网页登录", method: .web)
-                    routeButton("通过 Cookie 登录", method: .cookie)
-                    Button("游客模式", action: enterGuestMode)
-                        .accessibilityIdentifier("account-login-guest")
+                    routeLink("通过网页登录", identifier: "account-login-method-web") { open(.web) }
+                        .padding(.bottom, 8)
+                    routeLink("通过 Cookie 登录", identifier: "account-login-method-cookie") { open(.cookie) }
+                        .padding(.bottom, 8)
+                    routeLink("游客模式", identifier: "account-login-guest", action: enterGuestMode)
                 }
                 .buttonStyle(.plain)
-                .frame(maxWidth: 420)
-                .frame(maxWidth: .infinity)
-                .padding(20)
+                .padding(windowMetrics.keylineMargin)
+                .frame(maxWidth: .infinity, minHeight: viewport.size.height)
                 .disabled(isLoading)
             }
             .accessibilityIdentifier("account-login-scroll")
             .scrollDismissesKeyboard(.interactively)
-            .overlay {
-                if isLoading {
-                    ZStack {
-                        Color.black.opacity(0.16).ignoresSafeArea()
-                        ProgressView("正在登录")
-                            .padding(16)
-                            .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4))
-                            .accessibilityIdentifier("account-login-progress")
-                    }
-                }
-            }
-            .navigationTitle("登录")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(item: $method) { method in
-                alternate(method, pushed: true)
-            }
-            #else
-            .sheet(item: $method) { method in
-                alternate(method, pushed: false)
-            }
-            #endif
-            .toolbar {
-                if allowsDismiss {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { dismiss() }
-                            .accessibilityIdentifier("account-login-close")
-                            .disabled(isLoading)
-                    }
-                }
-            }
         }
-        .interactiveDismissDisabled(isLoading)
-        .onDisappear {
-            passwordAttempt?.cancel()
-            passwordAttempt = nil
-            passwordTask?.cancel()
-            passwordTask = nil
-            isLoading = false
-        }
+        .background(EhColor.windowBackground.ignoresSafeArea())
     }
 
-    private func routeButton(_ label: String, method: LoginMethod) -> some View {
-        Button(label) { open(method) }
-            .foregroundStyle(EhColor.textThemePrimary)
-            .accessibilityIdentifier("account-login-method-\(method.rawValue)")
+    /// `buttonBarButtonStyle`: a borderless 48-high button with 14sp bold text.
+    private func buttonBarLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .bold))
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
     }
+
+    private func routeLink(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14))
+                .underline()
+                .foregroundStyle(EhColor.textThemeAccent)
+        }
+        .accessibilityIdentifier(identifier)
+    }
+
+    #if os(iOS)
+    /// Back for a sign-in opened over the app: Android's Toolbar navigation icon, without the bar.
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            EhDrawableIcon("v_arrow_left_dark_x24")
+                .foregroundStyle(EhColor.drawablePrimary)
+                .frame(width: EhWindowMetrics.toolbarNavigationWidth, height: windowMetrics.toolbarHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoading)
+        .accessibilityLabel("返回")
+        .accessibilityIdentifier("account-login-close")
+    }
+    #endif
 
     private func open(_ method: LoginMethod) {
         guard !isLoading else { return }
-        focus = nil
+        usernameFocused = false
+        passwordFocused = false
         showsPassword = false
         self.method = method
     }
@@ -229,7 +265,8 @@ struct LoginView: View {
 
     private func enterGuestMode() {
         guard !isLoading else { return }
-        focus = nil
+        usernameFocused = false
+        passwordFocused = false
         GallerySiteSession.enterGuestMode()
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if !EhOfflineUIFixture.inlineLoginFlow { EhCookieManager.shared.injectNWCookie() }
@@ -246,16 +283,17 @@ struct LoginView: View {
         blockedByChallenge = false
         guard !username.isEmpty else {
             invalidField = .username
-            focus = .username
+            usernameFocused = true
             return
         }
         guard !password.isEmpty else {
             invalidField = .password
-            focus = .password
+            passwordFocused = true
             return
         }
         invalidField = nil
-        focus = nil
+        usernameFocused = false
+        passwordFocused = false
         showsPassword = false
         isLoading = true
         let name = username, secret = password
@@ -337,7 +375,7 @@ struct WebViewLoginView: View {
     #endif
 
     var body: some View {
-        if isPushed { page }
+        if isPushed { page.ehToolbarActivity() }
         else { NavigationStack { page } }
     }
 
@@ -368,10 +406,10 @@ struct WebViewLoginView: View {
             browser
             #endif
         }
-        .navigationTitle("网页登录")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        // WebViewSignInScene is a bare WebView that Android leaves with Back; pushed from the
+        // sign-in scene on iOS it gets the Toolbar's back arrow (`ehToolbarActivity`).
+        .ehPushedPageHeader("网页登录")
+        #if os(macOS)
         .toolbar {
             if !isPushed {
                 ToolbarItem(placement: .cancellationAction) {
@@ -379,6 +417,7 @@ struct WebViewLoginView: View {
                 }
             }
         }
+        #endif
     }
 
     private var browser: some View {
@@ -581,7 +620,7 @@ struct CookieLoginView: View {
 
     var body: some View {
         if isPushed {
-            page
+            page.ehToolbarActivity()
         } else {
             NavigationStack { page }
         }
@@ -673,10 +712,10 @@ struct CookieLoginView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             actionBar
         }
-        .navigationTitle("Cookie 登录")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        // CookieSignInScene has no Toolbar and leaves with Back; pushed from the sign-in scene
+        // on iOS it gets the Toolbar's back arrow (`ehToolbarActivity`).
+        .ehPushedPageHeader("Cookie 登录")
+        #if os(macOS)
         .toolbar {
             if !isPushed {
                 ToolbarItem(placement: .cancellationAction) {
@@ -684,6 +723,7 @@ struct CookieLoginView: View {
                 }
             }
         }
+        #endif
         .ehWindowOverlay(isPresented: showsFormatWarning) {
             EhMessageDialog(title: "警告", message: "看起来您输入的 Cookie 是错误的，最好检查一下。",
                             identifier: "cookie-format-warning-dialog",
