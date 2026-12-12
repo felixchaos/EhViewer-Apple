@@ -103,7 +103,15 @@ struct RootView: View {
             if flowStep == .main {
                 MainTabView(clipboardInbox: clipboardInbox)
             } else {
+                #if os(iOS)
+                // Android's startup scenes (warning, site choice, sign-in) sit under the same
+                // `colorPrimaryDark` status bar with light icons as the rest of the app (shots 01-05).
                 onboardingOverlay
+                    .overlay(alignment: .top) { EhStatusBarStrip() }
+                    .ehLightStatusBar()
+                #else
+                onboardingOverlay
+                #endif
             }
         }
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)

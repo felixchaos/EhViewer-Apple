@@ -16,43 +16,23 @@ struct LogExportView: View {
     @State private var showShareSheet = false
     @State private var exportURL: URL?
 
-    var body: some View {
-        #if os(iOS)
-        // A Toolbar activity in the sheet it opens in: back arrow, 导出 and 清除.
-        content.ehToolbarActivity(.sheet)
-        #else
-        NavigationStack {
-            content.toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-        #endif
-    }
+    /// A Toolbar activity (back arrow, 导出, 清除), opened with `ehActivity` from settings.
+    var body: some View { content }
 
+    /// Android writes the log with a preference and a toast; the iOS-only viewer uses the same
+    /// row vocabulary: a read-only preference row for the files, then the newest log's text.
     private var content: some View {
-        VStack(spacing: 0) {
-            // 状态栏
-            HStack {
-                Label("日志文件: \(logFiles.count) 个", systemImage: "doc.text")
-                Spacer()
-                Text(logSize)
-                    .foregroundStyle(.secondary)
-            }
-            .font(.caption)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(EhColor.card)
-
-            // 日志内容预览
-            ScrollView {
-                Text(logContent)
-                    .font(.system(.caption2, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                    .textSelection(.enabled)
-            }
+        EhPreferenceList {
+            EhPreference(title: "日志文件", summary: "\(logFiles.count) 个 · \(logSize)",
+                         identifier: "log-export-files")
+            EhPreferenceDivider()
+            Text(logContent)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(EhColor.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .ehPreferenceInset(.horizontal)
+                .padding(.vertical, 16)
+                .textSelection(.enabled)
         }
         .ehPushedPageHeader("诊断日志") {
             Button(action: exportLog) { EhDrawableIcon("v_share_primary_x48") }

@@ -61,29 +61,33 @@ struct DrawerBackdropEditor: View {
     @State private var imageImport = LocalAppearanceImageImport()
 
     var body: some View {
-        List {
-            Button("从相册中选择") { imageImport.pick(.photos, write: backdrop.beginImport()) }
-                .accessibilityIdentifier("drawer-background-photo")
-            Button("从文件选取") { imageImport.pick(.files, write: backdrop.beginImport()) }
-                .accessibilityIdentifier("drawer-background-file")
+        // A Toolbar activity of plain preference rows on the window background.
+        EhPreferenceList {
+            EhPreference(title: "从相册中选择", identifier: "drawer-background-photo") {
+                imageImport.pick(.photos, write: backdrop.beginImport())
+            }
+            EhPreference(title: "从文件选取", identifier: "drawer-background-file") {
+                imageImport.pick(.files, write: backdrop.beginImport())
+            }
+            .ehPreferenceDivider()
             if backdrop.image != nil {
-                Button("恢复默认", role: .destructive) {
+                EhPreference(title: "恢复默认", identifier: "drawer-background-reset") {
                     imageImport.retire()
                     do { try backdrop.restoreDefault() }
                     catch { imageImport.failure = "无法恢复默认背景。" }
                 }
-                .accessibilityIdentifier("drawer-background-reset")
+                .ehPreferenceDivider()
             }
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if let sample = EhOfflineUIFixture.drawerBackdropSample {
-                Button("导入测试背景") { imageImport.importFile(sample, write: backdrop.beginImport()) }
-                    .accessibilityIdentifier("drawer-background-sample")
+                EhPreference(title: "导入测试背景", identifier: "drawer-background-sample") {
+                    imageImport.importFile(sample, write: backdrop.beginImport())
+                }
+                .ehPreferenceDivider()
             }
             #endif
         }
-        // A Toolbar activity in its sheet: the back arrow closes it.
         .ehPushedPageHeader("侧栏背景")
-        .ehToolbarActivity(.sheet)
         .modifier(LocalAppearanceImagePickers(editor: imageImport))
         .ehWindowOverlay(isPresented: imageImport.failure != nil) {
             EhMessageDialog(title: "侧栏背景", message: imageImport.failure ?? "",

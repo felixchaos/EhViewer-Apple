@@ -97,6 +97,14 @@ final class WorkspaceNavigationSession {
         outgoingLayer = nil
         layers.append(WorkspaceLayer(page: page, inheriting: active.navigation, launchPage: launchPage()))
     }
+
+    /// A flow finishing (sign-in) closes its scenes on top of the stack together.
+    func closePages(group: String) {
+        outgoingLayer = nil
+        while layers.count > 1, active.page?.group == group {
+            layers.removeLast()
+        }
+    }
     #endif
 
     func finishTransition(from departure: UUID) {

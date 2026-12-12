@@ -33,8 +33,19 @@ private func warnIfCredentialsNotPersisted() {
 
 struct LoginView: View {
     @Environment(\.dismiss) private var dismiss
+    private var finish = EhFinishActivity()
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
+    /// Opened over the app (drawer, settings, account page) rather than as the startup gate:
+    /// Back leaves it, and signing in closes it.
     var allowsDismiss = false
     var onEntry: (Entry) -> Void = { _ in }
+
+    init(allowsDismiss: Bool = false, onEntry: @escaping (Entry) -> Void = { _ in }) {
+        self.allowsDismiss = allowsDismiss
+        self.onEntry = onEntry
+    }
 
     enum Entry {
         case guest
@@ -60,16 +71,20 @@ struct LoginView: View {
     @State private var fixtureSubmissionCount = 0
     #endif
 
+    /// The startup gate is the window's root and owns its stack. Opened over the app, sign-in
+    /// is a scene of the shell or a page of the stack it was opened on.
+    private var ownsStack: Bool { !allowsDismiss }
+
     var body: some View {
-        NavigationStack {
+        EhPageNavigationStack(ownsStack: ownsStack) {
             form
                 .overlay {
                     if isLoading {
+                        // scene_login.xml's progress: a ProgressView centred on `translucent_bg`.
                         ZStack {
-                            Color.black.opacity(0.16).ignoresSafeArea()
-                            ProgressView("正在登录")
-                                .padding(16)
-                                .background(EhColor.windowBackground, in: RoundedRectangle(cornerRadius: 4))
+                            EhRole(0x80000000).ignoresSafeArea()
+                            EhProgressView()
+                                .accessibilityLabel("正在登录")
                                 .accessibilityIdentifier("account-login-progress")
                         }
                     }
@@ -83,30 +98,15 @@ struct LoginView: View {
                 .overlay(alignment: .topLeading) {
                     if allowsDismiss { closeButton }
                 }
-                .background {
-                    if allowsDismiss {
-                        LeadingEdgeBackBridge(enabled: method == nil && !isLoading, onFinish: { commit, _ in
-                            if commit && !isLoading { dismiss() }
-                        })
-                        .allowsHitTesting(false)
-                    }
-                }
+                // The activity's edge swipe waits while it signs in.
+                .preference(key: EhActivityBackBlockedKey.self, value: isLoading)
                 .navigationDestination(item: $method) { method in
-                    alternate(method, pushed: true)
+                    alternate(method, pushed: true).ehToolbarActivity()
                 }
                 #else
                 .navigationTitle("登录")
                 .sheet(item: $method) { method in
                     alternate(method, pushed: false)
-                }
-                .toolbar {
-                    if allowsDismiss {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { dismiss() }
-                                .accessibilityIdentifier("account-login-close")
-                                .disabled(isLoading)
-                        }
-                    }
                 }
                 #endif
         }
@@ -232,7 +232,7 @@ struct LoginView: View {
     #if os(iOS)
     /// Back for a sign-in opened over the app: Android's Toolbar navigation icon, without the bar.
     private var closeButton: some View {
-        Button { dismiss() } label: {
+        Button { finish() } label: {
             EhDrawableIcon("v_arrow_left_dark_x24")
                 .foregroundStyle(EhColor.drawablePrimary)
                 .frame(width: EhWindowMetrics.toolbarNavigationWidth, height: windowMetrics.toolbarHeight)
@@ -250,17 +250,45 @@ struct LoginView: View {
         usernameFocused = false
         passwordFocused = false
         showsPassword = false
+        #if os(iOS)
+        // In the shell the web and cookie pages are scenes of their own over this one.
+        if allowsDismiss, let sceneNavigation {
+            let page = alternate(method, pushed: true)
+            sceneNavigation.open(.activity(group: Self.sceneGroup) { page })
+            return
+        }
+        #endif
         self.method = method
     }
+
+    /// The sign-in scenes, closed together once signed in.
+    static let sceneGroup = "sign-in"
 
     @ViewBuilder
     private func alternate(_ method: LoginMethod, pushed: Bool) -> some View {
         switch method {
         case .web:
-            WebViewLoginView(isPushed: pushed, onEntry: onEntry)
+            WebViewLoginView(isPushed: pushed, onEntry: onEntry, onFinish: finishSignIn)
         case .cookie:
-            CookieLoginView(isPushed: pushed, onEntry: onEntry)
+            CookieLoginView(isPushed: pushed, onEntry: onEntry, onFinish: finishSignIn)
         }
+    }
+
+    /// Signed in (or guest): the startup gate moves on by itself (`onEntry`); opened over the
+    /// app, sign-in closes with its web or cookie page.
+    private func finishSignIn() {
+        guard allowsDismiss else {
+            method = nil
+            return
+        }
+        #if os(iOS)
+        if let sceneNavigation {
+            sceneNavigation.closeGroup(Self.sceneGroup)
+            return
+        }
+        #endif
+        method = nil
+        finish()
     }
 
     private func enterGuestMode() {
@@ -274,7 +302,7 @@ struct LoginView: View {
         EhCookieManager.shared.injectNWCookie()
         #endif
         onEntry(.guest)
-        if allowsDismiss { dismiss() }
+        finishSignIn()
     }
 
     private func submitPassword() {
@@ -338,7 +366,7 @@ struct LoginView: View {
             guard passwordAttempt === attempt, revision == manager.sessionRevision else { return }
             self.password = ""
             onEntry(.signedIn(revision))
-            if allowsDismiss { dismiss() }
+            finishSignIn()
         } catch let error as EhParseError {
             guard passwordAttempt === attempt else { return }
             switch error {
@@ -366,8 +394,11 @@ struct LoginView: View {
 
 struct WebViewLoginView: View {
     @Environment(\.dismiss) private var dismiss
+    /// Shown in a stack or a scene, which gives it the Toolbar: no stack of its own.
     var isPushed = false
     var onEntry: (LoginView.Entry) -> Void = { _ in }
+    /// Signed in: sign-in decides what closes.
+    var onFinish: () -> Void = {}
 
     @State private var isLoading = true
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -375,7 +406,7 @@ struct WebViewLoginView: View {
     #endif
 
     var body: some View {
-        if isPushed { page.ehToolbarActivity() }
+        if isPushed { page }
         else { NavigationStack { page } }
     }
 
@@ -424,9 +455,9 @@ struct WebViewLoginView: View {
         ZStack {
             WebViewLogin(isLoading: $isLoading) { revision in
                 onEntry(.signedIn(revision))
-                dismiss()
+                onFinish()
             }
-            if isLoading { ProgressView("加载中…") }
+            if isLoading { EhProgressView() }
         }
     }
 }
@@ -592,8 +623,12 @@ extension WebViewLogin: NSViewRepresentable {
 
 struct CookieLoginView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.ehWindowMetrics) private var windowMetrics
+    /// Shown in a stack or a scene, which gives it the Toolbar: no stack of its own.
     var isPushed = false
     var onEntry: (LoginView.Entry) -> Void = { _ in }
+    /// Signed in: sign-in decides what closes.
+    var onFinish: () -> Void = {}
 
     @State private var member = ""
     @State private var passHash = ""
@@ -603,6 +638,10 @@ struct CookieLoginView: View {
     @State private var status: ImportStatus?
     @State private var isApplying = false
     @State private var showsFormatWarning = false
+    @FocusState private var memberFocused: Bool
+    @FocusState private var hashFocused: Bool
+    @FocusState private var igneousFocused: Bool
+    @FocusState private var draftFocused: Bool
 
     private enum ImportStatus: Equatable {
         case fulfilled, incomplete
@@ -620,100 +659,113 @@ struct CookieLoginView: View {
 
     var body: some View {
         if isPushed {
-            page.ehToolbarActivity()
+            page
         } else {
             NavigationStack { page }
         }
     }
 
+    /// scene_cookie_sign_in.xml: padded `keyline_margin`, the brown cookie (padded keyline), a
+    /// `single_max_width` column scrolling the explanation and the three TextInputLayouts (plain
+    /// text, as Android's `inputType="text"`), then the 从剪切板导入 / 确定 button bar.
     private var page: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 40))
-                    .foregroundStyle(EhColor.primary)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityHidden(true)
-                Text("填写论坛 Cookie，或从剪切板导入。igneous 为可选字段。")
-                    .font(EhFont.caption)
-                    .foregroundStyle(EhColor.textSecondary)
-                VStack(alignment: .leading, spacing: 12) {
-                    fieldLabel("ipb_member_id")
-                    TextField("ipb_member_id", text: $member)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("cookie-login-member")
-                        #if os(iOS)
-                        .keyboardType(.asciiCapableNumberPad)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                    fieldLabel("ipb_pass_hash")
-                    SecureField("ipb_pass_hash", text: $passHash)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("cookie-login-hash")
-                        .autocorrectionDisabled()
-                    fieldLabel("igneous")
-                    SecureField("igneous", text: $igneous)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("cookie-login-igneous")
-                        .autocorrectionDisabled()
-                }
+        VStack(spacing: 0) {
+            EhDrawableIcon("v_cookie_brown_x48", size: 48)
+                // `brown_500`
+                .foregroundStyle(EhRole(0xFF795548))
+                .padding(windowMetrics.keylineMargin)
+                .accessibilityHidden(true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Cookie 是存储在浏览器里的一小块数据。如果您不清楚 Cookie 什么或者怎么获取 Cookie，最好搜索一下。\n\n请输入特定的 Cookie 来登录。")
+                        .font(.system(size: 16))
+                        .foregroundStyle(EhColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 0) {
+                        cookieField("ipb_member_id", text: $member, identifier: "cookie-login-member",
+                                    focused: $memberFocused) { hashFocused = true }
+                        cookieField("ipb_pass_hash", text: $passHash, identifier: "cookie-login-hash",
+                                    focused: $hashFocused) { igneousFocused = true }
+                        cookieField("igneous", text: $igneous, identifier: "cookie-login-igneous",
+                                    focused: $igneousFocused) { confirmImport() }
+                    }
+                    .padding(.top, windowMetrics.keylineMargin)
 
-                if let status {
-                    Text(status == .fulfilled ? "Cookie 已填入，尚未保存。" : "未识别到完整的会员 ID 和密码哈希。原有输入未更改。")
-                        .font(EhFont.caption)
-                        .foregroundStyle(status == .fulfilled ? EhColor.textSecondary : EhColor.danger)
-                        .accessibilityIdentifier("cookie-login-import-status")
-                }
+                    if let status {
+                        Text(status == .fulfilled ? "Cookie 已填入，尚未保存。" : "未识别到完整的会员 ID 和密码哈希。原有输入未更改。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(status == .fulfilled ? EhColor.textSecondary : EhColor.danger)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .accessibilityIdentifier("cookie-login-import-status")
+                    }
 
-                Button {
-                    showsEditor.toggle()
-                } label: {
-                    Label("输入 Cookie 文本", systemImage: showsEditor ? "chevron.down" : "chevron.right")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(EhColor.textThemePrimary)
-                .accessibilityIdentifier("cookie-login-show-text")
-                .accessibilityValue(showsEditor ? "已展开" : "已折叠")
+                    // iOS hands the clipboard over only through its paste control, so a copied
+                    // cookie text can also be typed here: an underlined link as on sign-in.
+                    Button { showsEditor.toggle() } label: {
+                        Text("输入 Cookie 文本")
+                            .font(.system(size: 14))
+                            .underline()
+                            .foregroundStyle(EhColor.textThemeAccent)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("cookie-login-show-text")
+                    .accessibilityValue(showsEditor ? "已展开" : "已折叠")
 
-                if showsEditor {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("支持浏览器导出 JSON、Cookie 请求头和键值对。")
-                            .font(EhFont.caption)
-                            .foregroundStyle(EhColor.textSecondary)
-                        TextEditor(text: $draft)
-                            .frame(minHeight: 88)
-                            .font(.system(.footnote, design: .monospaced))
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(EhColor.divider).allowsHitTesting(false) }
-                            .accessibilityIdentifier("cookie-login-text")
-                        Button("识别并填入") { fillFields(from: draft) }
+                    if showsEditor {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            TextEditor(text: $draft)
+                                .focused($draftFocused)
+                                .scrollContentBackground(.hidden)
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundStyle(EhColor.textPrimary)
+                                .autocorrectionDisabled()
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                #endif
+                                .frame(minHeight: 88)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(EhColor.controlHighlight.opacity(0.6))
+                                .overlay(alignment: .bottom) {
+                                    Rectangle()
+                                        .fill(draftFocused ? EhColor.primary : EhColor.textSecondary)
+                                        .frame(height: draftFocused ? 2 : 1)
+                                }
+                                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
+                                .accessibilityIdentifier("cookie-login-text")
+                            Button { fillFields(from: draft) } label: {
+                                Text("识别并填入")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(EhColor.primary)
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 40)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("cookie-login-detect")
                             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
                     }
-                    .padding(.top, 8)
                 }
-                Text("凭据保存在本机钥匙串，不随备份迁移。")
-                    .font(EhFont.caption)
-                    .foregroundStyle(EhColor.textSecondary)
+                .padding(.vertical, windowMetrics.keylineMargin)
+                .disabled(isApplying)
             }
-            .frame(maxWidth: 420, alignment: .leading)
-            .padding(20)
-            .frame(maxWidth: .infinity)
-            .disabled(isApplying)
+            // MaxSizeContainer: at most `single_max_width`, centred.
+            .frame(maxWidth: windowMetrics.singleMaxWidth)
+            .accessibilityIdentifier("cookie-login-scroll")
+            .scrollDismissesKeyboard(.interactively)
+            buttonBar
         }
-        .accessibilityIdentifier("cookie-login-scroll")
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            actionBar
+        .padding(windowMetrics.keylineMargin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if isApplying { EhProgressView() }
         }
-        // CookieSignInScene has no Toolbar and leaves with Back; pushed from the sign-in scene
-        // on iOS it gets the Toolbar's back arrow (`ehToolbarActivity`).
+        // CookieSignInScene leaves with Back; opened from sign-in on iOS it gets the Toolbar.
         .ehPushedPageHeader("Cookie 登录")
         #if os(macOS)
         .toolbar {
@@ -738,43 +790,55 @@ struct CookieLoginView: View {
         }
     }
 
-    private func fieldLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(EhColor.textSecondary)
-            .accessibilityHidden(true)
+    private func cookieField(_ hint: String, text: Binding<String>, identifier: String,
+                             focused: FocusState<Bool>.Binding,
+                             onSubmit: @escaping () -> Void) -> some View {
+        #if os(iOS)
+        EhDialogTextField(hint: hint, text: text, keyboard: .asciiCapable, identifier: identifier,
+                          focused: focused, onSubmit: onSubmit)
+        #else
+        EhDialogTextField(hint: hint, text: text, identifier: identifier, focused: focused, onSubmit: onSubmit)
+        #endif
     }
 
-    private var actionBar: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 12) {
-                #if os(iOS)
-                PasteButton(payloadType: String.self) { items in
-                    guard let text = items.first else { return }
-                    Task { @MainActor in fillFields(from: text) }
-                }
-                .labelStyle(.titleAndIcon)
-                .accessibilityIdentifier("cookie-login-paste")
-                #else
-                Button("从剪切板导入") {
-                    guard let text = NSPasteboard.general.string(forType: .string) else { return }
-                    fillFields(from: text)
-                }
-                #endif
-                Spacer(minLength: 0)
-                Button("登录") { confirmImport() }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("cookie-login-confirm")
-                    .disabled(!input.isUsable)
+    /// buttonPanel: 从剪切板导入 in `colorAccent` and 确定 in `colorPrimary`, both bold.
+    private var buttonBar: some View {
+        HStack(spacing: 0) {
+            #if os(iOS)
+            // The system paste control is the only clipboard read without a permission alert;
+            // it takes Android's place and colour.
+            PasteButton(payloadType: String.self) { items in
+                guard let text = items.first else { return }
+                Task { @MainActor in fillFields(from: text) }
             }
-            .disabled(isApplying)
-            .frame(maxWidth: 420)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 7)
+            .labelStyle(.titleOnly)
+            .tint(EhColor.accent)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .accessibilityIdentifier("cookie-login-paste")
+            #else
+            Button {
+                guard let text = NSPasteboard.general.string(forType: .string) else { return }
+                fillFields(from: text)
+            } label: { barLabel("从剪切板导入") }
+            .foregroundStyle(EhColor.accent)
+            #endif
+            Button { confirmImport() } label: { barLabel("确定") }
+                .foregroundStyle(EhColor.primary)
+                .opacity(input.isUsable ? 1 : 0.38)
+                .accessibilityIdentifier("cookie-login-confirm")
+                .disabled(!input.isUsable)
         }
-        .frame(maxWidth: .infinity)
-        .background(EhColor.windowBackground)
+        .buttonStyle(.plain)
+        .disabled(isApplying)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+    }
+
+    private func barLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .bold))
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
     }
 
     private func fillFields(from text: String) {
@@ -811,7 +875,7 @@ struct CookieLoginView: View {
                   cookies.igneous == "neutral-fixture" else { return }
             EhOfflineUIFixture.switchDrawerMember("970021")
             onEntry(.signedIn(EhCookieManager.shared.sessionRevision))
-            dismiss()
+            onFinish()
             return
         }
         #endif
@@ -822,7 +886,7 @@ struct CookieLoginView: View {
         AccountProfileStore.shared.beginImportedSession()
         warnIfCredentialsNotPersisted()
         onEntry(.signedIn(revision))
-        dismiss()
+        onFinish()
     }
 }
 

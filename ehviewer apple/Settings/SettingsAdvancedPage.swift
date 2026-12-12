@@ -55,7 +55,7 @@ struct SettingsAdvancedPage: View {
             network
             data
         }
-        .sheet(isPresented: $showsLogExport) { LogExportView() }
+        .ehActivity(isPresented: $showsLogExport) { LogExportView() }
     }
 
     // MARK: 阅读缓存大小 (+ iOS cache rows)

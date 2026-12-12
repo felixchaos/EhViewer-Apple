@@ -73,8 +73,9 @@ struct ProfileHomeView: View {
                 if member != nil { showLogin = false }
                 quota = nil
             }
-            .sheet(isPresented: $showLogin) {
-                LoginView()
+            // SignInScene: a full-window scene over the account page, never a sheet.
+            .ehActivity(isPresented: $showLogin, group: "sign-in") {
+                LoginView(allowsDismiss: true)
             }
             .task(id: profile.memberID) {
                 await profile.refreshName()

@@ -13,111 +13,85 @@ import EhDNS
 
 struct HostsView: View {
     @State private var entries: [HostEntry] = []
-    @State private var showAdd = false
+    /// The dialog on screen: 添加 host (nil entry) or 编辑 host.
+    @State private var editing: HostDialogRequest?
 
     /// IP → 最近一次探测结果
     @State private var latencies: [String: HostLatency] = [:]
-    @State private var isProbing = false
-
-    @ViewBuilder
-    private func latencyBadge(for ip: String?) -> some View {
-        if let ip, let latency = latencies[ip] {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(color(for: latency.grade))
-                    .frame(width: 7, height: 7)
-                Text(latency.milliseconds.map { "\($0) ms" } ?? "不可达")
-                    .font(EhFont.mono(11))
-                    .foregroundStyle(EhColor.textSecondary)
-            }
-        } else if isProbing {
-            ProgressView().controlSize(.mini)
-        } else {
-            Color.clear.frame(width: 0, height: 0)
-        }
-    }
-
-    private func color(for grade: HostLatency.Grade) -> EhRole {
-        switch grade {
-        case .good:        return EhColor.success
-        case .fair:        return EhColor.warning
-        case .poor:        return EhColor.warning
-        case .unreachable: return EhColor.danger
-        }
-    }
 
     private func probeAll() async {
         let ips = entries.compactMap { $0.ips.first }
         guard !ips.isEmpty else { return }
-        isProbing = true
         latencies = await HostLatencyProbe.shared.measureAll(ips: ips)
-        isProbing = false
     }
 
+    /// activity_hosts.xml: the host list (item_hosts.xml rows), the centred `hosts.txt` tip
+    /// when it is empty, and the FAB that adds one. A tap on a row edits it.
     var body: some View {
-        Form {
-            Section {
-                if entries.isEmpty {
-                    Text("无自定义记录")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(entries) { entry in
-                        HStack(spacing: EhSpacing.row) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(entry.host)
-                                    .font(.system(size: 14, design: .monospaced))
-                                    .foregroundStyle(EhColor.textPrimary)
-                                Text(entry.ips.joined(separator: ", "))
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(EhColor.textSecondary)
-                            }
-                            Spacer(minLength: 8)
-                            // 一条早已失效的记录和一条正常记录此前长得一模一样，
-                            // 用户只能靠「打不开」反推。这里把可达性直接标出来。
-                            latencyBadge(for: entry.ips.first)
-                        }
+        ZStack {
+            if entries.isEmpty {
+                Text("hosts.txt")
+                    .font(.system(size: 24))
+                    .foregroundStyle(EhColor.textSecondary)
+                    .accessibilityIdentifier("hosts-tip")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(entries) { entry in row(entry) }
                     }
-                    .onDelete { indexSet in
-                        for index in indexSet {
-                            EhDNS.shared.removeUserHost(entries[index].host)
-                        }
-                        reload()
-                    }
+                    .padding(.bottom, EhFabMetrics.contentClearance)
                 }
-            } header: {
-                Text("自定义记录")
-            } footer: {
-                Text("自定义记录优先于内置 IP 表。左滑可删除。")
-            }
-
-            Section {
-                Button {
-                    showAdd = true
-                } label: {
-                    Label("添加 host", systemImage: "plus")
-                }
-
-                if !entries.isEmpty {
-                    Button(role: .destructive) {
-                        EhDNS.shared.clearUserHosts()
-                        reload()
-                    } label: {
-                        Text("清空全部")
-                    }
-                }
+                .refreshable { await probeAll() }
             }
         }
-        .task { await probeAll() }
-        .refreshable { await probeAll() }
-        // HostsActivity's Toolbar: no menu (its add action is a FAB).
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottomTrailing) {
+            EhFabLayout(isExpanded: .constant(false), items: [],
+                        primaryAction: { editing = HostDialogRequest(entry: nil) },
+                        primaryLabel: "添加 host", identifierPrefix: "hosts-fab")
+        }
+        .background(EhColor.windowBackground)
+        .task(id: entries) { await probeAll() }
+        // HostsActivity's Toolbar: no menu (its add action is the FAB).
         .ehPushedPageHeader("自定义 hosts.txt")
         .onAppear { reload() }
-        .ehWindowOverlay(isPresented: showAdd) {
-            AddHostDialog(onClose: {
-                showAdd = false
-                reload()
-            })
+        .ehWindowOverlay(isPresented: editing != nil) {
+            if let request = editing {
+                HostDialog(entry: request.entry, onClose: {
+                    editing = nil
+                    reload()
+                })
+            }
         }
+    }
+
+    /// item_hosts.xml: padded keyline / 8, the host in `textColorPrimary` over its IP 8 below.
+    private func row(_ entry: HostEntry) -> some View {
+        Button { editing = HostDialogRequest(entry: entry) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(entry.host)
+                    .font(.system(size: 14))
+                    .foregroundStyle(EhColor.textPrimary)
+                HStack(spacing: 8) {
+                    Text(entry.ips.joined(separator: ", "))
+                        .font(.system(size: 14))
+                        .foregroundStyle(EhColor.textSecondary)
+                    // How the first IP answers (iOS addition): a dead record no longer looks
+                    // like a working one.
+                    if let ip = entry.ips.first, let latency = latencies[ip] {
+                        Text(latency.milliseconds.map { "\($0) ms" } ?? "不可达")
+                            .font(.system(size: 12))
+                            .foregroundStyle(latency.grade == .unreachable ? EhColor.danger : EhColor.textSecondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .ehPreferenceInset(.horizontal)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EhPreferenceRowButtonStyle())
+        .accessibilityIdentifier("hosts-row-\(entry.host)")
     }
 
     private func reload() {
@@ -127,9 +101,15 @@ struct HostsView: View {
     }
 }
 
-/// HostsActivity.AddDialog: 添加 host over dialog_hosts.xml's Host and IP fields; 添加
-/// keeps the dialog open to show 无效的 host / 无效的 IP under the field.
-private struct AddHostDialog: View {
+private struct HostDialogRequest: Identifiable {
+    let id = UUID()
+    let entry: HostEntry?
+}
+
+/// HostsActivity.AddDialog / EditDialog (dialog_hosts.xml): Host and IP fields. 添加 / 确认
+/// keep the dialog open to show 无效的 host / 无效的 IP under a field; 编辑 host also deletes.
+private struct HostDialog: View {
+    let entry: HostEntry?
     let onClose: () -> Void
     @State private var host = ""
     @State private var ips = ""
@@ -138,24 +118,48 @@ private struct AddHostDialog: View {
     @FocusState private var hostFocused: Bool
     @FocusState private var ipFocused: Bool
 
+    init(entry: HostEntry?, onClose: @escaping () -> Void) {
+        self.entry = entry
+        self.onClose = onClose
+        _host = State(initialValue: entry?.host ?? "")
+        _ips = State(initialValue: entry?.ips.joined(separator: ", ") ?? "")
+    }
+
+    private var buttons: [EhDialogButton] {
+        if let entry {
+            return [
+                EhDialogButton("删除", identifier: "hosts-edit-delete") {
+                    EhDNS.shared.removeUserHost(entry.host)
+                    onClose()
+                },
+                EhDialogButton("确认", identifier: "hosts-edit-confirm", dismisses: false) { save() },
+            ]
+        }
+        return [EhDialogButton("添加", identifier: "hosts-add-confirm", dismisses: false) { save() }]
+    }
+
     var body: some View {
-        EhAlertDialog(title: "添加 host", identifier: "hosts-add-dialog",
-                      buttons: [EhDialogButton("添加", identifier: "hosts-add-confirm", dismisses: false) { add() }],
-                      onCancel: onClose) {
+        EhAlertDialog(title: entry == nil ? "添加 host" : "编辑 host",
+                      identifier: entry == nil ? "hosts-add-dialog" : "hosts-edit-dialog",
+                      buttons: buttons, onCancel: onClose) {
             VStack(spacing: 8) {
                 EhDialogTextField(hint: "Host", text: $host, error: hostError,
                                   identifier: "hosts-add-host", focused: $hostFocused,
                                   onSubmit: { ipFocused = true })
+                    // EditDialog keeps the host fixed; only its IP changes.
+                    .disabled(entry != nil)
                 EhDialogTextField(hint: "IP", text: $ips, error: ipError,
-                                  identifier: "hosts-add-ip", focused: $ipFocused, onSubmit: add)
+                                  identifier: "hosts-add-ip", focused: $ipFocused, onSubmit: save)
             }
             .padding(.horizontal, EhDialogMetrics.padding)
             .padding(.bottom, 8)
         }
-        .onAppear { hostFocused = true }
+        .onAppear {
+            if entry == nil { hostFocused = true } else { ipFocused = true }
+        }
     }
 
-    private func add() {
+    private func save() {
         let name = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         // Several IPs may be given, separated by commas or spaces.
         let addresses = ips

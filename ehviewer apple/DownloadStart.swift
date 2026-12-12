@@ -81,78 +81,47 @@ struct DownloadLabelDialog: View {
 }
 
 struct DefaultDownloadQualityView: View {
+    @State private var selection = AppSettings.shared.defaultDownloadQuality
+
+    /// A preference screen of single-choice rows (the ListPreference dialog's radio rows, as a
+    /// page): the note, then one row per quality with its radio button at the end.
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("用于新下载。单次选择不会修改默认值。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                DownloadQualityChoices(selection: AppSettings.shared.defaultDownloadQuality) {
-                    AppSettings.shared.defaultDownloadQuality = $0
-                }
+        EhPreferenceList {
+            Text("用于新下载。单次选择不会修改默认值。")
+                .font(.system(size: 14))
+                .foregroundStyle(EhColor.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .ehPreferenceInset()
+            DownloadQualityChoices(selection: selection) {
+                selection = $0
+                AppSettings.shared.defaultDownloadQuality = $0
             }
-            .frame(maxWidth: 560)
-            .padding(20)
-            .frame(maxWidth: .infinity)
         }
-        .background(EhColor.windowBackground)
         .ehPushedPageHeader("默认下载清晰度")
     }
 }
 
 private struct DownloadQualityChoices: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     let selection: DownloadQuality
     let choose: (DownloadQuality) -> Void
 
     var body: some View {
-        if typeSize.isAccessibilitySize {
-            choices(columns: 1, minimum: 0)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                choices(columns: 2, minimum: 126)
-                choices(columns: 1, minimum: 0)
-            }
-        }
-    }
-
-    private func choices(columns: Int, minimum: CGFloat) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: minimum), spacing: 9), count: columns), spacing: 9) {
-            ForEach(DownloadQuality.allCases) { quality in
-                let selected = quality == selection
-                Button {
-                    choose(quality)
-                } label: {
-                    HStack(spacing: 9) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(quality.title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(EhColor.textPrimary)
-                            if let detail = detail(for: quality) {
-                                Text(detail).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer(minLength: 2)
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selected ? EhColor.accent : EhColor.textTertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .frame(minHeight: 51)
-                    .background(selected ? EhColor.accent.opacity(0.09) : EhColor.card,
-                                in: RoundedRectangle(cornerRadius: 13))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 13)
-                            .strokeBorder(selected ? EhColor.accent.opacity(0.65) : EhColor.divider, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                    .contentShape(Rectangle())
+        ForEach(DownloadQuality.allCases) { quality in
+            let selected = quality == selection
+            Button { choose(quality) } label: {
+                HStack(spacing: 16) {
+                    EhPreferenceText(title: quality.title, summary: detail(for: quality))
+                    EhRadioMark(isOn: selected)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("download-quality-\(quality.rawValue)")
+                .ehPreferenceInset(.horizontal)
+                .padding(.vertical, EhPreferenceMetrics.verticalPadding)
+                .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.oneLineHeight, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(EhPreferenceRowButtonStyle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("download-quality-\(quality.rawValue)")
+            .ehPreferenceDivider()
         }
     }
 

@@ -36,53 +36,59 @@ struct LocalAccountAvatar: View {
     }
 }
 
+/// The drawer avatar's editor: a Toolbar activity holding the avatar rows.
+struct LocalAccountAvatarScene: View {
+    let memberID: String
+
+    var body: some View {
+        EhPreferenceList {
+            LocalAccountAvatarEditor(memberID: memberID, startsExpanded: true)
+                .id(memberID)
+        }
+        .ehPushedPageHeader("头像")
+    }
+}
+
+/// The local avatar's choices as preference rows. On the account page they hide under an
+/// 编辑头像 row until it is tapped; the drawer's editor opens them expanded.
 struct LocalAccountAvatarEditor: View {
     let memberID: String
+    private let startsExpanded: Bool
     @State private var showOptions: Bool
     @State private var imageImport = LocalAppearanceImageImport()
 
     init(memberID: String, startsExpanded: Bool = false) {
         self.memberID = memberID
+        self.startsExpanded = startsExpanded
         _showOptions = State(initialValue: startsExpanded)
     }
 
     var body: some View {
         let profile = AccountProfileStore.shared
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                showOptions.toggle()
-            } label: {
-                HStack {
-                    Text("编辑头像")
-                    Spacer()
-                    Image(systemName: showOptions ? "chevron.up" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+        VStack(spacing: 0) {
+            if !startsExpanded {
+                EhPreference(title: "编辑头像", summary: showOptions ? "已展开" : "已折叠",
+                             identifier: "account-avatar-edit") { showOptions.toggle() }
             }
-            .accessibilityValue(showOptions ? Text("已展开") : Text("已折叠"))
-            .accessibilityIdentifier("account-avatar-edit")
-
             if showOptions {
-                choice("从相册中选择", id: "account-avatar-photo") {
+                EhPreference(title: "从相册中选择", identifier: "account-avatar-photo") {
                     imageImport.pick(.photos, write: profile.beginAvatarImport(for: memberID))
                 }
-                choice("从文件选取", id: "account-avatar-file") {
+                .ehPreferenceDivider(!startsExpanded)
+                EhPreference(title: "从文件选取", identifier: "account-avatar-file") {
                     imageImport.pick(.files, write: profile.beginAvatarImport(for: memberID))
                 }
+                .ehPreferenceDivider()
                 if profile.avatar != nil {
-                    choice("移除头像", id: "account-avatar-remove", role: .destructive) {
+                    EhPreference(title: "移除头像", identifier: "account-avatar-remove") {
                         imageImport.retire()
                         do { try profile.resetAvatar(for: memberID) }
                         catch { imageImport.failure = "无法移除头像。" }
                     }
+                    .ehPreferenceDivider()
                 }
             }
         }
-        .buttonStyle(.borderless)
         .modifier(LocalAppearanceImagePickers(editor: imageImport))
         .onChange(of: memberID) { imageImport.retire() }
         .ehWindowOverlay(isPresented: imageImport.failure != nil) {
@@ -93,15 +99,5 @@ struct LocalAccountAvatarEditor: View {
                             }],
                             onCancel: { imageImport.failure = nil })
         }
-    }
-
-    private func choice(_ title: LocalizedStringKey, id: String, role: ButtonRole? = nil,
-                        action: @escaping () -> Void) -> some View {
-        Button(role: role, action: action) {
-            Text(title)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier(id)
     }
 }

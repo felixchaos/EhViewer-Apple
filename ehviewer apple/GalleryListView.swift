@@ -2224,7 +2224,8 @@ private struct SearchPresentations<Panel: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $showsTagSelector) {
+            // TagSelectorActivity: a full-window scene, not a sheet.
+            .ehActivity(isPresented: $showsTagSelector) {
                 TagSelectorView(confirmLabel: "搜索", onConfirm: onTags)
             }
             #if os(macOS)

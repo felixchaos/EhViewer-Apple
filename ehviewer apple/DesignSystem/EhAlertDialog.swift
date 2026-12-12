@@ -332,6 +332,10 @@ struct EhDialogTextField: View {
                 .focused(focused)
                 .onSubmit(onSubmit)
                 .accessibilityIdentifier(identifier)
+                .accessibilityLabel(hint)
+                // The text sits under the floated hint (FilledBox: 12 hint line over the text).
+                .padding(.top, hintFloats ? 18 : 0)
+                .background(alignment: .topLeading) { floatingHint }
                 .padding(.leading, 16)
                 .padding(.trailing, passwordVisible == nil ? 16 : 0)
                 .overlay(alignment: .trailing) { passwordToggle }
@@ -354,12 +358,29 @@ struct EhDialogTextField: View {
         }
     }
 
+    /// Material's hint: inside the empty box, it floats to a 12 line at the top once the field
+    /// has focus or text, `colorPrimary` while focused (shots 03/04), secondary otherwise.
+    private var hintFloats: Bool { focused.wrappedValue || !text.isEmpty }
+
+    private var floatingHint: some View {
+        Text(hint)
+            .font(.system(size: hintFloats ? 12 : EhDialogMetrics.messageSize))
+            .foregroundStyle(error != nil ? EhColor.danger
+                             : focused.wrappedValue ? EhColor.primary : EhColor.textSecondary)
+            .lineLimit(1)
+            .frame(maxHeight: hintFloats ? nil : .infinity, alignment: .leading)
+            .offset(y: hintFloats ? -2 : 0)
+            .animation(.easeOut(duration: 0.15), value: hintFloats)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     private var field: some View {
         if let passwordVisible, !passwordVisible.wrappedValue {
-            SecureField(hint, text: $text)
+            SecureField("", text: $text)
         } else {
-            TextField(hint, text: $text)
+            TextField("", text: $text)
         }
     }
 

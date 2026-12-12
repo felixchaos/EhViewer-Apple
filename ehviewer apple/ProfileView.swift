@@ -23,17 +23,20 @@ struct ProfileView: View {
     @State private var errorMessage: String?
     @State private var resetResult: String?
 
+    /// A preference screen (EhPreferenceList), as Android's account rows in settings: the
+    /// account, its avatar rows, then the image quota.
     var body: some View {
-        Form {
+        EhPreferenceList {
             accountSection
             quotaSection
-
             if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                }
+                Text(errorMessage)
+                    .font(.system(size: 14))
+                    .foregroundStyle(EhColor.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .ehPreferenceInset(.horizontal)
+                    .padding(.vertical, 16)
+                    .ehPreferenceDivider()
             }
         }
         .task { await load() }
@@ -41,30 +44,47 @@ struct ProfileView: View {
         .ehPushedPageHeader("账号资料")
     }
 
+    /// `PreferenceCategory`: a 14 medium title in `colorAccent`.
+    private func category(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(EhColor.accent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .ehPreferenceInset(.horizontal)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     // MARK: - 账号
 
     private var accountSection: some View {
-        Section("账号") {
+        VStack(spacing: 0) {
+            category("账号")
             HStack(spacing: 14) {
                 LocalAccountAvatar(bytes: profile.avatar, size: 52)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(profile.displayTitle)
-                        .font(.headline)
+                        .font(.system(size: 16))
+                        .foregroundStyle(EhColor.textPrimary)
                     if let memberID = profile.memberID {
                         Text("UID \(memberID)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 14))
+                            .foregroundStyle(EhColor.textSecondary)
                     }
                 }
                 Spacer(minLength: 0)
-                if case .loading = profile.nameState { ProgressView().controlSize(.small) }
+                if case .loading = profile.nameState { EhProgressView(size: 24) }
             }
-            .padding(.vertical, 4)
+            .ehPreferenceInset(.horizontal)
+            .padding(.vertical, 12)
             if let memberID = profile.memberID {
                 LocalAccountAvatarEditor(memberID: memberID)
                     .id(memberID)
+                    .ehPreferenceDivider()
                 if case .failed = profile.nameState {
-                    Button("重试读取用户名") { Task { await profile.refreshName(force: true) } }
+                    EhPreference(title: "重试读取用户名") { Task { await profile.refreshName(force: true) } }
+                        .ehPreferenceDivider()
                 }
             }
         }
@@ -74,80 +94,48 @@ struct ProfileView: View {
 
     @ViewBuilder
     private var quotaSection: some View {
-        Section {
-            if let quota, quota.totalLimit > 0 {
-                let used = Double(quota.currentUsed)
-                let total = Double(quota.totalLimit)
-                let ratio = min(1, max(0, used / total))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    // 大数字给「还剩多少」而不是「已用多少」：
-                    // 用户真正要判断的是「今天还能不能接着看」
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(quota.totalLimit - quota.currentUsed)")
-                            .font(EhFont.display)
-                            .foregroundStyle(ratio > 0.9 ? EhColor.danger : EhColor.textPrimary)
-                        Text("剩余 / 共 \(quota.totalLimit)")
-                            .font(EhFont.meta)
-                            .foregroundStyle(EhColor.textTertiary)
-                    }
-
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(EhColor.controlHighlight)
-                        GeometryReader { geo in
-                            Capsule()
-                                // 快满了变色 —— 超了就是 509，看不了图
-                                .fill(ratio > 0.9 ? EhColor.danger
-                                      : (ratio > 0.7 ? EhColor.warning : EhColor.accent))
-                                .frame(width: geo.size.width * ratio)
-                        }
-                    }
-                    .frame(height: 6)
-
-                    Text("今日已用 \(quota.currentUsed)")
-                        .font(EhFont.meta)
-                        .foregroundStyle(EhColor.textSecondary)
-                }
-                .padding(.vertical, 6)
-
-                if quota.resetCost > 0 {
-                    Button {
-                        Task { await reset() }
-                    } label: {
-                        HStack {
-                            Text("重置配额")
-                            Spacer()
-                            if isResetting {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("花费 \(quota.resetCost) GP 重置")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .disabled(isResetting)
-                }
-
-                if let resetResult {
-                    Text(resetResult)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else if isLoading {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("读取配额…").foregroundStyle(.secondary)
-                }
-            } else {
-                Text("读不到配额信息，检查网络后重试。")
-                    .foregroundStyle(.secondary)
+        category("图片配额")
+        if let quota, quota.totalLimit > 0 {
+            let ratio = min(1, max(0, Double(quota.currentUsed) / Double(quota.totalLimit)))
+            VStack(alignment: .leading, spacing: 8) {
+                EhPreferenceText(title: "剩余 \(quota.totalLimit - quota.currentUsed) / 共 \(quota.totalLimit)",
+                                 summary: "今日已用 \(quota.currentUsed)")
+                // A horizontal ProgressBar in `colorAccent`.
+                ProgressView(value: ratio)
+                    .tint(ratio > 0.9 ? EhColor.danger : EhColor.accent)
+                    .accessibilityLabel("配额用量")
             }
-        } header: {
-            Text("图片配额")
-        } footer: {
-            Text("浏览图片消耗配额。配额耗尽时返回 509。配额每日恢复，也可消耗 GP 重置。")
+            .ehPreferenceInset(.horizontal)
+            .padding(.vertical, 16)
+            if quota.resetCost > 0 {
+                EhPreference(title: "重置配额", summary: isResetting ? "请稍候" : "花费 \(quota.resetCost) GP 重置",
+                             enabled: !isResetting) { Task { await reset() } }
+                    .ehPreferenceDivider()
+            }
+            if let resetResult {
+                EhPreference(title: resetResult)
+                    .ehPreferenceDivider()
+            }
+        } else if isLoading {
+            HStack(spacing: 16) {
+                EhProgressView(size: 24)
+                Text("读取配额…")
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textSecondary)
+                Spacer(minLength: 0)
+            }
+            .ehPreferenceInset(.horizontal)
+            .padding(.vertical, 16)
+        } else {
+            EhPreference(title: "读不到配额信息，检查网络后重试。")
         }
+        Text("浏览图片消耗配额。配额耗尽时返回 509。配额每日恢复，也可消耗 GP 重置。")
+            .font(.system(size: 14))
+            .foregroundStyle(EhColor.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .ehPreferenceInset(.horizontal)
+            .padding(.vertical, 16)
+            .ehPreferenceDivider()
     }
 
     // MARK: - 数据

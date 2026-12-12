@@ -2,7 +2,7 @@
 //  FilterView.swift
 //  ehviewer apple
 //
-//  标签过滤管理视图
+//  FilterActivity: the gallery filter rules by type
 //
 
 import SwiftUI
@@ -12,74 +12,38 @@ struct FilterView: View {
     private let store = GalleryFilterStore.shared
     @State private var showAddSheet = false
     @Environment(\.ehDialogs) private var dialogs
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
+    /// activity_filter.xml: a list padded `keyline_margin` of the rules under their type's
+    /// header (item_filter_header.xml), each an item_filter.xml card: the delete icon, then the
+    /// text, struck through while the rule is off; a tap on the text turns it on or off. Empty,
+    /// the centred `big_filter` tip.
     var body: some View {
-        List {
-            Section {
-                Text("规则适用于首页、搜索、订阅和排行等列表。"
-                     + "仅在本机生效，不同步至 E-Hentai。")
-                    .font(EhFont.caption)
-                    .foregroundStyle(EhColor.textSecondary)
-            }
-
-            // 快速屏蔽 (对齐 Android BlackListActivity)
-            Section("常用屏蔽") {
-                ForEach(Self.quickBlockPresets, id: \.tag) { preset in
-                    let blocked = store.isTagBlocked(preset.tag)
-                    Button {
-                        apply(.toggleTag(preset.tag))
-                    } label: {
-                        HStack(spacing: EhSpacing.row) {
-                            Image(systemName: blocked
-                                  ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(blocked
-                                                 ? EhColor.accent : EhColor.textTertiary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(preset.displayName).foregroundStyle(EhColor.textPrimary)
-                                Text(preset.tag)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(EhColor.textTertiary)
-                            }
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            // 按类型分组，而不是按「已启用 / 已禁用」分。
-            //
-            // 原来那样分有两个问题：同一条规则会在两个区之间跳来跳去，
-            // 用户找不到刚才那条；而且要判断「我到底屏蔽了哪些标签」，
-            // 得把两个区合起来看。按类型分组之后，「我屏蔽了哪些标签」
-            // 一眼就能数清，启用与否由行上的开关表达。
-            ForEach(Self.modeOrder, id: \.self) { mode in
-                let rules = store.snapshot.rules.filter { $0.mode == mode }
-                if !rules.isEmpty {
-                    Section(Self.modeTitle(mode)) {
-                        ForEach(rules, id: \.id) { filter in
-                            FilterRow(filter: filter) { isOn in
-                                if let id = filter.id { apply(.setEnabled(id: id, isOn)) }
-                            }
-                        }
-                        .onDelete { offsets in
-                            apply(.delete(ids: offsets.compactMap { rules[$0].id }))
-                        }
-                    }
-                }
-            }
-
+        Group {
             if store.snapshot.rules.isEmpty {
-                Section {
-                    Text("这里是屏蔽列表")
-                        .font(EhFont.caption)
-                        .foregroundStyle(EhColor.textSecondary)
+                EhTip(drawable: "big_filter", text: "这里是屏蔽列表", drawablePadding: 16,
+                      identifier: "filter-tip-empty")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Self.modeOrder, id: \.self) { mode in
+                            let rules = store.snapshot.rules.filter { $0.mode == mode }
+                            if !rules.isEmpty {
+                                header(Self.modeTitle(mode))
+                                ForEach(rules, id: \.id) { filter in
+                                    FilterRow(filter: filter, onToggle: { isOn in
+                                        if let id = filter.id { apply(.setEnabled(id: id, isOn)) }
+                                    }, onDelete: { confirmDelete(filter) })
+                                }
+                            }
+                        }
+                    }
+                    .padding(windowMetrics.keylineMargin)
                 }
             }
         }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #endif
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EhColor.windowBackground)
         // FilterActivity's Toolbar, menu/activity_filter.xml: 添加 `always`, 提示 `ifRoom`
         // (room for both in every window, as in 黑名单).
         .ehPushedPageHeader("屏蔽画廊") {
@@ -96,12 +60,31 @@ struct FilterView: View {
         }
     }
 
+    /// item_filter_header.xml: `TextAppearance.AppCompat.Title` (20sp medium), padded 8.
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(EhColor.textPrimary)
+            .padding(8)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     /// FilterActivity.showTipDialog: 屏蔽画廊 over filter_tip, no buttons.
     private func showTip() {
         dialogs?.present(EhMessageDialog(
             title: "屏蔽画廊",
             message: "该屏蔽系统会在 EHentai 网站屏蔽系统的基础上继续屏蔽画廊。\n\n标题屏蔽项：排除标题含有该关键字的画廊。\n\n上传者屏蔽项：排除该上传者上传的画廊。\n\n标签屏蔽项：排除包含该标签的画廊，这会使获取画廊列表花费更多时间。\n\n标签组屏蔽项：排除包含该标签组的画廊，这会使获取画廊列表花费更多时间。",
             buttons: []
+        ))
+    }
+
+    /// showDeleteFilterDialog: 删除屏蔽项“%s”？ with 删除.
+    private func confirmDelete(_ filter: FilterRecord) {
+        guard let id = filter.id else { return }
+        dialogs?.present(EhMessageDialog(
+            message: "删除屏蔽项“\(filter.text ?? "")”？",
+            identifier: "filter-delete-dialog",
+            buttons: [EhDialogButton("删除", identifier: "filter-delete-confirm") { apply(.delete(ids: [id])) }]
         ))
     }
 
@@ -117,22 +100,9 @@ struct FilterView: View {
         }
     }
 
-    // 快速屏蔽预设 (对齐 Android BlackList)
-    private struct QuickBlockPreset {
-        let displayName: String
-        let tag: String
-    }
-
-    private static let quickBlockPresets: [QuickBlockPreset] = [
-        QuickBlockPreset(displayName: "扶她 (Futanari)", tag: "female:futanari"),
-        QuickBlockPreset(displayName: "R-18G (猎奇)", tag: "mixed:guro"),
-        QuickBlockPreset(displayName: "人兽 (Bestiality)", tag: "female:bestiality"),
-        QuickBlockPreset(displayName: "兽人 (Furry)", tag: "male:furry"),
-        QuickBlockPreset(displayName: "NTR (寝取)", tag: "female:netorare"),
-        QuickBlockPreset(displayName: "药物 (Drug)", tag: "female:drugs"),
-    ]
-
-    private static let modeOrder = [2, 3, 0, 1, 4, 5]
+    /// FilterList's headers come title, uploader, tag, tag namespace; this port's two extra
+    /// modes follow.
+    private static let modeOrder = [0, 1, 2, 3, 4, 5]
 
     static func modeTitle(_ mode: Int) -> String {
         switch mode {
@@ -149,24 +119,45 @@ struct FilterView: View {
 
 // MARK: - Filter Row
 
+/// item_filter.xml: a ShadowLinearLayout on `contentColorPrimary` holding the 48dp delete icon
+/// (`v_delete_x24`, padded 12) and the 48-high single-line text (16 inset, `text_little_small`),
+/// a 1dp divider under them.
 struct FilterRow: View {
     let filter: FilterRecord
-    /// 开关真正生效的回调。
-    ///
-    /// 此前这里是 `Toggle("", isOn: .constant(filter.enable))` 配
-    /// `.onChange(of: filter.enable)`：常量绑定不会变，onChange 观察的又是
-    /// 模型值——点开关什么都不会发生。整个控件是死的。
     let onToggle: (Bool) -> Void
+    let onDelete: () -> Void
 
     var body: some View {
-        Toggle(isOn: Binding(get: { filter.enable }, set: { onToggle($0) })) {
-            // 规则用等宽字体：过滤规则常含通配符与冒号，
-            // 比例字体下 `l` `1` `I` 这类字符难以核对
-            Text(filter.text ?? "")
-                .font(.system(size: 14, design: .monospaced))
-                .foregroundStyle(filter.enable ? EhColor.textPrimary : EhColor.textTertiary)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: onDelete) {
+                    EhDrawableIcon("v_delete_x24")
+                        .foregroundStyle(EhColor.drawablePrimary)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除")
+                .accessibilityIdentifier("gallery-filter-delete-\(filter.text ?? "")")
+                Button { onToggle(!filter.enable) } label: {
+                    Text(filter.text ?? "")
+                        .font(.system(size: 16))
+                        .strikethrough(!filter.enable)
+                        .foregroundStyle(EhColor.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(EhPreferenceRowButtonStyle())
+                .accessibilityValue(filter.enable ? "已启用" : "已停用")
+                .accessibilityIdentifier("gallery-filter-rule-\(filter.text ?? "")")
+            }
+            EhColor.divider.frame(height: 1)
         }
-        .accessibilityIdentifier("gallery-filter-rule-\(filter.text ?? "")")
+        .background(EhColor.card)
+        .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
     }
 }
 

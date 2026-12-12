@@ -27,7 +27,7 @@ struct EhStatusBarStrip: View {
 
 #if os(iOS)
 extension View {
-    /// Light status bar content while this view is in its window (the workspace).
+    /// Light status bar content while this view is in its window (the workspace, onboarding).
     func ehLightStatusBar() -> some View { modifier(EhLightStatusBarModifier()) }
 }
 
@@ -65,11 +65,15 @@ private final class EhStatusBarWindow {
 /// `prefersStatusBarHidden` is untouched, so the reader's full screen still works.
 @MainActor
 enum EhStatusBarStyle {
-    private static let lightWindows = NSHashTable<UIWindow>.weakObjects()
+    /// Holders per window: onboarding hands the window to the workspace, and the order in which
+    /// one appears and the other disappears is SwiftUI's, so each holder counts.
+    private static let lightWindows = NSMapTable<UIWindow, NSNumber>.weakToStrongObjects()
     private static var patchedClasses = Set<ObjectIdentifier>()
 
     static func setLightContent(_ light: Bool, in window: UIWindow) {
-        if light { lightWindows.add(window) } else { lightWindows.remove(window) }
+        let holders = (lightWindows.object(forKey: window)?.intValue ?? 0) + (light ? 1 : -1)
+        if holders > 0 { lightWindows.setObject(NSNumber(value: holders), forKey: window) }
+        else { lightWindows.removeObject(forKey: window) }
         guard let root = window.rootViewController else { return }
         patch(type(of: root))
         root.setNeedsStatusBarAppearanceUpdate()
@@ -77,7 +81,7 @@ enum EhStatusBarStyle {
 
     private static func wantsLightContent(_ controller: UIViewController) -> Bool {
         guard let window = controller.viewIfLoaded?.window else { return false }
-        return lightWindows.contains(window)
+        return lightWindows.object(forKey: window) != nil
     }
 
     private static func patch(_ cls: AnyClass) {

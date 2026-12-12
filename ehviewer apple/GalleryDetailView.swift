@@ -317,9 +317,12 @@ struct GalleryDetailView: View {
             if displayedCover?.fixCoverLink != fix { displayedCover = nil }
         }
         #if os(iOS)
-        .fullScreenCover(item: $coverPreview) { cover in
-            DetailCoverPreview(url: cover.url) { coverPreview = nil }
-                .statusBarHidden(true)
+        // showCoverImageDialog: a full-screen black Dialog over the window, which a tap
+        // anywhere dismisses; the shared window layer, not an iOS full-screen cover.
+        .ehWindowOverlay(isPresented: coverPreview != nil) {
+            if let cover = coverPreview {
+                DetailCoverPreview(url: cover.url) { coverPreview = nil }
+            }
         }
         #else
         .sheet(item: $coverPreview) { cover in

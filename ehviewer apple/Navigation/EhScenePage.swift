@@ -8,16 +8,46 @@ import SwiftUI
 /// (docs/ios-shell-architecture.md). Pages never push these inside a `NavigationStack` of
 /// their own while they are in the shell.
 struct EhScenePage {
+    /// Pages one flow opens on top of each other (sign-in and its web / cookie pages), which
+    /// the flow closes together (`EhSceneNavigation.closeGroup`).
+    var group: String?
     let make: @MainActor () -> AnyView
+
+    init(group: String? = nil, make: @escaping @MainActor () -> AnyView) {
+        self.group = group
+        self.make = make
+    }
 
     static func gallery(_ destination: WorkspaceGalleryDestination) -> EhScenePage {
         EhScenePage { AnyView(destination.view()) }
+    }
+
+    /// An Android activity opened over the app (sign-in, tag selector, the drawer's editors,
+    /// diagnostics): a full-window scene with the Toolbar's back arrow, the left-edge swipe
+    /// going back, and the status bar strip, like every other scene.
+    static func activity<Content: View>(group: String? = nil,
+                                        @ViewBuilder _ content: @escaping @MainActor () -> Content) -> EhScenePage {
+        EhScenePage(group: group) { AnyView(EhSceneActivity(content: content)) }
+    }
+}
+
+/// Names an activity scene for UI tests while it is the top scene, like `ehToolbarActivity`.
+private struct EhSceneActivity<Content: View>: View {
+    let content: () -> Content
+    @Environment(\.ehWorkspaceIsActive) private var isActive
+
+    var body: some View {
+        content()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(isActive ? "toolbar-activity" : "toolbar-activity-covered")
     }
 }
 
 /// Opens scene pages in the layer that shows the calling page. Absent outside the iOS shell.
 struct EhSceneNavigation {
     let open: (EhScenePage) -> Void
+    /// Closes the scenes of `group` on top of the stack, as a flow finishing does.
+    var closeGroup: (String) -> Void = { _ in }
 
     func openGallery(_ destination: WorkspaceGalleryDestination) {
         open(.gallery(destination))
@@ -161,9 +191,34 @@ private struct EhPushedPageHeader<Actions: View>: ViewModifier {
 enum EhToolbarActivityPresentation {
     /// Pushed on a navigation stack (the settings screen's, the account page's): Back pops it.
     case pushed
-    /// The root of a sheet: Back dismisses the sheet.
-    case sheet
+    /// The first screen of an activity over the whole window (`EhWindowActivity`): Back closes it.
+    case window(close: () -> Void)
 }
+
+#if os(iOS)
+/// An activity over the whole window, as settings is: its own stack, whose first screen is
+/// `content` with the Toolbar activity's chrome, Back on it closing the activity. The drawer's
+/// header opens sign-in and its picture editors this way.
+struct EhWindowActivity<Content: View>: View {
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        NavigationStack {
+            content().ehToolbarActivity(.window(close: close))
+        }
+        .ehWindowOverlayHost()
+        .background(EhColor.windowBackground.ignoresSafeArea())
+    }
+}
+
+/// A page that cannot go back right now (sign-in while it signs in) turns off the window
+/// activity's edge swipe.
+struct EhActivityBackBlockedKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+#endif
 
 extension View {
     /// An Android `ToolbarActivity` (BlackListActivity, FilterActivity, HostsActivity,
@@ -182,6 +237,14 @@ extension View {
 private struct EhToolbarActivity: ViewModifier {
     let presentation: EhToolbarActivityPresentation
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.ehWorkspaceIsActive) private var isActive
+
+    private func back() {
+        switch presentation {
+        case .pushed: dismiss()
+        case .window(let close): close()
+        }
+    }
 
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -189,14 +252,14 @@ private struct EhToolbarActivity: ViewModifier {
             // The header's back arrow (`EhSceneNavigationButton`, toolbar mode) finishes the
             // activity; an activity has no drawer.
             .environment(\.ehSceneChrome, EhSceneChrome(isPushed: true, canGoBack: true,
-                                                        goBack: { dismiss() }, openDrawer: {}))
+                                                        goBack: back, openDrawer: {}))
             .overlay(alignment: .top) { EhStatusBarStrip() }
             .toolbar(.hidden, for: .navigationBar)
-            .modifier(EhToolbarActivityEdgeBack(presentation: presentation, back: { dismiss() }))
+            .modifier(EhToolbarActivityEdgeBack(presentation: presentation, back: back))
             .accessibilityElement(children: .contain)
             // UI tests find the activity on top by this (XCTest also lists covered screens).
-            .accessibilityIdentifier("toolbar-activity")
-            .accessibilityAction(.escape) { dismiss() }
+            .accessibilityIdentifier(isActive ? "toolbar-activity" : "toolbar-activity-covered")
+            .accessibilityAction(.escape, back)
         #else
         content
         #endif
@@ -205,22 +268,26 @@ private struct EhToolbarActivity: ViewModifier {
 
 #if os(iOS)
 /// The leading-edge swipe goes Back like the toolbar's arrow: UIKit's own interactive pop on a
-/// stack (kept alive although the navigation bar is hidden), the shared edge gesture on a sheet.
+/// stack (kept alive although the navigation bar is hidden), the shared edge gesture on the first
+/// screen of a window activity.
 private struct EhToolbarActivityEdgeBack: ViewModifier {
     let presentation: EhToolbarActivityPresentation
     let back: () -> Void
+    @State private var blocked = false
 
     func body(content: Content) -> some View {
         switch presentation {
         case .pushed:
             content.enableEdgeSwipeBack(true)
-        case .sheet:
-            content.background {
-                LeadingEdgeBackBridge(enabled: true, onFinish: { commit, _ in
-                    if commit { back() }
-                })
-                .allowsHitTesting(false)
-            }
+        case .window:
+            content
+                .onPreferenceChange(EhActivityBackBlockedKey.self) { blocked = $0 }
+                .background {
+                    LeadingEdgeBackBridge(enabled: !blocked, onFinish: { commit, _ in
+                        if commit && !blocked { back() }
+                    })
+                    .allowsHitTesting(false)
+                }
         }
     }
 }
@@ -282,5 +349,89 @@ private struct EhGalleryDestination: ViewModifier {
         #else
         content.navigationDestination(item: $item) { AnyView($0.view()) }
         #endif
+    }
+}
+
+extension View {
+    /// Opens an Android activity over the app: a full-window scene in the iOS shell (the item is
+    /// cleared once handed over), else pushed as a Toolbar activity on the enclosing stack (the
+    /// settings screen's, sign-in's). Never a sheet, which on iPad would be a form sheet. macOS
+    /// keeps its sheet.
+    func ehActivity<Item: Hashable, Destination: View>(
+        item: Binding<Item?>, group: String? = nil, @ViewBuilder destination: @escaping (Item) -> Destination
+    ) -> some View {
+        modifier(EhActivityPresenter(item: item, group: group, destination: destination))
+    }
+
+    func ehActivity<Destination: View>(isPresented: Binding<Bool>, group: String? = nil,
+                                       @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        ehActivity(item: Binding<Bool?>(get: { isPresented.wrappedValue ? true : nil },
+                                        set: { isPresented.wrappedValue = $0 ?? false }),
+                   group: group) { _ in destination() }
+    }
+}
+
+private struct EhActivityPresenter<Item: Hashable, Destination: View>: ViewModifier {
+    @Binding var item: Item?
+    let group: String?
+    let destination: (Item) -> Destination
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if let sceneNavigation {
+            content.onChange(of: item, initial: true) { _, value in
+                guard let value else { return }
+                item = nil
+                let destination = self.destination
+                sceneNavigation.open(.activity(group: group) { destination(value) })
+            }
+        } else {
+            content.navigationDestination(item: $item) { destination($0).ehToolbarActivity(.pushed) }
+        }
+        #else
+        content.sheet(isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } })) {
+            if let item { EhMacActivitySheet { destination(item) } }
+        }
+        #endif
+    }
+}
+
+#if os(macOS)
+/// macOS keeps a sheet for an activity, with its own stack and a close button.
+private struct EhMacActivitySheet<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            content().toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+        }
+        .frame(minWidth: 480, minHeight: 520)
+    }
+}
+#endif
+
+/// Finishes the activity a page is in, as its Toolbar's back arrow does: pops its scene in the
+/// iOS shell, pops it off the enclosing stack, or closes its macOS sheet.
+@MainActor
+struct EhFinishActivity: DynamicProperty {
+    #if os(iOS)
+    @Environment(\.ehSceneChrome) private var chrome
+    #endif
+    @Environment(\.dismiss) private var dismiss
+
+    func callAsFunction() {
+        #if os(iOS)
+        if let chrome {
+            chrome.goBack()
+            return
+        }
+        #endif
+        dismiss()
     }
 }

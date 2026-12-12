@@ -18,30 +18,26 @@ struct EhNewsView: View {
     @State private var html: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
+            // A Toolbar page over a web view, like Android's web pages: the circular ProgressView
+            // while it loads, ContentLayout's tip (a tap retries) when it fails.
             if isLoading {
-                ProgressView("读取公告…")
+                EhProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("读取公告…")
             } else if let errorMessage {
-                ContentUnavailableView {
-                    Label("读不到公告", systemImage: "newspaper")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("重试") { Task { await load() } }
-                }
+                EhTip(text: errorMessage, identifier: "news-error") { Task { await load() } }
             } else if let html, !html.isEmpty {
-                NewsWebView(html: html)
+                NewsWebView(html: html, dark: colorScheme == .dark)
             } else {
-                ContentUnavailableView(
-                    "暂无公告",
-                    systemImage: "newspaper",
-                    description: Text("E-Hentai 暂无新公告。")
-                )
+                EhTip(text: "E-Hentai 暂无新公告。", identifier: "news-empty")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EhColor.windowBackground)
         .ehPushedPageHeader("站内公告")
         .task { await load() }
     }
@@ -61,24 +57,21 @@ struct EhNewsView: View {
 /// 把公告 HTML 片段包一层可读的样式再渲染
 private struct NewsWebView {
     let html: String
+    /// The page sits on the window background; its text follows the theme.
+    let dark: Bool
 
     var document: String {
         """
         <!doctype html><html><head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
-          :root { color-scheme: light dark; }
           body {
-            font: -apple-system-body;
             font-family: -apple-system, "PingFang SC", sans-serif;
-            margin: 16px; line-height: 1.6;
-            color: #111; background: #fff;
+            font-size: 16px; margin: 16px; line-height: 1.6;
+            color: \(dark ? "#FFFFFF" : "#212121"); background: transparent;
             -webkit-text-size-adjust: 100%;
           }
-          @media (prefers-color-scheme: dark) {
-            body { color: #eee; background: #000; }
-            a { color: #6cb6ff; }
-          }
+          a { color: \(dark ? "#80CBC4" : "#009688"); }
           img { max-width: 100%; height: auto; }
           table { width: 100%; border-collapse: collapse; overflow-x: auto; display: block; }
           td, th { padding: 4px 6px; border: 1px solid rgba(128,128,128,.35); }

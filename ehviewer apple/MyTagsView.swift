@@ -22,37 +22,33 @@ struct MyTagsView: View {
         let snapshot = store.snapshot
         VStack(spacing: 0) {
             if snapshot.rows != nil, let message = snapshot.operationError ?? snapshot.loadError {
-                Label(message, systemImage: "exclamationmark.circle")
-                    .font(EhFont.caption)
+                Text(message)
+                    .font(.system(size: 14))
                     .foregroundStyle(EhColor.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(EhSpacing.page)
+                    .ehPreferenceInset(.horizontal)
+                    .padding(.vertical, 8)
                     .accessibilityIdentifier("my-tags-operation-error")
+                EhPreferenceDivider()
             }
             if let rows = snapshot.rows, !rows.isEmpty {
                 list(rows, in: current, snapshot: snapshot)
             } else if snapshot.rows == nil, let message = snapshot.operationError ?? snapshot.loadError {
-                ContentUnavailableView {
-                    Label("无法加载订阅标签", systemImage: "tag.slash")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("重试") { Task { await store.refresh(in: current, force: true) } }
+                // ContentLayout's error tip: the sad pandroid over the message; a tap retries.
+                EhTip(text: message, identifier: "my-tags-error") {
+                    Task { await store.refresh(in: current, force: true) }
                 }
             } else if snapshot.rows == nil {
-                ProgressView("正在读取订阅标签")
+                // activity_my_tags.xml's ProgressView, centred.
+                EhProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("正在读取订阅标签")
             } else {
-                ContentUnavailableView {
-                    Label("订阅内容为空", systemImage: "tag")
-                } description: {
-                    Text("「订阅」显示匹配标签的新画廊。")
-                } actions: {
-                    Button("添加标签") { openPicker(in: current) }
-                        .disabled(snapshot.isMutating)
-                }
+                EhTip(text: "订阅内容为空", identifier: "my-tags-empty")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EhColor.windowBackground)
         // MyTagsActivity's Toolbar (it has no menu: its page is the site's own). The iOS page's
         // add action takes Android's `v_plus_dark_x24` 添加 icon.
         .ehPushedPageHeader("我的标签") {
@@ -63,7 +59,7 @@ struct MyTagsView: View {
         }
         .task(id: current) { await store.refresh(in: current, force: true) }
         .refreshable { await store.refresh(in: current, force: true) }
-        .sheet(isPresented: $showAddSheet) {
+        .ehActivity(isPresented: $showAddSheet) {
             TagSelectorView(confirmLabel: "添加标签") { keywords in
                 guard let scope = pickerScope else { return }
                 Task { await store.add(keywords, in: scope) }
@@ -80,90 +76,66 @@ struct MyTagsView: View {
         showAddSheet = true
     }
 
+    /// The site's my-tags table as Android rows: keyline-inset rows split by dividers, each
+    /// with its weight and the 48dp delete icon of the app's other lists (黑名单, 屏蔽画廊).
     private func list(_ rows: [UserTag], in scope: SubscriptionTagStore.Scope,
                       snapshot: SubscriptionTagStore.Snapshot) -> some View {
-        List {
-            Section {
+        ScrollView {
+            LazyVStack(spacing: 0) {
                 ForEach(rows) { tag in
-                    row(tag, busy: snapshot.busyTagID == tag.id)
-                        .deleteDisabled(snapshot.isMutating)
-                        .accessibilityIdentifier("my-tags-row-\(tag.id)")
+                    row(tag, busy: snapshot.busyTagID == tag.id, disabled: snapshot.isMutating) {
+                        Task { await store.remove([tag], in: scope) }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("my-tags-row-\(tag.id)")
+                    EhPreferenceDivider()
                 }
-                .onDelete { offsets in
-                    let selected = offsets.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
-                    Task { await store.remove(selected, in: scope) }
-                }
-            } footer: {
-                Text("共 \(rows.count) 个标签。左滑删除。")
             }
         }
     }
 
-    private func row(_ tag: UserTag, busy: Bool) -> some View {
-        HStack(spacing: EhSpacing.row) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    // 命名空间单独着色：订阅标签往往几十上百条，
-                    // 按命名空间分辨比逐字读整串快得多
-                    if let ns = namespace(of: tag.tagName) {
-                        Text(ns)
-                            .font(EhFont.footnote.weight(.semibold))
-                            .foregroundStyle(EhColor.textThemeAccent)
-                    }
-                    Text(bareName(of: tag.tagName))
-                        .font(EhFont.body)
-                        .foregroundStyle(EhColor.textPrimary)
-                }
-                // 中文翻译能显示就显示 —— 光看英文标签名不好认
+    private func row(_ tag: UserTag, busy: Bool, disabled: Bool, onDelete: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tag.tagName)
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textPrimary)
+                // The Chinese name when the tag database has one.
                 if let translated = EhTagDatabase.shared.getTranslation(tag.tagName),
                    translated != tag.tagName {
                     Text(translated)
-                        .font(EhFont.meta)
+                        .font(.system(size: 14))
                         .foregroundStyle(EhColor.textSecondary)
                 }
             }
-
-            Spacer(minLength: 0)
-
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if tag.hidden {
+                Text("隐藏")
+                    .font(.system(size: 12))
+                    .foregroundStyle(EhColor.textSecondary)
+            }
+            if tag.tagWeight != 0 {
+                Text(tag.tagWeight > 0 ? "+\(tag.tagWeight)" : "\(tag.tagWeight)")
+                    .font(.system(size: 14))
+                    .foregroundStyle(tag.tagWeight > 0 ? EhColor.textSecondary : EhColor.danger)
+            }
             if busy {
-                ProgressView().controlSize(.small)
+                EhProgressView(size: 24).frame(width: 48, height: 48)
             } else {
-                if tag.hidden {
-                    Image(systemName: "eye.slash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(EhColor.textTertiary)
+                Button(action: onDelete) {
+                    EhDrawableIcon("v_delete_x24")
+                        .foregroundStyle(EhColor.drawablePrimary)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Rectangle())
                 }
-                if tag.tagWeight != 0 {
-                    // 权重条：数字本身不直观，一条相对长度能让「这个比那个更重」
-                    // 在一列里横向可比
-                    HStack(spacing: 6) {
-                        ZStack(alignment: tag.tagWeight > 0 ? .leading : .trailing) {
-                            Capsule().fill(EhColor.controlHighlight)
-                            Capsule()
-                                .fill(tag.tagWeight > 0 ? EhColor.success : EhColor.danger)
-                                .frame(width: 40 * min(1, abs(Double(tag.tagWeight)) / 10))
-                        }
-                        .frame(width: 40, height: 3)
-
-                        Text(tag.tagWeight > 0 ? "+\(tag.tagWeight)" : "\(tag.tagWeight)")
-                            .font(EhFont.mono(12, weight: .medium))
-                            .foregroundStyle(tag.tagWeight > 0 ? EhColor.success : EhColor.danger)
-                            .frame(width: 30, alignment: .trailing)
-                    }
-                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .accessibilityLabel("删除")
+                .accessibilityIdentifier("my-tags-delete-\(tag.id)")
             }
         }
-    }
-
-    /// "female:glasses" → "female"
-    private func namespace(of tag: String) -> String? {
-        guard let idx = tag.firstIndex(of: ":"), idx != tag.startIndex else { return nil }
-        return String(tag[tag.startIndex..<idx])
-    }
-
-    /// "female:glasses" → "glasses"
-    private func bareName(of tag: String) -> String {
-        guard let idx = tag.firstIndex(of: ":") else { return tag }
-        return String(tag[tag.index(after: idx)...])
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .frame(minHeight: EhPreferenceMetrics.oneLineHeight)
     }
 }

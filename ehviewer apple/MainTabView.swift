@@ -69,7 +69,7 @@ struct MainTabView: View {
     @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
     @State private var drawerBackEdge: CGFloat?
     @State private var isDrawerSettingsPresented = false
-    @State private var drawerAccountSheet: DrawerAccountSheet?
+    @State private var drawerActivity: DrawerActivity?
     @State private var drawerQuota = DrawerImageQuota()
     @AppStorage("show_eh_limits") private var showDrawerQuota = true
     private var accountProfile: AccountProfileStore { .shared }
@@ -93,7 +93,7 @@ struct MainTabView: View {
 
     private var canOpenDownloadNotification: Bool {
         #if os(iOS)
-        !isDirectReaderPresented && !isDrawerSettingsPresented && drawerAccountSheet == nil
+        !isDirectReaderPresented && !isDrawerSettingsPresented && drawerActivity == nil
             && downloadLabelRequest == nil
         #else
         downloadLabelRequest == nil
@@ -175,7 +175,9 @@ struct MainTabView: View {
                 else if navigation.isDrawerPresented { refreshDrawerQuota() }
             }
             .onChange(of: accountProfile.memberID) {
-                if drawerAccountSheet?.id != DrawerAccountSheet.backdrop.id { drawerAccountSheet = nil }
+                // Sign-in and the avatar editor belong to the account that opened them.
+                if drawerActivity != .backdrop { drawerActivity = nil }
+                closeScenes("sign-in")
                 if navigation.isDrawerPresented { refreshDrawerQuota() }
                 else { drawerQuota.invalidate() }
             }
@@ -184,31 +186,21 @@ struct MainTabView: View {
                 drawerQuota.invalidate()
                 if navigation.isDrawerPresented { refreshDrawerQuota() }
             }
-            .sheet(item: $drawerAccountSheet) { sheet in
-                switch sheet {
-                case .login:
-                    LoginView(allowsDismiss: true)
-                        .presentationDragIndicator(.visible)
-                case .backdrop:
-                    DrawerBackdropEditor(backdrop: drawerBackdrop)
-                        .presentationDetents([.medium, .large])
-                case .avatar(let member):
-                    // A Toolbar activity in its sheet: the back arrow closes it.
-                    ScrollView {
-                        LocalAccountAvatarEditor(memberID: member, startsExpanded: true)
-                            .id(member)
-                            .padding(20)
-                    }
-                    .ehPushedPageHeader("头像")
-                    .ehToolbarActivity(.sheet)
-                    .presentationDetents([.medium, .large])
-                }
-            }
-            .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented)
-            .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented)
+            .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented && drawerActivity == nil)
+            .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented || drawerActivity != nil)
             .overlay {
                 if isDrawerSettingsPresented {
                     SettingsView { isDrawerSettingsPresented = false }
+                }
+            }
+            // The drawer header's activities cover the window like settings, and Back returns
+            // to the drawer they were opened from, as an Android activity started over it does.
+            .overlay {
+                if let drawerActivity {
+                    EhWindowActivity(close: { self.drawerActivity = nil }) {
+                        drawerActivityContent(drawerActivity)
+                    }
+                    .id(drawerActivity)
                 }
             }
             // The reader covers the workspace and its chrome without changing
@@ -314,10 +306,10 @@ struct MainTabView: View {
                         canGoBack: current && workspace.hasBackAction,
                         goBack: popWorkspace,
                         openDrawer: openDrawer))
-                    .environment(\.ehSceneNavigation, EhSceneNavigation { page in
+                    .environment(\.ehSceneNavigation, EhSceneNavigation(open: { page in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         moveScenes { navigation.push(page) }
-                    })
+                    }, closeGroup: closeScenes))
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
@@ -395,7 +387,7 @@ struct MainTabView: View {
     private var edgeBackAvailable: Bool {
         // A reader opened from a scene covers it; Back then belongs to the reader.
         navigation.backTarget != nil && !isDirectReaderPresented
-            && !isDrawerSettingsPresented && drawerAccountSheet == nil && !ReaderPresence.shared.isAnyOpen
+            && !isDrawerSettingsPresented && drawerActivity == nil && !ReaderPresence.shared.isAnyOpen
     }
 
     private func navigationDrawer(width: CGFloat) -> some View {
@@ -515,7 +507,7 @@ struct MainTabView: View {
     private var drawerAccountHeader: some View {
         VStack(alignment: .leading, spacing: 16) {
             Button {
-                drawerAccountSheet = accountProfile.memberID.map(DrawerAccountSheet.avatar) ?? .login
+                openDrawerActivity(accountProfile.memberID.map(DrawerActivity.avatar) ?? .signIn)
             } label: {
                 // MainActivity.updateProfile: `default_avatar` until a picture is set.
                 Group {
@@ -562,7 +554,7 @@ struct MainTabView: View {
         // which here is the drawer's own top inset above this frame.
         .frame(height: windowMetrics.navigationHeaderHeight(belowTopInset: drawerTopInset), alignment: .bottom)
         .background {
-            Button { drawerAccountSheet = .backdrop } label: {
+            Button { openDrawerActivity(.backdrop) } label: {
                 // Android's header is an ImageView, centerCrop: `sadpanda_low_poly`
                 // unless the user picked a picture.
                 GeometryReader { geometry in
@@ -590,15 +582,30 @@ struct MainTabView: View {
         }
     }
 
-    private enum DrawerAccountSheet: Identifiable {
-        case login, avatar(String), backdrop
-        var id: String {
-            switch self {
-            case .login: "login"
-            case .backdrop: "backdrop"
-            case .avatar(let member): "avatar-\(member)"
-            }
+    /// What the drawer header opens. Android starts SignInScene from the signed-out avatar;
+    /// the avatar and header pictures are this port's own editors. Each is a full-window activity
+    /// over the window, the open drawer included (`EhWindowActivity`, like settings).
+    private enum DrawerActivity: Hashable {
+        case signIn, avatar(String), backdrop
+    }
+
+    private func openDrawerActivity(_ activity: DrawerActivity) {
+        drawerActivity = activity
+    }
+
+    @ViewBuilder
+    private func drawerActivityContent(_ activity: DrawerActivity) -> some View {
+        switch activity {
+        case .signIn: LoginView(allowsDismiss: true)
+        case .backdrop: DrawerBackdropEditor(backdrop: drawerBackdrop)
+        case .avatar(let member): LocalAccountAvatarScene(memberID: member)
         }
+    }
+
+    /// Closes the scenes of a finished flow on top of the stack.
+    private func closeScenes(_ group: String) {
+        guard active.page?.group == group else { return }
+        moveScenes { navigation.closePages(group: group) }
     }
 
     private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
