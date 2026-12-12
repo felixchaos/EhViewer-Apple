@@ -168,6 +168,10 @@ enum EhOfflineUIFixture {
 
     static let largeReaderPages = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
+    /// The Android reader shots' gallery (shots/android-reader/index.md): 14 flat pastel pages of
+    /// 1200×1700 px with a big page number; pages 6 and 11 are 2400×1700.
+    static let readerShotsFixture = enabled && readerEnabled
+        && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_SHOTS"] == "1"
     static let encodedExportFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ENCODED_EXPORT"] == "1"
     @MainActor @Observable
     final class DiskReaderTrace {
@@ -216,12 +220,12 @@ enum EhOfflineUIFixture {
     static let mixedPageLayout = readerLoadingMode == "mixed-page-layout"
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
-        gid: mixedPageLayout ? 900010000153 : fixedScaleFixture ? 900010000152 : artworkPlacementFixture ? 900010000151 : gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
+        gid: readerShotsFixture ? 900010000160 : mixedPageLayout ? 900010000153 : fixedScaleFixture ? 900010000152 : artworkPlacementFixture ? 900010000151 : gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
             : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
-        pages: autoPageFixture || mixedPageLayout ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
+        pages: readerShotsFixture ? 14 : autoPageFixture || mixedPageLayout ? 5 : largeReaderPages ? 6 : deepReaderDirectory ? 40 : readerEnabled ? 3 : 0
     )
     static let galleryInfoMode: String? = {
         guard enabled else { return nil }
@@ -1515,7 +1519,27 @@ enum EhOfflineUIFixture {
         for gallery in [completed, paused] where await manager.localGalleryDirectory(gid: gallery.gid) == nil {
             try? FileManager.default.removeItem(at: manager.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle))
         }
-        for page in 0..<completed.pages {
+        for page in 0..<completed.pages where readerShotsFixture {
+            let width: CGFloat = page == 5 || page == 10 ? 2400 : 1200
+            let size = CGSize(width: width, height: 1700)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let hue = CGFloat(page) / 14
+            let png = UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+                UIColor(hue: hue, saturation: 0.25, brightness: 1, alpha: 1).setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                let text = String(page + 1) as NSString
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 600, weight: .bold),
+                    .foregroundColor: UIColor(white: 0.15, alpha: 1)
+                ]
+                let textSize = text.size(withAttributes: attributes)
+                text.draw(at: CGPoint(x: (width - textSize.width) / 2, y: (1700 - textSize.height) / 2),
+                          withAttributes: attributes)
+            }
+            await manager.saveWhileReading(gallery: completed, pageIndex: page, data: png, extension: ".png")
+        }
+        for page in 0..<completed.pages where !readerShotsFixture {
             let color: UIColor = mixedPageLayout
                 ? [.systemRed, .systemBlue, .systemGreen, .systemPurple, .systemOrange][page]
                 : [.systemRed, .systemBlue, .systemGreen][page % 3]

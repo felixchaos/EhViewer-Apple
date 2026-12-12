@@ -1,7 +1,8 @@
 import XCTest
 
 /// The reader as ported from Android GalleryActivity (docs/android-spec/reader.md).
-/// The local fixture gallery has three pages and reads left to right.
+/// The local fixture gallery has three pages and reads left to right, except where a test
+/// opens it with the reader's defaults (right to left).
 final class ReaderAndroidUITests: XCTestCase {
     // MARK: Chrome
 
@@ -30,6 +31,33 @@ final class ReaderAndroidUITests: XCTestCase {
         XCTAssertTrue(slider.waitForExistence(timeout: 3))
         tap(app, 0.5, 0.8)
         XCTAssertTrue(slider.waitForNonExistence(timeout: 3))
+    }
+
+    /// The centre column splits at half height: the top half opens 菜单, the bottom half the
+    /// seek panel (GalleryView MENU / SLIDER areas, D.1).
+    @MainActor func testCentreColumnSplitsAtHalfHeight() throws {
+        let app = try openReader()
+        tap(app, 0.5, 0.45)
+        XCTAssertTrue(app.readerMenu.waitForExistence(timeout: 3), "Just above the middle is 菜单.")
+        XCTAssertFalse(app.sliders["reader-seek-slider"].exists)
+        app.dismissReaderMenu()
+        tap(app, 0.5, 0.55)
+        XCTAssertTrue(app.sliders["reader-seek-slider"].waitForExistence(timeout: 3), "Just below the middle is the panel.")
+        XCTAssertFalse(app.readerMenu.exists)
+    }
+
+    /// Right to left (the default) the panel is mirrored: the total on the left, the current
+    /// page on the right, and the bar's start at the right (ReversibleSeekBar, B.4).
+    @MainActor func testRightToLeftSeekPanelIsMirrored() throws {
+        let app = try openReader(defaults: true)
+        tap(app, 0.5, 0.8)
+        XCTAssertTrue(app.sliders["reader-seek-slider"].waitForExistence(timeout: 3))
+        let current = app.staticTexts["reader-seek-current-page"]
+        let last = app.staticTexts["reader-seek-last-page"]
+        XCTAssertEqual(current.label, "1")
+        XCTAssertEqual(last.label, "3")
+        XCTAssertLessThan(last.frame.midX, current.frame.midX, "The total is on the left right to left.")
+        XCTAssertTrue(app.sliders["reader-seek-slider"].waitForNonExistence(timeout: 6), "The panel hides after 3 s.")
     }
 
     @MainActor func testBackArrowWithThePanelClosesTheReader() throws {
@@ -64,6 +92,39 @@ final class ReaderAndroidUITests: XCTestCase {
         XCTAssertTrue(waitForProgress(app, "3/3"), "The last page stays.")
         tap(app, 0.1, 0.5)
         XCTAssertTrue(waitForProgress(app, "2/3"))
+    }
+
+    /// Right to left (the default) the left third is the next page and the right third the
+    /// previous one; nothing happens past either end (C.1, PLM onPageLeft / onPageRight).
+    @MainActor func testRightToLeftSideZonesAndEnds() throws {
+        let app = try openReader(defaults: true)
+        tap(app, 0.9, 0.5)
+        XCTAssertTrue(waitForProgress(app, "1/3"), "Before the first page there is nothing.")
+        tap(app, 0.1, 0.5)
+        XCTAssertTrue(waitForProgress(app, "2/3"))
+        tap(app, 0.1, 0.5)
+        XCTAssertTrue(waitForProgress(app, "3/3"))
+        tap(app, 0.1, 0.5)
+        swipe(app, from: 0.2, to: 0.8)
+        XCTAssertTrue(waitForProgress(app, "3/3"), "Past the last page a tap or swipe does nothing.")
+        XCTAssertTrue(app.images["reader-image-3"].exists)
+        tap(app, 0.9, 0.5)
+        XCTAssertTrue(waitForProgress(app, "2/3"))
+    }
+
+    /// Left to right, a swipe toward the next page at the last one leaves it there (C.5).
+    @MainActor func testLastPageSwipeIsANoOp() throws {
+        let app = try openReader()
+        tap(app, 0.9, 0.5)
+        XCTAssertTrue(waitForProgress(app, "2/3"))
+        tap(app, 0.9, 0.5)
+        XCTAssertTrue(waitForProgress(app, "3/3"))
+        let image = app.images["reader-image-3"]
+        XCTAssertTrue(image.waitForExistence(timeout: 3))
+        let resting = image.frame
+        swipe(app, from: 0.8, to: 0.2)
+        XCTAssertTrue(waitForProgress(app, "3/3"))
+        XCTAssertEqual(image.frame.minX, resting.minX, accuracy: 2, "The last page does not move.")
     }
 
     /// A drag turns the page only past the 48 dp gap; a short one snaps back (C.5).
@@ -144,6 +205,51 @@ final class ReaderAndroidUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["reader-hud-clock"].waitForExistence(timeout: 3))
     }
 
+    /// 菜单's rows in dialog_gallery_menu.xml's order with Settings.java's defaults; the
+    /// reverse switch shows only while 使用音量键翻页 is on (G).
+    @MainActor func testMenuRowsAndDefaults() throws {
+        let app = try openReader(defaults: true)
+        app.openReaderMenu()
+        func spinner(_ id: String) -> XCUIElement { app.buttons["reader-menu-\(id)"].firstMatch }
+        func option(_ label: String, of id: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", label, "reader-menu-\(id)"))
+                .firstMatch
+        }
+        let pickers = [("screen-rotation", "系统默认"), ("direction", "从右至左"),
+                       ("page-scaling", "匹配屏幕"), ("start-position", "右上角")]
+        for (id, value) in pickers {
+            XCTAssertTrue(spinner(id).waitForExistence(timeout: 3), id)
+            XCTAssertEqual(spinner(id).label, value, id)
+        }
+        let interval = app.sliders["reader-menu-auto-page-interval"].firstMatch
+        XCTAssertEqual(interval.value as? String, "2 秒")
+        let switches: [(String, Bool)] = [("keep-screen-on", false), ("show-clock", true), ("show-progress", true),
+                                          ("show-battery", true), ("page-interval", true), ("volume-page", false),
+                                          ("fullscreen", true), ("custom-lightness", false)]
+        for (id, on) in switches {
+            XCTAssertEqual(app.readerMenuSwitch(id).value as? String, on ? "1" : "0", id)
+        }
+        let lightness = app.sliders["reader-menu-lightness"].firstMatch
+        XCTAssertFalse(app.readerMenuSwitch("reverse-volume").exists, "Hidden while volume paging is off.")
+        XCTAssertFalse(lightness.isEnabled, "Off with 自定义屏幕亮度.")
+        // Top to bottom in Android's order.
+        let order = pickers.map { spinner($0.0) } + [interval] + switches.map { app.readerMenuSwitch($0.0) } + [lightness]
+        let tops = order.map(\.frame.minY)
+        XCTAssertEqual(tops, tops.sorted(), "Rows in dialog_gallery_menu.xml's order: \(tops)")
+        XCTAssertTrue(app.staticTexts["菜单"].exists)
+        // The orientations iOS can apply (自动旋转 cannot override the system rotation lock).
+        spinner("screen-rotation").tap()
+        for label in ["系统默认", "竖屏", "横屏"] {
+            XCTAssertTrue(option(label, of: "screen-rotation").waitForExistence(timeout: 3), label)
+        }
+        XCTAssertFalse(option("自动旋转", of: "screen-rotation").exists)
+        option("系统默认", of: "screen-rotation").tap()
+        app.setReaderMenuSwitch("volume-page", true)
+        XCTAssertTrue(app.readerMenuSwitch("reverse-volume").waitForExistence(timeout: 2))
+        XCTAssertEqual(app.readerMenuSwitch("reverse-volume").value as? String, "0")
+        app.dismissReaderMenu()
+    }
+
     // MARK: Page menu
 
     /// Long press opens 第 N 页 with 刷新 / 分享 / 保存 / 保存到 … (D.4).
@@ -205,13 +311,15 @@ final class ReaderAndroidUITests: XCTestCase {
 
     // MARK: Helpers
 
-    @MainActor private func openReader(guide: Bool = false) throws -> XCUIApplication {
+    /// `defaults` opens the plain local fixture with the reader's defaults (right to left);
+    /// otherwise the gesture fixture reads left to right.
+    @MainActor private func openReader(guide: Bool = false, defaults: Bool = false) throws -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.startsFromReaderDefaults()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1"
+        if !defaults { app.launchEnvironment["EH_FIXTURE_READER_GESTURES"] = "1" }
         app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
         if guide { app.launchEnvironment["EH_FIXTURE_READER_GUIDE"] = "1" }
         app.launch()
@@ -234,6 +342,12 @@ final class ReaderAndroidUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 0.1)
+    }
+
+    @MainActor private func swipe(_ app: XCUIApplication, from x0: CGFloat, to x1: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: x0, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x1, dy: 0.5)),
+                    withVelocity: .default, thenHoldForDuration: 0)
     }
 
     @MainActor private func flip(_ toggle: XCUIElement) {
