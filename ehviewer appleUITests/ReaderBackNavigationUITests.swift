@@ -4,6 +4,9 @@ final class ReaderBackNavigationUITests: XCTestCase {
     @MainActor func testDetailEdgeRetreatCancelsThenCompletesAndKeepsListAnchor() throws {
         let app = try launch(scrolled: true)
         let row = app.staticTexts["First visit fixture"].firstMatch
+        // The list can show the fixture row alone before its fillers arrive and push it down;
+        // measuring it then would press an empty spot once the eight fillers above it arrive.
+        XCTAssertTrue(app.staticTexts["Resume list filler 0"].firstMatch.waitForExistence(timeout: 10))
         let visible = (app.frame.height * 0.24)...(app.frame.height * 0.84)
         for _ in 0..<5 {
             if row.exists, visible.contains(row.frame.midY) { break }
@@ -108,6 +111,9 @@ final class ReaderBackNavigationUITests: XCTestCase {
     @MainActor func testDirectReaderBackReturnsToSameScrolledListRow() throws {
         let app = try launch(scrolled: true)
         let row = app.staticTexts["First visit fixture"].firstMatch
+        // The list can show the fixture row alone before its fillers arrive and push it down;
+        // measuring it then would press an empty spot once the eight fillers above it arrive.
+        XCTAssertTrue(app.staticTexts["Resume list filler 0"].firstMatch.waitForExistence(timeout: 10))
         let visible = (app.frame.height * 0.24)...(app.frame.height * 0.84)
         for _ in 0..<5 {
             if row.exists, visible.contains(row.frame.midY) { break }
