@@ -855,14 +855,12 @@ final class TabletSidebarUITests: XCTestCase {
         try selectDrawerDestination("settings", in: app)
         app.buttons["drawer-settings-eh"].firstMatch.tap()
         let density = app.descendants(matching: .any)["settings-picker-detail-card-width"].firstMatch
-        let coverSize = app.descendants(matching: .any)["settings-picker-detail-cover-size"].firstMatch
         let settingsFrom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.82))
         let settingsTo = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.47))
         for _ in 0..<10 where !density.isHittable {
             settingsFrom.press(forDuration: 0.06, thenDragTo: settingsTo, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(density.isHittable, app.debugDescription)
-        XCTAssertTrue(coverSize.exists)
         density.tap()
         let compact = app.buttons.matching(NSPredicate(format: "label == %@", "短")).firstMatch
         XCTAssertTrue(compact.waitForExistence(timeout: 6), app.debugDescription)

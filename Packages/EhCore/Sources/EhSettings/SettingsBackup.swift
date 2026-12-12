@@ -65,7 +65,6 @@ public enum SettingsBackup {
         "color_filter": .boolean,
         AppSettings.colorFilterColorKey: .integerRange(0...Int(UInt32.max)),
         "default_favorite_2": .integer, "thumb_size": .integer,
-        AppSettings.detailCoverSizeKey: .integer,
         AppSettings.detailCardWidthKey: .integerRange(AppSettings.detailCardWidthRange),
         "thumb_resolution": .integer, "fix_thumb_url": .boolean,
         AppSettings.secureScreenKey: .boolean,
@@ -131,6 +130,8 @@ public enum SettingsBackup {
                 skippedObsoleteMediaScan = true
                 continue
             }
+            // The retired detail-cover size: whatever older builds exported, it changes nothing.
+            if key == AppSettings.retiredDetailCoverSizeKey { continue }
             let kind = preferenceKinds[key] ?? (favoriteKeys.contains(key) ? .string : nil)
             guard let kind else {
                 skippedUnknownCount += 1

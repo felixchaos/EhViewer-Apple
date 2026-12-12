@@ -90,10 +90,6 @@ enum EhSize {
     /// 列表缩略图基准尺寸。实际使用请走 `ResponsiveLayout.galleryThumbnailSize`，
     /// 它会按 iPad ×1.15 / iPad Pro ×1.3 缩放。
     static let listThumbnail = CGSize(width: 76, height: 106)
-    /// 详情封面
-    static let detailCover = CGSize(width: 120, height: 168)
-    /// 详情封面（大号，设置里可选）
-    static let detailCoverLarge = CGSize(width: 160, height: 224)
     /// 预览网格单元
     static let preview = CGSize(width: 100, height: 142)
     /// 预览网格列数与间距

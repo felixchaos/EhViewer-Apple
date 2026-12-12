@@ -659,15 +659,11 @@ public final class AppSettings: @unchecked Sendable {
 
     // MARK: - Android 对齐: 附加设置
 
-    /// Keep the Apple cover key and its historical backup values independent of list density.
-    public static let detailCoverSizeKey = "detail_size"
     public static let detailCardWidthKey = "detail_card_width"
     public static let detailCardWidthRange = 0...1
-
-    public var detailSize: Int {
-        get { readPreference(\.detailSize) { _defaults.integer(forKey: Self.detailCoverSizeKey) } }
-        set { updatePreference(\.detailSize) { _defaults.set(newValue, forKey: Self.detailCoverSizeKey) } }
-    }
+    /// The retired iOS detail-cover size (常规 / 大号). Android's detail cover has one size, so
+    /// the setting is gone; older backups still carry the key, and restore ignores it.
+    public static let retiredDetailCoverSizeKey = "detail_size"
 
     /// 缩略图分辨率 (对齐 Android Settings.KEY_THUMB_RESOLUTION; 0=normal, 1=large)
     public var thumbResolution: Int {

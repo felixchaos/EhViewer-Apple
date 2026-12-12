@@ -21,7 +21,6 @@ struct SettingsEhPage: View {
     @State private var showsLogin = false
     @Environment(\.ehDialogs) private var dialogs
     @Environment(\.openURL) private var openURL
-    @AppStorage(AppSettings.detailCoverSizeKey) private var detailCoverSize = 0
     #if os(iOS)
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     #endif
@@ -205,10 +204,6 @@ struct SettingsEhPage: View {
                          selection: $detailCardWidth, identifier: "settings-picker-detail-card-width")
             .ehPreferenceDivider()
         #endif
-        // iOS: the cover size of the gallery detail page.
-        EhListPreference(title: "详情页封面", entries: [("常规", 0), ("大号", 1)],
-                         selection: $detailCoverSize, identifier: "settings-picker-detail-cover-size")
-            .ehPreferenceDivider()
     }
 
     // MARK: 缩略图大小, 历史记录数量, 缩略图分辨率, 修正缩略图链接 …

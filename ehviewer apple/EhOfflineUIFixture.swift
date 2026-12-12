@@ -814,7 +814,6 @@ enum EhOfflineUIFixture {
         }
         if detailCardWidthFixture {
             UserDefaults.standard.set(0, forKey: AppSettings.detailCardWidthKey)
-            UserDefaults.standard.set(1, forKey: AppSettings.detailCoverSizeKey)
         }
         if let value = ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_THUMB_SIZE"].flatMap(Int.init),
            (0...2).contains(value) {

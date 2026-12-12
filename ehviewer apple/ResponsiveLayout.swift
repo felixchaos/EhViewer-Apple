@@ -72,25 +72,6 @@ struct ResponsiveLayout {
         return CGSize(width: scaledWidth, height: scaledWidth * aspectRatio)
     }
 
-    // MARK: - 画廊详情封面尺寸
-
-    var galleryDetailCoverSize: CGSize {
-        let baseWidth: CGFloat = 120
-        let baseHeight: CGFloat = 168
-        let aspectRatio = baseHeight / baseWidth
-
-        let scaledWidth: CGFloat
-        if isExtraLargeScreen {
-            scaledWidth = baseWidth * 1.5  // macOS/iPad Pro: 180
-        } else if isLargeScreen {
-            scaledWidth = baseWidth * 1.25 // iPad: 150
-        } else {
-            scaledWidth = baseWidth        // iPhone: 120
-        }
-
-        return CGSize(width: scaledWidth, height: scaledWidth * aspectRatio)
-    }
-
     // MARK: - 画廊详情预览图尺寸
 
     var galleryPreviewSize: CGSize {

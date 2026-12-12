@@ -143,7 +143,7 @@ struct SettingsBackupTests {
                 "gallery_show_battery": false, "show_page_interval": true, "volume_page": false,
                 "reverse_volume_page": false, "screen_rotation": 0, "auto_page_interval": 6,
                 "color_filter": false, "color_filter_color": 0xC0112233,
-                "default_favorite_2": -2, "thumb_size": 1, "detail_size": 2,
+                "default_favorite_2": -2, "thumb_size": 1,
                 "detail_card_width": 1,
                 "thumb_resolution": 1, "fix_thumb_url": true, "enable_secure": false, "security_delay": 30,
                 AppSettings.secureScreenKey: true,
@@ -207,46 +207,33 @@ struct SettingsBackupTests {
         }
     }
 
-    @Test func cardWidthAndLegacyCoverImportIndependently() throws {
+    /// The retired detail-cover size (`detail_size`, any value) in an older backup imports
+    /// without error and changes nothing; exports no longer carry it.
+    @Test(arguments: ["2", "true", #""big""#])
+    func retiredCoverSizeIsIgnoredOnImport(_ value: String) throws {
         try withIsolatedDefaults { defaults in
-            let cover = AppSettings.detailCoverSizeKey
-            let width = AppSettings.detailCardWidthKey
-            defaults.set(1, forKey: cover)
-            #expect(defaults.object(forKey: width) == nil)
-            let densityOnly = try SettingsBackup.restoreJSON(Data(#"{"detail_card_width":1}"#.utf8), into: defaults)
-            #expect(densityOnly.appliedCount == 1)
-            #expect(defaults.integer(forKey: cover) == 1)
-            #expect(defaults.integer(forKey: width) == 1)
+            let archive = Data(#"{"detail_size":\#(value),"detail_card_width":1}"#.utf8)
+            let report = try SettingsBackup.restoreJSON(archive, into: defaults)
+            #expect(report.appliedCount == 1)
+            #expect(report.skippedUnknownCount == 0)
+            #expect(defaults.object(forKey: AppSettings.retiredDetailCoverSizeKey) == nil)
+            #expect(defaults.integer(forKey: AppSettings.detailCardWidthKey) == 1)
 
-            let legacy = try SettingsBackup.restoreJSON(Data(#"{"detail_size":2}"#.utf8), into: defaults)
-            #expect(legacy.appliedCount == 1)
-            #expect(defaults.integer(forKey: cover) == 2)
-            #expect(defaults.integer(forKey: width) == 1)
-
-            let archive = try SettingsBackup.exportJSON(from: defaults)
-            let payload = try #require(JSONSerialization.jsonObject(with: archive) as? [String: Any])
-            #expect(payload[cover] as? Int == 2)
-            #expect(payload[width] as? Int == 1)
-            try withIsolatedDefaults { destination in
-                let result = try SettingsBackup.restoreJSON(archive, into: destination)
-                // Registration defaults are shared across suites in the app host.
-                #expect(result.appliedCount == payload.count)
-                #expect(destination.integer(forKey: cover) == 2)
-                #expect(destination.integer(forKey: width) == 1)
-            }
+            defaults.set(1, forKey: AppSettings.retiredDetailCoverSizeKey)
+            let exported = try SettingsBackup.exportJSON(from: defaults)
+            let payload = try #require(JSONSerialization.jsonObject(with: exported) as? [String: Any])
+            #expect(payload[AppSettings.retiredDetailCoverSizeKey] == nil)
         }
     }
 
     @Test(arguments: ["2", "true", "0.5", #""1""#])
-    func invalidCardWidthRejectsAnOtherwiseValidCoverOverlay(_ invalid: String) throws {
+    func invalidCardWidthIsRejected(_ invalid: String) throws {
         try withIsolatedDefaults { defaults in
-            defaults.set(1, forKey: AppSettings.detailCoverSizeKey)
             defaults.set(0, forKey: AppSettings.detailCardWidthKey)
-            let archive = Data("{\"detail_size\":0,\"detail_card_width\":\(invalid)}".utf8)
+            let archive = Data(#"{"detail_card_width":\#(invalid)}"#.utf8)
             #expect(throws: SettingsBackup.RestoreError.invalidValue(key: AppSettings.detailCardWidthKey)) {
                 _ = try SettingsBackup.restoreJSON(archive, into: defaults)
             }
-            #expect(defaults.integer(forKey: AppSettings.detailCoverSizeKey) == 1)
             #expect(defaults.integer(forKey: AppSettings.detailCardWidthKey) == 0)
         }
     }
