@@ -459,6 +459,10 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.customScreenLightness) { _defaults.set(newValue, forKey: "custom_screen_lightness") } }
     }
 
+    /// 屏幕亮度 (`screen_lightness`, SeekBar max 200): at 100 or below the reader dims the
+    /// page with a black mask over the lowest backlight; above 100 it raises the backlight.
+    public static let screenLightnessRange = 0...200
+
     public var screenLightness: Int {
         get { readPreference(\.screenLightness) { _defaults.object(forKey: "screen_lightness") as? Int ?? 50 } }
         set { updatePreference(\.screenLightness) { _defaults.set(newValue, forKey: "screen_lightness") } }
@@ -490,7 +494,7 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.showPageInterval) { _defaults.set(newValue, forKey: "show_page_interval") } }
     }
 
-    /// 屏幕旋转 (0=跟随系统, 1=竖屏, 2=横屏)
+    /// 屏幕方向 (0=系统默认, 1=竖屏, 2=横屏; Android's 3=自动旋转 reads as 系统默认)
     public var screenRotation: Int {
         get { readPreference(\.screenRotation) { _defaults.integer(forKey: "screen_rotation") } }
         set { updatePreference(\.screenRotation) { _defaults.set(newValue, forKey: "screen_rotation") } }

@@ -13,11 +13,11 @@ struct SettingsReadPage: View {
 
     var body: some View {
         Group {
-            // 屏幕方向 turns only the reader (ScreenRotationSceneBridge). 自动旋转 follows the
-            // device's sensor, which on iOS is also what 系统默认 does.
+            // 屏幕方向 turns only the reader (ScreenRotationSceneBridge); the entries are the
+            // reader menu's (ReaderScreenRotation).
             EhListPreference(title: "屏幕方向",
-                             entries: [("系统默认", 0), ("竖屏", 1), ("横屏", 2), ("自动旋转", 3)],
-                             selection: $settings.screenRotation, identifier: "settings-picker-screen-rotation")
+                             entries: ReaderScreenRotation.allCases.map { ($0.label, $0) },
+                             selection: $settings.readerScreenRotation, identifier: "settings-picker-screen-rotation")
             // 刷新率 is not ported: iOS picks the display rate itself (Android drops the row
             // where ReadingRefreshRate is unsupported).
             EhListPreference(title: "阅读方向",
@@ -60,8 +60,9 @@ struct SettingsReadPage: View {
             EhSwitchPreference(title: "自定义屏幕亮度", isOn: $settings.customScreenLightness,
                                identifier: "settings-custom-lightness")
                 .ehPreferenceDivider()
-            // `android:dependency="custom_screen_lightness"`: disabled, not hidden. Apple keeps 0–100 %.
-            EhSeekBarPreference(title: "屏幕亮度", range: 0...100, value: $settings.screenLightness,
+            // `android:dependency="custom_screen_lightness"`: disabled, not hidden. 0–200, as the reader menu.
+            EhSeekBarPreference(title: "屏幕亮度", range: AppSettings.screenLightnessRange,
+                                value: $settings.screenLightness,
                                 identifier: "settings-reading-brightness",
                                 accessibilityValue: { "\($0)%" },
                                 enabled: settings.customScreenLightness)

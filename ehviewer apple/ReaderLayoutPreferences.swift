@@ -50,9 +50,39 @@ enum StartPosition: Int, CaseIterable {
     }
 }
 
+// MARK: - Screen Rotation
+
+/// 屏幕方向 (screen_rotation_entries), for the reader only (ScreenRotationSceneBridge).
+/// Android's fourth entry, 自动旋转 (SCREEN_ORIENTATION_SENSOR), turns with the sensor even
+/// under the system rotation lock, which iOS does not let an app do; a stored 3 reads as
+/// 系统默认, which follows the sensor whenever the lock is off.
+enum ReaderScreenRotation: Int, CaseIterable {
+    case system = 0, portrait = 1, landscape = 2
+
+    init(persistedRawValue value: Int) {
+        self = Self(rawValue: value) ?? .system
+    }
+
+    var label: String {
+        switch self {
+        case .system: "系统默认"
+        case .portrait: "竖屏"
+        case .landscape: "横屏"
+        }
+    }
+}
+
 /// Both settings surfaces and the renderer use the same persisted layout
 /// preferences. Reselecting a legacy equivalent must not rewrite backups.
 extension AppSettings {
+    var readerScreenRotation: ReaderScreenRotation {
+        get { .init(persistedRawValue: screenRotation) }
+        set {
+            guard newValue != readerScreenRotation else { return }
+            screenRotation = newValue.rawValue
+        }
+    }
+
     var readerScaleMode: ScaleMode {
         get { .init(persistedRawValue: pageScaling) }
         set {
