@@ -24,7 +24,7 @@ private struct SettingsBitmaskList: View {
                     .font(.system(size: 14))
                     .foregroundStyle(EhColor.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(EhPreferenceMetrics.inset)
+                    .ehPreferenceInset()
             }
             ForEach(Array(options.enumerated()), id: \.element.bit) { index, option in
                 EhSwitchPreference(
@@ -106,7 +106,7 @@ struct SettingsFavoriteNamesView: View {
                         .foregroundStyle(EhColor.textPrimary)
                         .multilineTextAlignment(.trailing)
                 }
-                .padding(.horizontal, EhPreferenceMetrics.inset)
+                .ehPreferenceInset(.horizontal)
                 .frame(minHeight: EhPreferenceMetrics.oneLineHeight)
                 .ehPreferenceDivider(slot > 0)
             }

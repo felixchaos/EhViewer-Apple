@@ -28,24 +28,20 @@ struct SearchLayout: View {
     /// tv_tag_search_entrance: opens TagSelectorActivity.
     var onTagSelector: () -> Void
 
-    @State private var size = CGSize(width: 390, height: 844)
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var showsHelp = false
     private enum PageField: Hashable { case from, to }
     @FocusState private var focusedField: PageField?
 
-    /// sw600dp widens the padding; sw720dp-land widens the side margin again (dimens.xml).
-    private var isLarge: Bool { min(size.width, size.height) >= 600 }
-    private var marginH: CGFloat {
-        if min(size.width, size.height) >= 720 && size.width > size.height { return 76 }
-        return isLarge ? 20 : 4
-    }
+    /// `search_layout_margin_h` (sw600dp and sw720dp-land widen it, EhWindowMetrics).
+    private var marginH: CGFloat { windowMetrics.searchLayoutMarginH }
     /// `keyline_margin`: the cards' inner padding.
-    private var keyline: CGFloat { isLarge ? 24 : 16 }
+    private var keyline: CGFloat { windowMetrics.keylineMargin }
 
     var body: some View {
         ScrollView {
             // search_layout_interval between items, search_layout_margin_h/v around them.
-            VStack(spacing: isLarge ? 4 : 0) {
+            VStack(spacing: windowMetrics.searchLayoutInterval) {
                 normalCard
                 if state.enableAdvance { advanceCard }
                 actionRow
@@ -57,7 +53,6 @@ struct SearchLayout: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .background(EhColor.windowBackground)
-        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
         .accessibilityIdentifier("search-layout")
         // SearchLayout.onClick: the help icon shows `search_tip` as a message with no
         // buttons; touching outside closes it.

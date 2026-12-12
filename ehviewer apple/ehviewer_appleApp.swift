@@ -132,7 +132,8 @@ struct EhViewerApp: App {
                             if let paneWidth {
                                 // Exercise the production width breakpoints on a
                                 // native tablet without changing the system window.
-                                workspace.frame(width: paneWidth).clipped()
+                                // Its metrics are the pane's, as in a split-view window.
+                                workspace.frame(width: paneWidth).clipped().ehWindowMetricsRoot()
                             } else {
                                 workspace
                             }
@@ -146,6 +147,8 @@ struct EhViewerApp: App {
                 defaultRoot
                 #endif
             }
+            // Android's width-dependent dimensions for this window (EhWindowMetrics).
+            .ehWindowMetricsRoot()
             .task {
                 guard !EhUnitTestHost.isOffline else { return }
                 GalleryStatusCache.shared.activate()

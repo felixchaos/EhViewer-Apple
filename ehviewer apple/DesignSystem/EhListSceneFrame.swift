@@ -31,7 +31,7 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
     @ViewBuilder let card: () -> Card
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var size = CGSize(width: 390, height: 844)
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var cardHeight = EhSearchBarMetrics.rowHeight
 
     var body: some View {
@@ -42,9 +42,9 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             card()
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { cardHeight = $0 }
-                .padding(.horizontal, EhSearchBarMetrics.horizontalMargin(for: size))
-                .padding(.top, EhSearchBarMetrics.topMargin)
-                .offset(y: isChromeHidden ? -(cardHeight + EhSearchBarMetrics.topMargin + 8) : 0)
+                .padding(.horizontal, EhSearchBarMetrics.sideInset(windowMetrics))
+                .padding(.top, EhSearchBarMetrics.topInset)
+                .offset(y: isChromeHidden ? -(cardHeight + EhSearchBarMetrics.topInset + 8) : 0)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isChromeHidden)
                 .allowsHitTesting(!isChromeHidden)
                 .accessibilityHidden(isChromeHidden)
@@ -59,7 +59,6 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
                             identifierPrefix: fabIdentifierPrefix, autoCancel: fabAutoCancel)
             }
         }
-        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
         .onChange(of: isChromeHidden) { _, hidden in
             // A column the page holds open (selection) stays open.
             if hidden, fabAutoCancel { isFabExpanded = false }

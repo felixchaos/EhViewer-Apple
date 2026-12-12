@@ -20,7 +20,7 @@ struct FavoritesScene: View {
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
     @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
     @Environment(\.ehTabBarScrollVisibility) private var chromeVisibility
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var paneWidth: CGFloat = 0
@@ -259,7 +259,7 @@ struct FavoritesScene: View {
     /// One RecyclerView of gallery cards: the detail-card columns, one on phones.
     private func cardList(_ rows: [GalleryInfo]) -> some View {
         let metrics = GalleryDetailGridMetrics(
-            paneWidth: paneWidth, viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
+            paneWidth: paneWidth, window: windowMetrics,
             scale: displayScale, detailSize: detailCardWidth)
         return ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),

@@ -52,9 +52,9 @@ struct GalleryDetailHeader: View {
 
     let content: Content
     let actions: Actions
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
-    private var keyline: CGFloat { GalleryKeyline.margin(viewport: viewport) }
+    private var keyline: CGFloat { windowMetrics.keylineMargin }
 
     var body: some View {
         VStack(spacing: 0) {

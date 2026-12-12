@@ -85,6 +85,7 @@ struct MainTabView: View {
         #endif
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     private var active: WorkspaceLayer { navigation.active }
 
@@ -230,12 +231,14 @@ struct MainTabView: View {
     private var workspaceSurface: some View {
         GeometryReader { geometry in
             #if os(iOS)
-            let compact = !ResponsiveLayout.usesTabSidebar(width: geometry.size.width)
+            // Scenes slide in from the right at every width: Android's tablet keeps the
+            // phone's scene stack (no split panes), only its metrics change.
+            let slides = true
             let drawerOpen = navigation.isDrawerPresented && downloadSetup == nil
             #else
-            let compact = false
+            let slides = false
             #endif
-            let distance = compact && !reduceMotion ? geometry.size.width : 0
+            let distance = slides && !reduceMotion ? geometry.size.width : 0
             ZStack {
                 ForEach(navigation.layers) { workspace in
                     let current = workspace.id == active.id
@@ -302,7 +305,6 @@ struct MainTabView: View {
                         active.id == workspace.id && downloadSetup == nil
                     })
                     #endif
-                    .environment(\.galleryViewportSize, geometry.size)
                     #if os(iOS)
                     .environment(\.ehSceneIsSettled, sceneMotions == 0)
                     .environment(\.ehSceneChrome, EhSceneChrome(
@@ -373,7 +375,7 @@ struct MainTabView: View {
             .accessibilityHidden(drawerOpen)
             .overlay {
                 if drawerOpen {
-                    navigationDrawer(width: min(280, max(0, geometry.size.width - 56)))
+                    navigationDrawer(width: windowMetrics.navigationDrawerWidth)
                 }
             }
             .background {

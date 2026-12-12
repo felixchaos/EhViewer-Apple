@@ -3,8 +3,8 @@
 //  ehviewer apple
 //
 //  The Toolbar at the top of a right drawer (drawer_list_rv.xml, bookmarks_draw.xml,
-//  subscription_draw.xml): 56dp on `toolbarColor`, an optional logo and a white 20sp title 16dp
-//  in, white 48dp actions at the end, and the 8dp `shadow_bottom` over the list below. Then the
+//  subscription_draw.xml): `actionBarSize` (56, 64 from sw600dp) on `toolbarColor`, an optional
+//  logo and a white 20sp title at `contentInsetStart` (16, 24 from sw600dp), white 48dp actions at the end, and the 8dp `shadow_bottom` over the list below. Then the
 //  drawer's list rows (`EhDrawerListRow`).
 //
 
@@ -25,6 +25,7 @@ struct EhDrawerToolbar<Actions: View>: View {
     var logo: String? = nil
     var titleSwitch: EhDrawerToolbarSwitch? = nil
     @ViewBuilder let actions: () -> Actions
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         HStack(spacing: 0) {
@@ -47,7 +48,7 @@ struct EhDrawerToolbar<Actions: View>: View {
                 .padding(.trailing, 4)
         }
         .foregroundStyle(EhColor.onToolbar)
-        .frame(height: 56)
+        .frame(height: windowMetrics.toolbarHeight)
         .background(EhColor.toolbar)
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)
@@ -67,7 +68,7 @@ struct EhDrawerToolbar<Actions: View>: View {
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
         }
-        .padding(.leading, 16)
+        .padding(.leading, windowMetrics.toolbarContentInset)
     }
 }
 

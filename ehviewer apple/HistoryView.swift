@@ -25,7 +25,7 @@ struct HistoryView: View {
     #if os(iOS)
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var paneWidth: CGFloat = 0
     @State private var gridAnchor: Int64?
     /// The gallery a card opened.
@@ -156,7 +156,7 @@ extension HistoryView {
     /// One RecyclerView at every width: the detail-card columns, one on phones.
     private func historyGrid(_ records: [HistoryRecord]) -> some View {
         let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
-            viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
+            window: windowMetrics,
             scale: displayScale, detailSize: detailCardWidth)
         return ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),

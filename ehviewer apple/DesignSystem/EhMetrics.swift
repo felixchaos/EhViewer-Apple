@@ -87,8 +87,7 @@ enum EhRadius {
 // MARK: - 尺寸
 
 enum EhSize {
-    /// 列表缩略图基准尺寸。实际使用请走 `ResponsiveLayout.galleryThumbnailSize`，
-    /// 它会按 iPad ×1.15 / iPad Pro ×1.3 缩放。
+    /// 列表缩略图基准尺寸，各宽度相同（Android 平板不放大缩略图）。
     static let listThumbnail = CGSize(width: 76, height: 106)
     /// 预览网格单元
     static let preview = CGSize(width: 100, height: 142)

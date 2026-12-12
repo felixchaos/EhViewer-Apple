@@ -57,7 +57,7 @@ struct GalleryListView: View {
     #if os(iOS)
     @Environment(\.ehTabBarScrollVisibility) private var browseChromeVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
-    @Environment(\.galleryViewportSize) private var galleryViewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @Environment(\.ehSceneChrome) private var sceneChrome
     @Environment(\.ehSceneNavigation) private var sceneNavigation
     @Environment(\.ehWorkspaceBackRequest) private var workspaceBackRequest
@@ -175,9 +175,8 @@ struct GalleryListView: View {
     }
 
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    /// iPad 侧边栏由 MainTabView 统一管理，GalleryListView 不再创建自己的 SplitView
+    /// One list at every width, as on Android's tablet: wide windows get more columns
+    /// (GalleryDetailGridMetrics), never a split view.
     private var isRegularWidth: Bool { false }
     #else
     /// macOS 也支持全宽单列表模式
@@ -682,7 +681,7 @@ struct GalleryListView: View {
     #if os(iOS)
     private func detailMetrics(width: CGFloat, size: Int) -> GalleryDetailGridMetrics {
         GalleryDetailGridMetrics(paneWidth: width,
-            viewport: galleryViewport ?? CGSize(width: width, height: width),
+            window: windowMetrics,
             scale: displayScale, detailSize: size)
     }
 

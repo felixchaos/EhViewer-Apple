@@ -4,7 +4,7 @@
 //
 //  Android's AlertDialog, the app's one dialog (AlertDialog.Builder, EditTextDialogBuilder,
 //  setItems / setSingleChoiceItems, ProgressDialog): a 2dp card on `colorBackgroundFloating`
-//  358dp wide on a phone, 24dp paddings, a 20sp title, a 16sp message in `textColorPrimary`,
+//  358dp wide on a phone and 548dp on a tablet (EhWindowMetrics.dialogWidth), 24dp paddings, a 20sp title, a 16sp message in `textColorPrimary`,
 //  upper-case `colorPrimary` buttons at the end, over the whole window dimmed to 60 % black
 //  (shots android/light 24, 30, 32, 40, 41). A tap outside cancels it, as Android's
 //  `setCanceledOnTouchOutside` default does. Shown in the window layer (EhWindowOverlay):
@@ -36,9 +36,6 @@ struct EhDialogButton {
 }
 
 enum EhDialogMetrics {
-    /// The dialog leaves 27dp on each side of a 411dp phone (358dp wide), and is at most 560dp.
-    static let sideMargin: CGFloat = 27
-    static let maxWidth: CGFloat = 560
     /// `abc_dialog_padding_material`.
     static let padding: CGFloat = 24
     static let titleSize: CGFloat = 20
@@ -59,6 +56,7 @@ struct EhAlertDialog<Content: View>: View {
     var onCancel: () -> Void = {}
     @ViewBuilder let content: () -> Content
     @Environment(\.ehDialogDismiss) private var dismiss
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         GeometryReader { geometry in
@@ -69,8 +67,8 @@ struct EhAlertDialog<Content: View>: View {
                     .onTapGesture(perform: cancel)
                     .accessibilityHidden(true)
                 card
-                    .frame(width: min(EhDialogMetrics.maxWidth,
-                                      geometry.size.width - 2 * EhDialogMetrics.sideMargin))
+                    // Width from the window's qualifiers; the overlay spans that window.
+                    .frame(width: min(windowMetrics.dialogWidth, geometry.size.width))
                     .frame(maxHeight: geometry.size.height - 48)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

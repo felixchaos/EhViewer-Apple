@@ -38,6 +38,7 @@ extension EnvironmentValues {
 /// back. Only a Toolbar scene at the root, with nothing to go back to, shows the drawer button.
 struct EhSceneNavigationButton: View {
     @Environment(\.ehSceneChrome) private var chrome
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     /// Pages disable only the drawer (e.g. during batch selection); Back stays with the shell.
     var drawerDisabled = false
     var toolbar = false
@@ -62,8 +63,9 @@ struct EhSceneNavigationButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.title3)
-                // The Toolbar's navigation button is 56dp square.
-                .frame(width: toolbar ? 56 : 44, height: toolbar ? 56 : 48)
+                // The Toolbar's navigation button is 56dp wide and as tall as the Toolbar.
+                .frame(width: toolbar ? EhWindowMetrics.toolbarNavigationWidth : 44,
+                       height: toolbar ? windowMetrics.toolbarHeight : 48)
                 .contentShape(Rectangle())
         }
         // No colour of its own: the Toolbar draws it white, the SearchBar card

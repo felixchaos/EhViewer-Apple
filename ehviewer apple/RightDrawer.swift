@@ -131,7 +131,7 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
             #endif
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
                 retireDrag()
-                let width = ResponsiveLayout.quickSearchDrawerWidth(in: size.width)
+                let width = EhWindowMetrics.rightDrawerWidth(in: size.width)
                 if width != drawerWidth { drawerWidth = width }
             }
             .onChange(of: isOpen) { retireDrag() }

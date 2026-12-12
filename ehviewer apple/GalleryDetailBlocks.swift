@@ -373,7 +373,7 @@ struct GalleryCommentRow<CommentBody: View>: View {
     let user: String
     let time: Date
     @ViewBuilder let commentBody: () -> CommentBody
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -391,7 +391,7 @@ struct GalleryCommentRow<CommentBody: View>: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, GalleryKeyline.margin(viewport: viewport))
+        .padding(.horizontal, windowMetrics.keylineMargin)
         .padding(.vertical, 8)
     }
 }

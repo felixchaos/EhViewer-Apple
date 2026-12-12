@@ -34,6 +34,7 @@ extension EnvironmentValues {
 struct DownloadSetupView: View {
     let request: DownloadSetupRequest
     let close: () -> Void
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var quality = AppSettings.shared.defaultDownloadQuality
     @State private var plan: GalleryActionService.DownloadPlacementPlan?
     @State private var labelID: Int64?
@@ -69,7 +70,7 @@ struct DownloadSetupView: View {
             .padding(.horizontal, 12)
             // The Android Toolbar: white on `toolbarColor`.
             .foregroundStyle(EhColor.onToolbar)
-            .frame(minHeight: 56)
+            .frame(minHeight: windowMetrics.toolbarHeight)
             .background(EhColor.toolbar)
 
             ScrollView {

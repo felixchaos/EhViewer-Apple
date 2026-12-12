@@ -25,6 +25,7 @@ struct EhPageHeader<Trailing: View>: View {
     #if os(iOS)
     @Environment(\.ehSceneChrome) private var sceneChrome
     #endif
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
 
     private var hasSceneNavigation: Bool {
@@ -35,9 +36,10 @@ struct EhPageHeader<Trailing: View>: View {
         #endif
     }
 
-    // Android Toolbar (scene_toolbar.xml, docs/android-spec/theme.md §5): one 56pt row on
-    // `toolbarColor`, white navigation icon, 20pt medium title and white actions
-    // (ThemeOverlay.AppCompat.Dark.ActionBar). The page draws only this row.
+    // Android Toolbar (scene_toolbar.xml, docs/android-spec/theme.md §5): one `actionBarSize`
+    // row (56, 48 in landscape, 64 from sw600dp) on `toolbarColor`, white navigation icon,
+    // 20pt medium title and white actions (ThemeOverlay.AppCompat.Dark.ActionBar). The page
+    // draws only this row.
     var body: some View {
         HStack(spacing: 0) {
             #if os(iOS)
@@ -56,8 +58,11 @@ struct EhPageHeader<Trailing: View>: View {
                         .lineLimit(1)
                 }
             }
-            // The title starts 72dp from the edge, 16dp after the 56dp navigation button.
-            .padding(.leading, hasSceneNavigation ? 16 : EhSpacing.page)
+            // contentInsetStartWithNavigation: the title starts 72dp from the edge (80 from
+            // sw600dp) after the 56dp navigation button, `contentInsetStart` without one.
+            .padding(.leading, hasSceneNavigation
+                     ? windowMetrics.toolbarContentInsetWithNavigation - EhWindowMetrics.toolbarNavigationWidth
+                     : windowMetrics.toolbarContentInset)
 
             Spacer(minLength: 8)
 
@@ -71,7 +76,7 @@ struct EhPageHeader<Trailing: View>: View {
         }
         .foregroundStyle(EhColor.onToolbar)
         .tint(EhColor.onToolbar)
-        .frame(minHeight: 56)
+        .frame(minHeight: windowMetrics.toolbarHeight)
         .background(EhColor.toolbar)
         // No elevation: `shadow_bottom`, an 8dp #38000000 gradient, lies over the content below.
         .overlay(alignment: .bottom) {
@@ -88,12 +93,54 @@ struct EhPageHeader<Trailing: View>: View {
 /// A Toolbar action: a 48dp wide, toolbar-high touch target around its 24dp icon.
 struct EhToolbarButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(minWidth: 48, minHeight: 56)
+            .frame(minWidth: 48, minHeight: windowMetrics.toolbarHeight)
             .contentShape(Rectangle())
             .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.5)
+    }
+}
+
+// MARK: - Menu items "if room"
+
+/// A Toolbar menu item's `app:showAsAction`.
+enum EhToolbarShowAsAction: Sendable {
+    case always, ifRoom, never
+}
+
+extension EhWindowMetrics {
+    /// Which items of a Toolbar menu get an icon of their own; the rest go to the overflow
+    /// menu, whose button shows when any item is left over. AppCompat's ActionMenuPresenter
+    /// .flagActionItems: `maxToolbarActions` slots (ActionBarPolicy), less one for the
+    /// overflow button when it is needed, first to the `always` items, then to the `ifRoom`
+    /// items in menu order while slots and half the window's width (the action item width
+    /// limit) last; each icon is 48 wide. Scenes lay out their header and overflow menu
+    /// from the same answer.
+    func toolbarActionPlacement(_ items: [EhToolbarShowAsAction]) -> [Bool] {
+        let itemWidth: CGFloat = 48
+        let required = items.filter { $0 == .always }.count
+        let requested = items.filter { $0 == .ifRoom }.count
+        var slots = maxToolbarActions
+        var widthLimit = width / 2
+        if items.contains(.never) || required + requested > slots {
+            slots -= 1
+            widthLimit -= itemWidth
+        }
+        slots -= required
+        widthLimit -= CGFloat(required) * itemWidth
+        return items.map { item in
+            switch item {
+            case .always: return true
+            case .never: return false
+            case .ifRoom:
+                guard slots > 0, widthLimit >= itemWidth else { return false }
+                slots -= 1
+                widthLimit -= itemWidth
+                return true
+            }
+        }
     }
 }
 

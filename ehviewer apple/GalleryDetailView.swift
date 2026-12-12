@@ -133,7 +133,7 @@ struct GalleryDetailView: View {
     @Environment(\.ehTagWorkspaceNavigation) private var workspaceNavigation
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     @State private var vm = GalleryDetailViewModel()
     @State private var downloadStatus = GalleryDetailDownloadStatus()
@@ -242,7 +242,7 @@ struct GalleryDetailView: View {
         navigation.push(destination)
     }
 
-    private var keyline: CGFloat { GalleryKeyline.margin(viewport: viewport) }
+    private var keyline: CGFloat { windowMetrics.keylineMargin }
 
     // MARK: - Page states (A.3)
 

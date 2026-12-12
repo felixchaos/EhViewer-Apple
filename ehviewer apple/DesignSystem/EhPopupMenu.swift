@@ -32,9 +32,9 @@ enum EhPopupMenuMetrics {
     /// The popup overlaps the toolbar, 4dp below the status bar and 4dp from the end (shot 28).
     static let top: CGFloat = 4
     static let trailing: CGFloat = 4
-    /// MenuPopup widths: at least 112dp (`abc_popup_menu_*`), at most 280dp here.
+    /// MenuPopup widths: at least 112dp (`abc_popup_menu_*`), at most
+    /// `EhWindowMetrics.popupMenuMaxWidth` (half the window or `abc_config_prefDialogWidth`).
     static let minWidth: CGFloat = 112
-    static let maxWidth: CGFloat = 280
     static let rowHeight: CGFloat = 48
 }
 
@@ -48,6 +48,7 @@ struct EhPopupMenu: View {
     var anchor: CGRect? = nil
     let onDismiss: () -> Void
     @State private var cardSize: CGSize = .zero
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -89,7 +90,7 @@ struct EhPopupMenu: View {
             ForEach(items) { item in row(item) }
         }
         .padding(.vertical, 8)
-        .frame(minWidth: minWidth, maxWidth: max(minWidth, EhPopupMenuMetrics.maxWidth), alignment: .leading)
+        .frame(minWidth: minWidth, maxWidth: max(minWidth, windowMetrics.popupMenuMaxWidth), alignment: .leading)
         .fixedSize()
         // The elevation shadow belongs to the card, not to every row's text.
         .background {

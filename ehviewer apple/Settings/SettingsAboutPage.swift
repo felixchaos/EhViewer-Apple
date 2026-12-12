@@ -156,7 +156,7 @@ struct SettingsWhatsNewView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(EhColor.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(EhPreferenceMetrics.inset)
+                .ehPreferenceInset()
         }
         .navigationTitle("新特性")
         .task { await updateChecker.loadHighlights() }
@@ -189,7 +189,7 @@ private struct SettingsReleaseNotesRows: View {
             .foregroundStyle(EhColor.textSecondary)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(EhPreferenceMetrics.inset)
+            .ehPreferenceInset()
         EhPreference(title: "在 GitHub 查看", summary: url.absoluteString) { openURL(url) }
             .ehPreferenceDivider()
     }
@@ -236,8 +236,8 @@ struct SettingsLicensesView: View {
             .font(.system(size: 12))
             .foregroundStyle(EhColor.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, EhPreferenceMetrics.inset)
-            .padding(.bottom, EhPreferenceMetrics.inset)
+            .ehPreferenceInset(.horizontal)
+            .ehPreferenceInset(.bottom)
     }
 
     private static let libraries: [(name: String, copyright: String)] = [

@@ -89,9 +89,11 @@ struct SettingsView: View {
     }
 }
 
-/// The first screen: six icon rows (`BasePreference`, 76 high, icon at 16, title at 72).
+/// The first screen: six icon rows (`BasePreference`, 76 high, icon at 16, title at 72; on a
+/// tablet 100 high, icon at 24, title at 80).
 private struct SettingsHeaders: View {
     let onClose: (() -> Void)?
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         SettingsScreenFrame(title: "设置", backIdentifier: "drawer-settings-back", back: onClose) {
@@ -101,15 +103,15 @@ private struct SettingsHeaders: View {
                         HStack(spacing: 0) {
                             EhDrawableIcon(page.icon)
                                 .foregroundStyle(EhColor.drawableThemePrimary)
-                                .padding(.leading, EhPreferenceMetrics.inset)
-                                .frame(width: EhPreferenceMetrics.headerTitleInset, alignment: .leading)
+                                .ehPreferenceInset(.leading)
+                                .frame(width: windowMetrics.preferenceHeaderTitleInset, alignment: .leading)
                             // TextAppearance.AppCompat.Medium: 18, textColorPrimary.
                             Text(page.title)
                                 .font(.system(size: 18))
                                 .foregroundStyle(EhColor.textPrimary)
                             Spacer(minLength: 0)
                         }
-                        .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.headerRowHeight)
+                        .frame(maxWidth: .infinity, minHeight: windowMetrics.preferenceHeaderHeight)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(EhPreferenceRowButtonStyle())
@@ -168,12 +170,13 @@ struct SettingsScreenFrame<Content: View>: View {
     }
 }
 
-/// The settings action bar, drawn like the scenes' `EhPageHeader`: 56 high on
-/// `toolbarColor`, a white back arrow in a 56 pt button, the 20 pt title at 72.
+/// The settings action bar, drawn like the scenes' `EhPageHeader`: `actionBarSize` high on
+/// `toolbarColor`, a white back arrow in a 56 pt button, the 20 pt title at 72 (80 from sw600dp).
 private struct SettingsToolbar: View {
     let title: String
     let backIdentifier: String
     let back: (() -> Void)?
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     var body: some View {
         HStack(spacing: 0) {
@@ -181,7 +184,7 @@ private struct SettingsToolbar: View {
                 Button(action: back) {
                     EhDrawableIcon("v_arrow_left_dark_x24")
                         .foregroundStyle(EhColor.onToolbar)
-                        .frame(width: 56, height: 56)
+                        .frame(width: EhWindowMetrics.toolbarNavigationWidth, height: windowMetrics.toolbarHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -194,10 +197,12 @@ private struct SettingsToolbar: View {
                 .foregroundStyle(EhColor.onSettingsToolbarTitle)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("settings-title")
-                .padding(.leading, back == nil ? EhPreferenceMetrics.inset : 16)
+                .padding(.leading, back == nil
+                         ? windowMetrics.toolbarContentInset
+                         : windowMetrics.toolbarContentInsetWithNavigation - EhWindowMetrics.toolbarNavigationWidth)
             Spacer(minLength: 16)
         }
-        .frame(height: 56)
+        .frame(height: windowMetrics.toolbarHeight)
         // Not into the safe area: the status bar strip above paints colorPrimaryDark there.
         .background(EhColor.settingsToolbar, ignoresSafeAreaEdges: [])
         // The action bar's elevation shadow over the list.
@@ -222,7 +227,7 @@ struct EhPreferenceLink: View {
     var body: some View {
         NavigationLink(value: route) {
             EhPreferenceText(title: title, summary: summary)
-                .padding(.horizontal, EhPreferenceMetrics.inset)
+                .ehPreferenceInset(.horizontal)
                 .padding(.vertical, EhPreferenceMetrics.verticalPadding)
                 .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.oneLineHeight, alignment: .leading)
                 .contentShape(Rectangle())

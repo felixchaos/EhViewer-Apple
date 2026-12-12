@@ -84,15 +84,13 @@ struct EhGalleryRow: View {
     /// 搜某个标签时，最想确认的就是「这本是因为哪个标签被搜出来的」。
     var highlightedTags: Set<String> = []
 
-    @Environment(\.responsiveLayout) private var layout
-
-    /// 全 App 统一的缩略图尺寸：响应式基准 × 用户在设置里选的缩放。
+    /// 全 App 统一的缩略图尺寸：基准 × 用户在设置里选的缩放。
     ///
     /// 以前这个式子只在首页的行里有，另外三页传的是 `EhSize.listThumbnail`
     /// 常量，于是设置里把缩略图调大只有首页会变。
     private var resolvedThumbnailSize: CGSize {
         if let thumbnailSize { return thumbnailSize }
-        let base = layout.galleryThumbnailSize
+        let base = EhSize.listThumbnail
         let scale = Self.thumbScale * (isCompact ? 0.70 : 1.0)
         return CGSize(width: base.width * scale, height: base.height * scale)
     }

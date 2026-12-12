@@ -22,7 +22,7 @@ struct DownloadsScene: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
     @Environment(\.ehSceneNavigation) private var sceneNavigation
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var paneWidth: CGFloat = 0
@@ -128,17 +128,24 @@ struct DownloadsScene: View {
     /// The popup menus of the toolbar; a submenu replaces its parent (MenuPopupHelper).
     enum Popup { case overflow, sort, status, kind, order }
 
-    /// `stop_all` is `ifRoom`: ActionBarPolicy keeps three action slots under 500dp (sort,
-    /// start all and the overflow, shot 25) and four from 500dp, where it gets its own icon.
-    private var showsStopAllAction: Bool { paneWidth >= 500 }
+    /// menu/scene_download.xml: sort `ifRoom`, start all `always`, stop all `ifRoom`, then the
+    /// `never` items. A phone has room for sort and start all beside the overflow (shot 25); a
+    /// tablet also gives stop all its own icon (tablet shot 10).
+    private var toolbarPlacement: [Bool] {
+        windowMetrics.toolbarActionPlacement([.ifRoom, .always, .ifRoom, .never])
+    }
+    private var showsSortAction: Bool { toolbarPlacement[0] }
+    private var showsStopAllAction: Bool { toolbarPlacement[2] }
 
     private var header: some View {
         EhPageHeader(title: model.title(), navigationDisabled: model.isSelecting) {
             // Menu items are ignored in selection (DownloadsScene.onMenuItemClick).
             Group {
-                Button { popup = .sort } label: { EhDrawableIcon("ic_sort_filter") }
-                    .accessibilityLabel("排序")
-                    .accessibilityIdentifier("downloads-sort-filter")
+                if showsSortAction {
+                    Button { popup = .sort } label: { EhDrawableIcon("ic_sort_filter") }
+                        .accessibilityLabel("排序")
+                        .accessibilityIdentifier("downloads-sort-filter")
+                }
                 Button { model.startAll() } label: { EhDrawableIcon("v_play_dark_x24") }
                     .accessibilityLabel("全部开始")
                     .accessibilityIdentifier("downloads-start-all")
@@ -197,6 +204,11 @@ struct DownloadsScene: View {
     /// The `never` items, after 全部停止 while it has no room of its own.
     private var overflowItems: [EhPopupMenuItem] {
         var items: [EhPopupMenuItem] = []
+        if !showsSortAction {
+            items.append(EhPopupMenuItem(id: "downloads-sort-filter", title: "排序", kind: .submenu) {
+                popup = .sort
+            })
+        }
         if !showsStopAllAction {
             items.append(EhPopupMenuItem(id: "downloads-stop-all", title: "全部停止") {
                 popup = nil
@@ -262,7 +274,7 @@ struct DownloadsScene: View {
     /// (AutoStaggeredGridLayoutManager + MarginItemDecoration).
     private func grid(_ listing: DownloadsSceneModel.Listing) -> some View {
         let metrics = GalleryDetailGridMetrics(paneWidth: paneWidth,
-            viewport: viewport ?? CGSize(width: paneWidth, height: paneWidth),
+            window: windowMetrics,
             scale: displayScale, detailSize: detailCardWidth)
         let canDrag = model.canReorderCovers && workspaceIsActive
         return ScrollViewReader { proxy in

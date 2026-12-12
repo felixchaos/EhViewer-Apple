@@ -18,14 +18,22 @@ enum EhSearchBarMetrics {
     /// `gallery_padding_top_search_bar`: lists start their first row below the card.
     static let contentTopInset: CGFloat = 64
 
-    /// `gallery_search_bar_margin_h`: 6dp, 20dp from smallest width 600,
-    /// 76dp from smallest width 720 in landscape.
-    static func horizontalMargin(for size: CGSize) -> CGFloat {
-        let smallest = min(size.width, size.height)
-        if smallest >= 720 && size.width > size.height { return 76 }
-        if smallest >= 600 { return 20 }
-        return 6
+    /// CardView.Normal sets `cardUseCompatPadding` with a 2dp max elevation and 2dp corners:
+    /// the card is drawn inside its bounds by maxElevation + (1 − cos 45°) × radius at the
+    /// sides and 1.5 × maxElevation + (1 − cos 45°) × radius above and below.
+    static let compatPaddingH: CGFloat = 2 + (1 - cos(.pi / 4)) * 2
+    static let compatPaddingV: CGFloat = 3 + (1 - cos(.pi / 4)) * 2
+
+    /// The drawn card's distance from the window's sides: `gallery_search_bar_margin_h`
+    /// (EhWindowMetrics) plus the compat padding. Phone 8.6, tablet 22.6 / 78.6 (measured
+    /// 8.8, 23, 79).
+    static func sideInset(_ window: EhWindowMetrics) -> CGFloat {
+        window.gallerySearchBarMarginH + compatPaddingH
     }
+
+    /// The drawn card's distance below the status bar: `gallery_search_bar_margin_v` plus the
+    /// compat padding (measured 12 on both baselines).
+    static let topInset: CGFloat = topMargin + compatPaddingV
 }
 
 struct EhSearchBarCard<Field: View, Below: View>: View {

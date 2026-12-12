@@ -12,7 +12,7 @@ struct GalleryWaterfallView<Card: View>: View {
     let thumbnailSize: Int
     @ViewBuilder var card: (GalleryInfo, CGSize) -> Card
 
-    @Environment(\.galleryViewportSize) private var window
+    @Environment(\.ehWindowMetrics) private var window
     @Environment(\.displayScale) private var scale
     @Environment(\.layoutDirection) private var direction
     @State private var viewportSize: CGSize = .zero
@@ -48,8 +48,7 @@ struct GalleryWaterfallView<Card: View>: View {
     }
 
     private var input: Input {
-        let viewport = window ?? viewportSize
-        let metrics = GalleryGridMetrics.android(paneWidth: viewportSize.width, viewport: viewport,
+        let metrics = GalleryGridMetrics.android(paneWidth: viewportSize.width, window: window,
                                                   displayScale: scale, thumbnailSize: thumbnailSize)
         return Input(width: max(0, Int(viewportSize.width * scale) - 2 * Int(metrics.inset * scale)),
                      columns: metrics.columns, edge: Int(metrics.verticalPadding * scale),
@@ -59,7 +58,7 @@ struct GalleryWaterfallView<Card: View>: View {
 
     var body: some View {
         let inset = GalleryGridMetrics.android(paneWidth: viewportSize.width,
-                viewport: window ?? viewportSize,
+                window: window,
                 displayScale: scale, thumbnailSize: thumbnailSize).inset
         Color.clear
             .frame(height: max(1, CGFloat(plan?.contentHeight ?? 0) / scale))

@@ -71,12 +71,12 @@ struct GalleryMetadataView: View {
     @State private var clipboardReadback: String?
     #endif
 
-    @Environment(\.galleryViewportSize) private var viewport
+    @Environment(\.ehWindowMetrics) private var windowMetrics
 
     /// scene_gallery_info.xml: a list padded by the keyline at the top and bottom, 1dp
     /// dividers inset by the keyline; row 0 is the 键 / 值 header in secondary text.
     var body: some View {
-        let keyline = GalleryKeyline.margin(viewport: viewport)
+        let keyline = windowMetrics.keylineMargin
         ScrollView {
             LazyVStack(spacing: 0) {
                 columns("键", "值", color: EhColor.textSecondary)

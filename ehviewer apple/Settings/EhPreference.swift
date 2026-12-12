@@ -7,15 +7,13 @@
 //  page, rows separated by thin dividers, no category headers
 //  (docs/android-spec/settings.md §1.6). Sizes are Android dp, measured on the
 //  emulator screenshots (shots/android/index.md): one-line rows 54, two-line
-//  rows 73, text inset 16.
+//  rows 73, text inset 16 (24 from sw600dp, `ehPreferenceInset`).
 //
 
 import SwiftUI
 
 /// Page-local metrics of Android's preference screens.
 enum EhPreferenceMetrics {
-    /// `listPreferredItemPaddingLeft/Right`.
-    static let inset: CGFloat = 16
     /// One-line row height (141 px at 2.625).
     static let oneLineHeight: CGFloat = 54
     static let verticalPadding: CGFloat = 16
@@ -23,9 +21,24 @@ enum EhPreferenceMetrics {
     static let switchTrailing: CGFloat = 36
     /// The seek bar row lays its bar 32 in from both edges.
     static let seekBarInset: CGFloat = 32
-    /// Settings headers list (`BasePreference`): 200 px rows, icon at 16, title at 72.
-    static let headerRowHeight: CGFloat = 76
-    static let headerTitleInset: CGFloat = 72
+    // The settings headers' row height and title inset depend on the window:
+    // EhWindowMetrics.preferenceHeaderHeight / preferenceHeaderTitleInset.
+}
+
+extension View {
+    /// `listPreferredItemPaddingLeft/Right` (`abc_list_item_padding_horizontal_material`):
+    /// 16, 24 from sw600dp. The text inset of every preference row and page note.
+    func ehPreferenceInset(_ edges: Edge.Set = .all) -> some View {
+        modifier(EhPreferenceInset(edges: edges))
+    }
+}
+
+private struct EhPreferenceInset: ViewModifier {
+    let edges: Edge.Set
+    @Environment(\.ehWindowMetrics) private var windowMetrics
+    func body(content: Content) -> some View {
+        content.padding(edges, windowMetrics.toolbarContentInset)
+    }
 }
 
 // MARK: - List
@@ -103,13 +116,15 @@ struct EhPreferenceText: View {
     }
 }
 
-/// The frame every row shares: text inset 16, 16 above and below, at least one line high.
+/// The frame every row shares: the list's text inset (16, 24 from sw600dp), 16 above and
+/// below, at least one line high. `trailing` replaces the inset at the end (a switch).
 private struct EhPreferenceRowFrame: ViewModifier {
-    var trailing: CGFloat = EhPreferenceMetrics.inset
+    var trailing: CGFloat? = nil
+    @Environment(\.ehWindowMetrics) private var windowMetrics
     func body(content: Content) -> some View {
         content
-            .padding(.leading, EhPreferenceMetrics.inset)
-            .padding(.trailing, trailing)
+            .padding(.leading, windowMetrics.toolbarContentInset)
+            .padding(.trailing, trailing ?? windowMetrics.toolbarContentInset)
             .padding(.vertical, EhPreferenceMetrics.verticalPadding)
             .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.oneLineHeight, alignment: .leading)
             .contentShape(Rectangle())
@@ -237,7 +252,7 @@ struct EhSeekBarPreference: View {
             Text(title)
                 .font(.system(size: 16))
                 .foregroundStyle(EhColor.textPrimary)
-                .padding(.horizontal, EhPreferenceMetrics.inset)
+                .ehPreferenceInset(.horizontal)
                 .padding(.top, EhPreferenceMetrics.verticalPadding)
                 .accessibilityHidden(true)
             // The bar's track starts 14 into the control, so it lies 32 in from both edges.

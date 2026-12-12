@@ -9,14 +9,6 @@ import SwiftUI
 import EhModels
 import EhDatabase
 
-/// Android `keyline_margin`: 16dp, 24dp at `values-sw600dp` (smallest width 600).
-enum GalleryKeyline {
-    static func margin(viewport: CGSize?) -> CGFloat {
-        guard let viewport else { return 16 }
-        return min(viewport.width, viewport.height) >= 600 ? 24 : 16
-    }
-}
-
 /// The rating word (GalleryDetailScene.getRatingText, strings `rating0`…`rating10`).
 enum GalleryRatingText {
     static func word(_ rating: Float) -> String {

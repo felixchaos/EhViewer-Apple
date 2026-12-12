@@ -58,13 +58,25 @@ struct LaunchTabTests {
         #expect(MainTabView.Tab.fromLaunchPage(5) == .history)
     }
 
-    @Test func chromeRespondsToAvailableWidthWithoutDependingOnSizeClass() {
-        let narrow = ResponsiveLayout(size: .init(width: 610, height: 780), horizontalSizeClass: .regular)
-        let expanded = ResponsiveLayout(size: .init(width: 820, height: 780), horizontalSizeClass: .regular)
-        let sameWidthCompact = ResponsiveLayout(size: .init(width: 820, height: 780), horizontalSizeClass: .compact)
-        #expect(!ResponsiveLayout.usesTabSidebar(width: narrow.width))
-        #expect(ResponsiveLayout.usesTabSidebar(width: expanded.width))
-        #expect(ResponsiveLayout.usesTabSidebar(width: sameWidthCompact.width))
+    /// Android's tablet keeps the phone's scenes; only resource qualifiers of the window change.
+    @Test func windowMetricsFollowAndroidResourceQualifiers() {
+        let phone = EhWindowMetrics(width: 393, height: 852)
+        let phoneLandscape = EhWindowMetrics(width: 852, height: 393)
+        let tabletPortrait = EhWindowMetrics(width: 834, height: 1194)
+        let tabletLandscape = EhWindowMetrics(width: 1194, height: 834)
+        let split = EhWindowMetrics(width: 507, height: 834)
+        let androidTablet = EhWindowMetrics(width: 1280, height: 800)
+        #expect([phone, phoneLandscape, tabletPortrait, tabletLandscape, split].map(\.toolbarHeight) == [56, 48, 64, 64, 56])
+        #expect([phone, tabletPortrait, tabletLandscape, split].map(\.gallerySearchBarMarginH) == [6, 20, 76, 6])
+        #expect([phone, tabletPortrait, tabletLandscape, split].map(\.galleryListMarginH) == [4, 20, 76, 4])
+        #expect([phone, tabletPortrait, split].map(\.keylineMargin) == [16, 24, 16])
+        #expect([phone, tabletPortrait, split].map(\.toolbarContentInsetWithNavigation) == [72, 80, 72])
+        #expect([phone, tabletPortrait, EhWindowMetrics(width: 320, height: 700)].map(\.navigationDrawerWidth) == [280, 320, 256])
+        #expect(abs(EhWindowMetrics(width: 411.4, height: 914.3).dialogWidth - 358.8) < 0.1)
+        #expect(androidTablet.dialogWidth == 548)
+        #expect(EhWindowMetrics(width: 800, height: 1280).dialogWidth == 548)
+        #expect([phone, phoneLandscape, androidTablet].map(\.maxToolbarActions) == [3, 5, 5])
+        #expect([phone, tabletLandscape].map(\.preferenceHeaderHeight) == [76, 100])
     }
 
     @Test func galleryGridUsesAndroidThumbnailThresholdsAndWindowInsets() {
@@ -76,7 +88,7 @@ struct LaunchTabTests {
         ]
         for (viewport, inset, counts) in cases {
             for (size, columns) in counts.enumerated() {
-                let grid = GalleryGridMetrics.android(paneWidth: viewport.width, viewport: viewport,
+                let grid = GalleryGridMetrics.android(paneWidth: viewport.width, window: EhWindowMetrics(size: viewport),
                                                       displayScale: 1, thumbnailSize: size)
                 #expect(grid.columns == columns)
                 #expect(grid.inset == inset)
@@ -86,7 +98,7 @@ struct LaunchTabTests {
         #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 873, targetPixels: 160) == 5)
         #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 0, targetPixels: 120) == 1)
         #expect(GalleryGridMetrics.thumbnailColumns(availablePixels: 11, targetPixels: 8) == 2)
-        let pane = GalleryGridMetrics.android(paneWidth: 660, viewport: .init(width: 1112, height: 834),
+        let pane = GalleryGridMetrics.android(paneWidth: 660, window: EhWindowMetrics(width: 1112, height: 834),
                                               displayScale: 2, thumbnailSize: 1)
         #expect(pane.inset == 76)
         #expect(pane.columns == 4)
@@ -95,11 +107,11 @@ struct LaunchTabTests {
     @Test func previewGridsUseDistinctAndroidThresholdsAndStrictCropBounds() {
         #expect(GalleryPreviewGridSurface.detailColumns(availablePixels: 534, targetPixels: 120) == 5)
         #expect(GalleryPreviewGridSurface.detailColumns(availablePixels: 873, targetPixels: 160) == 6)
-        #expect(GalleryPreviewGridSurface.full.columns(paneWidth: 538, shortSide: 420, scale: 1, thumbnailSize: 1) == 4)
-        #expect(GalleryPreviewGridSurface.full.columns(paneWidth: 877, shortSide: 700, scale: 1, thumbnailSize: 2) == 5)
-        #expect(GalleryPreviewGridSurface.detail.inset(shortSide: 599) == 16)
-        #expect(GalleryPreviewGridSurface.detail.inset(shortSide: 600) == 24)
-        #expect(GalleryPreviewGridSurface.full.inset(shortSide: 700) == 4)
+        #expect(GalleryPreviewGridSurface.full.columns(paneWidth: 538, window: EhWindowMetrics(width: 420, height: 420), scale: 1, thumbnailSize: 1) == 4)
+        #expect(GalleryPreviewGridSurface.full.columns(paneWidth: 877, window: EhWindowMetrics(width: 700, height: 700), scale: 1, thumbnailSize: 2) == 5)
+        #expect(GalleryPreviewGridSurface.detail.inset(window: EhWindowMetrics(width: 599, height: 599)) == 16)
+        #expect(GalleryPreviewGridSurface.detail.inset(window: EhWindowMetrics(width: 600, height: 600)) == 24)
+        #expect(GalleryPreviewGridSurface.full.inset(window: EhWindowMetrics(width: 700, height: 700)) == 4)
         #expect(GalleryPreviewGridSurface.usesCenterCrop(CGSize(width: 55, height: 100)))
         for width in [40, 50, 80, 120] {
             #expect(!GalleryPreviewGridSurface.usesCenterCrop(CGSize(width: width, height: 100)))
@@ -212,9 +224,9 @@ struct LaunchTabTests {
     }
 
     @Test func quickSearchDrawerFitsNarrowWindows() {
-        #expect(ResponsiveLayout.quickSearchDrawerWidth(in: 250) == 226)
-        #expect(ResponsiveLayout.quickSearchDrawerWidth(in: 390) == 280)
-        #expect(ResponsiveLayout.quickSearchDrawerWidth(in: 0) == 0)
+        #expect(EhWindowMetrics.rightDrawerWidth(in: 250) == 226)
+        #expect(EhWindowMetrics.rightDrawerWidth(in: 390) == 280)
+        #expect(EhWindowMetrics.rightDrawerWidth(in: 0) == 0)
     }
 }
 
@@ -234,9 +246,6 @@ private struct TabBarPreferenceFixture: View {
     var body: some View {
         GeometryReader { geometry in
             HStack {
-                if ResponsiveLayout.usesTabSidebar(width: geometry.size.width) {
-                    Color.clear.frame(width: ResponsiveLayout.tabSidebarWidth)
-                }
                 ZStack {
                     Color.blue
                         .ehHidesTabBar()
@@ -297,19 +306,19 @@ struct RetainedTabBarTests {
 struct GalleryWaterfallGeometryTests {
     @Test func downloadDetailDensityHonorsExactOldTabletAndCompactBoundaries() {
         let oldTablet = CGSize(width: 1112, height: 834)
-        #expect(GalleryDetailGridMetrics(paneWidth: 1112, viewport: oldTablet, scale: 2, detailSize: 0).columns == 2)
-        #expect(GalleryDetailGridMetrics(paneWidth: 1111, viewport: oldTablet, scale: 2, detailSize: 0).columns == 1)
-        #expect(GalleryDetailGridMetrics(paneWidth: 792, viewport: oldTablet, scale: 2, detailSize: 1).columns == 2)
-        #expect(GalleryDetailGridMetrics(paneWidth: 791, viewport: oldTablet, scale: 2, detailSize: 1).columns == 1)
+        #expect(GalleryDetailGridMetrics(paneWidth: 1112, window: EhWindowMetrics(size: oldTablet), scale: 2, detailSize: 0).columns == 2)
+        #expect(GalleryDetailGridMetrics(paneWidth: 1111, window: EhWindowMetrics(size: oldTablet), scale: 2, detailSize: 0).columns == 1)
+        #expect(GalleryDetailGridMetrics(paneWidth: 792, window: EhWindowMetrics(size: oldTablet), scale: 2, detailSize: 1).columns == 2)
+        #expect(GalleryDetailGridMetrics(paneWidth: 791, window: EhWindowMetrics(size: oldTablet), scale: 2, detailSize: 1).columns == 1)
     }
 
     @Test func historyDensityFloorsActualPaneAfterAndroidInsets() {
         let phone = CGSize(width: 852, height: 393)
-        #expect(GalleryDetailGridMetrics(paneWidth: 648, viewport: phone, scale: 3, detailSize: 1).columns == 2)
-        #expect(GalleryDetailGridMetrics(paneWidth: 647, viewport: phone, scale: 3, detailSize: 1).columns == 1)
-        #expect(GalleryDetailGridMetrics(paneWidth: 967, viewport: phone, scale: 3, detailSize: 0).columns == 1)
+        #expect(GalleryDetailGridMetrics(paneWidth: 648, window: EhWindowMetrics(size: phone), scale: 3, detailSize: 1).columns == 2)
+        #expect(GalleryDetailGridMetrics(paneWidth: 647, window: EhWindowMetrics(size: phone), scale: 3, detailSize: 1).columns == 1)
+        #expect(GalleryDetailGridMetrics(paneWidth: 967, window: EhWindowMetrics(size: phone), scale: 3, detailSize: 0).columns == 1)
         let tablet = CGSize(width: 1194, height: 834)
-        let metrics = GalleryDetailGridMetrics(paneWidth: 1018, viewport: tablet, scale: 2, detailSize: 1)
+        let metrics = GalleryDetailGridMetrics(paneWidth: 1018, window: EhWindowMetrics(size: tablet), scale: 2, detailSize: 1)
         #expect(metrics.inset == 76)
         #expect(metrics.columns == 2)
         #expect(metrics.spacing == 4)
@@ -317,16 +326,16 @@ struct GalleryWaterfallGeometryTests {
 
     @Test func browseListColumnsUseContentWidthNotDeviceIdentity() {
         let split = CGSize(width: 540, height: 834)
-        let splitMetrics = GalleryDetailGridMetrics(paneWidth: 540, viewport: split, scale: 2, detailSize: 1)
+        let splitMetrics = GalleryDetailGridMetrics(paneWidth: 540, window: EhWindowMetrics(size: split), scale: 2, detailSize: 1)
         #expect(splitMetrics.inset == 4)
         #expect(splitMetrics.columns == 1)
 
         let landscape = CGSize(width: 1000, height: 430)
         for (usableWidth, short, long) in [(639, 1, 1), (640, 2, 1), (959, 2, 1), (960, 3, 2)] {
             let paneWidth = CGFloat(usableWidth + 8)
-            #expect(GalleryDetailGridMetrics(paneWidth: paneWidth, viewport: landscape,
+            #expect(GalleryDetailGridMetrics(paneWidth: paneWidth, window: EhWindowMetrics(size: landscape),
                                             scale: 3, detailSize: 1).columns == short)
-            #expect(GalleryDetailGridMetrics(paneWidth: paneWidth, viewport: landscape,
+            #expect(GalleryDetailGridMetrics(paneWidth: paneWidth, window: EhWindowMetrics(size: landscape),
                                             scale: 3, detailSize: 0).columns == long)
         }
     }
