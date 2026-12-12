@@ -1378,6 +1378,12 @@ enum EhOfflineUIFixture {
                           token: "fixture", title: downloadGroupMoveFixture ? "Batch move second fixture" : "Sort Fixture Apple",
                           category: .misc, rating: 4, pages: 2)
             : GalleryInfo(gid: 900010000011, token: "fixture", title: "Synthetic preserved download", pages: 2)
+        // An earlier test on this simulator may have removed the download from the list and
+        // kept its folder (Android's default). The manager rightly never re-registers such a
+        // folder, so the fixture clears it first instead of depending on which tests ran before.
+        for gallery in [completed, paused] where await manager.localGalleryDirectory(gid: gallery.gid) == nil {
+            try? FileManager.default.removeItem(at: manager.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle))
+        }
         for page in 0..<completed.pages {
             let color: UIColor = mixedPageLayout
                 ? [.systemRed, .systemBlue, .systemGreen, .systemPurple, .systemOrange][page]
