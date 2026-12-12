@@ -639,7 +639,7 @@ private struct DownloadsRemoveDialog: View {
                     .foregroundStyle(EhColor.textSecondary)
                 Button { removesFiles.toggle() } label: {
                     HStack(spacing: 12) {
-                        EhCheckMark(isOn: removesFiles)
+                        EhCheckBox(checked: removesFiles)
                         Text("删除图片文件")
                             .font(.system(size: EhDialogMetrics.messageSize))
                             .foregroundStyle(EhColor.textPrimary)

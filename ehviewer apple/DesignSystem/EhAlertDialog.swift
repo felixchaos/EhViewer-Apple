@@ -214,7 +214,7 @@ struct EhListDialog: View {
     private func checkBoxRow(_ box: EhListDialogCheckBox) -> some View {
         Button { box.isOn.toggle() } label: {
             HStack(spacing: 12) {
-                EhCheckMark(isOn: box.isOn)
+                EhCheckBox(checked: box.isOn)
                 Text(box.title)
                     .font(.system(size: 14))
                     .foregroundStyle(EhColor.textPrimary)
@@ -341,26 +341,6 @@ struct EhRadioMark: View {
             }
         }
         .frame(width: 20, height: 20)
-        .accessibilityHidden(true)
-    }
-}
-
-/// An AppCompat CheckBox: a 2dp-rounded box, `colorControlActivated` with a white tick when on.
-struct EhCheckMark: View {
-    let isOn: Bool
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 2)
-                .strokeBorder(isOn ? EhColor.accent : EhColor.textSecondary, lineWidth: 2)
-            if isOn {
-                RoundedRectangle(cornerRadius: 2).fill(EhColor.accent)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(EhColor.windowBackground)
-            }
-        }
-        .frame(width: 18, height: 18)
         .accessibilityHidden(true)
     }
 }
