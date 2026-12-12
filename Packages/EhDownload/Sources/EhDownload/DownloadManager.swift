@@ -826,6 +826,19 @@ public actor DownloadManager {
         downloadQueue
     }
 
+    /// EhDB.moveDownloadInfo: the rows of `arrangement` take the times they already hold
+    /// in their new order. The queue (download order) does not move.
+    public func reorderDownloads(_ arrangement: [Int64]) throws {
+        let current = Dictionary(downloadQueue.map { ($0.gallery.gid, $0.createdAt) },
+                                 uniquingKeysWith: { first, _ in first })
+        let times = DownloadTimeOrder.times(for: arrangement, current: current)
+        guard times.contains(where: { current[$0.key] != $0.value }) else { return }
+        try database.updateDownloadDates(times)
+        for index in downloadQueue.indices {
+            if let time = times[downloadQueue[index].gallery.gid] { downloadQueue[index].createdAt = time }
+        }
+    }
+
     /// 获取任务状态
     public func getTaskState(gid: Int64) -> Int {
         return downloadQueue.first(where: { $0.gallery.gid == gid })?.state ?? Self.stateInvalid
@@ -1430,7 +1443,8 @@ public struct DownloadTask: Sendable {
     /// must not inherit an open confirmation. No persisted schema change.
     public let recordIdentity = UUID()
     public let gallery: GalleryInfo
-    public let createdAt: Date
+    /// DownloadInfo.time: the default list order, rewritten by a cover drag.
+    public internal(set) var createdAt: Date
     public let quality: DownloadQuality?
     public var label: String?
     public var state: Int

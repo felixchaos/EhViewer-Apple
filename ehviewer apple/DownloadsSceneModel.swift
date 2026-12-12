@@ -50,11 +50,22 @@ final class DownloadsSceneModel {
         let gids: Set<Int64>
     }
 
+    /// A drag in progress: the page it started on and the rows' live order.
     private struct CoverDrag {
         let source: Int64
         let scope: Scope
         let pageIndex: Int
-        let visibleRecords: [UUID]
+        let original: [Int64]
+    }
+
+    enum CoverDragPhase { case began, changed, ended, cancelled }
+
+    /// The floating card: where the finger holds it.
+    struct CoverDragLift: Equatable {
+        let gid: Int64
+        let size: CGSize
+        /// The finger's offset from the card's top-left corner.
+        let grab: CGSize
     }
 
     /// What the page index belongs to; a change starts again from the first page.
@@ -96,12 +107,14 @@ final class DownloadsSceneModel {
 
     /// The drag FAB (DownloadAdapter.DRAG_ENABLE, persisted like Settings.setDragDownloadGallery).
     private(set) var dragEnabled: Bool
-    private var manualOrderData: Data
-    private(set) var coverDragScopeID = UUID()
-    private(set) var coverDragTarget: Int64?
+    /// The page's rows while a cover is dragged (the RecyclerView moves them live).
+    private(set) var coverDragOrder: [Int64]?
+    private(set) var coverDragLift: CoverDragLift?
+    /// Read only by the floating card, so the page does not redraw with every move.
+    private(set) var coverDragLocation = CGPoint.zero
     @ObservationIgnored private var activeCoverDrag: CoverDrag?
-    @ObservationIgnored var coverDropFrames: [Int64: CGRect] = [:]
-    @ObservationIgnored var coverDropViewport = CGRect.zero
+    /// Card frames in `.global`, while drag is on.
+    @ObservationIgnored var coverFrames: [Int64: CGRect] = [:]
 
     /// Measured only while the list sorts by file size.
     private var storage = DownloadStorageSnapshot()
@@ -126,8 +139,7 @@ final class DownloadsSceneModel {
         self.notification = notification
         self.persistsPreferences = persistsPreferences
         let defaults = UserDefaults.standard
-        dragEnabled = defaults.bool(forKey: DownloadManualDisplayOrder.enabledKey)
-        manualOrderData = defaults.data(forKey: DownloadManualDisplayOrder.storageKey) ?? Data()
+        dragEnabled = defaults.bool(forKey: DownloadCoverDrag.enabledKey)
         importedArchives = DownloadsImportedArchives.load(from: defaults)
         label = DownloadLabelCatalog.shared.recentLabel
     }
@@ -136,6 +148,7 @@ final class DownloadsSceneModel {
 
     func observeQueue() async {
         let manager = AppDownloadRuntime.manager
+        await DownloadCoverDrag.migrateLegacyOrder(manager)
         let changes = await manager.observeQueueChanges()
         var isInitial = true
         for await _ in changes {
@@ -212,12 +225,9 @@ final class DownloadsSceneModel {
         return tasks
     }
 
+    /// 默认: newest first by the download's time (EhDB.getAllDownloadInfo).
     private var tasksInDisplayOrder: [DownloadTask] {
-        let tasks = availableTasks
-        guard !manualOrderData.isEmpty else { return tasks }
-        let byID = Dictionary(tasks.map { ($0.gallery.gid, $0) }, uniquingKeysWith: { first, _ in first })
-        return DownloadManualDisplayOrder(data: manualOrderData)
-            .applying(to: tasks.map(\.gallery.gid)).compactMap { byID[$0] }
+        DownloadTimeOrder.newestFirst(availableTasks)
     }
 
     // MARK: - Listing
@@ -581,7 +591,7 @@ final class DownloadsSceneModel {
 
     func toggleDrag() {
         dragEnabled.toggle()
-        UserDefaults.standard.set(dragEnabled, forKey: DownloadManualDisplayOrder.enabledKey)
+        UserDefaults.standard.set(dragEnabled, forKey: DownloadCoverDrag.enabledKey)
         if !dragEnabled { invalidateCoverDrag() }
     }
 
@@ -675,8 +685,15 @@ final class DownloadsSceneModel {
         case .success(let picked):
             url = picked
         }
-        isImporting = true
         EhToast.info(kind == .archive ? "正在处理压缩包…" : "正在导入相册…")
+        // DownloadAlbumImporter.isAlreadyImported: a download still holds this folder as its
+        // source. DownloadArchiveImporter's check looks up a new timestamp gid, so an archive
+        // always imports again.
+        if kind == .album, Self.holdsImportSource(url, gids: Set(tasks.map(\.gallery.gid)), in: .standard) {
+            EhToast.info("相册已导入")
+            return
+        }
+        isImporting = true
         Task {
             defer { isImporting = false }
             do {
@@ -713,6 +730,10 @@ final class DownloadsSceneModel {
         }
     }
 
+    nonisolated static func holdsImportSource(_ url: URL, gids: Set<Int64>, in defaults: UserDefaults) -> Bool {
+        DownloadsImportSources.gids(for: url, in: defaults).contains { gids.contains($0) }
+    }
+
     /// imported_archive_info_message, then "\n\n" and the item's archiveUri: where it came from.
     func importInfoMessage(for gallery: GalleryInfo) -> String {
         let source = DownloadsImportSources.source(for: gallery.gid, in: .standard) ?? gallery.bestTitle
@@ -731,54 +752,85 @@ final class DownloadsSceneModel {
 
     // MARK: - Cover drag reorder (DownloadAdapter.onMoveItem)
 
-    /// Covers drag only in the unsorted list outside selection.
+    /// onCheckCanStartDrag: the thumb drags while the drag FAB is on. Only the default list,
+    /// where the rows are in time order, shows what the drop wrote.
     var canReorderCovers: Bool {
-        dragEnabled && !isSelecting && listOrder.key == .queue
+        dragEnabled && listOrder.key == .queue
     }
 
-    func coverDragChanged(gid: Int64, point: CGPoint, scopeID: UUID) {
-        guard scopeID == coverDragScopeID, canReorderCovers else { return }
-        if activeCoverDrag?.source != gid {
-            let page = listing
-            guard page.visible.contains(where: { $0.gallery.gid == gid }) else { return }
-            activeCoverDrag = CoverDrag(source: gid, scope: scope, pageIndex: page.page.index,
-                                        visibleRecords: page.visible.map(\.recordIdentity))
+    /// The page with a dragged cover's rows in their live order.
+    func arranged(_ visible: [DownloadTask]) -> [DownloadTask] {
+        guard let order = coverDragOrder, order.count == visible.count else { return visible }
+        let byID = Dictionary(visible.map { ($0.gallery.gid, $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = order.compactMap { byID[$0] }
+        return rows.count == visible.count ? rows : visible
+    }
+
+    /// One pan drives one drag: only its start names the card, since the lazy grid may hand
+    /// the recognizer's anchor to another card while the rows move.
+    func coverDrag(_ phase: CoverDragPhase, gid: Int64, location: CGPoint) {
+        switch phase {
+        case .began: beginCoverDrag(gid: gid, location: location)
+        case .changed: moveCoverDrag(location: location)
+        case .ended: finishCoverDrag()
+        case .cancelled: cancelCoverDrag()
         }
-        let target = coverDropTarget(at: point)
-        if coverDragTarget != target { coverDragTarget = target }
     }
 
-    /// Moves within the page only; rows other filters hide keep their places in the library.
-    func finishCoverDrag(gid: Int64, point: CGPoint?, scopeID: UUID) {
-        guard scopeID == coverDragScopeID else { return }
-        let drag = activeCoverDrag
-        cancelCoverDrag()
-        guard canReorderCovers, let drag, drag.source == gid, let point,
-              let target = coverDropTarget(at: point) else { return }
+    private func beginCoverDrag(gid: Int64, location: CGPoint) {
+        guard canReorderCovers, activeCoverDrag == nil, let frame = coverFrames[gid] else { return }
         let page = listing
-        guard scope == drag.scope, page.page.index == drag.pageIndex,
-              page.visible.map(\.recordIdentity) == drag.visibleRecords,
-              let updated = DownloadManualDisplayOrder.moving(
-                drag.source, onto: target, in: tasksInDisplayOrder.map(\.gallery.gid),
-                visible: page.visible.map(\.gallery.gid)
-              ) else { return }
-        manualOrderData = updated
-        UserDefaults.standard.set(updated, forKey: DownloadManualDisplayOrder.storageKey)
+        let ids = page.visible.map(\.gallery.gid)
+        guard ids.contains(gid) else { return }
+        activeCoverDrag = CoverDrag(source: gid, scope: scope, pageIndex: page.page.index, original: ids)
+        coverDragOrder = ids
+        coverDragLocation = location
+        coverDragLift = CoverDragLift(gid: gid, size: frame.size,
+                                      grab: CGSize(width: location.x - frame.minX, height: location.y - frame.minY))
+    }
+
+    /// The rows make room under the finger as it passes over them.
+    private func moveCoverDrag(location: CGPoint) {
+        guard let gid = activeCoverDrag?.source, var order = coverDragOrder else { return }
+        coverDragLocation = location
+        guard let target = coverFrames.first(where: { $0.key != gid && $0.value.contains(location) })?.key,
+              let from = order.firstIndex(of: gid), let to = order.firstIndex(of: target) else { return }
+        order.remove(at: from)
+        order.insert(gid, at: to)
+        coverDragOrder = order
+    }
+
+    /// onMoveItem at the drop: the times of the rows between the start and the drop.
+    private func finishCoverDrag() {
+        guard let drag = activeCoverDrag, let order = coverDragOrder else { return }
+        let gid = drag.source
+        activeCoverDrag = nil
+        coverDragLift = nil
+        let page = listing
+        guard canReorderCovers, scope == drag.scope, page.page.index == drag.pageIndex,
+              page.visible.map(\.gallery.gid) == drag.original,
+              let target = order.firstIndex(of: gid).map({ drag.original[$0] }),
+              let arrangement = DownloadTimeOrder.moved(gid, to: target, in: drag.original) else {
+            coverDragOrder = nil
+            return
+        }
+        // The live order stays until the queue reports the new times.
+        let manager = AppDownloadRuntime.manager
+        Task {
+            try? await manager.reorderDownloads(arrangement)
+            tasks = await manager.getAllTasks()
+            if activeCoverDrag == nil { coverDragOrder = nil }
+        }
     }
 
     func invalidateCoverDrag() {
-        coverDragScopeID = UUID()
         cancelCoverDrag()
     }
 
     private func cancelCoverDrag() {
         activeCoverDrag = nil
-        if coverDragTarget != nil { coverDragTarget = nil }
-    }
-
-    private func coverDropTarget(at point: CGPoint) -> Int64? {
-        guard coverDropViewport.contains(point) else { return nil }
-        return coverDropFrames.first { $0.value.contains(point) }?.key
+        coverDragLift = nil
+        coverDragOrder = nil
     }
 }
 
@@ -794,6 +846,12 @@ enum DownloadsImportSources {
 
     static func source(for gid: Int64, in defaults: UserDefaults) -> String? {
         (defaults.dictionary(forKey: key) as? [String: String])?[String(gid)]
+    }
+
+    static func gids(for url: URL, in defaults: UserDefaults) -> [Int64] {
+        let path = url.path(percentEncoded: false)
+        return (defaults.dictionary(forKey: key) as? [String: String] ?? [:])
+            .compactMap { $0.value == path ? Int64($0.key) : nil }
     }
 }
 

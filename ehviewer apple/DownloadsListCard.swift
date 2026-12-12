@@ -20,18 +20,16 @@ struct DownloadsListCard: View {
     var readProgress: String?
     var isSelecting = false
     var isSelected = false
-    var isDropTarget = false
-    /// The cover opens detail and, while drag is on, also starts a reorder drag.
+    /// The cover opens detail.
     let coverAction: EhGalleryRow.CoverAction
+    /// While drag is on, a move that starts on the thumb drags the card
+    /// (DownloadAdapter.onCheckCanStartDrag), in selection too.
+    var onCoverDrag: ((DownloadsSceneModel.CoverDragPhase, CGPoint) -> Void)?
     let onRead: () -> Void
     let onStart: () -> Void
     let onStop: () -> Void
     let onLongPress: () -> Void
     let onToggle: () -> Void
-
-    /// A reorder drag holds the cover from the long press until the touch ends. The cover
-    /// follows the finger, so the touch ends inside the button: that is not a tap.
-    @State private var isReordering = false
 
     private var gallery: GalleryInfo { task.gallery }
     private var gid: Int64 { gallery.gid }
@@ -59,12 +57,6 @@ struct DownloadsListCard: View {
                 })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay {
-            if isDropTarget {
-                RoundedRectangle(cornerRadius: 2).strokeBorder(EhColor.accent, lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
-        }
         // MyEasyRecyclerView's checked item is the activated card.
         .ehReactiveCard(activated: isSelected)
         .accessibilityElement(children: .contain)
@@ -87,36 +79,22 @@ struct DownloadsListCard: View {
                 image.contentShape(Rectangle()).onTapGesture {}
                     .accessibilityHidden(true)
             } else {
-                let button = Button {
-                    if !isReordering { coverAction.perform() }
-                } label: { image.contentShape(Rectangle()) }
+                // A drag cancels the button's touch, so a drop is not a tap.
+                Button(action: coverAction.perform) { image.contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .accessibilityLabel(coverAction.title)
                     .accessibilityIdentifier(coverAction.identifier)
-                if let drag = coverAction.reorderDrag {
-                    // onCheckCanStartDrag: a drag starts on the thumb.
-                    button.simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.35, maximumDistance: 12)
-                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(drag.space)))
-                            .onChanged { value in
-                                guard case .second(true, let movement) = value else { return }
-                                isReordering = true
-                                if let movement { drag.changed(movement.location) }
-                            }
-                            .onEnded { value in
-                                if case .second(true, let movement?) = value { drag.ended(movement.location) }
-                                else { drag.ended(nil) }
-                                // The button's tap is delivered with the same touch-up.
-                                DispatchQueue.main.async { isReordering = false }
-                            }
-                    )
-                    .id(drag.identity)
-                } else {
-                    button
-                }
             }
         }
         .frame(width: thumbSize.width, height: thumbSize.height)
+        .background {
+            if let onCoverDrag {
+                EhScrollCellPan(start: .anyMove) { phase, value in
+                    onCoverDrag(phase.coverDragPhase, value.location)
+                }
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     // MARK: - Text and state
@@ -287,6 +265,16 @@ private struct DownloadsProgressBar: View {
         .accessibilityElement()
         .accessibilityLabel("下载进度")
         .accessibilityValue(fraction.map { "\(Int($0 * 100))%" } ?? "")
+    }
+}
+private extension EhScrollCellPan.Phase {
+    var coverDragPhase: DownloadsSceneModel.CoverDragPhase {
+        switch self {
+        case .began: .began
+        case .changed: .changed
+        case .ended: .ended
+        case .cancelled: .cancelled
+        }
     }
 }
 #endif

@@ -170,9 +170,24 @@ extension XCUIApplication {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + text)
     }
 
+    /// The 搜索画廊 SearchBar's resting title: the applied key, else 输入关键字.
+    @MainActor func downloadSearchTitle(in dialog: XCUIElement) -> XCUIElement {
+        dialog.buttons["downloads-search-title"].firstMatch
+    }
+
+    /// Taps the 搜索画廊 SearchBar's title, which turns it into the text field.
+    @MainActor func editDownloadSearch(_ dialog: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let title = downloadSearchTitle(in: dialog)
+        XCTAssertTrue(title.waitForExistence(timeout: 3), debugDescription, file: file, line: line)
+        title.tap()
+        XCTAssertTrue(dialog.textFields["downloads-search-field"].firstMatch.waitForExistence(timeout: 3),
+                      debugDescription, file: file, line: line)
+    }
+
     /// Applies `query` with the dialog's 确定.
     @MainActor func searchDownloads(_ query: String, file: StaticString = #filePath, line: UInt = #line) {
         let dialog = openDownloadSearch(file: file, line: line)
+        editDownloadSearch(dialog, file: file, line: line)
         replaceDownloadDialogText(query, in: dialog, file: file, line: line)
         dialog.buttons["确定"].firstMatch.tap()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5), debugDescription, file: file, line: line)

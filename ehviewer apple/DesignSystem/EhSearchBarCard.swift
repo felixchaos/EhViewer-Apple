@@ -44,6 +44,9 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     /// gallery list; Favorites uses the magnifier.
     var restingAction = RestingAction(symbol: "plus", label: "搜索选项", identifier: "search-bar-action")
     var navigationDisabled = false
+    /// SearchBar.setLeftDrawable: a fixed left icon that does nothing (the downloads search
+    /// dialog's big_download) in place of navigation and the exit arrow.
+    var leadingDrawable: String? = nil
     var titleIdentifier = "search-bar-title"
     let onTitleTap: () -> Void
     let onRestingAction: () -> Void
@@ -100,7 +103,11 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
 
     @ViewBuilder
     private var leading: some View {
-        if isEditing {
+        if let leadingDrawable {
+            EhDrawableIcon(leadingDrawable, size: 24)
+                .frame(width: 48, height: 48)
+                .accessibilityHidden(true)
+        } else if isEditing {
             iconButton(EhDrawableIcon("v_arrow_left_dark_x24"), label: "退出搜索", identifier: "search-bar-exit",
                        action: onExitEditing)
         } else {
@@ -139,6 +146,17 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The SearchBar hint's ImageSpan: v_magnify_x24 at 1.25 × the 16sp edit text, ahead of
+/// the hint text while the field is empty (GalleryListScene.setSearchBarHint,
+/// FavoritesScene's hint).
+struct EhSearchHintMagnifier: View {
+    var body: some View {
+        EhDrawableIcon("v_magnify_x24", size: 19)
+            .foregroundStyle(EhColor.textTertiary)
+            .accessibilityHidden(true)
     }
 }
 

@@ -4,7 +4,7 @@ import UIKit
 import XCTest
 
 final class FavoritesOfflineUITests: XCTestCase {
-    @MainActor private func launch(cloud: String, importID: String? = nil, nativePicker: Bool = false, launchPage: Int? = nil, localReader: Bool = false, historyTag: Bool = false, clearFinished: Bool = false, downloadSort: Bool = false, workspaces: Bool = false, reimportResume: Bool = false, archiveSharing: Bool = false, archiveDelay: Bool = false) -> XCUIApplication {
+    @MainActor private func launch(cloud: String, importID: String? = nil, nativePicker: Bool = false, launchPage: Int? = nil, localReader: Bool = false, historyTag: Bool = false, clearFinished: Bool = false, downloadSort: Bool = false, workspaces: Bool = false, reimportResume: Bool = false, archiveSharing: Bool = false, archiveDelay: Bool = false, favOrder: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
@@ -20,6 +20,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         if workspaces { app.launchEnvironment["EH_FIXTURE_WORKSPACES"] = "1" }
         if archiveSharing { app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SHARE_ID"] = UUID().uuidString }
         if archiveDelay { app.launchEnvironment["EH_FIXTURE_ARCHIVE_DELAY"] = "1" }
+        if let favOrder { app.launchEnvironment["EH_FIXTURE_FAV_ORDER"] = favOrder }
         app.launch()
         return app
     }
@@ -566,6 +567,22 @@ final class FavoritesOfflineUITests: XCTestCase {
             second.tap()
             XCTAssertTrue(a.waitForExistence(timeout: 6))
         }
+        // onCheckCanStartDrag: a move from the thumb drags at once, without a long press.
+        func drag(_ start: XCUICoordinate, to end: XCUICoordinate) {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        func thumb(_ gid: Int64) -> XCUICoordinate {
+            app.topScene.descendants(matching: .any)["download-card-\(gid)"].firstMatch
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        }
+        func center(_ element: XCUIElement) -> XCUICoordinate {
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+        func waitUntil(_ message: String, _ condition: @escaping () -> Bool) {
+            let predicate = NSPredicate { _, _ in condition() }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)],
+                                         timeout: 7), .completed, message)
+        }
         XCTAssertTrue(indicator.waitForExistence(timeout: 14))
         app.pickDownloadsMenu("downloads-sort-filter", [("downloads-filter-status", "根据状态过滤"), ("", "已下载")])
         chooseSecondPage()
@@ -576,39 +593,37 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(dragToggle.label, "开启拖拽")
         dragToggle.tap()
         XCTAssertEqual(dragToggle.label, "关闭拖拽")
-        // Covers only drag outside selection.
         app.setDownloadSelection(false)
         XCTAssertTrue(cover.waitForExistence(timeout: 5))
-        XCTAssertTrue(cover.isHittable)
-        cover.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.62, thenDragTo: app.sceneTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
-            withVelocity: .slow, thenHoldForDuration: 0.2
-        )
-        XCTAssertLessThan(a.frame.minX, b.frame.minX, "Dropping outside the list must not reorder.")
-        cover.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.62, thenDragTo: b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
-            withVelocity: .slow, thenHoldForDuration: 0.4
-        )
-        let swapped = NSPredicate { _, _ in a.exists && b.exists && b.frame.minX < a.frame.minX }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: swapped, object: nil)],
-                                     timeout: 7), .completed, app.debugDescription)
+        drag(center(cover), to: center(app.sceneTitle))
+        XCTAssertLessThan(a.frame.minX, b.frame.minX, "Leaving the list without passing a card moves nothing.")
+        drag(center(cover), to: center(b))
+        waitUntil(app.debugDescription) { a.exists && b.exists && b.frame.minX < a.frame.minX }
         XCTAssertFalse(hidden.exists)
         XCTAssertTrue(waitForPage(indicator, "第 2 / 11 页", timeout: 5))
         XCTAssertFalse(app.readerProgress.exists)
-        XCTAssertFalse(app.buttons["gallery-detail-read"].exists)
+        XCTAssertFalse(app.buttons["gallery-detail-read"].exists, "A drop is not a thumb tap.")
         XCTAssertFalse(app.isSelectingDownloads, "A cover drag does not start selection.")
 
         app.terminate()
         app.launchEnvironment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] = "1"
         app.launch()
-        // The status filter is not kept (DownloadsScene keeps it per visit); the order and the toggle are.
+        // The status filter is not kept; the times are: 53 took 51's, 51 took 53's and 52,
+        // hidden by the filter, kept its own (EhDB.moveDownloadInfo).
         chooseSecondPage()
         XCTAssertTrue(hidden.isHittable)
-        XCTAssertLessThan(b.frame.minX, hidden.frame.minX)
-        XCTAssertEqual(b.frame.minY, hidden.frame.minY, accuracy: 3)
+        let order = "51 \(a.frame) 52 \(hidden.frame) 53 \(b.frame)"
+        XCTAssertLessThan(b.frame.minX, hidden.frame.minX, order)
+        XCTAssertEqual(b.frame.minY, hidden.frame.minY, accuracy: 3, order)
+        XCTAssertTrue(a.frame.minX > hidden.frame.minX || a.frame.minY > hidden.frame.minY + 3, order)
         XCTAssertEqual(app.buttons["download-card-action-900030000052"].firstMatch.label, "停止")
+        // The switch is kept, and the thumb drags in selection too without checking the card.
         app.setDownloadSelection(true)
         XCTAssertEqual(dragToggle.label, "关闭拖拽")
+        drag(thumb(900030000053), to: center(hidden))
+        waitUntil(app.debugDescription) { hidden.frame.minX < b.frame.minX }
+        XCTAssertTrue(app.isSelectingDownloads)
+        XCTAssertFalse(app.downloadCard(titled: "Pagination fixture 53").isSelected)
         app.setDownloadSelection(false)
     }
 
@@ -913,7 +928,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(wrongNamespace.exists, "Changing the label keeps the search.")
         // The dialog holds the applied search; 确定 applies it again.
         let dialog = app.openDownloadSearch()
-        XCTAssertEqual(dialog.textFields.firstMatch.value as? String, query)
+        XCTAssertEqual(app.downloadSearchTitle(in: dialog).label, query)
         dialog.buttons["确定"].firstMatch.tap()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
         XCTAssertFalse(wrongNamespace.exists)
@@ -1044,6 +1059,100 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(member.waitForExistence(timeout: 7), app.debugDescription)
     }
 
+    /// 下载标签 rows drag only from the handle (onCheckCanStartDrag), and the order follows
+    /// the drop.
+    @MainActor func testDownloadLabelsDragOnlyFromTheHandle() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_LABEL_RENAME"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        XCTAssertTrue(app.downloadsGrid.staticTexts["Crown Match"].firstMatch.waitForExistence(timeout: 8))
+        app.openDownloadLabelSettings()
+        let names = ["Other Fixture Label", "Reserved Fixture Label"]
+        let rows = names.map { app.downloadLabelSetting("manage-download-label-\($0)") }
+        XCTAssertTrue(rows.allSatisfy(\.isHittable), app.debugDescription)
+        let (upper, lower) = rows[0].frame.minY < rows[1].frame.minY ? (0, 1) : (1, 0)
+        func center(_ element: XCUIElement) -> XCUICoordinate {
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+        // The name is the rename button, not a drag start.
+        center(rows[upper]).press(forDuration: 0.6, thenDragTo: center(rows[lower]),
+                                  withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(app.downloadLabelDialog.exists)
+        XCTAssertLessThan(rows[upper].frame.minY, rows[lower].frame.minY, "A drag on the name moves nothing.")
+        let handle = app.topScene.descendants(matching: .any)["manage-download-label-handle-\(names[upper])"].firstMatch
+        XCTAssertTrue(handle.exists, app.debugDescription)
+        center(handle).press(forDuration: 0.05, thenDragTo: center(rows[lower]),
+                             withVelocity: .slow, thenHoldForDuration: 0.3)
+        let moved = NSPredicate { _, _ in rows[lower].frame.minY < rows[upper].frame.minY }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moved, object: nil)], timeout: 5),
+                       .completed, app.debugDescription)
+        // DownloadManager.moveLabel: the drawer lists the labels in the new order.
+        app.popScene()
+        app.openDownloadLabels()
+        let drawer = names.map { app.buttons["downloads-label-\($0)"].firstMatch }
+        XCTAssertTrue(drawer[lower].waitForExistence(timeout: 5))
+        XCTAssertLessThan(drawer[lower].frame.minY, drawer[upper].frame.minY)
+        app.closeDownloadLabels()
+    }
+
+    /// NewLabelDialogHelper takes the text as typed: only an empty text, exactly 默认 and a
+    /// name in use are refused; 全部 and surrounding spaces are kept.
+    @MainActor func testDownloadLabelNamesFollowAndroidRules() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LOCAL_READER"] = "1"
+        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_SEARCH"] = UUID().uuidString
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
+        app.launch()
+        XCTAssertTrue(app.downloadsGrid.staticTexts["Crown Match"].firstMatch.waitForExistence(timeout: 8))
+        app.openDownloadLabelSettings()
+        let dialog = app.downloadLabelDialog
+        func delete(_ name: String) {
+            let button = app.downloadLabelSetting("manage-download-label-delete-\(name)")
+            guard button.exists else { return }
+            button.tap()
+            let ok = app.descendants(matching: .any)["download-label-delete-ok"].firstMatch
+            XCTAssertTrue(ok.waitForExistence(timeout: 4), app.debugDescription)
+            ok.tap()
+            XCTAssertTrue(app.topScene.buttons["manage-download-label-\(name)"].waitForNonExistence(timeout: 5))
+        }
+        func add(_ name: String) {
+            app.topScene.buttons["download-label-manager-add"].firstMatch.tap()
+            XCTAssertTrue(dialog.waitForExistence(timeout: 5), app.debugDescription)
+            app.replaceDownloadDialogText(name, in: dialog)
+            dialog.buttons["download-label-dialog-ok"].firstMatch.tap()
+        }
+        let padded = "  Padded \(UUID().uuidString.prefix(4)) "
+        delete("全部")
+
+        add("")
+        XCTAssertTrue(dialog.staticTexts["标签文本为空"].waitForExistence(timeout: 4), app.debugDescription)
+        app.replaceDownloadDialogText("默认", in: dialog)
+        dialog.buttons["download-label-dialog-ok"].firstMatch.tap()
+        XCTAssertTrue(dialog.staticTexts["“默认”是无效标签"].waitForExistence(timeout: 4), app.debugDescription)
+        app.replaceDownloadDialogText("Other Fixture Label", in: dialog)
+        dialog.buttons["download-label-dialog-ok"].firstMatch.tap()
+        XCTAssertTrue(dialog.staticTexts["标签已存在"].waitForExistence(timeout: 4), app.debugDescription)
+        app.replaceDownloadDialogText("全部", in: dialog)
+        dialog.buttons["download-label-dialog-ok"].firstMatch.tap()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.downloadLabelSetting("manage-download-label-全部").exists, app.debugDescription)
+
+        add(padded)
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.downloadLabelSetting("manage-download-label-\(padded)").exists, app.debugDescription)
+        delete(padded)
+        delete("全部")
+    }
+
     /// Renaming the shown label refuses a name in use (标签已存在), and the page follows
     /// a rename it accepts.
     @MainActor func testDownloadLabelRenameRejectsDuplicateAndKeepsSelectedLabel() {
@@ -1141,10 +1250,17 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertFalse(grid.staticTexts["Crown Missing Language"].exists)
         XCTAssertEqual(app.sceneTitle.label, labelTitle)
 
+        // download_search_dialog: a SearchBar titled with the applied key; its title opens the
+        // field on the kept text.
         let reopened = app.openDownloadSearch()
+        XCTAssertTrue(reopened.staticTexts["搜索画廊"].exists)
+        XCTAssertEqual(app.downloadSearchTitle(in: reopened).label, "character:ICE crown  language:english")
+        XCTAssertFalse(reopened.textFields.firstMatch.exists)
+        app.editDownloadSearch(reopened)
         XCTAssertEqual(reopened.textFields.firstMatch.value as? String, "character:ICE crown  language:english")
         app.replaceDownloadDialogText("JoinedExact Title", in: reopened)
-        reopened.buttons["确定"].firstMatch.tap()
+        // The right icon applies like 确定.
+        reopened.buttons["downloads-search-magnify"].firstMatch.tap()
         let title = grid.staticTexts.matching(NSPredicate(format: "label IN %@", ["Joined", "Exact Title"])).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 6))
         XCTAssertFalse(match.exists)
@@ -1154,6 +1270,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertEqual(app.sceneTitle.label, labelTitle)
 
         let draft = app.openDownloadSearch()
+        app.editDownloadSearch(draft)
         app.replaceDownloadDialogText("Crown Match", in: draft)
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(draft.waitForExistence(timeout: 5))
@@ -1775,6 +1892,57 @@ final class FavoritesOfflineUITests: XCTestCase {
         field.typeText(XCUIKeyboardKey.delete.rawValue + "1")
         go.tap()
         XCTAssertTrue(dialog.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// FavoriteListSortDialog: 排序 opens once a page reports its order, checks it, and a
+    /// choice reloads with the other order. The date jump opens on its last choice
+    /// (FavoritesScene keeps jumpSelectorDialog).
+    @MainActor func testFavoritesSortDialogAndDateJumpRememberTheChoice() {
+        let app = launch(cloud: "one", launchPage: 3, favOrder: "f")
+        chooseCategory(-1, in: app)
+        XCTAssertTrue(favoriteCard(900010000002, in: app).waitForExistence(timeout: 8), app.debugDescription)
+        func fab(_ id: String) -> XCUIElement {
+            app.topScene.buttons["fab-primary"].firstMatch.tap()
+            let item = app.topScene.buttons["fab-\(id)"].firstMatch
+            waitForHittable(item, in: app)
+            return item
+        }
+        fab("sort").tap()
+        let sort = app.descendants(matching: .any)["favorites-sort"].firstMatch
+        XCTAssertTrue(sort.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(sort.staticTexts["排序"].exists)
+        let byFavorite = sort.buttons["按收藏时间"].firstMatch, byUpload = sort.buttons["按上传时间"].firstMatch
+        XCTAssertTrue(byFavorite.isSelected, app.debugDescription)
+        XCTAssertFalse(byUpload.isSelected)
+        byUpload.tap()
+        XCTAssertTrue(sort.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(favoriteCard(900010000002, in: app).waitForExistence(timeout: 8), app.debugDescription)
+        fab("sort").tap()
+        XCTAssertTrue(sort.waitForExistence(timeout: 5))
+        XCTAssertTrue(sort.buttons["按上传时间"].firstMatch.isSelected, app.debugDescription)
+        app.tapOutsideDialog()
+        XCTAssertTrue(sort.waitForNonExistence(timeout: 5))
+
+        fab("go-to").tap()
+        let jump = app.descendants(matching: .any)["favorites-date-jump"].firstMatch
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), app.debugDescription)
+        jump.buttons["favorites-date-jump-1w"].firstMatch.tap()
+        app.tapOutsideDialog()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        fab("go-to").tap()
+        XCTAssertTrue(jump.waitForExistence(timeout: 5))
+        XCTAssertTrue(jump.buttons["favorites-date-jump-1w"].firstMatch.isSelected, app.debugDescription)
+        jump.buttons["favorites-date-jump-mode"].firstMatch.tap()
+        XCTAssertTrue(jump.descendants(matching: .any)["favorites-date-jump-picker"].firstMatch.waitForExistence(timeout: 3))
+        app.tapOutsideDialog()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        fab("go-to").tap()
+        XCTAssertTrue(jump.waitForExistence(timeout: 5))
+        XCTAssertTrue(jump.descendants(matching: .any)["favorites-date-jump-picker"].firstMatch.exists,
+                      "The dialog keeps the date picker it was left on.")
+        jump.buttons["favorites-date-jump-go"].firstMatch.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(favoriteCard(900010000002, in: app).waitForExistence(timeout: 8), app.debugDescription)
     }
 
     /// DeleteDialogHelper: 删除收藏 has OK only; a tap outside cancels and keeps the selection.

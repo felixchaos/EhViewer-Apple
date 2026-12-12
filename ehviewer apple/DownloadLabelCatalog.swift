@@ -133,8 +133,16 @@ final class DownloadLabelCatalog {
     }
 
     private func checkedName(_ rawName: String) throws -> String {
+        #if os(macOS)
+        // The macOS list trims names and titles its nil filter 全部.
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != "默认", name != "全部" else { throw MutationError.invalidName }
         return name
+        #else
+        // NewLabelDialogHelper / RenameLabelDialogHelper take the text as typed: only an empty
+        // text and 默认 are refused here; a name in use is the database's duplicateName.
+        guard !rawName.isEmpty, rawName != "默认" else { throw MutationError.invalidName }
+        return rawName
+        #endif
     }
 }

@@ -578,6 +578,11 @@ enum EhOfflineUIFixture {
         return true
     }
 
+    /// A relaunch inside one test keeps the drag switch and the download times a drag wrote.
+    static var keepsDisplayOrder: Bool {
+        ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] == "1"
+    }
+
     static var downloadPaginationFixture: Bool {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PAGINATION"] == "1"
     }
@@ -604,23 +609,28 @@ enum EhOfflineUIFixture {
         AppSettings.shared.recentDownloadLabel = nil
         let wide = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOADS_WIDE"] == "1"
         let reorder = ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_REORDER"] == "1"
+        var seededDates: [Int64: Date] = [:]
+        defer {
+            // A cover drag rewrites these times; the next test starts from the seeded order.
+            if !keepsDisplayOrder { try? EhDatabase.shared.updateDownloadDates(seededDates) }
+        }
         for (offset, gid) in downloadPaginationIDs.enumerated() {
             let item = offset + 1
             let wideNeighbor = [51, 52, 53].contains(item)
             let title = "Pagination fixture \(item)"
+            seededDates[gid] = Date(timeIntervalSince1970: 1_700_000_000 - Double(offset))
+            // A relaunch that keeps the order keeps the times a drag wrote.
+            let kept = wideNeighbor && keepsDisplayOrder ? (try? EhDatabase.shared.getDownload(gid: gid))?.date : nil
             if wide && item == 51 {
                 seedRetainedDownloadFiles(for: .init(gid: gid, token: "fixture", title: title, pages: 1))
             }
-            if wideNeighbor {
-                try? EhDatabase.shared.deleteDownload(gid: gid)
-            }
+            if wideNeighbor { try? EhDatabase.shared.deleteDownload(gid: gid) }
             guard (try? EhDatabase.shared.getDownload(gid: gid)) == nil else { continue }
             let state = wide && item == 52 ? DownloadManager.stateDownload
                 : wide && !reorder && item == 53 ? DownloadManager.stateNone : DownloadManager.stateFinish
             try? EhDatabase.shared.insertDownload(.init(
                 gid: gid, token: "fixture", title: title,
-                pages: 1, state: state,
-                date: Date(timeIntervalSince1970: 1_700_000_000 - Double(offset))
+                pages: 1, state: state, date: kept ?? seededDates[gid]!
             ))
         }
     }
@@ -808,9 +818,8 @@ enum EhOfflineUIFixture {
             drawerMember = "970021"
         }
         seedDrawerBackdropSample()
-        if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_DISPLAY_ORDER"] != "1" {
-            UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.storageKey)
-            UserDefaults.standard.removeObject(forKey: DownloadManualDisplayOrder.enabledKey)
+        if !keepsDisplayOrder {
+            UserDefaults.standard.removeObject(forKey: DownloadCoverDrag.enabledKey)
         }
         if ProcessInfo.processInfo.environment["EH_FIXTURE_THEME_LIGHT"] == "1" {
             AppSettings.shared.theme = 1
@@ -1736,6 +1745,17 @@ enum EhOfflineUIFixture {
     }
     private static let placeholderCoverHost = "eh-placeholder-cover.invalid"
 
+    /// EH_FIXTURE_FAV_ORDER=f|p: favorites pages report that order (FavoritesParser favOrder),
+    /// so 排序 opens; a page asked with `inline_set=fs_<order>` switches it for the launch.
+    private static var favoritesOrder = ProcessInfo.processInfo.environment["EH_FIXTURE_FAV_ORDER"]
+
+    static func favoritesOrder(for url: String) -> String? {
+        guard favoritesOrder != nil else { return nil }
+        if url.contains("inline_set=fs_f") { favoritesOrder = "f" }
+        if url.contains("inline_set=fs_p") { favoritesOrder = "p" }
+        return favoritesOrder
+    }
+
     static func listResponse(_ url: String = "") throws -> GalleryListResult {
         var result = try listResponseBody(url)
         // `EH_FIXTURE_LIST_PAGES=N`: a numbered list of N pages, for 跳页's page dialog.
@@ -1941,6 +1961,9 @@ enum EhOfflineUIFixture {
                 })
             }
             switch ProcessInfo.processInfo.environment["EH_FIXTURE_CLOUD"] {
+            case "one" where favoritesOrder != nil:
+                // A cursor-paged page, as the site serves favorites: 跳页 opens the date jump.
+                return GalleryListResult(galleries: [cloud], pages: -1, nextHref: url + "&next=fixture-favorites")
             case "one": return GalleryListResult(galleries: [cloud])
             case "failure": throw URLError(.notConnectedToInternet)
             default: return GalleryListResult()

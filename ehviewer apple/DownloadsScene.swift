@@ -30,7 +30,9 @@ struct DownloadsScene: View {
     @State private var fastScrollCaptures: Set<UUID> = []
     @State private var showsLabelDrawer = false
     @State private var isSearchDialogPresented = false
-    @State private var searchDraft = ""
+    /// The search dialog's text, kept between openings (DownloadSearchController reuses its
+    /// dialog); nil until the first opening takes the search key.
+    @State private var searchDraft: String?
     @State private var popup: Popup?
     @State private var dialog: Dialog?
     @AppStorage(EhLibraryGuide.downloadThumb.rawValue) private var showsThumbGuide = true
@@ -68,9 +70,7 @@ struct DownloadsScene: View {
         .ehTopAlignedPage()
         .ehCompactHeader()
         .overlay(alignment: .bottomTrailing) { fab }
-        .coordinateSpace(name: DownloadManualDisplayOrder.coordinateSpace)
-        .onPreferenceChange(CoverDropFrames.self) { model.coverDropFrames = $0 }
-        .onPreferenceChange(CoverDropViewport.self) { model.coverDropViewport = $0 }
+        .onPreferenceChange(CoverFrames.self) { model.coverFrames = $0 }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { paneWidth = $0 }
         .accessibilityHidden(!workspaceIsActive)
         .ehWorkspaceBatchSelection(model.isSelecting)
@@ -237,7 +237,7 @@ struct DownloadsScene: View {
     }
 
     private func openSearch() {
-        searchDraft = model.searchKey
+        if searchDraft == nil { searchDraft = model.searchKey }
         isSearchDialogPresented = true
     }
 
@@ -281,8 +281,10 @@ struct DownloadsScene: View {
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 1), spacing: metrics.spacing),
                                          count: max(1, metrics.columns)), spacing: metrics.spacing) {
-                    ForEach(listing.visible, id: \.gallery.gid) { task in
+                    ForEach(model.arranged(listing.visible), id: \.gallery.gid) { task in
                         card(task, canDrag: canDrag).id(task.gallery.gid)
+                            // The dragged card's slot stays empty under the floating copy.
+                            .opacity(model.coverDragLift?.gid == task.gallery.gid ? 0 : 1)
                             .background {
                                 if showsThumbGuide && task.gallery.gid == listing.visible.first?.gallery.gid {
                                     thumbGuideTarget
@@ -296,14 +298,8 @@ struct DownloadsScene: View {
             }
             .scrollPosition(id: $gridAnchor, anchor: .top)
             .ehReflowAnchor($gridAnchor, width: paneWidth, lastID: listing.visible.last?.gallery.gid)
-            .background {
-                if canDrag {
-                    GeometryReader { geometry in
-                        Color.clear.preference(key: CoverDropViewport.self,
-                            value: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace)))
-                    }
-                }
-            }
+            .animation(.easeInOut(duration: 0.2), value: model.coverDragOrder)
+            .overlay { liftedCover(listing) }
             .accessibilityIdentifier(workspaceIsActive ? "downloads-grid" : "downloads-inactive-grid")
             .ehWorkspaceFastScroll(.downloads, enabled: listing.visible.count > 1,
                                    position: .init(ids: listing.visible.map(\.gallery.gid), binding: $gridAnchor))
@@ -330,25 +326,18 @@ struct DownloadsScene: View {
     private func card(_ task: DownloadTask, canDrag: Bool) -> some View {
         let gid = task.gallery.gid
         let imported = OfflineGallery.isImported(gid: gid, token: task.gallery.token)
-        let scopeID = model.coverDragScopeID
         return DownloadsListCard(
             task: task,
             isArchiveImport: model.importedArchives.contains(gid),
             readProgress: model.readProgress(for: task),
             isSelecting: model.isSelecting,
             isSelected: model.selection.contains(gid),
-            isDropTarget: model.coverDragTarget == gid,
             coverAction: .init(
                 title: imported ? "本地导入信息" : "查看画廊详情",
                 identifier: "download-cover-\(gid)",
-                perform: { model.openCover(task) },
-                reorderDrag: canDrag ? .init(
-                    space: DownloadManualDisplayOrder.coordinateSpace,
-                    identity: scopeID,
-                    changed: { model.coverDragChanged(gid: gid, point: $0, scopeID: scopeID) },
-                    ended: { model.finishCoverDrag(gid: gid, point: $0, scopeID: scopeID) }
-                ) : nil
+                perform: { model.openCover(task) }
             ),
+            onCoverDrag: canDrag ? { phase, location in model.coverDrag(phase, gid: gid, location: location) } : nil,
             onRead: { model.read(task) },
             onStart: { model.start(gid) },
             onStop: { model.stop(gid) },
@@ -358,11 +347,25 @@ struct DownloadsScene: View {
         .background {
             if canDrag {
                 GeometryReader { geometry in
-                    Color.clear.preference(key: CoverDropFrames.self, value: [
-                        gid: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace))
-                    ])
+                    Color.clear.preference(key: CoverFrames.self, value: [gid: geometry.frame(in: .global)])
                 }
             }
+        }
+    }
+
+    /// The dragged card follows the finger above the list (the drag manager's floating item
+    /// with its shadow_8dp).
+    @ViewBuilder
+    private func liftedCover(_ listing: DownloadsSceneModel.Listing) -> some View {
+        if let lift = model.coverDragLift,
+           let task = listing.visible.first(where: { $0.gallery.gid == lift.gid }) {
+            GeometryReader { geometry in
+                DownloadsCoverDragFloat(model: model, lift: lift, origin: geometry.frame(in: .global).origin) {
+                    card(task, canDrag: false)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
@@ -532,21 +535,19 @@ struct DownloadsScene: View {
     @ViewBuilder
     private var dialogLayer: some View {
         if isSearchDialogPresented {
-            // download_search_dialog: 取消 clears the search, 确定 applies it
-            // (DownloadSearchController.gotoSearch).
-            EhTextFieldDialog(title: "搜索画廊", text: $searchDraft, hint: "输入关键字",
-                              identifier: "downloads-search-dialog", fieldIdentifier: "downloads-search-field",
-                              buttons: [
-                                  EhDialogButton("取消", identifier: "downloads-search-cancel") {
-                                      isSearchDialogPresented = false
-                                      model.applySearch("")
-                                  },
-                                  EhDialogButton("确定", identifier: "downloads-search-apply") {
-                                      isSearchDialogPresented = false
-                                      model.applySearch(searchDraft)
-                                  },
-                              ],
-                              onCancel: { isSearchDialogPresented = false })
+            DownloadsSearchDialog(
+                text: Binding(get: { searchDraft ?? "" }, set: { searchDraft = $0 }),
+                appliedKey: model.appliedSearch,
+                onApply: { query in
+                    isSearchDialogPresented = false
+                    model.applySearch(query)
+                },
+                onClear: {
+                    isSearchDialogPresented = false
+                    searchDraft = ""
+                    model.applySearch("")
+                },
+                onCancel: { isSearchDialogPresented = false })
         } else if let gallery = model.importInfo {
             // imported_archive_info_title / _message + "\n\n" + archiveUri, android.R.string.ok.
             EhMessageDialog(title: "本地导入信息", message: model.importInfoMessage(for: gallery),
@@ -655,18 +656,27 @@ private struct DownloadsRemoveDialog: View {
     }
 }
 
-private struct CoverDropFrames: PreferenceKey {
+private struct CoverFrames: PreferenceKey {
     static let defaultValue: [Int64: CGRect] = [:]
     static func reduce(value: inout [Int64: CGRect], nextValue: () -> [Int64: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { _, newer in newer })
     }
 }
 
-private struct CoverDropViewport: PreferenceKey {
-    static let defaultValue = CGRect.zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let candidate = nextValue()
-        if !candidate.isEmpty { value = candidate }
+/// Reads the finger's position on its own, so only this copy redraws while it moves.
+private struct DownloadsCoverDragFloat<Card: View>: View {
+    let model: DownloadsSceneModel
+    let lift: DownloadsSceneModel.CoverDragLift
+    let origin: CGPoint
+    @ViewBuilder let card: Card
+
+    var body: some View {
+        let location = model.coverDragLocation
+        card
+            .frame(width: lift.size.width, height: lift.size.height)
+            .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+            .offset(x: location.x - lift.grab.width - origin.x, y: location.y - lift.grab.height - origin.y)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

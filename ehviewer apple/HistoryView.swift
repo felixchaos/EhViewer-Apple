@@ -412,8 +412,14 @@ private struct HistorySwipeCard<Content: View>: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
             // The recognizer's anchor stays where the card is laid out.
             .background {
-                HistoryCardDismissGesture(changed: { offset = min(0, $0) }, ended: finish)
-                    .allowsHitTesting(false)
+                EhScrollCellPan(start: .leftward) { phase, value in
+                    switch phase {
+                    case .began, .changed: offset = min(0, value.translation.width)
+                    case .ended: finish(translation: value.translation.width, velocity: value.velocity.width)
+                    case .cancelled: finish(translation: 0, velocity: 0)
+                    }
+                }
+                .allowsHitTesting(false)
             }
     }
 
@@ -430,107 +436,6 @@ private struct HistorySwipeCard<Content: View>: View {
     }
 }
 
-/// Attach one directional recognizer to the scroll view. SwiftUI DragGesture
-/// on each card can monopolize a vertical scroll before establishing its axis.
-private struct HistoryCardDismissGesture: UIViewRepresentable {
-    let changed: (CGFloat) -> Void
-    let ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
-
-    func makeUIView(context: Context) -> Anchor { Anchor() }
-    func updateUIView(_ anchor: Anchor, context: Context) {
-        anchor.changed = changed
-        anchor.ended = ended
-        anchor.attach()
-    }
-    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
-
-    final class Anchor: UIView {
-        var changed: (CGFloat) -> Void = { _ in }
-        var ended: (CGFloat, CGFloat) -> Void = { _, _ in }
-        private weak var swipe: Swipe?
-
-        override init(frame: CGRect = .zero) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            isAccessibilityElement = false
-        }
-        required init?(coder: NSCoder) { nil }
-
-        override func didMoveToWindow() { super.didMoveToWindow(); attach() }
-        override func layoutSubviews() { super.layoutSubviews(); attach() }
-
-        func attach() {
-            guard window != nil else { detach(); return }
-            var ancestor = superview
-            while let view = ancestor {
-                if let scroll = view as? UIScrollView {
-                    guard swipe?.view !== scroll else { return }
-                    detach()
-                    let recognizer = scroll.gestureRecognizers?.compactMap { $0 as? Swipe }.first ?? Swipe(scroll: scroll)
-                    recognizer.anchors.add(self)
-                    swipe = recognizer
-                    return
-                }
-                ancestor = view.superview
-            }
-            detach()
-        }
-
-        func detach() {
-            guard let swipe else { return }
-            self.swipe = nil
-            swipe.anchors.remove(self)
-            if swipe.anchors.allObjects.isEmpty { swipe.view?.removeGestureRecognizer(swipe) }
-        }
-    }
-
-    final class Swipe: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
-        let anchors = NSHashTable<Anchor>.weakObjects()
-        private weak var targetCard: Anchor?
-
-        init(scroll: UIScrollView) {
-            super.init(target: nil, action: nil)
-            maximumNumberOfTouches = 1
-            delegate = self
-            addTarget(self, action: #selector(finish(_:)))
-            scroll.addGestureRecognizer(self)
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            // getSwipeableContainerView is the whole card.
-            targetCard = anchors.allObjects.first { anchor in
-                anchor.window != nil && anchor.bounds.contains(touch.location(in: anchor))
-            }
-            return targetCard != nil
-        }
-
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard targetCard != nil else { return false }
-            let speed = velocity(in: view)
-            return -speed.x > 2 * abs(speed.y)
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = view as? UIScrollView else { return false }
-            return other === scroll.panGestureRecognizer
-        }
-
-        @objc private func finish(_ sender: UIPanGestureRecognizer) {
-            let distance = translation(in: view).x
-            switch sender.state {
-            case .changed:
-                targetCard?.changed(distance)
-            case .ended:
-                targetCard?.ended(distance, velocity(in: view).x)
-            case .cancelled, .failed:
-                targetCard?.ended(0, 0)
-            default:
-                break
-            }
-        }
-    }
-}
 #endif
 
 /// SwipeDismiss: past half the card's width, or a left fling that has moved the card.

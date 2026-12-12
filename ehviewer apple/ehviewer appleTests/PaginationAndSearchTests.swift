@@ -18,15 +18,16 @@ import EhParser
 
 struct PaginationAndSearchTests {
 
-    @Test func manualDisplayOrderOnlyRotatesVisibleSlots() throws {
-        let global: [Int64] = [1, 9, 2, 8, 3, 7, 4]
-        let data = try #require(DownloadManualDisplayOrder.moving(1, onto: 3, in: global, visible: [1, 2, 3]))
-        let order = DownloadManualDisplayOrder(data: data)
-        #expect(order.applying(to: global) == [2, 9, 3, 8, 1, 7, 4])
-        #expect(order.applying(to: [88] + global) == [88, 2, 9, 3, 8, 1, 7, 4])
-        #expect(DownloadManualDisplayOrder.moving(1, onto: 2, in: order.applying(to: global),
-                                                 visible: [1, 2, 3]) == nil)
-        #expect(DownloadManualDisplayOrder.moving(1, onto: 9, in: global, visible: [1, 2, 3]) == nil)
+    /// DownloadAlbumImporter.isAlreadyImported: a folder counts as imported while a download
+    /// still holds it as its source.
+    @MainActor @Test func importedFolderCountsOnlyWhileItsDownloadRemains() throws {
+        let defaults = try #require(UserDefaults(suiteName: "downloads-import-source-\(UUID().uuidString)"))
+        let folder = URL(filePath: "/tmp/Album One", directoryHint: .isDirectory)
+        let other = URL(filePath: "/tmp/Album Two", directoryHint: .isDirectory)
+        DownloadsImportSources.record(folder, for: -7, in: defaults)
+        #expect(DownloadsSceneModel.holdsImportSource(folder, gids: [-7, 3], in: defaults))
+        #expect(!DownloadsSceneModel.holdsImportSource(other, gids: [-7, 3], in: defaults))
+        #expect(!DownloadsSceneModel.holdsImportSource(folder, gids: [3], in: defaults))
     }
 
     // MARK: - 分页解析 (issue #8 问题一)

@@ -24,6 +24,16 @@ struct DownloadsLabelsScene: View {
     @State private var dialog: Dialog?
     @State private var text = ""
     @State private var error: String?
+    /// A handle drag in progress (RecyclerViewDragDropManager): the row and the live order.
+    @State private var drag: RowDrag?
+    @State private var rowHeight: CGFloat = 48
+
+    private struct RowDrag {
+        let id: Int64
+        let start: Int
+        var order: [Int64]
+        var translation: CGFloat = 0
+    }
 
     var body: some View {
         content
@@ -44,22 +54,20 @@ struct DownloadsLabelsScene: View {
             EhTip(drawable: "big_label", text: "这里是下载标签", drawablePadding: 16,
                   identifier: "download-labels-empty")
         } else {
-            List {
-                ForEach(records, id: \.id) { record in
-                    row(record)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .ehPlainListRow()
+            let rows = arranged(records)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows, id: \.id) { record in
+                        let dragged = drag?.id == record.id
+                        row(record)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { if $0 > 0 { rowHeight = $0 } }
+                            .offset(y: dragged ? draggedOffset(record, in: rows) : 0)
+                            .shadow(color: .black.opacity(dragged ? 0.3 : 0), radius: 8, y: 3)
+                            .zIndex(dragged ? 1 : 0)
+                    }
                 }
-                // The drag handle reorders (RecyclerViewDragDropManager).
-                .onMove { source, destination in
-                    var reordered = records
-                    reordered.move(fromOffsets: source, toOffset: destination)
-                    do { try catalog.reorder(reordered) } catch { EhToast.failure("无法调整标签顺序") }
-                }
+                .animation(.easeInOut(duration: 0.2), value: drag?.order)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .accessibilityIdentifier("download-labels-list")
         }
     }
@@ -89,14 +97,68 @@ struct DownloadsLabelsScene: View {
             .buttonStyle(.borderless)
             .accessibilityHint("重命名标签")
             .accessibilityIdentifier("manage-download-label-\(record.label)")
+            // onCheckCanStartDrag: only the handle starts a drag.
             EhDrawableIcon("v_reorder_x24")
                 .foregroundStyle(EhColor.drawablePrimary)
                 .frame(width: 48, height: 48)
-                .accessibilityHidden(true)
+                .contentShape(Rectangle())
+                .background {
+                    EhScrollCellPan(start: .anyMove) { phase, value in dragHandle(record, phase, value) }
+                        .allowsHitTesting(false)
+                }
+                .accessibilityIdentifier("manage-download-label-handle-\(record.label)")
         }
         .background(EhColor.card)
         .overlay(alignment: .bottom) {
             Rectangle().fill(EhColor.divider).frame(height: 1).accessibilityHidden(true)
+        }
+    }
+
+    // MARK: - Handle drag (DownloadManager.moveLabel at the drop)
+
+    private func arranged(_ records: [DownloadLabelRecord]) -> [DownloadLabelRecord] {
+        guard let order = drag?.order else { return records }
+        let byID = Dictionary(records.compactMap { record in record.id.map { ($0, record) } },
+                              uniquingKeysWith: { first, _ in first })
+        let rows = order.compactMap { byID[$0] }
+        return rows.count == records.count ? rows : records
+    }
+
+    /// The dragged row stays under the finger while the others take their new slots.
+    private func draggedOffset(_ record: DownloadLabelRecord, in rows: [DownloadLabelRecord]) -> CGFloat {
+        guard let drag, let slot = rows.firstIndex(where: { $0.id == record.id }) else { return 0 }
+        return drag.translation - CGFloat(slot - drag.start) * rowHeight
+    }
+
+    /// Only the start names the row: the lazy stack may hand the anchor to another row.
+    private func dragHandle(_ record: DownloadLabelRecord, _ phase: EhScrollCellPan.Phase,
+                            _ value: EhScrollCellPan.Value) {
+        let records = catalog.records.filter { $0.id != nil }
+        switch phase {
+        case .began:
+            guard drag == nil, let id = record.id,
+                  let start = records.firstIndex(where: { $0.id == id }) else { return }
+            drag = RowDrag(id: id, start: start, order: records.compactMap(\.id), translation: value.translation.height)
+        case .changed:
+            guard var current = drag, rowHeight > 0 else { return }
+            current.translation = value.translation.height
+            let target = min(max(current.start + Int((current.translation / rowHeight).rounded()), 0),
+                             current.order.count - 1)
+            if let from = current.order.firstIndex(of: current.id), from != target {
+                current.order.remove(at: from)
+                current.order.insert(current.id, at: target)
+            }
+            drag = current
+        case .ended:
+            guard let current = drag else { return }
+            drag = nil
+            let byID = Dictionary(records.compactMap { record in record.id.map { ($0, record) } },
+                                  uniquingKeysWith: { first, _ in first })
+            let reordered = current.order.compactMap { byID[$0] }
+            guard reordered.count == records.count, reordered.map(\.id) != records.map(\.id) else { return }
+            do { try catalog.reorder(reordered) } catch { EhToast.failure("无法调整标签顺序") }
+        case .cancelled:
+            drag = nil
         }
     }
 
@@ -138,10 +200,10 @@ struct DownloadsLabelsScene: View {
 
     // MARK: - Mutations (NewLabelDialogHelper / RenameLabelDialogHelper)
 
-    /// NewLabelDialogHelper / RenameLabelDialogHelper: empty, 默认, then an existing label,
-    /// the label being renamed included (containLabel has no exception).
-    private func validationError(_ raw: String) -> String? {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// NewLabelDialogHelper / RenameLabelDialogHelper, on the text as typed (no trimming):
+    /// empty, exactly 默认, then an existing label, the label being renamed included
+    /// (containLabel has no exception). Spaces and any other name are accepted.
+    private func validationError(_ name: String) -> String? {
         if name.isEmpty { return "标签文本为空" }
         if name == "默认" { return "“默认”是无效标签" }
         if catalog.records.contains(where: { $0.label == name }) { return "标签已存在" }

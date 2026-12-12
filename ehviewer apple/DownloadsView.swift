@@ -82,8 +82,8 @@ struct DownloadsView: View {
     @State private var statusFilter: DownloadStatusFilter = .all
     @State private var categoryFilter: DownloadListCategory = .all
     @State private var listOrder = DownloadListOrder()
-    @AppStorage(DownloadManualDisplayOrder.storageKey) private var manualOrderData = Data()
-    @AppStorage(DownloadManualDisplayOrder.enabledKey) private var coverDragEnabled = false
+    @AppStorage(DownloadCoverDrag.enabledKey) private var coverDragEnabled = false
+    private static let coverDragSpace = "downloads-cover-order"
     @State private var activeCoverDrag: CoverDrag?
     @State private var coverDragScopeID = UUID()
     @State private var coverDropFrames: [Int64: CGRect] = [:]
@@ -295,7 +295,7 @@ struct DownloadsView: View {
                 }
             }
             .ehCompactHeader()
-            .coordinateSpace(name: DownloadManualDisplayOrder.coordinateSpace)
+            .coordinateSpace(name: Self.coverDragSpace)
             .onPreferenceChange(CoverDropFrames.self) { coverDropFrames = $0 }
             .onPreferenceChange(CoverDropViewport.self) { coverDropViewport = $0 }
             .accessibilityHidden(!workspaceIsActive)
@@ -678,11 +678,7 @@ struct DownloadsView: View {
     }
 
     private var tasksInDefaultDisplayOrder: [DownloadTask] {
-        let tasks = availableTasks
-        guard !manualOrderData.isEmpty else { return tasks }
-        let byID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.gallery.gid, $0) })
-        return DownloadManualDisplayOrder(data: manualOrderData)
-            .applying(to: tasks.map(\.gallery.gid)).compactMap { byID[$0] }
+        DownloadTimeOrder.newestFirst(availableTasks)
     }
 
     private var tasksMatchingLabelCategoryAndSearch: [DownloadTask] {
@@ -1196,11 +1192,9 @@ struct DownloadsView: View {
         let page = coverDragPage()
         guard pageScope == drag.scope, page.index == drag.pageIndex,
               page.tasks.map(\.recordIdentity) == drag.visibleRecords,
-              let updated = DownloadManualDisplayOrder.moving(
-                    drag.source, onto: target, in: tasksInDefaultDisplayOrder.map(\.gallery.gid),
-                    visible: page.tasks.map(\.gallery.gid)
-              ) else { return }
-        manualOrderData = updated
+              let arrangement = DownloadTimeOrder.moved(drag.source, to: target,
+                                                        in: page.tasks.map(\.gallery.gid)) else { return }
+        Task { try? await AppDownloadRuntime.manager.reorderDownloads(arrangement) }
     }
 
     @ViewBuilder
@@ -1209,7 +1203,7 @@ struct DownloadsView: View {
             content.background {
                 GeometryReader { geometry in
                     Color.clear.preference(key: CoverDropFrames.self, value: [
-                        gid: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace))
+                        gid: geometry.frame(in: .named(Self.coverDragSpace))
                     ])
                 }
             }
@@ -1261,7 +1255,7 @@ struct DownloadsView: View {
                         else { coverDetail = WorkspaceGalleryDestination(gallery: task.gallery) }
                     },
                     reorderDrag: canReorderCovers ? .init(
-                        space: DownloadManualDisplayOrder.coordinateSpace,
+                        space: Self.coverDragSpace,
                         identity: scopeID,
                         changed: { coverDragChanged(gid: gid, point: $0, scopeID: scopeID) },
                         ended: { finishCoverDrag(gid: gid, point: $0, scopeID: scopeID) }
@@ -1299,7 +1293,7 @@ struct DownloadsView: View {
             if canReorderCovers {
                 GeometryReader { geometry in
                     Color.clear.preference(key: CoverDropViewport.self,
-                        value: geometry.frame(in: .named(DownloadManualDisplayOrder.coordinateSpace)))
+                        value: geometry.frame(in: .named(Self.coverDragSpace)))
                 }
             }
         }
@@ -1853,6 +1847,7 @@ class DownloadsViewModel {
 
     func observeQueue(initial: () -> Void) async {
         let manager = AppDownloadRuntime.manager
+        await DownloadCoverDrag.migrateLegacyOrder(manager)
         let changes = await manager.observeQueueChanges()
         var isInitial = true
         for await _ in changes {

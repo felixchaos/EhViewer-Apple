@@ -153,6 +153,15 @@ public final class EhDatabase: Sendable {
         }
     }
 
+    /// EhDB.moveDownloadInfo's updateInTx: the list order is the time field.
+    public func updateDownloadDates(_ dates: [Int64: Date]) throws {
+        try dbQueue.write { db in
+            for (gid, date) in dates {
+                try db.execute(sql: "UPDATE download SET date = ? WHERE gid = ?", arguments: [date, gid])
+            }
+        }
+    }
+
     public func updateDownloadState(gid: Int64, state: Int) throws {
         try updateRegisteredDownloadStates(gids: [gid], state: state)
     }
