@@ -108,8 +108,8 @@ struct CredentialStorageTests {
         manager.setCookie(name: EhCookieManager.keyIPBMemberId, value: "42", domain: domain)
         manager.setCookie(name: EhCookieManager.keyNW, value: "1", domain: domain)
 
-        // setCookie 走的是异步写队列，等它排空
-        try await confirmCookiePresent(name: EhCookieManager.keyIPBPassHash, domain: domain)
+        // setCookie 走的是异步串行写队列，等最后写入的那个出现，前面的也都已写入
+        try await confirmCookiePresent(name: EhCookieManager.keyNW, domain: domain)
 
         let url = URL(string: "https://e-hentai.org")!
         let stored = HTTPCookieStorage.shared.cookies(for: url) ?? []
