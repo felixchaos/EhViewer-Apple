@@ -2,8 +2,8 @@ import XCTest
 
 final class StandaloneGalleryOptionsUITests: XCTestCase {
     /// GalleryListScene STATE_SEARCH: the panel changes nothing until its search FAB runs, and
-    /// ← keeps the panel's state for next time (Android keeps the SearchLayout view). After a
-    /// search the panel starts from the applied request.
+    /// ← and a keyword search keep the panel's state for next time (Android keeps the
+    /// SearchLayout view).
     @MainActor func testPushedListOnlyStagesOptionsOnApply() {
         let app = openPushedList()
         // The home list under the pushed one has its own Synthetic Gallery row.
@@ -36,9 +36,10 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         submit(in: app)
         XCTAssertTrue(four.waitForExistence(timeout: 8))
         XCTAssertFalse(five.exists, "A keyword search keeps the applied options, not the panel's draft.")
+        // GLS.onUpdateUrlBuilder moves only the mode radio: the panel still holds 5.
         app.openListSearchPanel()
-        reveal(app.advancedRating(4), in: app)
-        XCTAssertFalse(app.advancedRating(5).exists)
+        reveal(app.advancedRating(5), in: app)
+        XCTAssertFalse(app.advancedRating(4).exists)
         app.exitListSearch()
     }
 
