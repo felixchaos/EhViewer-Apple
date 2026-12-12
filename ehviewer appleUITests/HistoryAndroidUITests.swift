@@ -59,15 +59,34 @@ final class HistoryAndroidUITests: XCTestCase {
         attach(app, "history-empty")
     }
 
-    /// Swiping a card left removes it at once (REACTION_CAN_SWIPE_LEFT).
+    /// Swiping a card left removes it at once (REACTION_CAN_SWIPE_LEFT). The whole card is the
+    /// swipeable container, so the swipe may start anywhere on it.
     @MainActor func testLeftSwipeRemovesTheCard() throws {
         let app = openHistory()
         let card = app.topScene.descendants(matching: .any)["history-card-900010019001"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.3))
-        start.press(forDuration: 0.03, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.3)))
+        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8))
+        start.press(forDuration: 0.03, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.8)))
         XCTAssertTrue(card.waitForNonExistence(timeout: 6))
         XCTAssertTrue(app.topScene.descendants(matching: .any)["history-card-900010019000"].firstMatch.exists)
+    }
+
+    /// A slow swipe released short of half the card slides it back (SwipeDismissItemAnimator).
+    @MainActor func testShortLeftSwipeSlidesTheCardBack() throws {
+        let app = openHistory()
+        let card = app.topScene.descendants(matching: .any)["history-card-900010019001"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        // The title moves with the card's offset; the card's own frame is its layout slot.
+        let title = card.staticTexts.firstMatch
+        let frame = title.frame
+        let start = card.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        start.press(forDuration: 0.03, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
+                    withVelocity: .slow, thenHoldForDuration: 0.4)
+        let back = NSPredicate { _, _ in title.exists && abs(title.frame.minX - frame.minX) < 2 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 4),
+                       .completed, app.debugDescription)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "no late removal")], timeout: 1)
+        XCTAssertTrue(card.exists)
     }
 
     @MainActor private func openHistory() -> XCUIApplication {

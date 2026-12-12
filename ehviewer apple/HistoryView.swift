@@ -188,7 +188,11 @@ extension HistoryView {
     private func historyCard(_ record: HistoryRecord, gallery: GalleryInfo,
                              destination: WorkspaceGalleryDestination) -> some View {
         let imported = OfflineGallery.isImported(gid: record.gid, token: record.token)
-        return EhGalleryListCard(gallery: gallery, preferJpnTitle: AppSettings.shared.showJpnTitle)
+        // Swiping a card left removes it at once (REACTION_CAN_SWIPE_LEFT, no undo): the whole
+        // card follows the finger and slides off, or springs back short of the threshold.
+        return HistorySwipeCard(delete: { vm.deleteByGid(record.gid) }) {
+            EhGalleryListCard(gallery: gallery, preferJpnTitle: AppSettings.shared.showJpnTitle)
+        }
             .onTapGesture { open(record, destination: destination, imported: imported) }
             // An imported gallery cannot be downloaded or favourited.
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
@@ -201,11 +205,6 @@ extension HistoryView {
             }
             .accessibilityAction(named: Text("下载或收藏")) {
                 if !imported { pressedRecord = record }
-            }
-            // Swiping a card left removes it at once (REACTION_CAN_SWIPE_LEFT, no undo).
-            .background {
-                HistoryCardDismissGesture { vm.deleteByGid(record.gid) }
-                    .allowsHitTesting(false)
             }
     }
 
@@ -416,20 +415,56 @@ extension HistoryView {
 
 
 #if os(iOS)
+/// HistoryScene's swipe (RecyclerViewSwipeManager, SwipeDismissItemAnimator): the card moves
+/// left with the finger; released past half its width, or flung left, it slides out and is
+/// deleted, otherwise it slides back.
+private struct HistorySwipeCard<Content: View>: View {
+    let delete: () -> Void
+    @ViewBuilder let content: Content
+    @State private var offset: CGFloat = 0
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        content
+            .offset(x: offset)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+            // The recognizer's anchor stays where the card is laid out.
+            .background {
+                HistoryCardDismissGesture(changed: { offset = min(0, $0) }, ended: finish)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private func finish(translation: CGFloat, velocity: CGFloat) {
+        guard HistorySwipeDecision.dismisses(translation: translation, velocity: velocity, width: width) else {
+            withAnimation(.easeOut(duration: 0.2)) { offset = 0 }
+            return
+        }
+        withAnimation(.easeIn(duration: 0.18)) { offset = -(width + 16) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            delete()
+            offset = 0
+        }
+    }
+}
+
 /// Attach one directional recognizer to the scroll view. SwiftUI DragGesture
 /// on each card can monopolize a vertical scroll before establishing its axis.
 private struct HistoryCardDismissGesture: UIViewRepresentable {
-    let delete: () -> Void
+    let changed: (CGFloat) -> Void
+    let ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
 
     func makeUIView(context: Context) -> Anchor { Anchor() }
     func updateUIView(_ anchor: Anchor, context: Context) {
-        anchor.delete = delete
+        anchor.changed = changed
+        anchor.ended = ended
         anchor.attach()
     }
     static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
 
     final class Anchor: UIView {
-        var delete: () -> Void = {}
+        var changed: (CGFloat) -> Void = { _ in }
+        var ended: (CGFloat, CGFloat) -> Void = { _, _ in }
         private weak var swipe: Swipe?
 
         override init(frame: CGRect = .zero) {
@@ -480,10 +515,9 @@ private struct HistoryCardDismissGesture: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // getSwipeableContainerView is the whole card.
             targetCard = anchors.allObjects.first { anchor in
-                guard anchor.window != nil else { return false }
-                let point = touch.location(in: anchor)
-                return anchor.bounds.contains(point) && point.y < 42
+                anchor.window != nil && anchor.bounds.contains(touch.location(in: anchor))
             }
             return targetCard != nil
         }
@@ -501,15 +535,31 @@ private struct HistoryCardDismissGesture: UIViewRepresentable {
         }
 
         @objc private func finish(_ sender: UIPanGestureRecognizer) {
-            guard sender.state == .ended else { return }
-            let distance = translation(in: view)
-            if -distance.x >= 100 && -distance.x >= 2 * abs(distance.y) {
-                targetCard?.delete()
+            let distance = translation(in: view).x
+            switch sender.state {
+            case .changed:
+                targetCard?.changed(distance)
+            case .ended:
+                targetCard?.ended(distance, velocity(in: view).x)
+            case .cancelled, .failed:
+                targetCard?.ended(0, 0)
+            default:
+                break
             }
         }
     }
 }
 #endif
+
+/// SwipeDismiss: past half the card's width, or a left fling that has moved the card.
+enum HistorySwipeDecision {
+    static let flingVelocity: CGFloat = 800
+
+    static func dismisses(translation: CGFloat, velocity: CGFloat, width: CGFloat) -> Bool {
+        guard translation < 0, width > 0 else { return false }
+        return -translation >= width / 2 || (velocity <= -flingVelocity && -translation >= 24)
+    }
+}
 
 // MARK: - HistoryRecord Extension
 
