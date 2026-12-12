@@ -109,7 +109,7 @@ struct FavoriteRegressionTests {
     }
 
     @Test func warmAndColdDetailsUseLiveLocalState() async throws {
-        let gid: Int64 = -189321
+        let gid: Int64 = 900010189321 // loadDetail finds no gallery without a positive gid
         defer { GalleryCache.shared.removeDetail(gid: gid) }
         let gallery = GalleryInfo(gid: gid, token: "unused")
         let synthetic = GalleryDetail(info: gallery)
@@ -143,7 +143,7 @@ struct FavoriteRegressionTests {
     }
 
     @Test func cachedCloudAndLocalStateAreIndependent() async throws {
-        let gid: Int64 = -189322
+        let gid: Int64 = 900010189322
         defer {
             GalleryCache.shared.removeDetail(gid: gid)
             GalleryStatusCache.shared.resetCloudState()

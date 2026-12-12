@@ -104,7 +104,7 @@ struct DownloadCompletionNotificationTests {
         let batch = UUID()
         service.onDownloadFinish(gid: 71, title: "Fixture A", success: true, batchID: batch, isBatchFinished: false)
         service.onDownloadFinish(gid: 72, title: "Fixture B", success: false, batchID: batch, isBatchFinished: true)
-        #expect(sent.last?.content.body == "1 个成功，1 个失败")
+        #expect(sent.last?.content.body == "1 项下载成功，1 项下载失败")
         #expect(sent.last?.content.subtitle == "✓ Fixture A\n✗ Fixture B")
     }
 }

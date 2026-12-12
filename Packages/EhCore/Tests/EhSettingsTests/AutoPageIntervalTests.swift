@@ -10,7 +10,7 @@ import Testing
         try body(defaults)
     }
 
-    @Test(arguments: [1, 2, 15, 16, 60])
+    @Test(arguments: [0, 1, 2, 15])
     func stockValuesSurviveBackupAndSettingsAccessor(_ interval: Int) throws {
         try withIsolatedDefaults { defaults in
             let archive = Data("{\"auto_page_interval\":\(interval),\"show_read_progress\":true}".utf8)
@@ -23,7 +23,7 @@ import Testing
         }
     }
 
-    @Test(arguments: ["-1", "0", "61", "9223372036854775807", "true", "1.5"])
+    @Test(arguments: ["-1", "16", "61", "9223372036854775807", "true", "1.5"])
     func malformedBackupRejectsEverythingWithoutPartialWrites(_ rawInterval: String) throws {
         try withIsolatedDefaults { defaults in
             defaults.set(10, forKey: AppSettings.autoPageIntervalKey)
@@ -41,7 +41,7 @@ import Testing
         try withIsolatedDefaults { defaults in
             let settings = AppSettings(defaults: defaults)
             #expect(settings.autoPageInterval == 2)
-            for invalid in [Int.min, -1, 0, 61, Int.max] {
+            for invalid in [Int.min, -1, 16, 61, Int.max] {
                 defaults.set(invalid, forKey: AppSettings.autoPageIntervalKey)
                 #expect(settings.autoPageInterval == 2)
             }
@@ -53,7 +53,9 @@ import Testing
             settings.autoPageInterval = -8
             #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 2)
             settings.autoPageInterval = 60
-            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 60)
+            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 2)
+            settings.autoPageInterval = 15
+            #expect(defaults.integer(forKey: AppSettings.autoPageIntervalKey) == 15)
         }
     }
 }

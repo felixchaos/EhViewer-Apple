@@ -7,7 +7,9 @@ import Testing
 struct GalleryDetailTextTests {
     @Test func ratingWordsFollowRoundedHalfStarsAndFallBackOutsideTheRange() {
         #expect(GalleryRatingText.word(0) == "…")
-        #expect(GalleryRatingText.word(2.25) == "糟糕")
+        #expect(GalleryRatingText.word(1.5) == "糟糕")
+        // Math.round(4.5) is 5: a half star rounds up, as Java rounds.
+        #expect(GalleryRatingText.word(2.25) == "一般般")
         #expect(GalleryRatingText.word(5) == "根本把持不住")
         #expect(GalleryRatingText.word(-1) == "(´_ゝ`)")
         #expect(GalleryRatingText.word(.nan) == "(´_ゝ`)")

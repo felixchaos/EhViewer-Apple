@@ -2264,7 +2264,7 @@ struct ReaderSystemFlagOwnershipTests {
 /// The shared Android seek bar (EhSeekControl), as the reader's progress bar drives it.
 @MainActor
 struct ReaderSeekSliderTests {
-    private final class Recording {
+    @MainActor private final class Recording {
         var value = 0
         var begins = 0
         var previews: [Int] = []
