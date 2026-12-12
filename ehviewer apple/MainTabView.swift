@@ -333,11 +333,19 @@ struct MainTabView: View {
             // Letting a collapsed list overflow under the bar changed its scroll inset by the bar's
             // height, and covering the list reset that, so rows jumped after a detail or reader.
             .clipped()
+            // The whole stack is one container, so the scenes' stack-order priorities stay among
+            // themselves. A surface drawn over the stack (the download editor) must come after
+            // every scene: SwiftUI lists a lower priority later and XCTest hit-tests the last
+            // element it lists. When the scenes and the editor shared one container, a covered
+            // scene's priority (-1, -2 …) put it after the editor (0), so a detail under the
+            // editor took the editor's taps.
+            .accessibilityElement(children: .contain)
             .overlay {
                 if let downloadSetup {
                     DownloadSetupView(request: downloadSetup) {
                         transition { self.downloadSetup = nil }
                     }
+                    .accessibilitySortPriority(-1)
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
             }
