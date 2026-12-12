@@ -226,6 +226,12 @@ struct MainTabView: View {
             .overlay {
                 if let directReader {
                     directReader.reader(onRequestClose: { self.directReader = nil })
+                        // Accessibility hit-tests the later element first and orders by sort
+                        // priority, not by drawing order. The covered scenes stay listed (XCTest
+                        // lists hidden SwiftUI elements), so the reader must sort after every
+                        // scene layer, or a touch on its page reaches the list underneath.
+                        .accessibilityElement(children: .contain)
+                        .accessibilitySortPriority(-Double(navigation.layers.count + 1))
                 }
             }
             #endif
