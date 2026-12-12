@@ -274,7 +274,8 @@ struct FavoritesScene: View {
         }
         .scrollPosition(id: $model.scrollAnchor, anchor: .top)
         .ehReflowAnchor($model.scrollAnchor, width: paneWidth, lastID: rows.last?.gid)
-        .modifier(FavoritesListBehavior(rowCount: rows.count, refresh: pullRefresh))
+        .modifier(FavoritesListBehavior(rowCount: rows.count, refresh: pullRefresh,
+                                        position: .init(ids: rows.map(\.gid), binding: $model.scrollAnchor)))
         .accessibilityIdentifier("favorites-list")
     }
 
@@ -449,6 +450,8 @@ private struct FavoritesRowAccessibility: ViewModifier {
 private struct FavoritesListBehavior: ViewModifier {
     let rowCount: Int
     let refresh: @MainActor () async -> Void
+    /// The card grid's position binding; the waterfall has none.
+    var position: WorkspaceFastScrollPosition? = nil
 
     func body(content: Content) -> some View {
         content
@@ -456,7 +459,8 @@ private struct FavoritesListBehavior: ViewModifier {
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await refresh() }
             // The handle stays below the SearchBar card (FavoritesScene: gallery_padding_top_search_bar).
-            .ehWorkspaceFastScroll(.favorites, enabled: rowCount > 1, topInset: EhSearchBarMetrics.contentTopInset)
+            .ehWorkspaceFastScroll(.favorites, enabled: rowCount > 1,
+                                   topInset: EhSearchBarMetrics.contentTopInset, position: position)
     }
 }
 

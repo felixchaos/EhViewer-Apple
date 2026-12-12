@@ -33,6 +33,22 @@ private extension EnvironmentValues {
     }
 }
 
+/// A list whose position SwiftUI owns through `scrollPosition(id:)`: the scroller moves it by
+/// naming the card at the thumb's place in that binding. Moving the scroll view's offset under
+/// SwiftUI left the binding naming the card the drag started from, and SwiftUI's next update
+/// scrolled the list back to it.
+struct WorkspaceFastScrollPosition {
+    /// The cards in list order.
+    let ids: [Int64]
+    let binding: Binding<Int64?>
+
+    @MainActor func scroll(to fraction: CGFloat) {
+        guard !ids.isEmpty else { return }
+        let id = ids[Int((CGFloat(ids.count - 1) * min(1, max(0, fraction))).rounded())]
+        if binding.wrappedValue != id { binding.wrappedValue = id }
+    }
+}
+
 private struct WorkspaceFastScrollModifier: ViewModifier {
     @Environment(\.ehFastScrollCapture) private var capture
     @Environment(\.ehWorkspaceIsActive) private var isActive
@@ -41,6 +57,7 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
     let surface: WorkspaceFastScrollSurface
     let enabled: Bool
     let topInset: CGFloat
+    let position: WorkspaceFastScrollPosition?
 
     func body(content: Content) -> some View {
         content.overlay {
@@ -49,7 +66,7 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
             if isActive && isSettled && enabled {
                 // HandlerDrawable is tinted `widgetColorThemeAccent`.
                 WorkspaceFastScroller(surface: surface, accent: EhColor.fabMini.uiColor(palette),
-                                      topInset: topInset, capture: capture)
+                                      topInset: topInset, position: position, capture: capture)
             }
         }
     }
@@ -65,9 +82,13 @@ extension View {
 
     /// `topInset` is the FastScroller's top padding: 8dp, or `gallery_padding_top_search_bar`
     /// (64dp) under a SearchBar card, which the handle must not slide beneath (FavoritesScene).
+    /// A list with a `scrollPosition(id:)` binding passes it as `position`, so that one owner
+    /// moves the list; without one the scroller sets the scroll view's offset itself.
     func ehWorkspaceFastScroll(_ surface: WorkspaceFastScrollSurface, enabled: Bool,
-                               topInset: CGFloat = 8) -> some View {
-        modifier(WorkspaceFastScrollModifier(surface: surface, enabled: enabled, topInset: topInset))
+                               topInset: CGFloat = 8,
+                               position: WorkspaceFastScrollPosition? = nil) -> some View {
+        modifier(WorkspaceFastScrollModifier(surface: surface, enabled: enabled, topInset: topInset,
+                                             position: position))
     }
 }
 
@@ -77,12 +98,14 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
     let surface: WorkspaceFastScrollSurface
     let accent: UIColor
     let topInset: CGFloat
+    let position: WorkspaceFastScrollPosition?
     let capture: (@MainActor (UUID, Bool) -> Void)?
 
     func makeUIView(context: Context) -> Track { Track() }
 
     func updateUIView(_ track: Track, context: Context) {
         track.capture = capture
+        track.position = position
         if track.topInset != topInset {
             track.topInset = topInset
             track.setNeedsLayout()
@@ -99,11 +122,19 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
 
     final class Track: UIView, UIGestureRecognizerDelegate {
         var capture: (@MainActor (UUID, Bool) -> Void)?
+        var position: WorkspaceFastScrollPosition?
+        /// Where a drag holds the thumb. Moving by card lands on a card's row, not on the
+        /// finger's exact offset, so the thumb follows the finger until it is let go.
+        private var heldFraction: CGFloat?
         private let token = UUID()
         private var capturing = false
 
         private func endCapture(deferred: Bool = false) {
             grabOffset = nil
+            if heldFraction != nil {
+                heldFraction = nil
+                layoutThumb()
+            }
             guard capturing else { return }
             capturing = false
             if deferred {
@@ -228,7 +259,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
                 thumb.isHidden = true
                 return
             }
-            let progress = fraction
+            let progress = heldFraction ?? fraction
             let y = topInset + travel * progress
             let right = scroll.map { min(bounds.maxX, $0.convert($0.bounds, to: self).maxX) } ?? bounds.maxX
             thumb.frame = CGRect(x: right - 30, y: y, width: 30, height: hitHeight)
@@ -242,7 +273,14 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
 
         private func move(to fraction: CGFloat) {
             guard let scroll, let limits else { return }
-            let y = limits.lowerBound + (limits.upperBound - limits.lowerBound) * min(1, max(0, fraction))
+            let fraction = min(1, max(0, fraction))
+            if let position {
+                if grabOffset != nil { heldFraction = fraction }
+                position.scroll(to: fraction)
+                layoutThumb()
+                return
+            }
+            let y = limits.lowerBound + (limits.upperBound - limits.lowerBound) * fraction
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
 

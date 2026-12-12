@@ -180,8 +180,16 @@ extension HistoryView {
         }
         .scrollPosition(id: $gridAnchor, anchor: .top)
         .ehReflowAnchor($gridAnchor, width: paneWidth, lastID: records.last?.gid)
+        .onChange(of: records.map(\.gid)) { old, new in
+            // A requery (opening a detail moves its record to the top) keeps the adapter
+            // position, as RecyclerView does, not the anchored record wherever it went.
+            guard let anchor = gridAnchor, let index = old.firstIndex(of: anchor),
+                  index < new.count, new[index] != anchor else { return }
+            gridAnchor = new[index]
+        }
         .accessibilityIdentifier("history-grid")
-        .ehWorkspaceFastScroll(.history, enabled: records.count > 1)
+        .ehWorkspaceFastScroll(.history, enabled: records.count > 1,
+                               position: .init(ids: records.map(\.gid), binding: $gridAnchor))
     }
 
     private func historyCard(_ record: HistoryRecord, gallery: GalleryInfo,
