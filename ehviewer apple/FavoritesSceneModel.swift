@@ -68,7 +68,13 @@ final class FavoritesSceneModel {
     enum Dialog: Equatable {
         case delete, move, sort, defaultSlot, dateJump, pageJump
     }
-    var dialog: Dialog?
+    var dialog: Dialog? {
+        didSet { if dialog != .pageJump { pageJumpError = nil } }
+    }
+    /// The page jump's inline error (非法数字 / 越界); the dialog stays open to show it.
+    var pageJumpError: String?
+    /// guideCollections is on screen: Back is swallowed (onBackPressed returns early).
+    var isGuideShown = false
     /// mModifyGiList: the galleries a delete or move acts on.
     @ObservationIgnored private var modifyList: [GalleryInfo] = []
     var openedGallery: WorkspaceGalleryDestination?
@@ -194,9 +200,11 @@ final class FavoritesSceneModel {
         cloud.loadGalleries(mode: cloudMode)
     }
 
-    /// mHelper.refresh. Local rows follow the database on their own.
+    /// mHelper.refresh. Local rows follow the database on their own. The reload's
+    /// notifyDataSetChanged ends a selection (outOfCustomChoiceMode).
     func refresh() {
         guard !isLocal else { return }
+        exitSelection()
         cloud.refresh(mode: cloudMode)
     }
 
@@ -255,8 +263,8 @@ final class FavoritesSceneModel {
     // MARK: Lifecycle signals
 
     func activeChanged(_ active: Bool) {
+        // Search mode stays: Android comes back to it after a detail (onCreateView2).
         if !active {
-            isSearching = false
             isDrawerOpen = false
             dialog = nil
         } else if needsRefresh {
@@ -285,9 +293,8 @@ final class FavoritesSceneModel {
 
     /// onClickTitle / onClickRightIcon outside search: enterSearchMode.
     func enterSearch() {
+        // The SearchBar keeps whatever was typed; the FAB column is left as it is.
         guard !isSelecting, !isSearching else { return }
-        isFabExpanded = false
-        draft = keyword
         searchHistory = GallerySearchHistory.load()
         isSearching = true
     }
@@ -295,7 +302,6 @@ final class FavoritesSceneModel {
     func exitSearch() {
         guard isSearching else { return }
         isSearching = false
-        draft = keyword
     }
 
     /// SearchBar.applySearch: trimmed, empty ignored (setAllowEmptySearch(false)),
@@ -340,7 +346,6 @@ final class FavoritesSceneModel {
         guard !isSelecting, newSlot != slot else { return }
         isSearching = false
         keyword = ""
-        draft = ""
         slot = newSlot
         checked = []
         firstHref = nil
@@ -436,10 +441,13 @@ final class FavoritesSceneModel {
         if isSelecting { exitSelection() } else { isFabExpanded.toggle() }
     }
 
-    /// onBackPressed: drawer, selection, FAB column, search, in that order.
-    var handlesBack: Bool { isDrawerOpen || isSelecting || isFabExpanded || isSearching || dialog != nil }
+    /// onBackPressed: the guide swallows Back, then drawer, selection, FAB column, search.
+    var handlesBack: Bool {
+        isGuideShown || isDrawerOpen || isSelecting || isFabExpanded || isSearching || dialog != nil
+    }
 
     func back() {
+        if isGuideShown { return }
         if dialog != nil { dialog = nil }
         else if isDrawerOpen { isDrawerOpen = false }
         else if isSelecting { exitSelection() }
@@ -464,20 +472,22 @@ final class FavoritesSceneModel {
         }
     }
 
-    /// The page jump's hint (go_to_hint). Local favorites are one page.
+    /// The page jump's hint (go_to_hint): the page at the top of the list. Local favorites
+    /// are one page; cloud favorites are cursor-paged (pages < 0) and get the date jump.
     var pageJumpHint: String { "第 1 页，共 \(pageCount) 页" }
 
     private var pageCount: Int { isLocal ? 1 : max(cloud.totalPages, 1) }
 
-    /// showPageJumpDialog's OK: 非法数字 / 越界, else goTo(page).
+    /// showPageJumpDialog's OK: 非法数字 / 越界 under the field with the dialog left open,
+    /// else goTo(page).
     func jump(toPage text: String) {
         guard let number = Int(text.trimmingCharacters(in: .whitespaces)) else {
-            EhToast.failure("非法数字")
+            pageJumpError = "非法数字"
             return
         }
         let page = number - 1
         guard page >= 0, page < pageCount else {
-            EhToast.failure("越界")
+            pageJumpError = "越界"
             return
         }
         dialog = nil

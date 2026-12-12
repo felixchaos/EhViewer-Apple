@@ -1646,7 +1646,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         checkFavoritesDrawerSearch()
     }
 
-    /// The SearchBar applies a keyword only on submit, and the title then reads
+    /// The SearchBar applies a keyword only on submit, keeps its typed text, and the title then reads
     /// "<收藏夹> - <keyword>". Picking the shown 收藏夹 again keeps it; another one drops it
     /// (FavoritesScene.onItemClick in the drawer).
     @MainActor private func checkFavoritesDrawerSearch() {
@@ -1666,9 +1666,12 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(title, "本地收藏"))
         XCTAssertTrue(initial.exists)
 
-        // Leaving search drops the draft: the field opens on the applied keyword, none yet.
+        // The SearchBar keeps what was typed across leaving and entering search (setState
+        // never resets mEditText).
         _ = app.beginListSearch()
-        XCTAssertTrue(["", "搜索 本地收藏"].contains(field.value as? String ?? ""), String(describing: field.value))
+        XCTAssertEqual(field.value as? String, "fixture-draft-only")
+        let draft = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
         app.searchList("fixture-no-match")
         XCTAssertTrue(waitForLabel(title, "本地收藏 - fixture-no-match"), app.debugDescription)
         XCTAssertTrue(initial.waitForNonExistence(timeout: 5))
@@ -1730,6 +1733,87 @@ final class FavoritesOfflineUITests: XCTestCase {
 
     @MainActor func testCloudFavoriteSelectionLocksDrawerNavigation() {
         checkSelectionLocksNavigation(slot: 0, gid: 900010010120)
+    }
+
+    /// GoToDialog (FavoritesScene.showPageJumpDialog): OK only; 越界 and 非法数字 show under the
+    /// field and the dialog stays open; a page in range closes it.
+    @MainActor func testFavoritesPageJumpShowsErrorsInsideTheDialog() {
+        let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
+        chooseCategory(-2, in: app)
+        XCTAssertTrue(favoriteCard(900010010121, in: app).waitForExistence(timeout: 8), app.debugDescription)
+        app.topScene.buttons["fab-primary"].firstMatch.tap()
+        let goTo = app.topScene.buttons["fab-go-to"].firstMatch
+        waitForHittable(goTo, in: app)
+        goTo.tap()
+        let dialog = app.descendants(matching: .any)["favorites-page-jump"].firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(dialog.buttons["取消"].exists, "GoToDialog has no negative button.")
+        let field = dialog.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) != true { field.tap() }
+        field.typeText("5")
+        let go = app.buttons["favorites-page-jump-go"].firstMatch
+        go.tap()
+        let error = app.descendants(matching: .any)["favorites-page-jump-error"].firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertEqual(error.label, "越界")
+        XCTAssertTrue(dialog.exists, "The dialog stays open to show the error.")
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "1")
+        go.tap()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// DeleteDialogHelper: 删除收藏 has OK only; a tap outside cancels and keeps the selection.
+    @MainActor func testFavoritesDeleteDialogHasOnlyOKAndOutsideTapKeepsSelection() {
+        let app = launch(cloud: "empty", launchPage: 3, workspaces: true)
+        chooseCategory(-2, in: app)
+        let card = favoriteCard(900010010121, in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        card.press(forDuration: 0.8)
+        expectSelection(true, of: card)
+        let delete = app.topScene.buttons["fab-delete"].firstMatch
+        waitForHittable(delete, in: app)
+        delete.tap()
+        let dialog = app.descendants(matching: .any)["favorites-delete-dialog"].firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(dialog.staticTexts["删除 1 项收藏？"].exists)
+        XCTAssertFalse(dialog.buttons["取消"].exists)
+        XCTAssertTrue(dialog.buttons["确定"].exists)
+        app.tapOutsideDialog()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(card.exists)
+        expectSelection(true, of: card)
+        app.topScene.buttons["fab-primary"].firstMatch.tap()
+        expectSelection(false, of: card)
+    }
+
+    /// guideCollections: Back does nothing while the guide is up (onBackPressed returns), and
+    /// 知道了 opens the 收藏夹 drawer.
+    @MainActor func testFavoritesGuideSwallowsEdgeBackThenOpensTheDrawer() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_CLOUD"] = "empty"
+        app.launchEnvironment["EH_FIXTURE_WORKSPACES"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LIBRARY_GUIDES"] = "1"
+        app.launch()
+        // A drawer visit pushes Favorites over the launch page, so Back would pop it.
+        app.openDrawerDestination("favorites")
+        let guide = app.descendants(matching: .any)["favorites-guide"].firstMatch
+        XCTAssertTrue(guide.waitForExistence(timeout: 8), app.debugDescription)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "edge back settles")], timeout: 1)
+        XCTAssertTrue(guide.exists, "Back does not dismiss the guide.")
+        XCTAssertTrue(header(app).exists, "Back does not leave Favorites under the guide.")
+        let gotIt = app.buttons["favorites-guide-got-it"].firstMatch
+        XCTAssertTrue(gotIt.waitForExistence(timeout: 3), app.debugDescription)
+        gotIt.tap()
+        XCTAssertTrue(guide.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.topScene.buttons["favorites-slot--2"].firstMatch.waitForExistence(timeout: 5),
+                      "知道了 opens the 收藏夹 drawer.")
     }
 
     @MainActor func testLocalFavoriteSelectionLocksDrawerNavigation() {

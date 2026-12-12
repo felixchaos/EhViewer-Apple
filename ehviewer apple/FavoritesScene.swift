@@ -73,6 +73,7 @@ struct FavoritesScene: View {
         .ehFastScrollCapture(in: $fastScrollCaptures)
         .rightDrawer(isOpen: $model.isDrawerOpen, allowsEdgeOpening: canOpenDrawer) { drawer }
         .ehWindowOverlay(isPresented: model.dialog != nil) { dialogLayer }
+        .onChange(of: showsCollectionsGuide, initial: true) { _, shown in model.isGuideShown = shown }
         .ehWindowOverlay(isPresented: showsCollectionsGuide) {
             // guideCollections: once, then 知道了 opens the 收藏夹 drawer.
             EhShowcaseGuide(title: "收藏夹", text: "从右侧滑动来选择收藏夹", identifier: "favorites-guide") {
@@ -373,7 +374,10 @@ struct FavoritesScene: View {
             EhListDialog(title: "移动收藏", items: model.moveItems, identifier: "favorites-move",
                          onSelect: { model.move(toItem: $0) }, onCancel: { model.cancelModify() })
         case .sort:
-            EhListDialog(title: "排序", items: ["按收藏时间", "按上传时间"], checked: model.sortChecked,
+            // FavoriteListSortDialog: setIcon(ic_launcher) + setTitle(order).
+            EhListDialog(title: nil, items: ["按收藏时间", "按上传时间"],
+                         header: AnyView(EhDialogIconTitle(icon: "AppLogo", title: "排序")),
+                         checked: model.sortChecked,
                          identifier: "favorites-sort",
                          onSelect: { model.chooseSort(item: $0) }, onCancel: { model.dialog = nil })
         case .defaultSlot:
@@ -384,22 +388,22 @@ struct FavoritesScene: View {
             GalleryDateJumpDialog(resultCount: model.resultCount,
                                     onJump: { model.jump(append: $0) }, onCancel: { model.dialog = nil })
         case .delete:
+            // DeleteDialogHelper: OK only; a tap outside or Back cancels and keeps the selection.
             EhMessageDialog(title: "删除收藏", message: "删除 \(model.modifyCount) 项收藏？",
                             identifier: "favorites-delete-dialog",
                             buttons: [
-                                EhDialogButton("取消", identifier: "favorites-delete-cancel") { model.cancelModify() },
                                 EhDialogButton("确定", identifier: "favorites-delete-confirm") { model.confirmDelete() },
                             ],
                             onCancel: { model.cancelModify() })
         case .pageJump:
-            // GoToDialog: the page number, 1 to the page count.
+            // GoToDialog: the page number, 1 to the page count. OK only; a bad number is
+            // shown under the field and the dialog stays open.
             EhTextFieldDialog(title: "跳页", text: $pageJumpText, hint: model.pageJumpHint,
+                              error: model.pageJumpError,
                               keyboard: .numberPad, identifier: "favorites-page-jump",
                               fieldIdentifier: "favorites-page-jump-field",
                               buttons: [
-                                  EhDialogButton("取消", identifier: "favorites-page-jump-cancel") { model.dialog = nil },
-                                  EhDialogButton("确定", identifier: "favorites-page-jump-go") {
-                                      model.dialog = nil
+                                  EhDialogButton("确定", identifier: "favorites-page-jump-go", dismisses: false) {
                                       model.jump(toPage: pageJumpText)
                                   },
                               ],

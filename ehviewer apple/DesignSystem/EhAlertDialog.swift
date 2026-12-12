@@ -178,6 +178,31 @@ struct EhMessageDialog: View {
     }
 }
 
+/// AlertDialog.setIcon + setTitle (abc_alert_dialog_title_material): a 32dp icon, 8dp,
+/// then the title. Pass it as an EhListDialog `header` with a nil title.
+struct EhDialogIconTitle: View {
+    let icon: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: EhDialogMetrics.titleSize, weight: .medium))
+                .foregroundStyle(EhColor.textPrimary)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, EhDialogMetrics.padding)
+        .padding(.top, 20)
+        .padding(.bottom, 14)
+    }
+}
+
 /// The CheckBox under a list (ListCheckBoxDialogBuilder, dialog_list_checkbox_builder.xml).
 struct EhListDialogCheckBox {
     let title: String
