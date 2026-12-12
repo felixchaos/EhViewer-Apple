@@ -1385,8 +1385,8 @@ final class FavoritesOfflineUITests: XCTestCase {
             app.popToRootScene()
         }
         func openImportSettings() -> XCUIElement {
-            // The import control is in the 收藏 section of Settings > EH.
-            app.openSettingsPage("eh")
+            // 导入数据 is on Settings > 高级 (advanced_settings.xml).
+            app.openSettingsPage("advanced")
             let button = app.buttons["settings-android-library-import"].firstMatch
             app.scrollUntilHittable(button, maxSwipes: 12)
             return button
@@ -1408,19 +1408,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         }
 
         func leaveImportSettings() {
-            let labeledBack = app.buttons["返回"].firstMatch
-            let duoSystemBack = app.buttons["BackButton"].firstMatch
-            let nativeBack = app.navigationBars.buttons.firstMatch
-            if labeledBack.isHittable {
-                labeledBack.tap()
-            } else if duoSystemBack.isHittable {
-                duoSystemBack.tap()
-            } else if nativeBack.isHittable {
-                nativeBack.tap()
-            } else {
-                attachHierarchy(app, note: "Missing settings Back after import")
-                XCTFail("Missing settings Back after import")
-            }
+            app.settingsBack()
             app.closeSettings()
         }
 
@@ -2097,14 +2085,14 @@ final class FavoritesOfflineUITests: XCTestCase {
         XCTAssertTrue(other.isHittable)
 
         app.openSettingsPage("downloads")
-        let restore = app.buttons["恢复下载项目"].firstMatch
-        for _ in 0..<7 where !restore.isHittable { app.swipeUp() }
+        let restore = app.buttons["settings-restore-downloads"].firstMatch
+        for _ in 0..<9 where !restore.isHittable { app.swipeUp() }
         XCTAssertTrue(restore.isHittable, app.debugDescription)
         restore.tap()
         let restored = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 个")).firstMatch
         XCTAssertTrue(restored.waitForExistence(timeout: 6), app.debugDescription)
 
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         // Settings covered Downloads, the launch page, which stayed mounted.
         app.closeSettings()
         XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)

@@ -27,7 +27,7 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         restore.tap()
 
         var rotation = openRotationPicker()
-        XCTAssertTrue(reads(rotation, as: "横屏锁定"))
+        XCTAssertTrue(reads(rotation, as: "横屏"))
         XCTAssertLessThan(app.frame.width, app.frame.height, "Outside the reader the app follows the device.")
         back(in: app)
         app.closeSettings()
@@ -39,8 +39,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         app.openDrawerDestination("settings")
         rotation = openRotationPicker()
         rotation.tap()
-        choose("竖屏锁定", in: app)
-        XCTAssertTrue(reads(rotation, as: "竖屏锁定"))
+        choose("竖屏", in: app)
+        XCTAssertTrue(reads(rotation, as: "竖屏"))
         back(in: app)
         app.closeSettings()
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -54,22 +54,24 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         app.openDrawerDestination("settings")
         rotation = openRotationPicker()
         rotation.tap()
-        choose("跟随系统", in: app)
-        XCTAssertTrue(reads(rotation, as: "跟随系统"))
+        choose("系统默认", in: app)
+        XCTAssertTrue(reads(rotation, as: "系统默认"))
     }
 
     @MainActor func testAppearancePickerChangesAndPersistsAfterReopening() {
         let app = launch()
-        open("advanced", in: app)
+        // Android's 主题 list is on the EH page.
+        open("eh", in: app)
         let theme = picker("theme", in: app)
-        XCTAssertTrue(theme.waitForExistence(timeout: 5))
+        app.scrollUntilHittable(theme)
         let original = (theme.value as? String) ?? theme.label
-        let option = original.contains("深色") ? "浅色" : "深色"
+        let option = original.contains("暗色") ? "亮色" : "暗色"
         theme.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)).tap()
         choose(option, in: app)
         XCTAssertTrue(reads(theme, as: option))
         back(in: app)
-        open("advanced", in: app)
+        open("eh", in: app)
+        app.scrollUntilHittable(theme)
         XCTAssertTrue(reads(theme, as: option))
     }
 
@@ -96,7 +98,8 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = launch()
         let slider = app.sliders["settings-auto-page-interval"]
-        let value = app.staticTexts["settings-auto-page-interval-label"]
+        // Android's seek bar shows no value; the slider reports it.
+        var value: String { slider.value as? String ?? "" }
         func reveal() {
             open("reading", in: app)
             for _ in 0..<7 where !slider.isHittable { app.swipeUp(velocity: .slow) }
@@ -104,12 +107,12 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         }
         reveal()
         slider.adjust(toNormalizedSliderPosition: 1)
-        XCTAssertTrue(value.label.contains("15 秒"))
+        XCTAssertTrue(value.contains("15 秒"), value)
         back(in: app)
         reveal()
-        XCTAssertTrue(value.label.contains("15 秒"))
+        XCTAssertTrue(value.contains("15 秒"), value)
         slider.adjust(toNormalizedSliderPosition: 0)
-        XCTAssertTrue(value.label.contains("1 秒"))
+        XCTAssertTrue(value.hasPrefix("1 秒"), value)
         slider.adjust(toNormalizedSliderPosition: 1.0 / 14.0)
     }
 
@@ -122,17 +125,17 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         for _ in 0..<4 where !timeout.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(timeout.isHittable)
         timeout.tap()
-        choose("200 秒", in: app)
+        choose("200", in: app)
         XCTAssertTrue(reads(timeout, as: "200 秒"))
         back(in: app)
         entry.tap()
         XCTAssertTrue(reads(timeout, as: "200 秒"))
         timeout.tap()
-        choose("不设时限", in: app)
-        XCTAssertTrue(reads(timeout, as: "不设时限"))
+        choose("无上限", in: app)
+        XCTAssertTrue(reads(timeout, as: "无上限"))
         back(in: app)
         entry.tap()
-        XCTAssertTrue(reads(timeout, as: "不设时限"))
+        XCTAssertTrue(reads(timeout, as: "无上限"))
     }
 
     @MainActor func testMountedDownloadSettingsReflectValidatedRestoreAndRemainEditable() {
@@ -147,26 +150,26 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         for _ in 0..<4 where !timeout.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(timeout.isHittable)
         timeout.tap()
-        choose("200 秒", in: app)
+        choose("200", in: app)
         XCTAssertTrue(reads(timeout, as: "200 秒"))
 
+        // The fixture button sits below the page's last row.
         let restore = app.buttons["fixture-restore-download-settings"].firstMatch
-        XCTAssertTrue(restore.isHittable)
+        app.scrollUntilHittable(restore)
         restore.tap()
         let restored = NSPredicate { _, _ in self.reads(timeout, as: "30 秒") }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)],
                                      timeout: 5), .completed, "The mounted timeout must change without reopening")
-        XCTAssertTrue(reads(pages, as: "3 页"))
-        XCTAssertEqual(app.staticTexts["settings-preload-effective"].firstMatch.label,
-                       "沿阅读方向预加载 3 页，设备上限 4 页。")
+        XCTAssertTrue(reads(pages, as: "向后预载 3 张图片"))
 
+        for _ in 0..<6 where !timeout.isHittable { app.swipeDown(velocity: .slow) }
         timeout.tap()
-        choose("100 秒", in: app)
+        choose("100", in: app)
         XCTAssertTrue(reads(timeout, as: "100 秒"))
         back(in: app)
         entry.tap()
         XCTAssertTrue(reads(picker("download-timeout", in: app), as: "100 秒"))
-        XCTAssertTrue(reads(picker("preload-pages", in: app), as: "3 页"))
+        XCTAssertTrue(reads(picker("preload-pages", in: app), as: "向后预载 3 张图片"))
     }
 
     @MainActor func testDownloadsPaginationSettingPersistsAfterReopening() {
@@ -218,21 +221,19 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
         let pages = picker("preload-pages", in: app)
-        XCTAssertTrue(pages.isHittable)
-        let summary = app.staticTexts["settings-preload-effective"].firstMatch
+        app.scrollUntilHittable(pages)
         pages.tap()
-        XCTAssertFalse(app.buttons["7 页"].exists)
-        choose("3 页", in: app)
-        XCTAssertTrue(reads(pages, as: "3 页"))
-        XCTAssertEqual(summary.label, "沿阅读方向预加载 3 页，设备上限 4 页。")
+        // The device limit (4) caps the choices.
+        XCTAssertFalse(app.buttons["7"].exists)
+        choose("3", in: app)
+        XCTAssertEqual(pages.value as? String, "向后预载 3 张图片")
 
         pages.tap()
-        choose("4 页", in: app)
-        XCTAssertEqual(summary.label, "沿阅读方向预加载 4 页，设备上限 4 页。")
+        choose("4", in: app)
+        XCTAssertEqual(pages.value as? String, "向后预载 4 张图片")
         back(in: app)
         entry.tap()
-        XCTAssertTrue(reads(pages, as: "4 页"))
-        XCTAssertEqual(summary.label, "沿阅读方向预加载 4 页，设备上限 4 页。")
+        XCTAssertEqual(pages.value as? String, "向后预载 4 张图片")
     }
 
     @MainActor func testPrivacySwitchChangesImmediatelyAndPersistsAfterReopening() {
@@ -312,7 +313,6 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         }
 
         func setLayout(_ title: String) {
-            // 列表与缩略图 is a section of Settings > EH.
             open("eh", in: app)
             let layout = picker("gallery-list-mode", in: app)
             app.scrollUntilHittable(layout)
@@ -342,14 +342,14 @@ final class SettingsControlsRegressionUITests: XCTestCase {
             return distance
         }
 
-        setLayout("列表")
+        setLayout("详情")
         let normalSpacing = rowSpacing()
         app.openDrawerDestination("settings")
         setLayout("紧凑")
         XCTAssertLessThan(rowSpacing(), normalSpacing - 15)
 
         app.openDrawerDestination("settings")
-        setLayout("网格")
+        setLayout("缩略图")
         let firstCard = activeElement(app.descendants(matching: .any).matching(identifier: "gallery-grid-900010000001"),
                                       description: "First grid card")
         let secondCard = activeElement(app.descendants(matching: .any).matching(identifier: "gallery-grid-900010000145"),
@@ -388,12 +388,11 @@ final class SettingsControlsRegressionUITests: XCTestCase {
 
         // Keep the shared simulator's settings neutral for other tests.
         app.openDrawerDestination("settings")
-        setLayout("列表")
+        setLayout("详情")
     }
 
     @MainActor func testThumbnailSizePickerPersistsAfterReopening() {
         let app = launch()
-        // 列表与缩略图 is a section of Settings > EH.
         open("eh", in: app)
         let size = picker("thumbnail-size", in: app)
         app.scrollUntilHittable(size)
@@ -408,152 +407,120 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertTrue(reads(size, as: option))
     }
 
-    @MainActor func testBrightnessSwitchRevealsWorkingSliderAndPersists() {
+    /// 屏幕亮度 depends on 自定义屏幕亮度 (read_settings.xml): disabled, not hidden, while it is off.
+    @MainActor func testBrightnessSwitchEnablesWorkingSliderAndPersists() {
         let app = launch()
         open("reading", in: app)
-        let custom = app.switches["自定义亮度"].firstMatch
-        for _ in 0..<6 where !custom.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(custom.isHittable)
-        if (custom.value as? String) == "1" { custom.tap() }
+        let custom = app.switches["自定义屏幕亮度"].firstMatch
         let slider = app.sliders["settings-reading-brightness"].firstMatch
-        XCTAssertFalse(slider.exists)
-        // Move the toggle clear of the navigation bars, then use the
-        // settings-label area as well as the switch in the other tests.
-        if custom.frame.midY > app.frame.height * 0.78 { app.swipeUp(velocity: .slow) }
+        app.scrollUntilHittable(custom)
+        if (custom.value as? String) == "1" { custom.tap() }
+        app.scrollUntilHittable(slider)
+        XCTAssertFalse(slider.isEnabled)
         custom.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
         XCTAssertEqual(custom.value as? String, "1")
-        for _ in 0..<3 where !slider.isHittable { app.swipeUp(velocity: .slow) }
-        if !slider.isHittable { print(app.debugDescription) }
-        XCTAssertTrue(slider.isHittable, "Slider must become reachable without leaving Settings.")
+        XCTAssertTrue(slider.isEnabled, "The slider must work without leaving Settings.")
         slider.adjust(toNormalizedSliderPosition: 0.81)
         let saved = slider.value as? String
         XCTAssertNotNil(saved)
         back(in: app)
         open("reading", in: app)
-        for _ in 0..<6 where !slider.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(slider.isHittable)
+        app.scrollUntilHittable(slider)
         XCTAssertEqual(slider.value as? String, saved)
         custom.tap()
-        XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(slider.isEnabled)
     }
 
-    @MainActor func testNetworkSegmentAndTextInputProduceUnappliedDraft() {
+    /// Android's 代理 dialog: 取消 drops whatever was typed.
+    @MainActor func testProxyDialogCancelDiscardsTheDraft() {
         let app = launch()
-        // 网络 is a section of Settings > 高级, below 外观.
         open("advanced", in: app)
-        let mode = app.buttons["手动 HTTP"].firstMatch
-        app.scrollUntilHittable(mode)
-        mode.tap()
-        let address = app.textFields["127.0.0.1"].firstMatch
-        XCTAssertTrue(address.waitForExistence(timeout: 5))
-        address.tap()
-        address.typeText("127.0.0.2")
-        XCTAssertTrue((address.value as? String)?.contains("127.0.0.2") == true)
-        let apply = app.buttons["应用代理设置"].firstMatch
-        XCTAssertTrue(apply.exists && apply.isEnabled)
-        // This is only a local draft. Never apply a test proxy.
-        back(in: app)
-        open("advanced", in: app)
-        let system = app.buttons["跟随系统"].firstMatch
-        app.scrollUntilHittable(system)
-        XCTAssertFalse(address.exists)
-        XCTAssertTrue(system.isSelected)
+        let row = app.buttons["settings-proxy"].firstMatch
+        app.scrollUntilHittable(row)
+        XCTAssertEqual(row.value as? String, "系统代理")
+        row.tap()
+        chooseProxyType("HTTP", in: app)
+        let host = app.textFields["settings-proxy-host"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        host.tap()
+        host.typeText("127.0.0.2")
+        XCTAssertTrue((host.value as? String)?.contains("127.0.0.2") == true)
+        // Only a draft: never apply a test proxy here.
+        app.buttons["settings-proxy-cancel"].firstMatch.tap()
+        XCTAssertTrue(host.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "系统代理")
+        row.tap()
+        XCTAssertEqual(app.buttons["settings-proxy-type"].firstMatch.value as? String, "系统代理")
+        XCTAssertFalse((host.value as? String)?.contains("127.0.0.2") == true)
+        app.buttons["settings-proxy-cancel"].firstMatch.tap()
     }
 
-    @MainActor func testNetworkProxyRejectsBadDraftAndPersistsOnlyExplicitApply() {
+    /// 确定 checks the fields as ProxyPreference does (文本为空, 无效的端口), keeps the dialog
+    /// open on an error, and only an accepted proxy changes the setting.
+    @MainActor func testProxyDialogRejectsBadInputAndPersistsOnlyAnAcceptedProxy() {
         let app = launch()
         let hostValue = "settings-test.invalid"
         let portValue = "8080"
-        // 网络 is a section of Settings > 高级, below 外观.
         open("advanced", in: app)
-        let manual = app.buttons["手动 HTTP"].firstMatch
-        let system = app.buttons["跟随系统"].firstMatch
-        let apply = app.buttons["应用代理设置"].firstMatch
-        let cancel = app.buttons["取消修改"].firstMatch
-        // Settings covers the browse scene, whose search field stays mounted underneath.
+        let row = app.buttons["settings-proxy"].firstMatch
         let host = app.textFields["settings-proxy-host"].firstMatch
         let port = app.textFields["settings-proxy-port"].firstMatch
+        let ok = app.buttons["settings-proxy-ok"].firstMatch
 
-        func clear(_ field: XCUIElement, placeholder: String) {
-            // The previous field's keyboard can cover this one: scroll it into view first.
-            let keyboard = app.keyboards.firstMatch
-            for _ in 0..<3 where keyboard.exists && field.frame.maxY > keyboard.frame.minY - 8 {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.45))
-                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.25)))
-            }
-            // The fields are trailing aligned. Tap after the existing text
-            // so deletion works even if the previous run left a saved draft.
+        func replace(_ field: XCUIElement, with text: String) {
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-            // iOS 27 reports an empty field as "", so a value equal to the placeholder is real
-            // text left by an earlier run. Older systems report the placeholder; deleting it is a no-op.
-            if let value = field.value as? String, !value.isEmpty {
+            if let value = field.value as? String, !value.isEmpty, value != field.placeholderValue {
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
             }
-            // An empty field reports its placeholder, or nothing (iOS 27).
-            let value = field.value as? String ?? ""
-            XCTAssertTrue(value.isEmpty || value == placeholder, value)
-        }
-        func enter(_ hostText: String, port portText: String) {
-            manual.tap()
-            XCTAssertTrue(host.waitForExistence(timeout: 5))
-            XCTAssertTrue(port.waitForExistence(timeout: 5))
-            clear(host, placeholder: "127.0.0.1")
-            host.typeText(hostText)
-            clear(port, placeholder: "7890")
-            port.typeText(portText)
-            XCTAssertEqual(host.value as? String, hostText)
-            XCTAssertEqual(port.value as? String, portText)
-        }
-        func tapVisible(_ element: XCUIElement) {
-            for _ in 0..<4 where !element.isHittable { app.swipeUp(velocity: .slow) }
-            XCTAssertTrue(element.isHittable, app.debugDescription)
-            element.tap()
+            field.typeText(text)
         }
 
-        app.scrollUntilHittable(manual)
-        XCTAssertTrue(system.isSelected)
-        enter(hostValue, port: "65536")
-        tapVisible(apply)
-        let warning = app.staticTexts["手动代理需要有效地址和 1–65535 范围内的端口。"]
-        XCTAssertTrue(warning.waitForExistence(timeout: 4), app.debugDescription)
+        app.scrollUntilHittable(row)
+        row.tap()
+        chooseProxyType("HTTP", in: app)
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        replace(host, with: hostValue)
+        replace(port, with: "65536")
+        ok.tap()
+        XCTAssertTrue(app.staticTexts["无效的端口"].waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertEqual(port.value as? String, "65536", "Validation must not overwrite the draft.")
-        XCTAssertTrue(apply.isEnabled)
-        tapVisible(cancel)
+        app.buttons["settings-proxy-cancel"].firstMatch.tap()
         XCTAssertTrue(host.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(system.isSelected)
-        XCTAssertFalse(apply.isEnabled)
+        XCTAssertEqual(row.value as? String, "系统代理")
 
-        enter(hostValue, port: portValue)
-        tapVisible(apply)
-        XCTAssertTrue(app.staticTexts["代理设置已应用。"].waitForExistence(timeout: 4))
-        XCTAssertFalse(apply.isEnabled)
-        XCTAssertFalse(cancel.exists)
+        row.tap()
+        chooseProxyType("HTTP", in: app)
+        replace(host, with: hostValue)
+        replace(port, with: portValue)
+        ok.tap()
+        XCTAssertTrue(app.waitForToast("代理设置已应用。"))
+        XCTAssertTrue(host.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "HTTP \(hostValue):\(portValue)")
 
         app.terminate()
         app.launch()
         app.openDrawerDestination("settings")
         open("advanced", in: app)
-        app.scrollUntilHittable(manual)
-        XCTAssertTrue(manual.isSelected)
-        XCTAssertEqual(host.value as? String, hostValue)
-        XCTAssertEqual(port.value as? String, portValue)
-
-        system.tap()
-        XCTAssertTrue(host.waitForNonExistence(timeout: 5))
-        tapVisible(cancel)
-        XCTAssertTrue(host.waitForExistence(timeout: 5))
-        XCTAssertTrue(manual.isSelected)
-        XCTAssertEqual(host.value as? String, hostValue)
-        XCTAssertEqual(port.value as? String, portValue)
+        app.scrollUntilHittable(row)
+        XCTAssertEqual(row.value as? String, "HTTP \(hostValue):\(portValue)")
 
         // Restore the neutral simulator preferences for unrelated scenarios.
-        clear(host, placeholder: "127.0.0.1")
-        clear(port, placeholder: "7890")
-        tapVisible(system)
-        tapVisible(apply)
-        XCTAssertTrue(app.staticTexts["代理设置已应用。"].waitForExistence(timeout: 4))
-        XCTAssertTrue(system.isSelected)
-        XCTAssertFalse(apply.isEnabled)
+        row.tap()
+        chooseProxyType("系统代理", in: app)
+        ok.tap()
+        XCTAssertTrue(app.waitForToast("代理设置已应用。"))
+        XCTAssertEqual(row.value as? String, "系统代理")
+    }
+
+    @MainActor private func chooseProxyType(_ type: String, in app: XCUIApplication) {
+        let menu = app.buttons["settings-proxy-type"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+        guard (menu.value as? String) != type else { return }
+        menu.tap()
+        let option = app.buttons[type].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 4), app.debugDescription)
+        option.tap()
+        XCTAssertEqual(menu.value as? String, type)
     }
 
     @MainActor private func launch(localReader: Bool = false, layoutFixture: Bool = false, lowMemoryPreload: Bool = false, rotationFixture: Bool = false, downloadRestoreFixture: Bool = false) -> XCUIApplication {
@@ -615,8 +582,6 @@ final class SettingsControlsRegressionUITests: XCTestCase {
     }
 
     @MainActor private func back(in app: XCUIApplication) {
-        let button = app.navigationBars.firstMatch.buttons.firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        button.tap()
+        app.settingsBack()
     }
 }

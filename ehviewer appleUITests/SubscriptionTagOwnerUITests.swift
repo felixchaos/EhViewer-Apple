@@ -55,7 +55,7 @@ final class SubscriptionTagOwnerUITests: XCTestCase {
         XCTAssertTrue(failRow.exists)
 
         app.navigationBars["我的标签"].firstMatch.buttons.firstMatch.tap()
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         // Settings covered the mounted Browse list.
         app.closeSettings()
         XCTAssertTrue(title.waitForExistence(timeout: 5))

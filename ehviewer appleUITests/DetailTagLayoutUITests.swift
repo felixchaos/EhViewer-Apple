@@ -1005,9 +1005,9 @@ final class DetailTagLayoutUITests: XCTestCase {
         XCTAssertTrue(trail.waitForExistence(timeout: 6))
         XCTAssertTrue(atlas.waitForNonExistence(timeout: 6), "The loaded list must immediately reflect the stored rule.")
 
-        // Settings > EH > 标签过滤 is the profile page's former 过滤器 entry (FilterView).
+        // Settings > EH > 屏蔽画廊 is the profile page's former 过滤器 entry (FilterView).
         app.openSettingsPage("eh")
-        let filters = app.buttons["标签过滤"].firstMatch
+        let filters = app.buttons["settings-filter"].firstMatch
         app.scrollUntilHittable(filters)
         filters.tap()
         let rule = app.switches["gallery-filter-rule-artist:field map fixture"].firstMatch
@@ -1020,7 +1020,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: rule)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
         app.navigationBars["过滤器"].firstMatch.buttons.firstMatch.tap()
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         // Settings covered the mounted Browse list.
         app.closeSettings()
         XCTAssertTrue(atlas.waitForExistence(timeout: 6))

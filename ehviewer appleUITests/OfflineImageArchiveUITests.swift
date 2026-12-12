@@ -53,25 +53,33 @@ final class OfflineImageArchiveUITests: XCTestCase {
         NativeFilesPickerRegression.tapVisibleFile(file, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["Browse View (Picker)"].firstMatch.waitForNonExistence(timeout: 8))
         XCUIDevice.shared.orientation = .landscapeLeft
-        reveal(app.staticTexts["已导入 3 项设置。"].firstMatch)
-        app.navigationBars["高级"].buttons.firstMatch.tap()
+        // The import row's summary reports the outcome.
+        reveal(importer)
+        XCTAssertTrue((importer.value as? String)?.contains("已导入 3 项设置。") == true, app.debugDescription)
+
+        // 阅读缓存大小 is on 高级 too (advanced_settings.xml).
+        let capacity = app.descendants(matching: .any)["settings-reader-cache-capacity"].firstMatch
+        let usage = app.staticTexts["settings-reader-cache-usage"].firstMatch
+        for _ in 0..<14 where !capacity.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.24))
+                .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81)),
+                       withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(capacity.isHittable, app.debugDescription)
+        XCTAssertTrue((capacity.value as? String)?.contains("40 MB") == true)
+        reveal(usage)
+        let trimmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"),
+                                                object: usage)
+        XCTAssertEqual(XCTWaiter.wait(for: [trimmed], timeout: 8), .completed,
+                       "Import must apply the new capacity to disk without restarting; observed: \(usage.label)")
+
+        app.settingsBack()
         let downloads = app.buttons["drawer-settings-downloads"].firstMatch
         XCTAssertTrue(downloads.waitForExistence(timeout: 5))
         downloads.tap()
         let pagination = app.switches["settings-download-pagination"].firstMatch
         reveal(pagination)
         XCTAssertEqual(pagination.value as? String, "1", app.debugDescription)
-
-        let capacity = app.descendants(matching: .any)["settings-reader-cache-capacity"].firstMatch
-        reveal(capacity)
-        XCTAssertTrue((capacity.value as? String)?.contains("40 MB") == true ||
-                      capacity.label.contains("40 MB") || capacity.staticTexts["40 MB"].exists)
-        let usage = app.staticTexts["settings-reader-cache-usage"].firstMatch
-        reveal(usage)
-        let trimmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"),
-                                                object: usage)
-        XCTAssertEqual(XCTWaiter.wait(for: [trimmed], timeout: 8), .completed,
-                       "Import must apply the new capacity to disk without restarting; observed: \(usage.label)")
     }
 
     /// An import shows itself: 下载 clears a type filter that would hide it (导入本地压缩包 in

@@ -135,14 +135,32 @@ extension XCUIApplication {
     /// Opens a page of Settings (Android SettingsActivity), reached from the drawer:
     /// eh, reading, downloads, privacy, advanced, about.
     ///
-    /// Where the former 我的 tab's entries live now: 账号资料与配额, 我的标签, 标签过滤 and
-    /// 列表与缩略图 are on `eh`; 外观, 网络与容灾 and 自定义 Hosts on `advanced`; 阅读 on
-    /// `reading`; 下载与存储 on `downloads`; 关于与更新 on `about`.
+    /// Where the former 我的 tab's entries live now: 账号资料与配额, 我的标签, 屏蔽画廊, 主题,
+    /// list and thumbnail rows are on `eh`; 代理, hosts, caches and backups on `advanced`;
+    /// 阅读 on `reading`; 下载 on `downloads`; 关于与更新 on `about`.
     @MainActor func openSettingsPage(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
         openDrawerDestination("settings", file: file, line: line)
         let entry = buttons["drawer-settings-\(page)"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
         entry.tap()
+    }
+
+    /// Returns from a settings page to the headers list with the page's toolbar back arrow.
+    @MainActor func settingsBack(file: StaticString = #filePath, line: UInt = #line) {
+        let back = buttons["settings-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        back.tap()
+    }
+
+    /// Opens a list setting (`settings-picker-<key>`) and picks `entry` in its dialog.
+    @MainActor func chooseSetting(_ key: String, _ entry: String,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let row = descendants(matching: .any)["settings-picker-\(key)"].firstMatch
+        scrollUntilHittable(row, maxSwipes: 12, file: file, line: line)
+        row.tap()
+        let option = buttons.matching(NSPredicate(format: "label == %@", entry)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        option.tap()
     }
 
     /// Closes Settings back to the scene it covered.

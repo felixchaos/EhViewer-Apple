@@ -204,6 +204,7 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    /// 画廊站点 lists Android's entries, e-hentai and exhentai.
     @MainActor func testSettingsSiteSelectionUsesCurrentAccount() throws {
         #if os(iOS)
         continueAfterFailure = false
@@ -231,18 +232,18 @@ final class TabletSidebarUITests: XCTestCase {
 
         app.launch()
         try openSiteSettings()
-        XCTAssertTrue(displays("E-Hentai"), app.debugDescription)
-        select("ExHentai")
-        XCTAssertTrue(displays("E-Hentai"), "A guest cannot change the running site.")
+        XCTAssertTrue(displays("e-hentai"), app.debugDescription)
+        select("exhentai")
+        XCTAssertTrue(displays("e-hentai"), "A guest cannot change the running site.")
 
         app.terminate()
         app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = "1"
         app.launch()
         try openSiteSettings()
-        select("ExHentai")
-        XCTAssertTrue(displays("ExHentai"), "A signed-in user may make the first request without an access token.")
-        select("E-Hentai")
-        XCTAssertTrue(displays("E-Hentai"))
+        select("exhentai")
+        XCTAssertTrue(displays("exhentai"), "A signed-in user may make the first request without an access token.")
+        select("e-hentai")
+        XCTAssertTrue(displays("e-hentai"))
         #endif
     }
 
@@ -866,7 +867,7 @@ final class TabletSidebarUITests: XCTestCase {
         let compact = app.buttons.matching(NSPredicate(format: "label == %@", "短")).firstMatch
         XCTAssertTrue(compact.waitForExistence(timeout: 6), app.debugDescription)
         compact.tap()
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         app.buttons["drawer-settings-back"].tap()
         XCTAssertTrue(h0.waitForExistence(timeout: 7))
         XCTAssertGreaterThan(h1.frame.minX, h0.frame.maxX)
@@ -1584,15 +1585,21 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         let anchor = card.frame
         try selectDrawerDestination("settings", in: app)
-        app.buttons["drawer-settings-advanced"].tap()
+        // Android's 主题 list is on the EH page; 黑色 is the drawer's 纯黑.
+        app.buttons["drawer-settings-eh"].tap()
         let picker = app.buttons["settings-picker-theme"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5), app.debugDescription)
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.28))
+        for _ in 0..<8 where !picker.isHittable {
+            lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+        }
         picker.tap()
-        let black = app.buttons.matching(NSPredicate(format: "label == %@", "纯黑")).firstMatch
+        let black = app.buttons.matching(NSPredicate(format: "label == %@", "黑色")).firstMatch
         XCTAssertTrue(black.waitForExistence(timeout: 5), app.debugDescription)
         black.tap()
         XCTAssertTrue(black.waitForNonExistence(timeout: 5))
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         app.buttons["drawer-settings-back"].tap()
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
@@ -1626,7 +1633,7 @@ final class TabletSidebarUITests: XCTestCase {
         reading.tap()
         let scale = app.descendants(matching: .any)["settings-picker-page-scaling"].firstMatch
         XCTAssertTrue(scale.waitForExistence(timeout: 5), app.debugDescription)
-        let back = app.navigationBars.firstMatch.buttons.firstMatch
+        let back = app.buttons["settings-back"].firstMatch
         XCTAssertTrue(back.exists)
         back.tap()
         XCTAssertTrue(reading.waitForExistence(timeout: 5))
@@ -1683,7 +1690,7 @@ final class TabletSidebarUITests: XCTestCase {
         XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
         option.tap()
         XCTAssertTrue(optionSelected(target, by: size))
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         app.buttons["drawer-settings-back"].tap()
 
         let geometryChanged = NSPredicate { _, _ in

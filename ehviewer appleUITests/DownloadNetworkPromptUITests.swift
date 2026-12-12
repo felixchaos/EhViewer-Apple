@@ -91,7 +91,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(defaultQuality.isSelected)
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         XCTAssertTrue(defaultEntry.exists)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         // Settings covered History, the launch page.
         app.closeSettings()
 
@@ -160,13 +160,13 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         app.openSettingsPage("downloads")
         let entry = app.buttons["download-default-quality-entry"]
         XCTAssertTrue(entry.waitForExistence(timeout: 6))
-        let restore = app.buttons["恢复下载项目"]
-        for _ in 0..<4 where !restore.isHittable { app.swipeUp() }
+        let restore = app.buttons["settings-restore-downloads"]
+        for _ in 0..<8 where !restore.isHittable { app.swipeUp() }
         XCTAssertTrue(restore.isHittable)
         restore.tap()
         let result = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 6))
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         app.closeSettings()
         app.openDrawerDestination("downloads")
         // The restored download carries no label; the simulator keeps other tests' downloads.
@@ -192,8 +192,8 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
         app.launch()
         app.openSettingsPage("downloads")
-        let clean = app.buttons["清除下载冗余数据"].firstMatch
-        for _ in 0..<6 where !clean.isHittable { app.swipeUp() }
+        let clean = app.buttons["settings-clean-redundancy"].firstMatch
+        for _ in 0..<8 where !clean.isHittable { app.swipeUp() }
         XCTAssertTrue(clean.isHittable)
         clean.tap()
         let header = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "发现 1 个")).firstMatch
@@ -208,7 +208,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(delete.isHittable)
         delete.tap()
 
-        let restore = app.buttons["恢复下载项目"].firstMatch
+        let restore = app.buttons["settings-restore-downloads"].firstMatch
         let removed = app.staticTexts["已清除 1 个冗余目录"].firstMatch
         XCTAssertTrue(removed.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<5 where !restore.isHittable { app.swipeDown() }
@@ -217,7 +217,7 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 个"))
             .firstMatch.waitForExistence(timeout: 6))
 
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.settingsBack()
         app.closeSettings()
         app.openDrawerDestination("downloads")
         // Restoring does not change the remembered label, and the restored download

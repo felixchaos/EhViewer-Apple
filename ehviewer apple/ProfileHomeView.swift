@@ -68,6 +68,7 @@ struct ProfileHomeView: View {
             .navigationDestination(for: GalleryInfo.self) { gallery in
                 GalleryDetailView(gallery: gallery).id(gallery.gid)
             }
+            .ehSettingsDestinations()
             .onChange(of: profile.memberID) { _, member in
                 if member != nil { showLogin = false }
                 quota = nil
@@ -377,17 +378,13 @@ enum ProfileRoute: Hashable {
         case .filters:          FilterView()
         case .hosts:            HostsView()
         case .news:             EhNewsView()
-        // 设置二级页用 scope 过滤同一个 SettingsView。
-        // （SecurityView 是启动时的锁屏认证页，不是隐私设置页，别混用。）
-        case .appearance:       SettingsView(scope: .appearance)
-        case .listAndThumbnail: SettingsView(scope: .listThumbnail)
-        case .downloads:        SettingsView(scope: .downloads)
-        case .reading:          SettingsView(scope: .reading)
-        case .favorites:        SettingsView(scope: .favorites)
-        case .privacy:          SettingsView(scope: .privacy)
-        case .network:          SettingsView(scope: .network)
-        case .tagDatabase:      SettingsView(scope: .tagDatabase)
-        case .about:            SettingsView(scope: .about)
+        // Shortcuts into the Android settings pages (SecurityView is the launch lock, not privacy).
+        case .appearance, .listAndThumbnail, .favorites, .tagDatabase: SettingsPageScreen(page: .eh)
+        case .downloads:        SettingsPageScreen(page: .downloads)
+        case .reading:          SettingsPageScreen(page: .reading)
+        case .privacy:          SettingsPageScreen(page: .privacy)
+        case .network:          SettingsPageScreen(page: .advanced)
+        case .about:            SettingsPageScreen(page: .about)
         }
     }
 }

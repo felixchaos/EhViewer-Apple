@@ -1,0 +1,281 @@
+//
+//  SettingsView.swift
+//  ehviewer apple
+//
+//  Android SettingsActivity (docs/android-spec/settings.md §1): a Toolbar over
+//  the six-row headers list; each row opens one preference page in the same
+//  screen, and Back returns to the list. Screens the pages open (hosts, filters,
+//  my tags…) stand for Android's separate activities and keep a navigation bar.
+//
+
+import SwiftUI
+import EhSettings
+
+/// The six settings pages, named as the drawer's settings rows identify them.
+enum SettingsPage: String, CaseIterable, Hashable {
+    case eh, reading, downloads, privacy, advanced, about
+
+    /// `settings_headers.xml` titles (zh-CN).
+    var title: String {
+        switch self {
+        case .eh: "EH"
+        case .reading: "阅读"
+        case .downloads: "下载"
+        case .privacy: "隐私"
+        case .advanced: "高级"
+        case .about: "更新与支持"
+        }
+    }
+
+    /// The `*_primary_x24` drawable each header row shows.
+    var icon: String {
+        switch self {
+        case .eh: "v_sad_panda_primary_x24"
+        case .reading: "v_book_open_primary_x24"
+        case .downloads: "v_download_primary_x24"
+        case .privacy: "v_sec_primary_x24"
+        case .advanced: "v_adb_primary_x24"
+        case .about: "v_info_primary_x24"
+        }
+    }
+}
+
+/// Everything a settings screen can push.
+enum SettingsRoute: Hashable {
+    case page(SettingsPage)
+    // Android activities and dialogs that are pages on iOS.
+    case account, myTags, news, filter, hosts
+    case defaultCategories, excludedNamespaces, excludedLanguages, favoriteNames
+    case defaultDownloadQuality
+    case licenses, whatsNew, releaseNotes
+}
+
+/// Settings, opened from the drawer's 设置 over the scene it covers.
+struct SettingsView: View {
+    /// Closes the whole screen (the toolbar's back arrow on the headers list).
+    var onClose: (() -> Void)?
+    /// Pushed on a stack that already exists (the More tab): no stack of its own.
+    var isPushed = false
+    @State private var path: [SettingsRoute] = []
+    @Environment(\.dismiss) private var dismiss
+
+    init(isPushed: Bool = false, onClose: (() -> Void)? = nil) {
+        self.isPushed = isPushed
+        self.onClose = onClose
+    }
+
+    var body: some View {
+        if isPushed {
+            SettingsHeaders(onClose: { dismiss() })
+                .ehSettingsDestinations()
+                .ehPreferenceDialogHost()
+        } else {
+            stack
+        }
+    }
+
+    private var stack: some View {
+        NavigationStack(path: $path) {
+            SettingsHeaders(onClose: onClose)
+                .ehSettingsDestinations()
+        }
+        .ehPreferenceDialogHost()
+        .background(EhColor.windowBackground.ignoresSafeArea())
+        #if os(iOS)
+        .accessibilityAction(.escape) {
+            if path.isEmpty { onClose?() } else { path.removeLast() }
+        }
+        #endif
+    }
+}
+
+/// The first screen: six icon rows (`BasePreference`, 76 high, icon at 16, title at 72).
+private struct SettingsHeaders: View {
+    let onClose: (() -> Void)?
+
+    var body: some View {
+        SettingsScreenFrame(title: "设置", backIdentifier: "drawer-settings-back", back: onClose) {
+            EhPreferenceList {
+                ForEach(Array(SettingsPage.allCases.enumerated()), id: \.element) { index, page in
+                    NavigationLink(value: SettingsRoute.page(page)) {
+                        HStack(spacing: 0) {
+                            Image(page.icon)
+                                .renderingMode(.template)
+                                .foregroundStyle(EhColor.drawableThemePrimary)
+                                .frame(width: 24, height: 24)
+                                .padding(.leading, EhPreferenceMetrics.inset)
+                                .frame(width: EhPreferenceMetrics.headerTitleInset, alignment: .leading)
+                            // TextAppearance.AppCompat.Medium: 18, textColorPrimary.
+                            Text(page.title)
+                                .font(.system(size: 18))
+                                .foregroundStyle(EhColor.textPrimary)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.headerRowHeight)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(EhPreferenceRowButtonStyle())
+                    .accessibilityLabel(page.title)
+                    .accessibilityIdentifier("drawer-settings-\(page.rawValue)")
+                    .ehPreferenceDivider(index > 0)
+                }
+            }
+        }
+    }
+}
+
+/// One preference page with its Toolbar. Pushed in the settings screen, or in another
+/// stack (the account page's shortcuts), where Back pops it the same way.
+struct SettingsPageScreen: View {
+    let page: SettingsPage
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SettingsScreenFrame(title: page.title, backIdentifier: "settings-back", back: { dismiss() }) {
+            EhPreferenceList {
+                switch page {
+                case .eh: SettingsEhPage()
+                case .reading: SettingsReadPage()
+                case .downloads: SettingsDownloadPage()
+                case .privacy: SettingsPrivacyPage()
+                case .advanced: SettingsAdvancedPage()
+                case .about: SettingsAboutPage()
+                }
+            }
+        }
+        .ehPreferenceDialogHost()
+    }
+}
+
+/// The colorPrimaryDark status bar strip, the Toolbar, then the page.
+struct SettingsScreenFrame<Content: View>: View {
+    let title: String
+    var backIdentifier: String
+    let back: (() -> Void)?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            #if os(iOS)
+            EhStatusBarStrip()
+            #endif
+            SettingsToolbar(title: title, backIdentifier: backIdentifier, back: back)
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(EhColor.windowBackground.ignoresSafeArea())
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+    }
+}
+
+/// The settings action bar, drawn like the scenes' `EhPageHeader`: 56 high on
+/// `toolbarColor`, a white back arrow in a 56 pt button, the 20 pt title at 72.
+private struct SettingsToolbar: View {
+    let title: String
+    let backIdentifier: String
+    let back: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let back {
+                Button(action: back) {
+                    Image(systemName: "arrow.left")
+                        .font(.title3)
+                        .frame(width: 56, height: 56)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier(backIdentifier)
+            }
+            Text(title)
+                .font(.system(size: 20, weight: .medium))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("settings-title")
+                .padding(.leading, back == nil ? EhPreferenceMetrics.inset : 16)
+            Spacer(minLength: 16)
+        }
+        .foregroundStyle(EhColor.onToolbar)
+        .frame(height: 56)
+        // Not into the safe area: the status bar strip above paints colorPrimaryDark there.
+        .background(EhColor.toolbar, ignoresSafeAreaEdges: [])
+        // The action bar's elevation shadow over the list.
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 8)
+                .offset(y: 8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .zIndex(1)
+    }
+}
+
+/// A row that opens another screen (`ActivityPreference`, or a page iOS adds).
+struct EhPreferenceLink: View {
+    let title: String
+    var summary: String?
+    let route: SettingsRoute
+    var identifier: String?
+
+    var body: some View {
+        NavigationLink(value: route) {
+            EhPreferenceText(title: title, summary: summary)
+                .padding(.horizontal, EhPreferenceMetrics.inset)
+                .padding(.vertical, EhPreferenceMetrics.verticalPadding)
+                .frame(maxWidth: .infinity, minHeight: EhPreferenceMetrics.oneLineHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(EhPreferenceRowButtonStyle())
+        .accessibilityLabel(title)
+        .accessibilityValue(summary ?? "")
+        .accessibilityIdentifier(identifier ?? title)
+    }
+}
+
+extension View {
+    /// Registers the settings screens on the enclosing navigation stack.
+    func ehSettingsDestinations() -> some View {
+        navigationDestination(for: SettingsRoute.self) { route in
+            SettingsDestination(route: route)
+        }
+    }
+}
+
+private struct SettingsDestination: View {
+    let route: SettingsRoute
+
+    var body: some View {
+        switch route {
+        case .page(let page):
+            SettingsPageScreen(page: page)
+        case .account: activity(ProfileView())
+        case .myTags: activity(MyTagsView())
+        case .news: activity(EhNewsView())
+        case .filter: activity(FilterView())
+        case .hosts: activity(HostsView())
+        case .defaultCategories: activity(SettingsDefaultCategoriesView())
+        case .excludedNamespaces: activity(SettingsExcludedNamespacesView())
+        case .excludedLanguages: activity(SettingsExcludedLanguagesView())
+        case .favoriteNames: activity(SettingsFavoriteNamesView())
+        case .defaultDownloadQuality: activity(DefaultDownloadQualityView())
+        case .licenses: activity(SettingsLicensesView())
+        case .whatsNew: activity(SettingsWhatsNewView())
+        case .releaseNotes: activity(SettingsReleaseNotesView())
+        }
+    }
+
+    /// Android starts these as activities with their own Toolbar: here a navigation bar
+    /// in `toolbarColor`.
+    private func activity<V: View>(_ view: V) -> some View {
+        view
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
+            #endif
+            .ehToolbarNavigationBar()
+    }
+}

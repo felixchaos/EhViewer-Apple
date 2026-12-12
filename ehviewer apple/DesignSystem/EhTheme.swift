@@ -157,6 +157,8 @@ nonisolated enum EhColor {
     static let fabMain = EhRole(light: 0xFF009688, dark: 0xFF616161, black: 0xFF323232)
     /// `widgetColorThemeAccent`: mini FABs, the fast-scroller handle, sliders.
     static let fabMini = EhRole(light: 0xFFE040FB, dark: 0xFF616161, black: 0xFF323232)
+    /// AppCompat `switch_thumb_normal_material_light/dark`: an unchecked SwitchCompat thumb.
+    static let switchThumbNormal = EhRole(light: 0xFFF1F1F1, dark: 0xFFBDBDBD, black: 0xFFBDBDBD)
     /// `iconColor`: FAB and `*_dark_x24` icon fill.
     static let fabIcon = EhRole(0xFFF5F5F5)
     /// `progressColor`: the indeterminate ProgressView.

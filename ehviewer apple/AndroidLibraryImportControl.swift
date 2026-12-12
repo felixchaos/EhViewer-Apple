@@ -20,7 +20,10 @@ struct AndroidLibraryImportControl: View {
     }
 
     var body: some View {
-        Button {
+        // Android's 导入数据 row (advanced_settings.xml); it reads that app's exported database.
+        EhPreference(title: "导入数据",
+                     summary: isWorking ? "请稍候" : "从安卓 EhViewer 导出的数据导入本地收藏与阅读历史",
+                     identifier: "settings-android-library-import", enabled: !isWorking) {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if let fixture = EhOfflineUIFixture.injectedImportURL {
                 preparePreview(fixture)
@@ -28,14 +31,7 @@ struct AndroidLibraryImportControl: View {
             }
             #endif
             showsFilePicker = true
-        } label: {
-            HStack {
-                Text("从安卓导入收藏与历史")
-                if isWorking { ProgressView().controlSize(.small) }
-            }
         }
-        .accessibilityIdentifier("settings-android-library-import")
-        .disabled(isWorking)
         // Some file providers mark SQLite exports as generic data. Validate
         // inside the importer rather than relying on extension/UTI alone.
         .fileImporter(isPresented: $showsFilePicker, allowedContentTypes: [.data]) { result in

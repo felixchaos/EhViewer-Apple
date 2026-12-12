@@ -211,7 +211,7 @@ struct MainTabView: View {
             .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented)
             .overlay {
                 if isDrawerSettingsPresented {
-                    DrawerSettingsView { isDrawerSettingsPresented = false }
+                    SettingsView { isDrawerSettingsPresented = false }
                 }
             }
             // The reader covers the workspace and its chrome without changing

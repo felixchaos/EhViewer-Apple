@@ -3,19 +3,23 @@ import XCTest
 final class ReaderCacheCapacityUITests: XCTestCase {
     @MainActor func testClearReadingCacheReportsFilesystemFailure() {
         let app = openCacheSettings(failure: true)
-        app.buttons["清空阅读缓存"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["无法清空阅读缓存。"].firstMatch.waitForExistence(timeout: 5),
-                      "A cache-path failure must not report success.")
+        let failedClear = app.buttons["清空阅读缓存"].firstMatch
+        failedClear.tap()
+        // The row's summary reports the failure.
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "无法清空阅读缓存。"),
+                                               object: failedClear)
+        XCTAssertEqual(XCTWaiter.wait(for: [failed], timeout: 5), .completed,
+                       "A cache-path failure must not report success.")
         XCTAssertEqual(app.staticTexts["settings-reader-cache-usage"].firstMatch.label, "无法读取")
 
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let alternateEntry = app.buttons["drawer-settings-downloads"].firstMatch
+        app.settingsBack()
+        let alternateEntry = app.buttons["drawer-settings-advanced"].firstMatch
         XCTAssertTrue(alternateEntry.waitForExistence(timeout: 5))
         alternateEntry.tap()
         let clear = app.buttons["清空阅读缓存"].firstMatch
         for _ in 0..<7 where !clear.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(clear.isHittable)
-        XCTAssertTrue(app.staticTexts["无法清空阅读缓存。"].firstMatch.waitForExistence(timeout: 5),
+        XCTAssertTrue((clear.value as? String)?.contains("无法清空阅读缓存。") == true,
                       "Opening another Settings presentation must not erase the failed result.")
         XCTAssertTrue(clear.isEnabled, "A completed failure must still allow retry.")
     }
@@ -29,8 +33,8 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         let empty = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"), object: usage)
         XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed)
 
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        let downloads = app.buttons["drawer-settings-downloads"].firstMatch
+        app.settingsBack()
+        let downloads = app.buttons["drawer-settings-advanced"].firstMatch
         XCTAssertTrue(downloads.waitForExistence(timeout: 5))
         downloads.tap()
         for _ in 0..<7 where !usage.isHittable { app.swipeUp(velocity: .slow) }
@@ -103,7 +107,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.launchEnvironment[failure ? "EH_FIXTURE_READ_CACHE_CLEAR_FAILURE" : "EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        app.openSettingsPage("downloads")
+        app.openSettingsPage("advanced")
         let clear = app.buttons["清空阅读缓存"].firstMatch
         for _ in 0..<7 where !clear.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(clear.isHittable)
@@ -118,7 +122,7 @@ final class ReaderCacheCapacityUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_READ_CACHE_LIMIT"] = "1"
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        app.openSettingsPage("downloads")
+        app.openSettingsPage("advanced")
         let picker = app.descendants(matching: .any)["settings-reader-cache-capacity"].firstMatch
         for _ in 0..<7 where !picker.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(picker.isHittable)

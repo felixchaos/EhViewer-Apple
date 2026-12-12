@@ -143,7 +143,6 @@ final class TabletGalleryGridUITests: XCTestCase {
         XCTAssertTrue(card(0).waitForExistence(timeout: 8))
 
         func chooseCoverSize(_ title: String) {
-            // 列表与缩略图 is a section of Settings > EH.
             app.openSettingsPage("eh")
             let size = app.descendants(matching: .any)["settings-picker-thumbnail-size"].firstMatch
             let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.82))
@@ -156,7 +155,7 @@ final class TabletGalleryGridUITests: XCTestCase {
             let option = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
             XCTAssertTrue(option.waitForExistence(timeout: 5))
             option.tap()
-            app.navigationBars.firstMatch.buttons.firstMatch.tap()
+            app.settingsBack()
             // Settings covered the mounted Browse grid.
             app.closeSettings()
             XCTAssertTrue(card(0).waitForExistence(timeout: 6))

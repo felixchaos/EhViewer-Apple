@@ -35,17 +35,16 @@ final class AboutUpdatesUITests: XCTestCase {
         app.openSettingsPage("about")
 
         let check = app.buttons["about-check-for-updates"]
-        let error = app.staticTexts["无法检查更新。请检查网络后重试。"]
         let offer = app.staticTexts["发现新版本 v99.0.0"]
         XCTAssertTrue(check.waitForExistence(timeout: 8))
         check.tap()
-        XCTAssertTrue(error.waitForExistence(timeout: 8))
+        // A failed check is a toast; a found release opens Android's update dialog.
+        XCTAssertTrue(app.waitForToast("无法检查更新。请检查网络后重试。"))
         XCTAssertFalse(offer.exists)
         XCTAssertTrue(check.isEnabled)
 
         check.tap()
         XCTAssertTrue(offer.waitForExistence(timeout: 8))
-        XCTAssertFalse(error.exists)
         let newNotes = app.buttons["查看发行说明"]
         XCTAssertTrue(newNotes.isHittable)
         newNotes.tap()
@@ -60,6 +59,9 @@ final class AboutUpdatesUITests: XCTestCase {
         let assetOpened = app.staticTexts["Fixture update asset links: 1"]
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Fixture update asset links:")).firstMatch.exists,
                        "Viewing notes must not invoke the asset URL.")
+        // The dialog closed for the notes: check again to reach its download button.
+        check.tap()
+        XCTAssertTrue(offer.waitForExistence(timeout: 8))
         let asset = app.descendants(matching: .any)["about-download-update-asset"].firstMatch
         XCTAssertTrue(asset.isHittable)
         asset.tap()

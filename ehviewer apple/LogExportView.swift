@@ -2,7 +2,7 @@
 //  LogExportView.swift
 //  ehviewer apple
 //
-//  日志导出视图 — 从 SettingsView 连点版本号 5 次触发
+//  日志导出视图 — 设置「高级 › 导出日志」打开
 //
 
 import SwiftUI
