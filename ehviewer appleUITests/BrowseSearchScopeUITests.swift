@@ -152,7 +152,8 @@ final class BrowseSearchScopeUITests: XCTestCase {
         pages.tap()
         let from = app.textFields["advanced-search-page-from"].firstMatch
         reveal(from, in: app)
-        XCTAssertEqual(from.placeholderValue, "最少")
+        // Android's spf EditText has no hint; VoiceOver reads its label.
+        XCTAssertEqual(from.label, "最少")
         from.tap()
         from.typeText("17")
         app.runListSearch()

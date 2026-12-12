@@ -195,29 +195,6 @@ struct EhSwitchPreference: View {
     }
 }
 
-/// AppCompat `SwitchCompat`: a 34×14 track and a 20 pt thumb that slides 20 pt.
-/// On: `colorControlActivated` thumb over a 30 % track. Off: the theme's normal thumb
-/// over a 30 % foreground track.
-struct EhAndroidSwitch: View {
-    let isOn: Bool
-
-    var body: some View {
-        ZStack {
-            Capsule()
-                .fill(isOn ? EhColor.accent.opacity(0.3) : EhColor.textPrimary.opacity(0.35))
-                .frame(width: 34, height: 14)
-            Circle()
-                .fill(isOn ? EhColor.accent : EhColor.switchThumbNormal)
-                .frame(width: 20, height: 20)
-                .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
-                .offset(x: isOn ? 10 : -10)
-        }
-        .frame(width: 40, height: 20)
-        .animation(.easeOut(duration: 0.15), value: isOn)
-        .accessibilityHidden(true)
-    }
-}
-
 /// `ListPreference`: tapping opens the single-choice dialog; picking an entry commits and
 /// closes it. The summary is Android's `%s` (the entry) or a formatted string.
 struct EhListPreference<Value: Hashable>: View {

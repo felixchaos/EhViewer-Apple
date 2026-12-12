@@ -86,8 +86,13 @@ struct SearchLayout: View {
         .padding(.horizontal, keyline)
         .padding(.bottom, keyline)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(EhColor.card, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
-        .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
+        // The elevation belongs to the card's shape; on the whole view it would also
+        // shadow every label and category button inside.
+        .background {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(EhColor.card)
+                .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
+        }
         .padding(2)
     }
 
@@ -108,15 +113,30 @@ struct SearchLayout: View {
                 .accessibilityLabel("搜索帮助")
                 .accessibilityIdentifier("search-mode-help")
                 Spacer(minLength: 8)
-                Toggle("Enable advanced options", isOn: $state.enableAdvance)
-                    .fixedSize()
-                    .toggleStyle(.switch)
-                    .tint(EhColor.accent)
-                    .font(.system(size: 16))
-                    .foregroundStyle(EhColor.textPrimary)
-                    .accessibilityIdentifier("advanced-search-enable")
+                advanceSwitch
             }
         }
+    }
+
+    /// search_enable_advance: a SwitchCompat with its 14sp text before the switch.
+    private var advanceSwitch: some View {
+        Button { state.enableAdvance.toggle() } label: {
+            HStack(spacing: 16) {
+                Text("Enable advanced options")
+                    .font(.system(size: 14))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .multilineTextAlignment(.trailing)
+                EhAndroidSwitch(isOn: state.enableAdvance)
+            }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // One switch element for VoiceOver and UI tests.
+        .accessibilityRepresentation {
+            Toggle("Enable advanced options", isOn: $state.enableAdvance).toggleStyle(.switch)
+        }
+        .accessibilityIdentifier("advanced-search-enable")
     }
 
     // MARK: Category table (CategoryTable)
@@ -171,14 +191,15 @@ struct SearchLayout: View {
         Button {
             state.searchMode = mode
         } label: {
-            // AppCompatRadioButton: a 48dp row, accent when checked, 16sp body text.
-            HStack(spacing: 8) {
-                Image(systemName: state.searchMode == mode ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(state.searchMode == mode ? EhColor.accent : EhColor.textSecondary)
+            // AppCompatRadioButton: a 48dp row, the ring 6 in, 14sp text 32 from the edge,
+            // wrapping inside its own column.
+            HStack(spacing: 6) {
+                EhRadioMark(isOn: state.searchMode == mode)
+                    .padding(.leading, 6)
                 Text(LocalizedStringKey(mode.label))
-                    .font(.system(size: 16))
+                    .font(.system(size: 14))
                     .foregroundStyle(EhColor.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
@@ -212,43 +233,29 @@ struct SearchLayout: View {
                 advRow {
                     advCheck("Minimum Rating:", isOn: $state.enableMinRating)
                         .accessibilityIdentifier("advanced-search-minimum-rating")
-                    Group {
-                        if state.enableMinRating {
-                            Picker("", selection: $state.minRating) {
-                                Text("2 stars").tag(2)
-                                Text("3 stars").tag(3)
-                                Text("4 stars").tag(4)
-                                Text("5 stars").tag(5)
-                            }
-                            .labelsHidden()
-                            #if os(iOS)
-                            .pickerStyle(.menu)
-                            #endif
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ratingSpinner
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                advRow {
-                    advCheck("Pages:", isOn: $state.enablePageRange)
+                // The pages row: a wrap_content checkbox, then two 64dp fields around 到, 4dp apart.
+                HStack(spacing: 8) {
+                    advCheck("Pages:", isOn: $state.enablePageRange, fills: false)
                         .accessibilityIdentifier("advanced-search-page-range")
-                    HStack(spacing: 4) {
-                        if state.enablePageRange {
-                            pageField("Minimum pages", text: $state.pageFrom, field: .from,
-                                      identifier: "advanced-search-page-from")
-                            Text("to")
-                                .font(.system(size: 16))
-                                .foregroundStyle(EhColor.textSecondary)
-                            pageField("Maximum pages", text: $state.pageTo, field: .to,
-                                      identifier: "advanced-search-page-to")
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    pageField("Minimum pages", text: $state.pageFrom, field: .from,
+                              identifier: "advanced-search-page-from")
+                    Text("to")
+                        .font(.system(size: 14))
+                        .foregroundStyle(EhColor.textPrimary)
+                    pageField("Maximum pages", text: $state.pageTo, field: .to,
+                              identifier: "advanced-search-page-to")
+                    Spacer(minLength: 0)
                 }
+                .padding(.vertical, 4)
                 Text("Disable default filters for:")
-                    .font(.system(size: 16))
+                    .font(.system(size: 14))
                     .foregroundStyle(EhColor.textPrimary)
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                HStack(spacing: 4) {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                HStack(spacing: 8) {
                     advCheck("Language", isOn: $state.disableLanguageFilter)
                     advCheck("Uploader", isOn: $state.disableUploaderFilter)
                     advCheck("Tags", isOn: $state.disableTagFilter)
@@ -257,38 +264,75 @@ struct SearchLayout: View {
         }
     }
 
+    /// search_min_rating: an always-shown Spinner whose closed state is the entry in
+    /// simple_spinner_item's 16sp; it opens the four entries.
+    private var ratingSpinner: some View {
+        Menu {
+            Picker("", selection: $state.minRating) {
+                ForEach(2...5, id: \.self) { stars in
+                    Text(Self.ratingTitle(stars)).tag(stars)
+                }
+            }
+        } label: {
+            Text(Self.ratingTitle(state.minRating))
+                .font(.system(size: 16))
+                .foregroundStyle(EhColor.textPrimary)
+                .frame(minHeight: 48, alignment: .leading)
+                .padding(.leading, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The strings table keys each entry whole ("2 stars"), not as a format.
+    private static func ratingTitle(_ stars: Int) -> String {
+        NSLocalizedString("\(stars) stars", comment: "")
+    }
+
     private func pageField(_ placeholder: LocalizedStringKey, text: Binding<String>, field: PageField,
                            identifier: String) -> some View {
-        TextField(placeholder, text: text)
+        // A 64dp AppCompat EditText: no hint, 16sp text over a 2dp underline that takes
+        // `colorControlActivated` while focused.
+        TextField("", text: text)
+            .accessibilityLabel(Text(placeholder))
             .accessibilityIdentifier(identifier)
             .focused($focusedField, equals: field)
             #if os(iOS)
             .keyboardType(.numberPad)
             #endif
-            .textFieldStyle(.roundedBorder)
-            .frame(width: 64)
+            .textFieldStyle(.plain)
+            .font(.system(size: 16))
+            .foregroundStyle(EhColor.textPrimary)
+            .tint(EhColor.accent)
+            .padding(.horizontal, 4)
+            .frame(width: 64, height: 40)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(focusedField == field ? EhColor.accent : EhColor.textSecondary)
+                    .frame(height: focusedField == field ? 2 : 1)
+                    .padding(.bottom, 6)
+            }
     }
 
-    /// widget_advance_search_table.xml rows: two columns, 4dp row margins.
+    /// widget_advance_search_table.xml rows: two equal columns 8dp apart, 4dp row margins.
     private func advRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 4) { content() }
+        HStack(spacing: 8) { content() }
             .padding(.vertical, 4)
     }
 
-    private func advCheck(_ title: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+    private func advCheck(_ title: LocalizedStringKey, isOn: Binding<Bool>, fills: Bool = true) -> some View {
         Button { isOn.wrappedValue.toggle() } label: {
-            // AppCompatCheckBox: 16sp, wraps to two lines.
-            HStack(spacing: 8) {
-                Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 22))
-                    .foregroundStyle(isOn.wrappedValue ? EhColor.accent : EhColor.textSecondary)
+            // CheckBox: 48dp tall, the box 7 in, 14sp text 32 from the edge that wraps
+            // inside its own column.
+            HStack(spacing: 7) {
+                EhCheckBox(checked: isOn.wrappedValue)
+                    .padding(.leading, 7)
                 Text(title)
-                    .font(.system(size: 16))
+                    .font(.system(size: 14))
                     .foregroundStyle(EhColor.textPrimary)
-                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .frame(maxWidth: fills ? .infinity : nil, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

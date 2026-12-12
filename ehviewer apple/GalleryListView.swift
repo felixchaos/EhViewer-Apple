@@ -1514,7 +1514,7 @@ struct GalleryListView: View {
         case .legacy(let saved), .snapshot(let saved): preset = saved
         }
         isSearchFocused = false
-        searchPanelDraft = nil
+        defer { followAppliedSearchMode() }
         if workspaceRoute != nil {
             let filters = preset.hasSavedFilters ? preset.initialFilters : viewModel.appliedFilters
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: preset.query, applying: filters))
@@ -1625,6 +1625,13 @@ struct GalleryListView: View {
         return advancedSearch
     }
 
+    /// GLS.onUpdateUrlBuilder: a new request only moves the panel's mode radio to 订阅搜索 or
+    /// 全站搜索; every other choice in the SearchLayout stays as the user left it.
+    private func followAppliedSearchMode() {
+        guard searchPanelDraft != nil else { return }
+        searchPanelDraft?.searchMode = searchPanelSeed.searchMode == .subscription ? .subscription : .normal
+    }
+
     private var searchPanelDraftBinding: Binding<AdvancedSearchState> {
         Binding(get: { searchPanelDraft ?? searchPanelSeed }, set: { searchPanelDraft = $0 })
     }
@@ -1635,7 +1642,7 @@ struct GalleryListView: View {
         let draft = searchPanelDraft ?? searchPanelSeed
         let query = ListUrlBuilder.sanitizeKeyword(viewModel.queryDraft.submittedQuery)
         let search = GalleryBrowseSearch(query: query, applying: draft.appliedListFilters)
-        searchPanelDraft = nil
+        defer { followAppliedSearchMode() }
         searchPanelShown = false
         isSearchFocused = false
         viewModel.addSearchToHistory(query)
@@ -1727,7 +1734,7 @@ struct GalleryListView: View {
 
     private func submitSearch(_ query: String, fullSite: Bool = false) {
         isSearchFocused = false
-        searchPanelDraft = nil
+        defer { followAppliedSearchMode() }
         viewModel.addSearchToHistory(query)
         if workspaceRoute != nil {
             viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: viewModel.appliedFilters))
@@ -1767,9 +1774,9 @@ struct GalleryListView: View {
                 drawerTag = tag
                 standalonePreset = nil
                 advancedSearch = .init()
-                searchPanelDraft = nil
                 isSearchFocused = false
                 viewModel.applyDrawerTag(tag)
+                followAppliedSearchMode()
                 showQuickSearch = false
             },
             onDismiss: { showQuickSearch = false }
