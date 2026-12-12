@@ -157,6 +157,75 @@ private struct EhPushedPageHeader<Actions: View>: ViewModifier {
     }
 }
 
+/// How a Toolbar activity was opened, which decides what its Back closes.
+enum EhToolbarActivityPresentation {
+    /// Pushed on a navigation stack (the settings screen's, the account page's): Back pops it.
+    case pushed
+    /// The root of a sheet: Back dismisses the sheet.
+    case sheet
+}
+
+extension View {
+    /// An Android `ToolbarActivity` (BlackListActivity, FilterActivity, HostsActivity,
+    /// MyTagsActivity, LicenseActivity, TagSelectorActivity…) or a screen iOS adds in its place:
+    /// the standard Toolbar (`scene_toolbar.xml`, `toolbarColor` with white title and icons)
+    /// under the `colorPrimaryDark` status bar, never the system navigation bar.
+    ///
+    /// The page draws its one header with `ehPushedPageHeader(title) { actions }`; this gives that
+    /// header Android's navigation icon, a back arrow doing what Up/Back does there (finish the
+    /// activity), and routes the leading-edge swipe to the same Back.
+    func ehToolbarActivity(_ presentation: EhToolbarActivityPresentation = .pushed) -> some View {
+        modifier(EhToolbarActivity(presentation: presentation))
+    }
+}
+
+private struct EhToolbarActivity: ViewModifier {
+    let presentation: EhToolbarActivityPresentation
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            // The header's back arrow (`EhSceneNavigationButton`, toolbar mode) finishes the
+            // activity; an activity has no drawer.
+            .environment(\.ehSceneChrome, EhSceneChrome(isPushed: true, canGoBack: true,
+                                                        goBack: { dismiss() }, openDrawer: {}))
+            .overlay(alignment: .top) { EhStatusBarStrip() }
+            .toolbar(.hidden, for: .navigationBar)
+            .modifier(EhToolbarActivityEdgeBack(presentation: presentation, back: { dismiss() }))
+            .accessibilityElement(children: .contain)
+            // UI tests find the activity on top by this (XCTest also lists covered screens).
+            .accessibilityIdentifier("toolbar-activity")
+            .accessibilityAction(.escape) { dismiss() }
+        #else
+        content
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The leading-edge swipe goes Back like the toolbar's arrow: UIKit's own interactive pop on a
+/// stack (kept alive although the navigation bar is hidden), the shared edge gesture on a sheet.
+private struct EhToolbarActivityEdgeBack: ViewModifier {
+    let presentation: EhToolbarActivityPresentation
+    let back: () -> Void
+
+    func body(content: Content) -> some View {
+        switch presentation {
+        case .pushed:
+            content.enableEdgeSwipeBack(true)
+        case .sheet:
+            content.background {
+                LeadingEdgeBackBridge(enabled: true, onFinish: { commit, _ in
+                    if commit { back() }
+                })
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+#endif
+
 extension View {
     /// Pushes `item` in the enclosing `NavigationStack`. In the iOS shell pages have no stack
     /// (they open scene pages instead), so nothing is registered there.

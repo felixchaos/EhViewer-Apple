@@ -277,7 +277,7 @@ struct DefaultDownloadQualityView: View {
             .frame(maxWidth: .infinity)
         }
         .background(EhColor.windowBackground)
-        .navigationTitle("默认下载清晰度")
+        .ehPushedPageHeader("默认下载清晰度")
     }
 }
 

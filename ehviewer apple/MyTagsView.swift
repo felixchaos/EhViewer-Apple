@@ -53,17 +53,13 @@ struct MyTagsView: View {
                 }
             }
         }
-        .navigationTitle("我的标签")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { openPicker(in: current) } label: {
-                    Label("添加标签", systemImage: "plus")
-                }
+        // MyTagsActivity's Toolbar (it has no menu: its page is the site's own). The iOS page's
+        // add action takes Android's `v_plus_dark_x24` 添加 icon.
+        .ehPushedPageHeader("我的标签") {
+            Button { openPicker(in: current) } label: { EhDrawableIcon("v_plus_dark_x24") }
+                .accessibilityLabel("添加标签")
+                .accessibilityIdentifier("my-tags-add")
                 .disabled(snapshot.isMutating)
-            }
         }
         .task(id: current) { await store.refresh(in: current, force: true) }
         .refreshable { await store.refresh(in: current, force: true) }

@@ -23,12 +23,7 @@ struct SettingsAboutPage: View {
     var body: some View {
         VStack(spacing: 0) { rows }
             .navigationDestination(isPresented: $showsReleaseNotes) {
-                SettingsReleaseNotesView()
-                    #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
-                    #endif
-                    .ehToolbarNavigationBar()
+                SettingsDestination(route: .releaseNotes)
             }
     }
 
@@ -159,7 +154,7 @@ struct SettingsWhatsNewView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .ehPreferenceInset()
         }
-        .navigationTitle("新特性")
+        .ehPushedPageHeader("新特性")
         .task { await updateChecker.loadHighlights() }
     }
 }
@@ -174,7 +169,7 @@ struct SettingsReleaseNotesView: View {
                     .ehPreferenceDivider()
             }
         }
-        .navigationTitle("发行说明")
+        .ehPushedPageHeader("发行说明")
     }
 }
 
@@ -229,7 +224,7 @@ struct SettingsLicensesView: View {
                 }
             }
         }
-        .navigationTitle("开源许可")
+        .ehPushedPageHeader("开源许可")
     }
 
     private func licenseText(_ text: String) -> some View {

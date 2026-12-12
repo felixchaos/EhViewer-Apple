@@ -89,7 +89,8 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(defaultQuality.waitForExistence(timeout: 6))
         defaultQuality.tap()
         XCTAssertTrue(defaultQuality.isSelected)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(app.activityTitle("默认下载清晰度").exists, app.debugDescription)
+        app.activityBack()
         XCTAssertTrue(defaultEntry.exists)
         app.settingsBack()
         // Settings covered History, the launch page.

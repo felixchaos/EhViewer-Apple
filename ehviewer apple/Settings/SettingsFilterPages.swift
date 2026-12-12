@@ -35,7 +35,7 @@ private struct SettingsBitmaskList: View {
                 .ehPreferenceDivider(index > 0 || note != nil)
             }
         }
-        .navigationTitle(title)
+        .ehPushedPageHeader(title)
         .onDisappear { EhConfigSync.apply() }
     }
 }
@@ -111,6 +111,6 @@ struct SettingsFavoriteNamesView: View {
                 .ehPreferenceDivider(slot > 0)
             }
         }
-        .navigationTitle("收藏夹名称")
+        .ehPushedPageHeader("收藏夹名称")
     }
 }

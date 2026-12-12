@@ -61,8 +61,15 @@ struct EhSceneNavigationButton: View {
     private func iconButton(_ symbol: String, label: String, id: String,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.title3)
+            Group {
+                // The Toolbar's navigation icon is `v_arrow_left_dark_x24` (shared with the
+                // settings action bar).
+                if toolbar && symbol == "arrow.left" {
+                    EhDrawableIcon("v_arrow_left_dark_x24")
+                } else {
+                    Image(systemName: symbol).font(.title3)
+                }
+            }
                 // The Toolbar's navigation button is 56dp wide and as tall as the Toolbar.
                 .frame(width: toolbar ? EhWindowMetrics.toolbarNavigationWidth : 44,
                        height: toolbar ? windowMetrics.toolbarHeight : 48)

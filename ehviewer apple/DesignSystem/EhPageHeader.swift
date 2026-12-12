@@ -166,16 +166,4 @@ extension View {
         self
         #endif
     }
-
-    /// A system navigation bar dressed as the Android Toolbar: `toolbarColor`
-    /// with a white title (pages that keep a NavigationStack, such as Settings).
-    func ehToolbarNavigationBar() -> some View {
-        #if os(iOS)
-        self.toolbarBackground(EhColor.toolbar, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-        #else
-        self
-        #endif
-    }
 }

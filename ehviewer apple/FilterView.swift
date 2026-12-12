@@ -11,6 +11,7 @@ import EhDatabase
 struct FilterView: View {
     private let store = GalleryFilterStore.shared
     @State private var showAddSheet = false
+    @Environment(\.ehDialogs) private var dialogs
 
     var body: some View {
         List {
@@ -79,20 +80,29 @@ struct FilterView: View {
         #if os(iOS)
         .listStyle(.insetGrouped)
         #endif
-        .navigationTitle("屏蔽画廊")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showAddSheet = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("添加屏蔽项")
-            }
+        // FilterActivity's Toolbar, menu/activity_filter.xml: 添加 `always`, 提示 `ifRoom`
+        // (room for both in every window, as in 黑名单).
+        .ehPushedPageHeader("屏蔽画廊") {
+            Button { showAddSheet = true } label: { EhDrawableIcon("v_plus_dark_x24") }
+                .accessibilityLabel("添加")
+                .accessibilityIdentifier("filter-add")
+            Button(action: showTip) { EhDrawableIcon("v_info_outline_dark_x24") }
+                .accessibilityLabel("提示")
+                .accessibilityIdentifier("filter-tip")
         }
         .ehWindowOverlay(isPresented: showAddSheet) {
             AddFilterDialog(onAdd: { text, mode in apply(.add(mode: mode, text: text)) },
                             onClose: { showAddSheet = false })
         }
+    }
+
+    /// FilterActivity.showTipDialog: 屏蔽画廊 over filter_tip, no buttons.
+    private func showTip() {
+        dialogs?.present(EhMessageDialog(
+            title: "屏蔽画廊",
+            message: "该屏蔽系统会在 EHentai 网站屏蔽系统的基础上继续屏蔽画廊。\n\n标题屏蔽项：排除标题含有该关键字的画廊。\n\n上传者屏蔽项：排除该上传者上传的画廊。\n\n标签屏蔽项：排除包含该标签的画廊，这会使获取画廊列表花费更多时间。\n\n标签组屏蔽项：排除包含该标签组的画廊，这会使获取画廊列表花费更多时间。",
+            buttons: []
+        ))
     }
 
     @discardableResult

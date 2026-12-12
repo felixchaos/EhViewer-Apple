@@ -107,12 +107,10 @@ struct HostsView: View {
                 }
             }
         }
-        .navigationTitle("自定义 hosts.txt")
         .task { await probeAll() }
         .refreshable { await probeAll() }
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        // HostsActivity's Toolbar: no menu (its add action is a FAB).
+        .ehPushedPageHeader("自定义 hosts.txt")
         .onAppear { reload() }
         .ehWindowOverlay(isPresented: showAdd) {
             AddHostDialog(onClose: {

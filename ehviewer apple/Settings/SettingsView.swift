@@ -5,7 +5,8 @@
 //  Android SettingsActivity (docs/android-spec/settings.md §1): a Toolbar over
 //  the six-row headers list; each row opens one preference page in the same
 //  screen, and Back returns to the list. Screens the pages open (hosts, filters,
-//  my tags…) stand for Android's separate activities and keep a navigation bar.
+//  my tags…) stand for Android's separate ToolbarActivity screens: they draw the
+//  standard Toolbar (`ehToolbarActivity`), not the settings action bar.
 //
 
 import SwiftUI
@@ -166,6 +167,8 @@ struct SettingsScreenFrame<Content: View>: View {
         .background(EhColor.windowBackground.ignoresSafeArea())
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        // A pushed page goes Back on the leading-edge swipe too, as with its back arrow.
+        .enableEdgeSwipeBack(true)
         #endif
     }
 }
@@ -248,38 +251,27 @@ extension View {
     }
 }
 
-private struct SettingsDestination: View {
+struct SettingsDestination: View {
     let route: SettingsRoute
 
     var body: some View {
         switch route {
         case .page(let page):
             SettingsPageScreen(page: page)
-        case .account: activity(ProfileView())
-        case .myTags: activity(MyTagsView())
-        case .news: activity(EhNewsView())
-        case .filter: activity(FilterView())
-        case .blacklist: activity(SettingsBlacklistView())
-        case .hosts: activity(HostsView())
-        case .defaultCategories: activity(SettingsDefaultCategoriesView())
-        case .excludedNamespaces: activity(SettingsExcludedNamespacesView())
-        case .excludedLanguages: activity(SettingsExcludedLanguagesView())
-        case .favoriteNames: activity(SettingsFavoriteNamesView())
-        case .defaultDownloadQuality: activity(DefaultDownloadQualityView())
-        case .licenses: activity(SettingsLicensesView())
-        case .whatsNew: activity(SettingsWhatsNewView())
-        case .releaseNotes: activity(SettingsReleaseNotesView())
+        case .account: ProfileView().ehToolbarActivity()
+        case .myTags: MyTagsView().ehToolbarActivity()
+        case .news: EhNewsView().ehToolbarActivity()
+        case .filter: FilterView().ehToolbarActivity()
+        case .blacklist: SettingsBlacklistView().ehToolbarActivity()
+        case .hosts: HostsView().ehToolbarActivity()
+        case .defaultCategories: SettingsDefaultCategoriesView().ehToolbarActivity()
+        case .excludedNamespaces: SettingsExcludedNamespacesView().ehToolbarActivity()
+        case .excludedLanguages: SettingsExcludedLanguagesView().ehToolbarActivity()
+        case .favoriteNames: SettingsFavoriteNamesView().ehToolbarActivity()
+        case .defaultDownloadQuality: DefaultDownloadQualityView().ehToolbarActivity()
+        case .licenses: SettingsLicensesView().ehToolbarActivity()
+        case .whatsNew: SettingsWhatsNewView().ehToolbarActivity()
+        case .releaseNotes: SettingsReleaseNotesView().ehToolbarActivity()
         }
-    }
-
-    /// Android starts these as activities with their own Toolbar: here a navigation bar
-    /// in `toolbarColor`.
-    private func activity<V: View>(_ view: V) -> some View {
-        view
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
-            #endif
-            .ehToolbarNavigationBar()
     }
 }

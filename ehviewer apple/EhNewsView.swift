@@ -42,10 +42,7 @@ struct EhNewsView: View {
                 )
             }
         }
-        .navigationTitle("站内公告")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .ehPushedPageHeader("站内公告")
         .task { await load() }
     }
 

@@ -35,16 +35,15 @@ private struct SettingsBlacklistScreen: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .navigationTitle("黑名单")
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button { showsAdd = true } label: { EhDrawableIcon("v_plus_dark_x24") }
-                        .accessibilityLabel("添加")
-                        .accessibilityIdentifier("blacklist-add")
-                    Button(action: showTip) { EhDrawableIcon("v_info_outline_dark_x24") }
-                        .accessibilityLabel("提示")
-                        .accessibilityIdentifier("blacklist-tip")
-                }
+            // menu/activity_blick_list.xml: 添加 `always`, 提示 `ifRoom`; the narrowest window
+            // (two action slots) still has room for both, so neither reaches an overflow menu.
+            .ehPushedPageHeader("黑名单") {
+                Button { showsAdd = true } label: { EhDrawableIcon("v_plus_dark_x24") }
+                    .accessibilityLabel("添加")
+                    .accessibilityIdentifier("blacklist-add")
+                Button(action: showTip) { EhDrawableIcon("v_info_outline_dark_x24") }
+                    .accessibilityLabel("提示")
+                    .accessibilityIdentifier("blacklist-tip")
             }
             .ehWindowOverlay(isPresented: showsAdd) {
                 SettingsAddBlacklistDialog(onClose: {

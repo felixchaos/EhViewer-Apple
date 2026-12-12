@@ -163,6 +163,31 @@ extension XCUIApplication {
         back.tap()
     }
 
+    /// The Android Toolbar activity on top (`ehToolbarActivity`): a screen settings, the account
+    /// page or sign-in opens (黑名单, 屏蔽画廊, 我的标签, 开源许可, 网页登录…), or a sheet such
+    /// as 侧栏背景. A covered stack page leaves the hierarchy, so the activity listed is the top one.
+    @MainActor var toolbarActivity: XCUIElement {
+        descendants(matching: .any).matching(identifier: "toolbar-activity").firstMatch
+    }
+
+    /// The Toolbar's back arrow of the activity on top.
+    @MainActor var activityBackButton: XCUIElement {
+        toolbarActivity.buttons.matching(identifier: "scene-back").firstMatch
+    }
+
+    /// The activity's Toolbar title, when it reads `title`.
+    @MainActor func activityTitle(_ title: String) -> XCUIElement {
+        toolbarActivity.staticTexts
+            .matching(NSPredicate(format: "identifier == 'scene-title' AND label == %@", title)).firstMatch
+    }
+
+    /// Leaves the Toolbar activity on top with its back arrow (Android's Up).
+    @MainActor func activityBack(file: StaticString = #filePath, line: UInt = #line) {
+        let back = activityBackButton
+        XCTAssertTrue(back.waitForExistence(timeout: 5), debugDescription, file: file, line: line)
+        back.tap()
+    }
+
     /// Opens a list setting (`settings-picker-<key>`) and picks `entry` in its dialog.
     @MainActor func chooseSetting(_ key: String, _ entry: String,
                                   file: StaticString = #filePath, line: UInt = #line) {

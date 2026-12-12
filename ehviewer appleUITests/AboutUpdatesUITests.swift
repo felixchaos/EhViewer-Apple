@@ -14,7 +14,9 @@ final class AboutUpdatesUITests: XCTestCase {
         highlights.tap()
         XCTAssertTrue(app.staticTexts["Synthetic installed-release highlights"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Synthetic next release"].exists)
-        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(app.activityTitle("新特性").exists, app.debugDescription)
+        XCTAssertFalse(app.navigationBars.firstMatch.exists, "Android's Toolbar, not a system bar.")
+        app.activityBack()
 
         let check = app.buttons["about-check-for-updates"]
         XCTAssertTrue(check.waitForExistence(timeout: 8))
@@ -50,9 +52,9 @@ final class AboutUpdatesUITests: XCTestCase {
         newNotes.tap()
         XCTAssertTrue(app.staticTexts["Synthetic next release"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Synthetic installed-release highlights"].exists)
-        let releaseNavigation = app.navigationBars["发行说明"]
+        let releaseNavigation = app.activityTitle("发行说明")
         XCTAssertTrue(releaseNavigation.exists)
-        releaseNavigation.buttons.firstMatch.tap()
+        app.activityBack()
 
         let highlights = app.buttons["about-whats-new"]
         XCTAssertTrue(highlights.waitForExistence(timeout: 8), app.debugDescription)

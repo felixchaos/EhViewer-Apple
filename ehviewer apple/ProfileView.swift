@@ -36,12 +36,9 @@ struct ProfileView: View {
                 }
             }
         }
-        .navigationTitle("账号资料")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
         .task { await load() }
         .refreshable { await load() }
+        .ehPushedPageHeader("账号资料")
     }
 
     // MARK: - 账号

@@ -55,6 +55,46 @@ final class SettingsAndroidParityUITests: XCTestCase {
         XCTAssertTrue(empty.waitForExistence(timeout: 5))
     }
 
+    /// BlackListActivity draws the standard Toolbar (back arrow, 黑名单 at the start, 添加 and
+    /// 提示 as plain icons), never the system navigation bar; its back arrow and the leading-edge
+    /// swipe both finish it, and the swipe also leaves the EH page for the headers list.
+    @MainActor func testBlacklistUsesTheAndroidToolbarAndGoesBack() {
+        let app = launch()
+        openBlacklist(app)
+        let title = app.activityTitle("黑名单")
+        XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(app.navigationBars.firstMatch.exists, "BlackListActivity's Toolbar, not a system bar.")
+        let back = app.activityBackButton
+        let add = app.toolbarActivity.buttons["blacklist-add"].firstMatch
+        let tip = app.toolbarActivity.buttons["blacklist-tip"].firstMatch
+        XCTAssertTrue(back.exists && add.exists && tip.exists, app.debugDescription)
+        // contentInsetStartWithNavigation: the title follows the 56 pt arrow, left-aligned.
+        XCTAssertLessThanOrEqual(back.frame.maxX, title.frame.minX)
+        XCTAssertLessThan(title.frame.midX, app.frame.midX, "The Toolbar title is not centred.")
+        XCTAssertLessThan(add.frame.maxX, tip.frame.minX + 1, "添加 then 提示, in menu order.")
+        XCTAssertEqual(add.frame.midY, title.frame.midY, accuracy: 2)
+
+        let row = app.buttons["settings-blacklist"].firstMatch
+        app.activityBack()
+        XCTAssertTrue(app.toolbarActivity.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+
+        func swipeFromLeadingEdge() {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.55))
+                .press(forDuration: 0.05,
+                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55)),
+                       withVelocity: .default, thenHoldForDuration: 0)
+        }
+        row.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
+        swipeFromLeadingEdge()
+        XCTAssertTrue(app.toolbarActivity.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        swipeFromLeadingEdge()
+        XCTAssertTrue(app.buttons["drawer-settings-eh"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["settings-back"].firstMatch.waitForNonExistence(timeout: 5))
+    }
+
     /// GalleryCommentsScene 加入黑名单: the comment goes at once and its author is listed in
     /// 评论黑名单 with the comment as the reason.
     @MainActor func testCommentBlacklistActionHidesCommentAndListsTheAuthor() {

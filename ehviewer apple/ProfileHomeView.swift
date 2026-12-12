@@ -373,11 +373,12 @@ enum ProfileRoute: Hashable {
     @ViewBuilder
     var destination: some View {
         switch self {
-        case .account:          ProfileView()
-        case .myTags:           MyTagsView()
-        case .filters:          FilterView()
-        case .hosts:            HostsView()
-        case .news:             EhNewsView()
+        // The same Toolbar activities the settings pages open.
+        case .account:          SettingsDestination(route: .account)
+        case .myTags:           SettingsDestination(route: .myTags)
+        case .filters:          SettingsDestination(route: .filter)
+        case .hosts:            SettingsDestination(route: .hosts)
+        case .news:             SettingsDestination(route: .news)
         // Shortcuts into the Android settings pages (SecurityView is the launch lock, not privacy).
         case .appearance, .listAndThumbnail, .favorites, .tagDatabase: SettingsPageScreen(page: .eh)
         case .downloads:        SettingsPageScreen(page: .downloads)
