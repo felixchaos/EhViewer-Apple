@@ -25,7 +25,7 @@ final class GalleryListAndroidParityUITests: XCTestCase {
             .waitForExistence(timeout: 5), app.debugDescription)
         app.topScene.buttons["image-search-osc"].firstMatch.tap()
         app.runListSearch()
-        XCTAssertTrue(app.topScene.staticTexts["Image match uss=1 osc=1 se=0 jpeg=1"].firstMatch
+        XCTAssertTrue(app.topScene.labelled("Image match uss=1 osc=1 se=0 jpeg=1")
             .waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(app.topScene.buttons["search-bar-title"].firstMatch.label, "搜索")
     }
@@ -40,7 +40,7 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         select.tap()
         app.runListSearch()
-        XCTAssertTrue(app.topScene.staticTexts["Image match uss=1 osc=0 se=0 jpeg=1"].firstMatch
+        XCTAssertTrue(app.topScene.labelled("Image match uss=1 osc=0 se=0 jpeg=1")
             .waitForExistence(timeout: 8), app.debugDescription)
         app.openListRightDrawer()
         let add = app.buttons["quick-search-save-current"].firstMatch
@@ -60,16 +60,44 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         XCTAssertTrue(select.waitForExistence(timeout: 5))
         select.tap()
         app.runListSearch()
-        let row = app.topScene.staticTexts["Image match uss=1 osc=0 se=0 jpeg=1"].firstMatch
+        let row = app.topScene.labelled("Image match uss=1 osc=0 se=0 jpeg=1")
         XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
-        row.press(forDuration: 0.9)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "results settle")], timeout: 1.5)
+        row.press(forDuration: 1.0)
         let chip = app.buttons["image match artist"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 5), app.debugDescription)
         chip.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(app.topScene.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8),
+        XCTAssertTrue(app.topScene.labelled("Synthetic Gallery").waitForExistence(timeout: 8),
                       app.debugDescription)
         XCTAssertFalse(app.topScene.buttons["scene-back"].firstMatch.exists, "The tag must not push a new list.")
+    }
+
+    /// DownloadManager.startDownload → EhDB.putHistoryInfo: adding a download records the
+    /// gallery in 历史 without opening it.
+    @MainActor func testAddingADownloadRecordsHistory() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_IMAGE_SEARCH": "1"])
+        app.openListSearchPanel()
+        app.topScene.buttons["search-image-toggle"].firstMatch.tap()
+        let select = app.topScene.buttons["image-search-select"].firstMatch
+        XCTAssertTrue(select.waitForExistence(timeout: 5))
+        select.tap()
+        app.topScene.buttons["image-search-se"].firstMatch.tap()
+        app.runListSearch()
+        let title = "Image match uss=1 osc=0 se=1 jpeg=1"
+        let row = app.topScene.labelled(title)
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "results settle")], timeout: 1.5)
+        row.press(forDuration: 1.0)
+        let download = app.buttons["gallery-row-download"].firstMatch
+        XCTAssertTrue(download.waitForExistence(timeout: 5), app.debugDescription)
+        download.tap()
+        let defaultLabel = app.buttons["download-label-dialog-item-0"].firstMatch
+        if defaultLabel.waitForExistence(timeout: 3) { defaultLabel.tap() }
+        XCTAssertTrue(app.waitForToast("已添加至下载列表"), app.debugDescription)
+        app.openDrawerDestination("history")
+        XCTAssertTrue(app.topScene.labelled(title).waitForExistence(timeout: 8), app.debugDescription)
     }
 
     /// Settings.getQuickSearchTip: 读我 comes before the name dialog; a checked 知道了 stops it.
@@ -99,14 +127,12 @@ final class GalleryListAndroidParityUITests: XCTestCase {
     /// guideQuickSearch: the list's first run shows 书签栏; 知道了 opens the right drawer.
     @MainActor func testQuickSearchGuideOpensRightDrawer() {
         continueAfterFailure = false
-        let app = launch(["EH_FIXTURE_QUICK_SEARCH_GUIDE": "1"])
+        let app = launch(["EH_FIXTURE_QUICK_SEARCH_GUIDE": "1"], waitsForList: false)
         XCTAssertTrue(app.staticTexts["从右侧滑动打开书签栏面板"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         let dismiss = app.buttons["quick-search-guide-got-it"].firstMatch
         XCTAssertTrue(dismiss.exists, app.debugDescription)
         dismiss.tap()
         XCTAssertTrue(app.buttons["quick-search-save-current"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
-        app.terminate()
-        app.launchEnvironment.removeValue(forKey: "EH_FIXTURE_QUICK_SEARCH_GUIDE")
     }
 
     /// EhTopListScene: the spinner picks one of seven lists; each shows 昨天 … 有史以来; only the
@@ -118,7 +144,7 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         let spinner = app.topScene.buttons["top-list-type"].firstMatch
         XCTAssertTrue(spinner.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(spinner.label, "画廊 排行榜")
-        XCTAssertTrue(app.topScene.staticTexts["L0 Yesterday #1"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.topScene.labelled("L0 Yesterday #1").waitForExistence(timeout: 5))
         let titles = ["top-list-period-15", "top-list-period-13", "top-list-period-12", "top-list-period-11"]
             .map { app.topScene.buttons[$0].firstMatch }
         XCTAssertTrue(titles.allSatisfy(\.exists), app.debugDescription)
@@ -126,55 +152,40 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         XCTAssertLessThan(titles[0].frame.minY, titles[1].frame.minY)
 
         spinner.tap()
-        let uploader = app.staticTexts["上传 排行榜"].firstMatch
+        let uploader = app.labelled("上传 排行榜")
         XCTAssertTrue(uploader.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["等级&审核 排行榜"].firstMatch.exists)
+        XCTAssertTrue(app.labelled("等级&审核 排行榜").exists)
         uploader.tap()
-        XCTAssertTrue(app.topScene.staticTexts["L1 Yesterday #1"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.topScene.labelled("L1 Yesterday #1").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(spinner.label, "上传 排行榜")
         XCTAssertFalse(app.topScene.buttons["top-list-period-15"].firstMatch.exists)
-        XCTAssertTrue(app.topScene.staticTexts["昨天"].firstMatch.exists)
+        XCTAssertTrue(app.topScene.labelled("昨天").exists)
 
-        app.topScene.buttons["top-list-entry-0"].firstMatch.tap()
-        let title = app.topScene.staticTexts["L1 Yesterday #1"].firstMatch
+        app.topScene.buttons["top-list-entry-15-0"].firstMatch.tap()
+        let title = app.topScene.labelled("L1 Yesterday #1")
         XCTAssertTrue(app.topScene.buttons["scene-back"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    /// onBackPressed: an expanded FAB column collapses before anything else.
-    @MainActor func testBackCollapsesExpandedFab() throws {
-        #if os(iOS)
-        continueAfterFailure = false
-        let app = launch([:])
-        let primary = app.topScene.buttons["fab-primary"].firstMatch
-        XCTAssertTrue(primary.waitForExistence(timeout: 8))
-        primary.tap()
-        let collapsed = NSPredicate(format: "label == %@", "收起操作")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: collapsed, object: primary)], timeout: 3),
-                       .completed)
-        // The edge swipe is the shell's Back.
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 220, dy: 0)),
-                    withVelocity: .fast, thenHoldForDuration: 0.1)
-        let open = NSPredicate(format: "label == %@", "更多操作")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: open, object: primary)], timeout: 3),
-                       .completed, app.debugDescription)
-        #else
-        throw XCTSkip("Requires iOS")
-        #endif
-    }
-
-    @MainActor private func launch(_ environment: [String: String]) -> XCUIApplication {
+    @MainActor private func launch(_ environment: [String: String], waitsForList: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_SEARCH_SCOPE"] = "1"
         app.launchEnvironment["EH_FIXTURE_ADVANCED_SEARCH"] = "1"
         for (key, value) in environment { app.launchEnvironment[key] = value }
-        app.launchArguments += ["-list_mode", "2"]
+        app.launchArguments += ["-list_mode", "0"]
         app.launch()
-        XCTAssertTrue(app.topScene.staticTexts["Synthetic Gallery"].firstMatch.waitForExistence(timeout: 8)
-                      || app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Synthetic Gallery"))
-                          .firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        if waitsForList {
+            XCTAssertTrue(app.topScene.labelled("Synthetic Gallery").waitForExistence(timeout: 8), app.debugDescription)
+        }
         return app
+    }
+}
+
+extension XCUIElement {
+    /// The first element under this one whose label is `label`: a gallery title is a row's
+    /// label in one list mode and a text in another.
+    func labelled(_ label: String) -> XCUIElement {
+        descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 }

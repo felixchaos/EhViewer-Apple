@@ -18,7 +18,7 @@ struct FavoritesScene: View {
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
-    @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
+    @Environment(\.ehDownloadStart) private var downloadSetup
     @Environment(\.ehTabBarScrollVisibility) private var chromeVisibility
     @Environment(\.ehWindowMetrics) private var windowMetrics
     @Environment(\.displayScale) private var displayScale

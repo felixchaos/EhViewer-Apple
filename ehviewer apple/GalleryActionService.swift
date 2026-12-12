@@ -56,17 +56,22 @@ final class GalleryActionService {
     /// - 默认 slot == -2: 需要弹出选择器
     func quickFavorite(gallery: GalleryInfo) async -> QuickFavoriteOutcome {
         let defaultSlot = AppSettings.shared.defaultFavSlot
-        if defaultSlot >= 0 && defaultSlot <= 9 {
-            do {
-                try await addFavorite(gid: gallery.gid, token: gallery.token, slot: defaultSlot)
-                return .done
-            } catch {
-                return .failed
-            }
-        } else if defaultSlot == -1 {
-            return addLocalFavorite(gallery: gallery) ? .done : .failed
+        guard (-1...9).contains(defaultSlot) else { return .needsPicker }
+        return await addToFavorites(gallery, slot: defaultSlot) ? .done : .failed
+    }
+
+    /// CommonOperations.doAddToFavorites: FAV_CAT_LOCAL (-1) is the local list, 0-9 a cloud
+    /// folder. Both report add_to_favorite_success / add_to_favorite_failure.
+    @discardableResult
+    func addToFavorites(_ gallery: GalleryInfo, slot: Int) async -> Bool {
+        if slot == -1 { return addLocalFavorite(gallery: gallery) }
+        guard (0...9).contains(slot) else { return false }
+        do {
+            try await addFavorite(gid: gallery.gid, token: gallery.token, slot: slot)
+            return true
+        } catch {
+            return false
         }
-        return .needsPicker
     }
 
     var cloudFavoriteContext: CloudFavoriteContext { GalleryStatusCache.shared.cloudFavoriteContext }
@@ -133,7 +138,7 @@ final class GalleryActionService {
         record.simpleLanguage = gallery.simpleLanguage
         do {
             try EhDatabase.shared.insertLocalFavorite(record)
-            EhToast.success("已添加至本地收藏")
+            EhToast.success("已添加至收藏")
             return true
         } catch {
             debugLog("[GalleryActionService] Add local favorite failed: \(error)")
@@ -211,6 +216,8 @@ final class GalleryActionService {
             let outcome = await AppDownloadRuntime.manager.startDownload(gallery: gallery, placement: placement,
                                                                      quality: quality)
             showDownloadOutcome(outcome)
+            // DownloadManager.startDownload: a new download is added to the history too.
+            if outcome == .enqueued { try? await ReadingHistoryStore.noteGalleryOpened(gallery) }
         }
     }
 
@@ -237,6 +244,12 @@ final class GalleryActionService {
     /// 当前是否在计费网络上，且用户开了"移动网络下载前提醒"
     /// (对齐 Android Settings.KEY_CELLULAR_NETWORK_WARNING)
     var shouldWarnAboutCellular: Bool {
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        // A metered network with 移动网络警告 on.
+        if EhOfflineUIFixture.enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_METERED_NETWORK"] == "1" {
+            return true
+        }
+        #endif
         guard AppSettings.shared.cellularNetworkWarning else { return false }
         return NetworkReachability.isConstrainedOrCellular
     }

@@ -52,7 +52,7 @@ struct GalleryListView: View {
         return MacBrowseCommands(refresh: { macRefreshBrowse() }, search: search)
     }
     #endif
-    @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
+    @Environment(\.ehDownloadStart) private var downloadSetup
     #if os(iOS)
     @Environment(\.ehTabBarScrollVisibility) private var browseChromeVisibility
     @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
@@ -373,25 +373,7 @@ struct GalleryListView: View {
                 viewModel.applyCloudFavoriteChange(gid: gid, slot: slot, mode: mode)
             }
         }
-        .ehWindowOverlay(isPresented: pendingFavorite != nil) {
-            if let gallery = pendingFavorite {
-                FavoriteSlotPicker(
-                    onSelect: { slot in
-                        pendingFavorite = nil
-                        Task {
-                            if slot == -1 {
-                                GalleryActionService.shared.addLocalFavorite(gallery: gallery)
-                            } else {
-                                try? await GalleryActionService.shared.addFavorite(
-                                    gid: gallery.gid, token: gallery.token, slot: slot
-                                )
-                            }
-                        }
-                    },
-                    onCancel: { pendingFavorite = nil }
-                )
-            }
-        }
+        .ehAddToFavorites($pendingFavorite)
         .onReceive(NotificationCenter.default.publisher(for: AccountProfileStore.sessionDidChange)) { _ in
             let reload = viewModel.retireAccountRows(mode: effectiveMode)
             if reload && browseOriginIsCurrent {
@@ -1544,7 +1526,7 @@ struct GalleryListView: View {
 
     private func requestDownload(_ gallery: GalleryInfo) {
         guard workspaceIsActive else { return }
-        downloadSetup?(DownloadSetupRequest(galleries: [gallery]))
+        downloadSetup?(DownloadStartRequest(galleries: [gallery]))
     }
 
     /// The SearchBar's +: STATE_SEARCH, the field without the keyboard over the SearchLayout
@@ -1675,17 +1657,10 @@ struct GalleryListView: View {
 
     /// Only already-applied saved options cross the browse route. Ordinary
     /// searches keep their previous behavior and advanced-form rules.
-    private func browseSearch(for query: String) -> GalleryBrowseSearch {
-        guard !query.isEmpty else { return .init(query: "") }
-        if let filters = initialSavedSearch?.explicitFilters {
-            return .init(query: query, applying: filters)
-        }
-        if searchesSubscriptions {
-            return .init(query: query, applying: .subscriptionSearch)
-        }
-        return .init(query: query,
-              savedCategory: initialSavedSearch?.savedCategory == nil ? nil : advancedSearch.categoryValue,
-              savedMinimumRating: initialSavedSearch?.savedMinimumRating == nil ? nil : advancedSearch.minRatingValue)
+    /// GalleryListScene.onApplySearch outside the search panel: mUrlBuilder.reset() keeps only
+    /// MODE_SUBSCRIPTION; the keyword replaces every other option.
+    private var simpleSearchFilters: GalleryListRequest.Filters {
+        searchesSubscriptions || viewModel.appliedFilters.mode == .subscription ? .subscriptionSearch : .init()
     }
 
     private func pickSearchTag(_ tag: String) {
@@ -1704,7 +1679,7 @@ struct GalleryListView: View {
         defer { followAppliedSearchMode() }
         if recordsHistory { viewModel.addSearchToHistory(query) }
         if workspaceRoute != nil {
-            viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: viewModel.appliedFilters))
+            viewModel.applyQuickSearchSnapshot(GalleryBrowseSearch(query: query, applying: simpleSearchFilters))
         } else if let onSearchSubmit {
             // The retained source belongs to its prior editing state. The
             // results list will fill its field from the submitted snapshot.
@@ -1715,15 +1690,12 @@ struct GalleryListView: View {
                 filters.cacheMode = 0
                 onSearchSubmit(GalleryBrowseSearch(query: query, applying: filters))
             } else {
-                onSearchSubmit(browseSearch(for: query))
+                onSearchSubmit(query.isEmpty ? .init(query: "") : .init(query: query, applying: simpleSearchFilters))
             }
         } else {
             drawerTag = nil
             standalonePreset = nil
-            // onApplySearch outside the panel resets the request: only MODE_SUBSCRIPTION survives.
-            let keepsSubscription = searchesSubscriptions || viewModel.appliedFilters.mode == .subscription
-            viewModel.performSearch(query: query, filters: keepsSubscription ? .subscriptionSearch : .init(),
-                                    recordsHistory: recordsHistory)
+            viewModel.performSearch(query: query, filters: simpleSearchFilters, recordsHistory: recordsHistory)
         }
     }
 
@@ -2351,6 +2323,13 @@ class GalleryListViewModel {
     }
 
     @discardableResult
+    func prependLoadedGalleries(_ galleries: [GalleryInfo]) -> Int {
+        let unique = uniqueGalleries(galleries, excluding: loadedGalleries)
+        if !unique.isEmpty { loadedGalleries.insert(contentsOf: unique, at: 0) }
+        return unique.count
+    }
+
+    @discardableResult
     func appendLoadedGalleries(_ galleries: [GalleryInfo]) -> Int {
         let unique = uniqueGalleries(galleries, excluding: loadedGalleries)
         if !unique.isEmpty { loadedGalleries.append(contentsOf: unique) }
@@ -2477,6 +2456,10 @@ class GalleryListViewModel {
         var id: String { english }
     }
     private var currentPage = 0
+    /// The first loaded page and the site's link to the page before it: a list that starts
+    /// after its first page (go to, a date jump) loads that page on a pull at the top.
+    @ObservationIgnored private var headPage = 0
+    @ObservationIgnored private var headPrevHref: String?
     private var currentCacheKey: String?
     private var currentMode: GalleryListRequest.Source?
 
@@ -2551,9 +2534,37 @@ class GalleryListViewModel {
     }
 
     /// 异步刷新 — 用于 .refreshable ，等待网络请求完成后才结束下拉动画
+    ///
+    /// ContentLayout.onRefresh: with rows that start after the first page, the pull loads the
+    /// page before them and puts it above (GalleryListHelper TYPE_PREVIOUS_PAGE_KEEP_POS);
+    /// only on the first page does it reload the list.
     func refreshAsync(mode: GalleryListRequest.Source) async {
+        if !loadedGalleries.isEmpty, let plan = previousPagePlan(mode: mode) {
+            await execute(plan)
+            return
+        }
         if let key = currentCacheKey { GalleryCache.shared.removeListResult(forKey: key) }
         await execute(firstPagePlan(mode: mode, clearRows: false))
+    }
+
+    private func previousPagePlan(mode: GalleryListRequest.Source) -> ListPlan? {
+        guard !isLoading else { return nil }
+        let descriptor = listRequestDescriptor(for: mode)
+        let site = AppSettings.shared.gallerySite
+        if let prev = headPrevHref {
+            let href: String?
+            switch mode {
+            case .toplist: href = EhURL.topListNavigationUrl(prev)
+            case .imageSearch: href = EhURL.imageSearchNavigationURL(prev, site: site)?.absoluteString
+            default: href = prev
+            }
+            if let href {
+                return makePlan(url: href, source: descriptor.source, writes: .prepend, cursor: .hrefOnly)
+            }
+        }
+        guard headPage > 0 else { return nil }
+        return makePlan(url: descriptor.pageURL(headPage - 1, site: site), source: descriptor.source,
+                        writes: .prepend, cursor: .page(headPage - 1))
     }
 
     func performSearch(query: String, filters: GalleryListRequest.Filters, recordsHistory: Bool = true) {
@@ -2701,6 +2712,7 @@ class GalleryListViewModel {
     private enum ListWrites {
         case replace
         case append
+        case prepend
     }
 
     private enum ListCursor {
@@ -2761,6 +2773,8 @@ class GalleryListViewModel {
         if case .replace = writes {
             prevHref = nil
             nextHref = nil
+            headPrevHref = nil
+            headPage = 0
             hasMore = false
             currentPage = 0
             currentCacheKey = cacheKey
@@ -2820,6 +2834,15 @@ class GalleryListViewModel {
         switch plan.writes {
         case .replace:
             replaceLoadedGalleries(result.galleries)
+            headPrevHref = result.prevHref
+            if case .page(let page) = plan.cursor { headPage = page }
+        case .prepend:
+            prependLoadedGalleries(result.galleries)
+            headPrevHref = result.prevHref
+            headPage = 0
+            if case .page(let page) = plan.cursor { headPage = page }
+            isLoading = false
+            return
         case .append:
             if appendLoadedGalleries(result.galleries) == 0 && !result.galleries.isEmpty {
                 hasMore = false

@@ -57,7 +57,7 @@ struct FavoritesView: View {
     @State private var showMoveSheet = false
     @State private var showDeleteConfirm = false
     @State private var isBatchProcessing = false
-    @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
+    @Environment(\.ehDownloadStart) private var downloadSetup
 
     /// 外部选择绑定（嵌入模式）
     private var externalSelection: Binding<GalleryInfo?>?
@@ -333,7 +333,7 @@ struct FavoritesView: View {
     /// 批量下载选中的云端收藏
     private func batchDownloadCloud() {
         let selected = cloudGalleries.filter { cloudSelection.contains($0.gid) }
-        downloadSetup?(DownloadSetupRequest(galleries: selected) {
+        downloadSetup?(DownloadStartRequest(galleries: selected) {
             isCloudSelecting = false
             cloudSelection.removeAll()
         })
@@ -634,7 +634,7 @@ struct FavoritesView: View {
 
     private func batchDownloadSelected() {
         let selected = localFavorites.filter { selectedGids.contains($0.gid) }.map { $0.toGalleryInfo() }
-        downloadSetup?(DownloadSetupRequest(galleries: selected) {
+        downloadSetup?(DownloadStartRequest(galleries: selected) {
             isSelectMode = false
             selectedGids.removeAll()
         })

@@ -620,11 +620,11 @@ final class FavoritesSceneModel {
     // MARK: Selection FAB items
 
     /// 2: CommonOperations.startDownload, then selection ends.
-    func download(using setup: DownloadSetupNavigation?) {
+    func download(using setup: DownloadStartNavigation?) {
         let galleries = checkedGalleries
         exitSelection()
         guard !galleries.isEmpty else { return }
-        setup?(DownloadSetupRequest(galleries: galleries))
+        setup?(DownloadStartRequest(galleries: galleries))
     }
 
     /// 3: the 删除收藏 dialog.

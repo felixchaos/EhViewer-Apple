@@ -161,7 +161,8 @@ struct GalleryDetailView: View {
     @State private var tagPush: TagSearchDestination?
     /// Whether the scroll view still shows the header band under the back arrow.
     @State private var backOverBand = true
-    @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
+    @Environment(\.ehDownloadStart) private var downloadSetup
+    @State private var recordedOpen = false
     #if os(macOS)
     @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
     @State private var macDetailVisible = false
@@ -346,6 +347,12 @@ struct GalleryDetailView: View {
         }
         #endif
         .task(id: detailScope) { [scope = detailScope] in
+            // GalleryDetailScene.handleArgs: a detail opened with its GalleryInfo enters the
+            // history at once, before (and whether or not) its detail loads.
+            if !recordedOpen {
+                recordedOpen = true
+                try? await ReadingHistoryStore.noteGalleryOpened(gallery)
+            }
             // Native Back can remount the surface, but only a new gallery or
             // committed session should replace a loaded snapshot.
             await vm.activate(scope)
@@ -829,7 +836,7 @@ struct GalleryDetailView: View {
         guard let downloadAction, workspaceIsActive else { return }
         if downloadAction == .enqueue {
             let downloadable = vm.detail?.info ?? gallery
-            downloadSetup?(DownloadSetupRequest(galleries: [downloadable]) {
+            downloadSetup?(DownloadStartRequest(galleries: [downloadable]) {
                 Haptics.impact()
             })
             return

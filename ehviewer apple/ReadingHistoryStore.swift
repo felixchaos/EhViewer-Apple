@@ -22,6 +22,19 @@ actor ReadingHistoryStore {
         try await shared.recordOpen(gid: gid, token: token, pages: pages, detail: detail, browseHint: browseHint, limit: limit)
     }
 
+    /// EhDB.putHistoryInfo with the GalleryInfo a scene was handed: GalleryDetailScene opened
+    /// from a list (ACTION_GALLERY_INFO) before its detail loads, and DownloadManager adding a
+    /// download. A hint without a title (a bare gid/token link) records nothing.
+    @MainActor static func noteGalleryOpened(_ hint: GalleryInfo) async throws {
+        let limit = AppSettings.shared.historyInfoSize
+        let detail = GalleryCache.shared.getDetail(gid: hint.gid)?.info
+        guard detail != nil || [hint.title, hint.titleJpn].contains(where: {
+            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else { return }
+        try await shared.recordOpen(gid: hint.gid, token: hint.token, pages: detail?.pages ?? hint.pages,
+                                    detail: detail, browseHint: hint, limit: limit)
+    }
+
     @MainActor static func noteDetailLoaded(_ info: GalleryInfo) async throws {
         let limit = AppSettings.shared.historyInfoSize
         try await shared.recordOpen(gid: info.gid, token: info.token, pages: info.pages,

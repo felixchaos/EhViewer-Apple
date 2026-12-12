@@ -59,7 +59,9 @@ struct MainTabView: View {
     @Environment(\.colorScheme) private var visibleScheme
     private let notificationInbox = DownloadNotificationInbox.shared
     @State private var notificationWindow = WorkspaceNativeWindowSource()
-    @State private var downloadSetup: DownloadSetupRequest?
+    /// startDownload's label dialog, while it asks. It is a window dialog: the workspace
+    /// stays as it is underneath.
+    @State private var downloadLabelRequest: DownloadStartRequest?
     /// Scene slides in flight (push, pop). See `ehSceneIsSettled`.
     @State private var sceneMotions = 0
     #if os(iOS)
@@ -91,9 +93,10 @@ struct MainTabView: View {
 
     private var canOpenDownloadNotification: Bool {
         #if os(iOS)
-        !isDirectReaderPresented && !isDrawerSettingsPresented && drawerAccountSheet == nil && downloadSetup == nil
+        !isDirectReaderPresented && !isDrawerSettingsPresented && drawerAccountSheet == nil
+            && downloadLabelRequest == nil
         #else
-        downloadSetup == nil
+        downloadLabelRequest == nil
         #endif
     }
 
@@ -219,6 +222,12 @@ struct MainTabView: View {
             // Dialogs, popup menus and guides of every scene, the drawer and settings: over the
             // whole window, status bar and home indicator included (EhWindowOverlay).
             .ehWindowOverlayHost()
+            // MainActivity.onCreate → checkCellularNetwork: with 移动网络警告 on, a launch on a
+            // mobile network says 正在使用移动网络 once. Android asks nothing when a download starts.
+            .task {
+                try? await Task.sleep(for: .seconds(1))
+                if GalleryActionService.shared.shouldWarnAboutCellular { EhToast.info("正在使用移动网络") }
+            }
     }
 
     private var workspaceSurface: some View {
@@ -227,7 +236,7 @@ struct MainTabView: View {
             // Scenes slide in from the right at every width: Android's tablet keeps the
             // phone's scene stack (no split panes), only its metrics change.
             let slides = true
-            let drawerOpen = navigation.isDrawerPresented && downloadSetup == nil
+            let drawerOpen = navigation.isDrawerPresented
             #else
             let slides = false
             #endif
@@ -237,7 +246,7 @@ struct MainTabView: View {
                     let current = workspace.id == active.id
                     #if os(iOS)
                     let openDrawer: () -> Void = {
-                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
+                        guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         setDrawerPresented(true)
                     }
                     #endif
@@ -264,7 +273,7 @@ struct MainTabView: View {
                         MainTabWorkspace(workspace: workspace,
                                          clipboardInbox: clipboardInbox,
                                          canDeliverClipboard: { canDeliverClipboard(to: workspace) }) { gallery in
-                            guard current, active.id == workspace.id, downloadSetup == nil,
+                            guard current, active.id == workspace.id,
                                   directReader == nil else { return }
                             directReader = ReaderLaunch(gallery: gallery)
                         }
@@ -278,9 +287,9 @@ struct MainTabView: View {
                     .offset(x: current ? 0 : -distance * 0.26)
                     .opacity(current || navigation.outgoingLayer == workspace.id ? 1 : 0)
                     .zIndex(Double(navigation.layers.firstIndex { $0.id == workspace.id } ?? 0))
-                    .allowsHitTesting(current && downloadSetup == nil && !isDirectReaderPresented)
+                    .allowsHitTesting(current && !isDirectReaderPresented)
                     .accessibilityElement(children: .contain)
-                    .accessibilityHidden(!current || downloadSetup != nil || isDirectReaderPresented)
+                    .accessibilityHidden(!current || isDirectReaderPresented)
                     // SwiftUI orders accessibility by geometry, not zIndex, and hit-tests the
                     // later element first: list the scenes in stack order, as drawn, whatever
                     // size each measures. A departing scene (already off the stack) goes last.
@@ -289,13 +298,13 @@ struct MainTabView: View {
                     // Names the scene's place in the stack. XCTest lists accessibility-hidden
                     // SwiftUI elements, so UI tests find the top scene by this, not by visibility.
                     // A shell-wide surface (download editor, direct reader) covers the top scene too.
-                    .accessibilityIdentifier(current && downloadSetup == nil && !isDirectReaderPresented
+                    .accessibilityIdentifier(current && !isDirectReaderPresented
                                              ? "scene-top" : "scene-covered")
                     .ehSuspendTabBarDriver(!current)
                     .environment(\.ehWorkspaceIsActive, current)
                     #if os(macOS)
                     .environment(\.ehMacWorkspaceCommandGate, MacWorkspaceCommandGate(workspaceID: workspace.id) {
-                        active.id == workspace.id && downloadSetup == nil
+                        active.id == workspace.id
                     })
                     #endif
                     #if os(iOS)
@@ -306,7 +315,7 @@ struct MainTabView: View {
                         goBack: popWorkspace,
                         openDrawer: openDrawer))
                     .environment(\.ehSceneNavigation, EhSceneNavigation { page in
-                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented else { return }
+                        guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         moveScenes { navigation.push(page) }
                     })
                     #endif
@@ -314,10 +323,12 @@ struct MainTabView: View {
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         push(route)
                     })
-                    .environment(\.ehDownloadSetupNavigation, DownloadSetupNavigation { request in
-                        guard active.id == workspace.id, downloadSetup == nil, !isDirectReaderPresented,
+                    .environment(\.ehDownloadStart, DownloadStartNavigation { request in
+                        guard active.id == workspace.id, downloadLabelRequest == nil, !isDirectReaderPresented,
                               !request.galleries.isEmpty else { return }
-                        transition { downloadSetup = request }
+                        Task { @MainActor in
+                            downloadLabelRequest = await DownloadStartFlow.start(request)
+                        }
                     })
                     .transition(distance > 0 ? .offset(x: distance) : .opacity)
                 }
@@ -327,19 +338,11 @@ struct MainTabView: View {
             // height, and covering the list reset that, so rows jumped after a detail or reader.
             .clipped()
             // The whole stack is one container, so the scenes' stack-order priorities stay among
-            // themselves. A surface drawn over the stack (the download editor) must come after
-            // every scene: SwiftUI lists a lower priority later and XCTest hit-tests the last
-            // element it lists. When the scenes and the editor shared one container, a covered
-            // scene's priority (-1, -2 …) put it after the editor (0), so a detail under the
-            // editor took the editor's taps.
+            // themselves.
             .accessibilityElement(children: .contain)
-            .overlay {
-                if let downloadSetup {
-                    DownloadSetupView(request: downloadSetup) {
-                        transition { self.downloadSetup = nil }
-                    }
-                    .accessibilitySortPriority(-1)
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+            .ehWindowOverlay(isPresented: downloadLabelRequest != nil) {
+                if let downloadLabelRequest {
+                    DownloadLabelDialog(request: downloadLabelRequest) { self.downloadLabelRequest = nil }
                 }
             }
             #if os(iOS)
@@ -347,10 +350,6 @@ struct MainTabView: View {
             // (MainActivity.setStatusBarColor); the scrim and the drawer go over it.
             .overlay(alignment: .top) { EhStatusBarStrip() }
             .onChange(of: active.id) { _, _ in setDrawerPresented(false) }
-            .onChange(of: downloadSetup != nil) { _, open in
-                if open { setDrawerPresented(false) }
-            }
-            .transformPreference(EhHidesTabBarKey.self) { $0 = $0 || downloadSetup != nil }
             .ehFloatingTabBar(
                 items: MainTab.bottomTabs.map {
                     .init(value: $0, title: $0.rawValue, symbol: $0.icon, selectedSymbol: $0.filledIcon)
@@ -395,7 +394,7 @@ struct MainTabView: View {
     #if os(iOS)
     private var edgeBackAvailable: Bool {
         // A reader opened from a scene covers it; Back then belongs to the reader.
-        navigation.backTarget != nil && downloadSetup == nil && !isDirectReaderPresented
+        navigation.backTarget != nil && !isDirectReaderPresented
             && !isDrawerSettingsPresented && drawerAccountSheet == nil && !ReaderPresence.shared.isAnyOpen
     }
 

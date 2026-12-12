@@ -34,8 +34,9 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         chooseRating(4, next: 5, in: app)
         app.exitListSearch()
         submit(in: app)
-        XCTAssertTrue(four.waitForExistence(timeout: 8))
-        XCTAssertFalse(five.exists, "A keyword search keeps the applied options, not the panel's draft.")
+        // GalleryListScene.onApplySearch outside the panel: mUrlBuilder.reset() drops every option.
+        XCTAssertTrue(four.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(five.exists, "A keyword search uses neither the applied options nor the panel's draft.")
         // GLS.onUpdateUrlBuilder moves only the mode radio: the panel still holds 5.
         app.openListSearchPanel()
         reveal(app.advancedRating(5), in: app)
@@ -46,8 +47,8 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
     @MainActor func testPushedListUsesSharedDownloadAndFavoritePickers() {
         let app = openPushedList()
         let row = app.galleryRow(titled: "Synthetic Gallery")
-        // The download page (DownloadSetupView), Android's download-label dialog as a page.
-        let downloadPage = app.buttons["download-setup-back"].firstMatch
+        // CommonOperations.startDownload's 下载 label dialog, when labels exist and none is remembered.
+        let labelDialog = app.descendants(matching: .any)["download-label-dialog"].firstMatch
         // CommonOperations.addToFavorites' 添加收藏 list dialog; a tap outside cancels it.
         let favoritePicker = app.descendants(matching: .any)["favorite-slot-dialog"].firstMatch
 
@@ -64,9 +65,12 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
             XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         } else {
             download.tap()
-            XCTAssertTrue(downloadPage.waitForExistence(timeout: 6), app.debugDescription)
-            downloadPage.tap()
-            XCTAssertTrue(downloadPage.waitForNonExistence(timeout: 5))
+            if labelDialog.waitForExistence(timeout: 4) {
+                app.tapOutsideDialog()
+                XCTAssertTrue(labelDialog.waitForNonExistence(timeout: 5))
+            } else {
+                XCTAssertTrue(app.waitForToast("已添加至下载列表"), app.debugDescription)
+            }
         }
 
         row.press(forDuration: 0.8)
@@ -80,6 +84,8 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertTrue(favoritePicker.waitForExistence(timeout: 6), "Cancel must not add the gallery or change the default.")
         app.buttons["favorite-slot-dialog-item-0"].firstMatch.tap()
         XCTAssertTrue(favoritePicker.waitForNonExistence(timeout: 5))
+        // DelegateFavoriteCallback → add_to_favorite_success, for 本地收藏 as for a cloud folder.
+        XCTAssertTrue(app.waitForToast("已添加至收藏"), app.debugDescription)
         row.press(forDuration: 0.8)
         let removeFavorite = app.buttons["gallery-row-favorite"].firstMatch
         XCTAssertTrue(removeFavorite.waitForExistence(timeout: 5))
@@ -108,6 +114,29 @@ final class StandaloneGalleryOptionsUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Lost query on next page"].exists)
         // Android titles a keyword list with its keyword (GalleryListScene.getSuitableTitle).
         XCTAssertEqual(app.topScene.buttons["search-bar-title"].firstMatch.label, "neutral route")
+    }
+
+    /// ContentLayout.onRefresh: rows that start after the first page (here a date jump's
+    /// result) get the page before them on a pull at the top, above the rows already shown.
+    @MainActor func testPullAtTopAfterJumpLoadsThePreviousPageAbove() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = openPushedList(manualJump: true)
+        app.tapListFab("go-to")
+        let node = app.buttons["gallery-list-date-jump-1d"].firstMatch
+        XCTAssertTrue(node.waitForExistence(timeout: 6), app.debugDescription)
+        node.tap()
+        app.buttons["gallery-list-date-jump-go"].firstMatch.tap()
+        let jumped = app.topScene.staticTexts["Manual jump result"].firstMatch
+        XCTAssertTrue(jumped.waitForExistence(timeout: 8), app.debugDescription)
+
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        let previous = app.topScene.staticTexts["Page before jump result"].firstMatch
+        XCTAssertTrue(previous.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(jumped.exists, "The rows already shown stay under the previous page.")
+        XCTAssertLessThan(previous.frame.minY, jumped.frame.minY)
+        XCTAssertFalse(app.topScene.staticTexts["Search result before jump"].exists, "A pull here is not a reload.")
     }
 
     @MainActor private func openPushedList(manualJump: Bool = false) -> XCUIApplication {

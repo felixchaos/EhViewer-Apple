@@ -14,7 +14,7 @@ import EhSettings
 struct HistoryView: View {
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.ehDownloadSetupNavigation) private var downloadSetup
+    @Environment(\.ehDownloadStart) private var downloadSetup
     @State private var vm = HistoryViewModel()
     /// An imported gallery has no detail page; it opens in the reader.
     @State private var resumeItem: ReaderLaunch?
@@ -57,30 +57,12 @@ struct HistoryView: View {
             .onChange(of: workspaceIsActive) { _, active in
                 if !active { dismissTransientState() }
             }
-            .ehWindowOverlay(isPresented: pendingFavorite != nil) {
-                if let gallery = pendingFavorite {
-                    FavoriteSlotPicker(
-                        onSelect: { slot in
-                            pendingFavorite = nil
-                            Task {
-                                if slot == -1 {
-                                    GalleryActionService.shared.addLocalFavorite(gallery: gallery)
-                                } else {
-                                    try? await GalleryActionService.shared.addFavorite(
-                                        gid: gallery.gid, token: gallery.token, slot: slot
-                                    )
-                                }
-                            }
-                        },
-                        onCancel: { pendingFavorite = nil }
-                    )
-                }
-            }
+            .ehAddToFavorites($pendingFavorite)
             .ehReaderModal($resumeItem)
     }
 
     private func download(_ gallery: GalleryInfo) {
-        downloadSetup?(DownloadSetupRequest(galleries: [gallery]))
+        downloadSetup?(DownloadStartRequest(galleries: [gallery]))
     }
 
     /// CommonOperations.addToFavorites: the default 收藏夹, else ask which one.

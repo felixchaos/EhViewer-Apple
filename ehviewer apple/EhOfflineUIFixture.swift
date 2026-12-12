@@ -1283,7 +1283,8 @@ enum EhOfflineUIFixture {
         func flag(_ name: String) -> String { body.contains("name=\"\(name)\"") ? "1" : "0" }
         let jpeg = query.imageData.starts(with: [0xff, 0xd8, 0xff]) && body.contains("filename=\"image.jpg\"")
         let title = "Image match uss=\(flag("fs_similar")) osc=\(flag("fs_covers")) se=\(flag("fs_exp")) jpeg=\(jpeg ? 1 : 0)"
-        return GalleryListResult(galleries: [GalleryInfo(gid: 900010031001, token: "fixture", title: title, simpleTags: ["artist:image match artist"])],
+        return GalleryListResult(galleries: [GalleryInfo(gid: 900010031001, token: "fixture", title: title, pages: 12,
+                                                          simpleTags: ["artist:image match artist"])],
                                  pages: -1)
     }
 
@@ -1791,9 +1792,16 @@ enum EhOfflineUIFixture {
                 let title = searched == "neutral route" ? "Same search next page" : "Lost query on next page"
                 return .init(galleries: [.init(gid: 900010026019, token: "fixture", title: title)], pages: -1)
             }
+            // The page before a jump's result: a pull at the top puts it above.
+            if value("prev") == "jump-fixture-prev" {
+                let title = searched == "neutral route" ? "Page before jump result" : "Lost query on previous page"
+                return .init(galleries: [.init(gid: 900010026020, token: "fixture", title: title)], pages: -1,
+                             nextHref: "https://e-hentai.org/?f_search=neutral%20route&next=jump-fixture-start")
+            }
             if value("jump") == "1d" {
                 let title = searched == "neutral route" ? "Manual jump result" : "Lost query on manual jump"
                 return .init(galleries: [.init(gid: 900010026018, token: "fixture", title: title)], pages: -1,
+                             prevHref: "https://e-hentai.org/?f_search=neutral%20route&prev=jump-fixture-prev",
                              nextHref: "https://e-hentai.org/?f_search=neutral%20route&next=jump-fixture-cursor")
             }
             if searched != nil {

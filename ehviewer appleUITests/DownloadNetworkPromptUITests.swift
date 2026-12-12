@@ -1,70 +1,53 @@
 import XCTest
 
 final class DownloadNetworkPromptUITests: XCTestCase {
-    @MainActor func testHistoryAndDetailsShowInlineConsentWithoutEnqueueingOnBack() {
+    /// MainActivity.checkCellularNetwork: with 移动网络警告 on, a launch on a mobile network says
+    /// 正在使用移动网络; a download then starts without asking (CommonOperations.startDownload).
+    @MainActor func testMeteredLaunchWarnsOnceAndDownloadAsksNothing() {
         continueAfterFailure = false
         let app = launchHistory(metered: true)
+        XCTAssertTrue(app.waitForToast("正在使用移动网络"), app.debugDescription)
         let history = app.staticTexts["Synthetic tag history item"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 8))
         openHistoryDownload(in: app, history: history)
-        cancelSetup(in: app, metered: true)
-        XCTAssertTrue(history.isHittable)
-
-        history.tap()
-        let detailDownload = app.buttons["gallery-detail-download"].firstMatch
-        XCTAssertTrue(detailDownload.waitForExistence(timeout: 8))
-        XCTAssertTrue(detailDownload.isEnabled, "Cancellation must not enqueue the history download.")
-        let enqueueLabel = detailDownload.label
-        detailDownload.tap()
-        cancelSetup(in: app, metered: true)
-        XCTAssertTrue(detailDownload.isEnabled)
-        XCTAssertEqual(detailDownload.label, enqueueLabel, "Cancellation must leave the same new-download action.")
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2))
+        XCTAssertFalse(app.descendants(matching: .any)["download-label-dialog"].firstMatch.exists)
     }
 
-    @MainActor func testHistoryAndDetailShareGroupPlacementAndRememberedChoice() {
+    /// startDownload's 下载 dialog: 默认 and the labels, 记住下载标签 under them. A tap outside
+    /// starts nothing and remembers nothing; a remembered label skips the dialog afterwards.
+    @MainActor func testLabelDialogCancelsOrRemembersTheChosenLabel() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launchHistory(metered: false, groupChoice: true)
         let history = app.staticTexts["Group fixture detail entry"].firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 8))
         openHistoryDownload(in: app, history: history)
+        let dialog = app.descendants(matching: .any)["download-label-dialog"].firstMatch
         let group = app.buttons["Fixture Download Group"].firstMatch
-        XCTAssertTrue(group.waitForExistence(timeout: 6))
-        group.tap()
-        XCTAssertTrue(group.isSelected)
-        cancelSetup(in: app, metered: false)
+        XCTAssertTrue(group.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(app.buttons["download-label-dialog-item-0"].firstMatch.label, "默认")
+        app.tapOutsideDialog()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
 
         history.tap()
         let detail = app.buttons["gallery-detail-download"].firstMatch
         XCTAssertTrue(detail.waitForExistence(timeout: 6))
         detail.tap()
-        XCTAssertTrue(group.waitForExistence(timeout: 6))
-        XCTAssertFalse(group.isSelected, "Cancel must not remember the group or enqueue the gallery.")
-        let oneTimeQuality = app.buttons["download-quality-780"].firstMatch
-        XCTAssertTrue(oneTimeQuality.isHittable)
-        oneTimeQuality.tap()
-        XCTAssertTrue(oneTimeQuality.isSelected)
-        group.tap()
-        let remember = app.switches["记住下载分类"].firstMatch
-        if !remember.isHittable { app.swipeUp() }
-        XCTAssertTrue(remember.isHittable)
+        XCTAssertTrue(group.waitForExistence(timeout: 6), "Cancel must not remember a label or start the download.")
+        let remember = app.buttons["download-label-remember"].firstMatch
+        XCTAssertFalse(remember.isSelected)
         remember.tap()
-        let submit = app.buttons["download-setup-submit"]
-        submit.tap()
-        XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
-        let back = app.sceneBackButton
-        XCTAssertTrue(back.waitForExistence(timeout: 6))
+        group.tap()
+        XCTAssertTrue(app.waitForToast("已添加至下载列表"), app.debugDescription)
+        XCTAssertFalse(dialog.exists)
         app.popScene()
 
         let other = app.staticTexts["Group fixture history entry"].firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 6))
         openHistoryDownload(in: app, history: other)
-        XCTAssertTrue(submit.waitForExistence(timeout: 6))
-        XCTAssertFalse(group.exists)
-        XCTAssertTrue(app.buttons["download-quality-a"].firstMatch.isSelected,
-                      "Submitting with a one-time resolution must not change the next download's default.")
-        submit.tap()
-        XCTAssertTrue(submit.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.waitForToast("已添加至下载列表"), app.debugDescription)
+        XCTAssertFalse(dialog.exists, "The remembered label starts the download at once.")
 
         // The chosen group is a 下载标签 of 下载, listed in its drawer.
         app.openDrawerDestination("downloads")
@@ -76,10 +59,9 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertEqual(app.sceneTitle.label, "Fixture Download Group(2)")
     }
 
-    @MainActor func testSettingsDefaultAndOneTimeSelectionAreIndependent() {
+    /// The default quality lives in Settings only; its page has Android's Toolbar.
+    @MainActor func testSettingsDefaultQualityPageKeepsTheChoice() {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        defer { XCUIDevice.shared.orientation = .portrait }
         let app = launchHistory(metered: false)
         app.openSettingsPage("downloads")
         let defaultEntry = app.buttons["download-default-quality-entry"].firstMatch
@@ -91,56 +73,15 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         XCTAssertTrue(defaultQuality.isSelected)
         XCTAssertTrue(app.activityTitle("默认下载清晰度").exists, app.debugDescription)
         app.activityBack()
-        XCTAssertTrue(defaultEntry.exists)
-        app.settingsBack()
-        // Settings covered History, the launch page.
-        app.closeSettings()
-
-        let history = app.staticTexts["Synthetic tag history item"].firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 8))
-        openHistoryDownload(in: app, history: history)
+        XCTAssertTrue(defaultEntry.waitForExistence(timeout: 5))
+        defaultEntry.tap()
         XCTAssertTrue(defaultQuality.waitForExistence(timeout: 6))
-        XCTAssertTrue(defaultQuality.isSelected)
-        let once = app.buttons["download-quality-780"]
-        once.tap()
-        XCTAssertTrue(once.isSelected)
-        XCTAssertFalse(defaultQuality.isSelected)
-        cancelSetup(in: app, metered: false)
-        history.tap()
-        let detailDownload = app.buttons["gallery-detail-download"].firstMatch
-        XCTAssertTrue(detailDownload.waitForExistence(timeout: 8))
-        let enqueueLabel = detailDownload.label
-        detailDownload.tap()
-        XCTAssertTrue(defaultQuality.waitForExistence(timeout: 6))
-        XCTAssertTrue(defaultQuality.isSelected, "A one-time selection must not overwrite the saved default.")
-        XCTAssertFalse(app.alerts.firstMatch.exists)
-
-        once.tap()
-        XCTAssertTrue(once.isSelected)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let back = app.buttons["download-setup-back"].firstMatch
-        let wide = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in app.frame.width > 800 && back.isHittable }, object: nil
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed)
-        XCTAssertTrue(once.isSelected, "The same full-page editor must keep the pending choice across rotation.")
-        XCTAssertTrue(app.buttons["download-setup-submit"].isHittable)
-        cancelSetup(in: app, metered: false)
-        XCUIDevice.shared.orientation = .portrait
-        let narrow = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in app.frame.width < 500 && detailDownload.isHittable }, object: nil
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [narrow], timeout: 8), .completed)
-        XCTAssertEqual(detailDownload.label, enqueueLabel)
-        detailDownload.tap()
-        XCTAssertTrue(defaultQuality.waitForExistence(timeout: 6))
-        XCTAssertTrue(defaultQuality.isSelected)
-        cancelSetup(in: app, metered: false)
+        XCTAssertTrue(defaultQuality.isSelected, "The saved default is kept.")
     }
 
     @MainActor func testRetainedFilesBlockNewQualityAndCanBeRestoredFromSettings() {
         continueAfterFailure = false
-        let app = launchHistory(metered: false, retainedFiles: true)
+        let app = launchHistory(metered: false, retainedFiles: true, quality: "original")
         let history = app.topScene.staticTexts["Retained quality fixture"].firstMatch
         // History has no search (Android HistoryScene); earlier tests can leave newer cards above.
         let historyGrid = app.topScene.scrollViews["history-grid"].firstMatch
@@ -148,15 +89,17 @@ final class DownloadNetworkPromptUITests: XCTestCase {
         for _ in 0..<12 where !history.exists || !history.isHittable { historyGrid.swipeUp(velocity: .slow) }
         XCTAssertTrue(history.waitForExistence(timeout: 8))
         openHistoryDownload(in: app, history: history)
-        let choice = app.buttons["download-quality-original"]
-        XCTAssertTrue(choice.waitForExistence(timeout: 6))
-        choice.tap()
-        XCTAssertTrue(choice.isSelected)
-        app.buttons["download-setup-submit"].tap()
-        let conflict = app.descendants(matching: .any)["download-setup-retained-conflict"].firstMatch
-        XCTAssertTrue(conflict.waitForExistence(timeout: 6))
+        // 默认 when the label dialog asks; then the kept files' quality blocks the start.
+        let label = app.buttons["download-label-dialog-item-0"].firstMatch
+        let retained = app.staticTexts["本地图片已保留。可在下载设置中恢复原任务。"].firstMatch
+        let deadline = Date().addingTimeInterval(8)
+        var reported = false
+        repeat {
+            if retained.exists { reported = true; break }
+            if label.exists { label.tap() }
+        } while Date() < deadline
+        XCTAssertTrue(reported, app.debugDescription)
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        app.buttons["download-setup-back"].tap()
 
         app.openSettingsPage("downloads")
         let entry = app.buttons["download-default-quality-entry"]
@@ -251,10 +194,12 @@ final class DownloadNetworkPromptUITests: XCTestCase {
                                       timeout: 8), .completed, "The later download must render offline.")
     }
 
-    @MainActor private func launchHistory(metered: Bool, retainedFiles: Bool = false, groupChoice: Bool = false) -> XCUIApplication {
+    @MainActor private func launchHistory(metered: Bool, retainedFiles: Bool = false, groupChoice: Bool = false,
+                                          quality: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NETWORK_CONFIRMATION"] = metered ? "1" : "0"
+        app.launchEnvironment["EH_FIXTURE_METERED_NETWORK"] = metered ? "1" : "0"
+        if let quality { app.launchArguments += ["-default_download_quality", quality] }
         app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1"
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_NETWORK_TEST"] = "1"
@@ -275,26 +220,5 @@ final class DownloadNetworkPromptUITests: XCTestCase {
             return
         }
         action.tap()
-    }
-
-    @MainActor private func cancelSetup(in app: XCUIApplication, metered: Bool) {
-        let back = app.buttons["download-setup-back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 6))
-        XCTAssertTrue(back.isHittable)
-        XCTAssertFalse(app.alerts["下载网络确认"].exists)
-        XCTAssertFalse(app.sceneDrawerButton.exists, "The download editor must cover the scene header.")
-        if metered {
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.name = "Download settings with inline network consent"
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
-        }
-        XCTAssertEqual(app.buttons["download-setup-submit"].label, metered ? "继续下载" : "加入下载队列")
-        if metered {
-            XCTAssertTrue(app.staticTexts["当前使用蜂窝网络或受限网络。"].exists)
-        }
-        // The editor covers the scene header; its own back is Android's back here.
-        back.tap()
-        XCTAssertTrue(back.waitForNonExistence(timeout: 6))
     }
 }

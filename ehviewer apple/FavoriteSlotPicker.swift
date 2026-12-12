@@ -1,4 +1,5 @@
 import SwiftUI
+import EhModels
 import EhSettings
 
 // MARK: - FavoriteSlotPicker (对齐 Android FavoritesActivity 收藏夹选择器)
@@ -15,6 +16,23 @@ nonisolated enum FavoriteSlotPickerPurpose: Equatable {
     func defaultSlotUpdate(selectedSlot: Int?, remember: Bool) -> Int? {
         guard allowsRemember, let selectedSlot else { return nil }
         return remember ? selectedSlot : -2
+    }
+}
+
+extension View {
+    /// CommonOperations.addToFavorites for a gallery without a default folder: the 添加收藏
+    /// dialog for `pending`, then the chosen folder through GalleryActionService.addToFavorites.
+    func ehAddToFavorites(_ pending: Binding<GalleryInfo?>) -> some View {
+        ehWindowOverlay(isPresented: pending.wrappedValue != nil) {
+            if let gallery = pending.wrappedValue {
+                FavoriteSlotPicker(
+                    onSelect: { slot in
+                        pending.wrappedValue = nil
+                        Task { await GalleryActionService.shared.addToFavorites(gallery, slot: slot) }
+                    },
+                    onCancel: { pending.wrappedValue = nil })
+            }
+        }
     }
 }
 

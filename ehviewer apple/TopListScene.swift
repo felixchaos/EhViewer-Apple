@@ -98,7 +98,6 @@ struct TopListScene: View {
             }
         }
         .background(EhColor.windowBackground)
-        .accessibilityIdentifier("top-list-scene")
         .task(id: attempt) { await load() }
         .onChange(of: listIndex) { _, _ in colors = Self.randomColors() }
         .ehStackDestination(item: $pushed) { destination in
@@ -120,6 +119,7 @@ struct TopListScene: View {
                 // top_list_scrollview_margin_top: the list starts under the spinner bar.
                 .padding(.top, 74)
             }
+            .accessibilityIdentifier("top-list-scene")
             spinnerBar
         }
     }
@@ -163,14 +163,14 @@ struct TopListScene: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 18)
             ForEach(items.indices, id: \.self) { index in
-                entry(items[index], index: index)
+                entry(items[index], index: index, period: period)
             }
         }
     }
 
     /// gallery_top_list_item.xml: 24dp side padding and 7dp below the row; the entry (TopListItem,
     /// 18sp secondary text, 12/4dp padding) 8dp inside it on a random translucent colour.
-    private func entry(_ item: TopListItem, index: Int) -> some View {
+    private func entry(_ item: TopListItem, index: Int, period: TopListPeriod) -> some View {
         Button { open(.entry(item, listIndex: listIndex)) } label: {
             Text(item.text)
                 .font(.system(size: 18))
@@ -186,7 +186,7 @@ struct TopListScene: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 24)
         .padding(.bottom, 7)
-        .accessibilityIdentifier("top-list-entry-\(index)")
+        .accessibilityIdentifier("top-list-entry-\(period.tl)-\(index)")
     }
 
     private func open(_ destination: TopListDestination) {

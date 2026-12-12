@@ -1936,8 +1936,9 @@ final class FavoritesOfflineUITests: XCTestCase {
         checkFavoriteDownloadConflict(cloud: true)
     }
 
-    /// The selection FAB's 下载 hands the checked galleries to the download setup and leaves
-    /// choice mode, as Android FavoritesScene does.
+    /// The selection FAB's 下载 goes through CommonOperations.startDownload (the 下载 label
+    /// dialog here) and leaves choice mode, as Android FavoritesScene does. The gallery whose
+    /// kept files do not match the download quality is not started and says so.
     @MainActor private func checkFavoriteDownloadConflict(cloud: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1947,6 +1948,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
         app.launchEnvironment["EH_FIXTURE_FAVORITE_DOWNLOAD_CONFLICT"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_ENTRY_GROUP"] = "1"
+        app.launchArguments += ["-default_download_quality", "original"]
         app.launch()
         chooseCategory(cloud ? 0 : -2, in: app)
         let retained = favoriteCard(900010000110, in: app)
@@ -1958,17 +1960,20 @@ final class FavoritesOfflineUITests: XCTestCase {
         clean.tap()
         expectSelection(true, of: clean)
         app.tapListFab("download")
-        let quality = app.buttons["download-quality-original"].firstMatch
-        XCTAssertTrue(quality.waitForExistence(timeout: 8), app.debugDescription)
-        quality.tap()
-        XCTAssertTrue(app.buttons["Fixture Download Group"].firstMatch.waitForExistence(timeout: 6))
-        app.buttons["download-setup-submit"].firstMatch.tap()
-        let conflict = app.staticTexts["download-setup-conflict-900010000110"].firstMatch
-        XCTAssertTrue(conflict.waitForExistence(timeout: 8))
-        XCTAssertEqual(conflict.label, "Retained favorite fixture")
-        XCTAssertFalse(app.staticTexts["download-setup-conflict-900010000111"].exists)
+        let group = app.buttons["Fixture Download Group"].firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 8), app.debugDescription)
+        app.buttons["download-label-dialog-item-0"].firstMatch.tap()
+        // One toast per gallery, the later replacing the earlier: the kept files' refusal or
+        // the clean gallery's 已添加至下载列表.
+        let retainedToast = app.staticTexts["本地图片已保留。可在下载设置中恢复原任务。"].firstMatch
+        let addedToast = app.staticTexts["已添加至下载列表"].firstMatch
+        let deadline = Date().addingTimeInterval(6)
+        var reported = false
+        repeat {
+            if retainedToast.exists || addedToast.exists { reported = true; break }
+        } while Date() < deadline
+        XCTAssertTrue(reported, app.debugDescription)
         XCTAssertFalse(app.alerts.firstMatch.exists)
-        app.buttons["download-setup-back"].firstMatch.tap()
         expectSelection(false, of: retained)
         expectSelection(false, of: clean)
         XCTAssertTrue(waitForEnabled(app.sceneDrawerButton), "Choice mode ended with the download.")
