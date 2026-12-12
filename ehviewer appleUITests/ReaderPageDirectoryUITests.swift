@@ -125,7 +125,9 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         XCTAssertFalse(blue(pixel(image, boundary, y: 0.035)), "The exact 0.8 boundary must fit.")
     }
 
-    @MainActor func testGalleryNumericJumpSkipsUnavailableBatchesAndOpensCorrectArtwork() {
+    /// 跳页 to the last preview page loads it directly, without the pages between, and a cell
+    /// hands that page's previews to the reader, which opens at the cell's image.
+    @MainActor func testGoToLastPreviewPageSkipsUnavailablePagesAndOpensCorrectArtwork() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
@@ -147,30 +149,14 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(all.isHittable, app.debugDescription)
         app.tapToPushScene(all)
-        let first = app.buttons["gallery-preview-image-1"]
-        XCTAssertTrue(first.waitForExistence(timeout: 7))
-        let anchor = first.frame.minY
+        XCTAssertTrue(app.buttons["gallery-preview-image-1"].waitForExistence(timeout: 7))
 
-        func jump(to page: String) {
-            app.buttons["gallery-preview-image-open"].tap()
-            // The app's one AlertDialog family (EhTextFieldDialog), focused when it opens.
-            let field = app.textFields["gallery-preview-image-field"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
-            field.typeText(page)
-            app.buttons["gallery-preview-image-jump"].firstMatch.tap()
-        }
-
-        // Batch 4 (one-based) is deliberately slow on its first request.
-        jump(to: "25")
-        let dismiss = app.buttons["gallery-preview-jump-dismiss"]
-        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
-        XCTAssertEqual(dismiss.label, "取消")
-        dismiss.tap()
-        XCTAssertTrue(first.isHittable)
-        XCTAssertEqual(first.frame.minY, anchor, accuracy: 3)
-
-        // The intervening batches are unavailable. Batches must not be scanned.
-        jump(to: "34")
+        // Preview pages 2 and 3 are unavailable; page 5 must load on its own.
+        app.buttons["gallery-preview-batch-open"].tap()
+        let slider = app.sliders["gallery-preview-batch-slider"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 1)
+        app.buttons["gallery-preview-batch-apply"].tap()
         let target = app.buttons["gallery-preview-image-34"]
         XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(target.isHittable)
@@ -224,7 +210,7 @@ final class ReaderPageDirectoryUITests: XCTestCase {
         XCTAssertFalse(first.exists)
         open.tap()
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
-        XCTAssertEqual(slider.value as? String, "第 5 批")
+        XCTAssertEqual(slider.value as? String, "5")
         cancel.tap()
         XCTAssertTrue(slider.waitForNonExistence(timeout: 5))
         page33.tap()

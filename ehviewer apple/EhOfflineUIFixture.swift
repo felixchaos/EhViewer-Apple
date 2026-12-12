@@ -166,6 +166,33 @@ enum EhOfflineUIFixture {
         return try await fetchDirectoryPreviews(batch: batch).0
     }
 
+    private static var previewPageRequests = 0
+
+    /// GalleryPreviewsScene's pages: the deep directory's five, eight previews a page.
+    /// `EH_FIXTURE_PREVIEW_PAGES`: `fail-once` fails the first request, `empty` serves none,
+    /// `fast` serves the fourth page without its first-request delay.
+    static func galleryPreviewPage(_ page: Int) async throws -> (PreviewSet, Int) {
+        previewPageRequests += 1
+        switch ProcessInfo.processInfo.environment["EH_FIXTURE_PREVIEW_PAGES"] {
+        case "fail-once" where previewPageRequests == 1:
+            try await Task.sleep(for: .milliseconds(300))
+            throw URLError(.timedOut)
+        case "empty":
+            return (.large([]), 1)
+        case "fast" where deepReaderDirectory:
+            try await Task.sleep(for: .milliseconds(300))
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_GRID_DIRECT_JUMP"] == "1", (1...2).contains(page) {
+                throw URLError(.resourceUnavailable)
+            }
+            return (directoryPreviews(batch: page), 5)
+        default:
+            break
+        }
+        guard deepReaderDirectory else { throw URLError(.notConnectedToInternet) }
+        try await Task.sleep(for: .milliseconds(300))
+        return (try await fetchFullGridPreviews(batch: page), 5)
+    }
+
     static let largeReaderPages = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_LARGE_READER"] == "1"
     static let readerEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_LOCAL_READER"] == "1"
     /// The Android reader shots' gallery (shots/android-reader/index.md): 14 flat pastel pages of
