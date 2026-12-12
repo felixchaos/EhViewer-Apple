@@ -18,6 +18,10 @@ private typealias PlatformFont = UIFont
 #else
 import AppKit
 private typealias PlatformFont = NSFont
+private extension NSFont {
+    /// UIFont.lineHeight's metric, which AppKit does not name.
+    var lineHeight: CGFloat { ascender - descender + leading }
+}
 #endif
 
 struct EhGalleryListCard: View {

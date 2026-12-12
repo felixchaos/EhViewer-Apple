@@ -8,8 +8,8 @@
 //  from the right edge. FavoritesSceneModel owns the state.
 //
 
-#if os(iOS)
 import SwiftUI
+#if os(iOS)
 import EhModels
 import EhSettings
 
@@ -468,6 +468,8 @@ private struct FavoritesListBehavior: ViewModifier {
     }
 }
 
+#endif
+
 /// gallery_list_date_jump_dialog.xml → JumpDateSelector: date nodes or a date picker,
 /// the toggle between them, and 立即跳转. Favorites and the gallery lists show it for a
 /// cursor-paged list (GalleryListScene.showDateJumpDialog, FavoritesScene.showGoToDialog).
@@ -544,5 +546,3 @@ struct GalleryDateJumpDialog: View {
         return node.map { "jump=\($0)" } ?? ""
     }
 }
-
-#endif

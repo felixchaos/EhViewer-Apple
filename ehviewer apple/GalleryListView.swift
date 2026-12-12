@@ -1523,7 +1523,9 @@ struct GalleryListView: View {
     /// (GLS onClickRightIcon; SearchBar.setState only requests focus).
     private func openSearchPanel() {
         guard browsePageVisible && workspaceIsActive else { return }
+        #if os(iOS)
         isFabExpanded = false
+        #endif
         if searchPanelDraft == nil { searchPanelDraft = searchPanelSeed }
         searchPanelShown = true
         #if os(iOS)

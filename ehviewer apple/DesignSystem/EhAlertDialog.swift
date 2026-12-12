@@ -13,6 +13,11 @@
 
 import SwiftUI
 
+#if os(macOS)
+/// The callers name a UIKit keyboard for the text-field dialog; AppKit has none to choose.
+enum UIKeyboardType { case `default`, numberPad }
+#endif
+
 /// One of the dialog's buttons, laid out at the end with the positive one last. A neutral
 /// button (`setNeutralButton`) sits at the start of the bar instead.
 struct EhDialogButton {
@@ -350,9 +355,8 @@ struct EhTextFieldDialog: View {
     @Binding var text: String
     let hint: String
     var error: String? = nil
-    #if os(iOS)
+    /// Ignored on macOS, which has no software keyboard.
     var keyboard: UIKeyboardType = .default
-    #endif
     let identifier: String
     var fieldIdentifier: String
     let buttons: [EhDialogButton]
