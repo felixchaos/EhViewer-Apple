@@ -95,7 +95,7 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
     @ViewBuilder
     private var leading: some View {
         if isEditing {
-            iconButton(Image("v_arrow_left_dark_x24"), label: "退出搜索", identifier: "search-bar-exit",
+            iconButton(EhDrawableIcon("v_arrow_left_dark_x24"), label: "退出搜索", identifier: "search-bar-exit",
                        action: onExitEditing)
         } else {
             #if os(iOS)
@@ -113,7 +113,7 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
                 iconButton(Image(systemName: editingAction.symbol), label: editingAction.label,
                            identifier: editingAction.identifier, action: onEditingAction)
             } else {
-                iconButton(Image("v_close_dark_x24"), label: "清除", identifier: "search-bar-clear", action: onClear)
+                iconButton(EhDrawableIcon("v_close_dark_x24"), label: "清除", identifier: "search-bar-clear", action: onClear)
             }
         } else {
             if let restingAccessory { restingAccessory }
@@ -123,7 +123,7 @@ struct EhSearchBarCard<Field: View, Below: View>: View {
         }
     }
 
-    private func iconButton(_ icon: Image, label: String, identifier: String,
+    private func iconButton<Icon: View>(_ icon: Icon, label: String, identifier: String,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             icon

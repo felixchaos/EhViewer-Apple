@@ -59,13 +59,15 @@ struct SearchLayout: View {
         .background(EhColor.windowBackground)
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
         .accessibilityIdentifier("search-layout")
-        // SearchLayout.onClick: the help icon shows `search_tip` in a plain dialog.
-        .alert("", isPresented: $showsHelp) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text("全站搜索：就是搜索。\n\n订阅搜索：在订阅中搜索。\n\n按上传者搜索：列出该上传者上传的画廊。其他选项会被忽略。\n\n按标签搜索：列出含有该标签的画廊。其他选项会被忽略。")
+        // SearchLayout.onClick: the help icon shows `search_tip` as a message with no
+        // buttons; touching outside closes it.
+        .ehWindowOverlay(isPresented: showsHelp) {
+            EhMessageDialog(message: Self.searchTip, identifier: "search-mode-help-dialog",
+                            buttons: [], onCancel: { showsHelp = false })
         }
     }
+
+    private static let searchTip = "全站搜索：就是搜索。\n\n订阅搜索：在订阅中搜索。\n\n按上传者搜索：列出该上传者上传的画廊。其他选项会被忽略。\n\n按标签搜索：列出含有该标签的画廊。其他选项会被忽略。"
 
     // MARK: - Cards (search_category.xml)
 
@@ -104,7 +106,7 @@ struct SearchLayout: View {
                 .padding(.top, 8)
             HStack(spacing: 0) {
                 Button { showsHelp = true } label: {
-                    Image("v_help_circle_x24")
+                    EhDrawableIcon("v_help_circle_x24")
                         .foregroundStyle(EhColor.drawablePrimary)
                         .padding(6)
                         .contentShape(Rectangle())
@@ -373,7 +375,7 @@ struct EhSearchFab: View {
 
     var body: some View {
         Button(action: action) {
-            Image("v_magnify_dark_x24")
+            EhDrawableIcon("v_magnify_dark_x24")
                 .foregroundStyle(EhColor.fabIcon)
                 .frame(width: EhFabMetrics.primarySize, height: EhFabMetrics.primarySize)
                 .background(Circle().fill(EhColor.fabMini))

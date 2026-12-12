@@ -1201,9 +1201,7 @@ struct GalleryListView: View {
             HStack(spacing: 4) {
                 // The hint leads with a magnifier 1.25 × the text size (GalleryListScene hint span).
                 if viewModel.queryDraft.text.isEmpty && viewModel.queryDraft.tokens.isEmpty {
-                    Image("v_magnify_x24")
-                        .resizable()
-                        .frame(width: 19, height: 19)
+                    EhDrawableIcon("v_magnify_x24", size: 19)
                         .foregroundStyle(EhColor.textTertiary)
                         .accessibilityHidden(true)
                 }
