@@ -159,11 +159,11 @@ struct QuickSearchDrawerContent: View {
                         try catalog.save(currentSearch)
                         Haptics.success()
                     } catch {
-                        EhToast.failure("快速搜索保存失败")
+                        EhToast.failure("书签保存失败")
                     }
                 } label: { EhDrawableIcon("v_plus_dark_x24") }
                 .disabled(currentSearch == nil)
-                .accessibilityLabel("保存当前搜索")
+                .accessibilityLabel("添加书签")
                 .accessibilityIdentifier("quick-search-save-current")
                 // Android's settings item opens QuickSearchScene to delete and reorder;
                 // here the drawer list itself enters that editing state.
@@ -179,10 +179,10 @@ struct QuickSearchDrawerContent: View {
 
             // 搜索词列表
             if case .failed = catalog.state {
-                EhStateView(kind: .error(title: "无法读取快速搜索", message: ""),
+                EhStateView(kind: .error(title: "无法读取书签", message: ""),
                             primaryAction: ("重试", catalog.reload))
             } else if case .notLoaded = catalog.state {
-                ProgressView("正在读取快速搜索")
+                ProgressView("正在读取书签")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if shown.isEmpty {
                 GalleryDrawerTip(text: "点击“+”来添加书签")
@@ -258,13 +258,13 @@ struct QuickSearchDrawerContent: View {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
                 do { try catalog.delete(ids: records.compactMap(\.id)) }
-                catch { EhToast.failure("未能删除快速搜索") }
+                catch { EhToast.failure("未能删除书签") }
             }
         } message: { records in
             if records.count == 1, let record = records.first {
-                Text(record.name ?? record.keyword ?? "未命名")
+                Text("删除“\(record.name ?? record.keyword ?? "未命名")”？")
             } else {
-                Text("将删除 \(records.count) 项已保存的搜索。")
+                Text("删除 \(records.count) 个书签？")
             }
         }
     }

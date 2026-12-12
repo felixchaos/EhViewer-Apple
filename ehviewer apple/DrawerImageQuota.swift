@@ -87,8 +87,8 @@ struct DrawerImageQuotaView: View {
                     if let gp = quota.gpBreakdown {
                         sourceRow("\(gp.galleryVisits) GP 来自画廊浏览", id: "gallery")
                         sourceRow("\(gp.torrentCompletions) GP 来自种子下载", id: "torrent")
-                        sourceRow("归档下载：\(gp.archiveDownloads) GP", id: "archive")
-                        sourceRow("Hentai@Home：\(gp.hentaiAtHome) GP", id: "hath")
+                        sourceRow("\(gp.archiveDownloads) GP 来自内容下载", id: "archive")
+                        sourceRow("\(gp.hentaiAtHome) GP 来自Hentai@Home", id: "hath")
                     } else {
                         Text("GP 来源明细暂不可用")
                             .accessibilityIdentifier("android-drawer-quota-sources-unavailable")

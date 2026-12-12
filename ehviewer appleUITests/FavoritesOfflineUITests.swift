@@ -1429,7 +1429,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         if clearResume {
             app.navigationBars["导入安卓资料"].buttons["取消"].tap()
             XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
-            XCTAssertFalse(app.alerts["导入完成"].exists)
+            XCTAssertFalse(app.alerts["导入数据成功"].exists)
             if verifyPersistence {
                 leaveImportSettings()
                 app.openDrawerDestination("history")
@@ -1442,7 +1442,7 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(preview.waitForExistence(timeout: 6))
         }
         app.buttons["导入"].tap()
-        let success = app.alerts["导入完成"]
+        let success = app.alerts["导入数据成功"]
         if !success.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Import failed") }
         XCTAssertTrue(success.exists)
         success.buttons["好"].firstMatch.tap()
@@ -1511,7 +1511,7 @@ final class FavoritesOfflineUITests: XCTestCase {
 
         let ranking = launch(cloud: "empty", launchPage: 2)
         XCTAssertTrue(ranking.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(ranking.buttons["全部时间"].firstMatch.exists)
+        XCTAssertTrue(ranking.buttons["有史以来"].firstMatch.exists)
     }
 
     @MainActor func testApplyKeywordlessMinimumRatingAndReplaceIt() {
@@ -2057,7 +2057,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         for _ in 0..<9 where !restore.isHittable { app.swipeUp() }
         XCTAssertTrue(restore.isHittable, app.debugDescription)
         restore.tap()
-        let restored = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 个")).firstMatch
+        let restored = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "成功恢复 1 项")).firstMatch
         XCTAssertTrue(restored.waitForExistence(timeout: 6), app.debugDescription)
 
         app.settingsBack()

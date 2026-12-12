@@ -203,9 +203,9 @@ nonisolated enum EhAppTheme: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .system: "跟随系统"
-        case .light: "浅色"
-        case .dark: "深色"
-        case .black: "纯黑"
+        case .light: "亮色"
+        case .dark: "暗色"
+        case .black: "黑色"
         }
     }
 

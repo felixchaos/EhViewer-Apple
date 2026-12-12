@@ -58,7 +58,7 @@ struct SettingsEhPage: View {
                     buttons: [EhDialogButton("是的，我是说，真的") {
                         Task {
                             await vm.logout()
-                            EhToast.info("已退出登录，重启应用以便再次登录")
+                            EhToast.info("已退出登录")
                         }
                     }]
                 ))
@@ -163,7 +163,7 @@ struct SettingsEhPage: View {
         )
         .ehPreferenceDivider()
         // 导航栏应用主题配色 is not ported: iOS has no navigation bar to tint, and Android never reads it.
-        EhPreference(title: "系统主题", summary: systemDark ? "深色" : "浅色")
+        EhPreference(title: "系统主题", summary: systemDark ? "暗色" : "亮色")
     }
 
     private static var systemIsDark: Bool {

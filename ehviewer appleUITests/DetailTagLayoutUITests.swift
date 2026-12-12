@@ -1059,7 +1059,7 @@ final class DetailTagLayoutUITests: XCTestCase {
         rule.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: rule)
         XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 5), .completed, app.debugDescription)
-        app.navigationBars["过滤器"].firstMatch.buttons.firstMatch.tap()
+        app.navigationBars["屏蔽画廊"].firstMatch.buttons.firstMatch.tap()
         app.settingsBack()
         // Settings covered the mounted Browse list.
         app.closeSettings()
