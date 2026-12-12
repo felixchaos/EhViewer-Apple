@@ -137,16 +137,20 @@ struct FavoritesScene: View {
             editingAction: .init(symbol: "magnifyingglass", label: "搜索", identifier: "search-bar-submit"),
             onEditingAction: { model.submitSearch() },
             field: {
-                EhTokenSearchField(
-                    text: $model.draft, tokens: .constant([]), placeholder: model.hint,
-                    accessibilityID: "browse-query-field",
-                    isFocused: Binding(get: { fieldFocus && workspaceIsActive },
-                                       set: { fieldFocus = $0 && workspaceIsActive }),
-                    // The field exists only after a tap asked for it.
-                    allowsProgrammaticFocus: true,
-                    onSubmit: { model.submitSearch() }
-                )
-                .frame(height: 24)
+                HStack(spacing: 4) {
+                    // The hint leads with the magnifier (FavoritesScene's hint ImageSpan).
+                    if model.draft.isEmpty { EhSearchHintMagnifier() }
+                    EhTokenSearchField(
+                        text: $model.draft, tokens: .constant([]), placeholder: model.hint,
+                        accessibilityID: "browse-query-field",
+                        isFocused: Binding(get: { fieldFocus && workspaceIsActive },
+                                           set: { fieldFocus = $0 && workspaceIsActive }),
+                        // The field exists only after a tap asked for it.
+                        allowsProgrammaticFocus: true,
+                        onSubmit: { model.submitSearch() }
+                    )
+                    .frame(height: 24)
+                }
             },
             below: { suggestions }
         )
@@ -220,33 +224,18 @@ struct FavoritesScene: View {
     @ViewBuilder
     private var content: some View {
         let rows = model.rows
-        if rows.isEmpty {
-            if model.isLoading || model.isWorking {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("favorites-progress")
-            } else {
-                tip
-            }
+        // ContentHelper.refresh / goTo: the progress view replaces the list until the page
+        // arrives (REFRESH_TYPE_PROGRESS_VIEW); the next page and a pull keep the list.
+        if (model.isLoading && !isLoadingMore && !isPullRefreshing) || model.isWorking {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("favorites-progress")
+        } else if rows.isEmpty {
+            tip
+        } else if AppSettings.shared.listMode == .grid {
+            waterfall(rows)
         } else {
-            Group {
-                if AppSettings.shared.listMode == .grid {
-                    waterfall(rows)
-                } else {
-                    cardList(rows)
-                }
-            }
-            .overlay(alignment: .top) {
-                // SwipeRefreshLayout's header while a refresh or a batch change runs over shown rows.
-                if (model.isLoading && !isLoadingMore && !isPullRefreshing) || model.isWorking {
-                    ProgressView()
-                        .padding(10)
-                        .background(EhColor.card, in: Circle())
-                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
-                        .padding(.top, EhSearchBarMetrics.contentTopInset + 8)
-                        .accessibilityIdentifier("favorites-refreshing")
-                }
-            }
+            cardList(rows)
         }
     }
 
@@ -385,8 +374,8 @@ struct FavoritesScene: View {
                          identifier: "favorites-default-slot-dialog",
                          onSelect: { model.chooseDefaultSlot(item: $0) }, onCancel: { model.dialog = nil })
         case .dateJump:
-            GalleryDateJumpDialog(resultCount: model.resultCount,
-                                    onJump: { model.jump(append: $0) }, onCancel: { model.dialog = nil })
+            GalleryDateJumpDialog(resultCount: model.resultCount, choice: $model.dateJumpChoice,
+                                  onJump: { model.jump(append: $0) }, onCancel: { model.dialog = nil })
         case .delete:
             // DeleteDialogHelper: OK only; a tap outside or Back cancels and keeps the selection.
             EhMessageDialog(title: "删除收藏", message: "删除 \(model.modifyCount) 项收藏？",
@@ -476,12 +465,19 @@ private struct FavoritesListBehavior: ViewModifier {
 struct GalleryDateJumpDialog: View {
     let resultCount: String?
     var identifier = "favorites-date-jump"
+    /// The scene keeps its one dialog (jumpSelectorDialog), so it opens on the last choice.
+    @Binding var choice: GalleryDateJumpChoice
     let onJump: (String) -> Void
     let onCancel: () -> Void
 
-    @State private var picksDate = false
-    @State private var node: String?
-    @State private var date = Date()
+    private var picksDate: Bool {
+        get { choice.picksDate }
+        nonmutating set { choice.picksDate = newValue }
+    }
+    private var node: String? {
+        get { choice.node }
+        nonmutating set { choice.node = newValue }
+    }
 
     /// The radio buttons and their `jump=` values.
     private static let nodes: [(value: String, title: String)] = [
@@ -507,7 +503,7 @@ struct GalleryDateJumpDialog: View {
                         .foregroundStyle(EhColor.textSecondary)
                 }
                 if picksDate {
-                    DatePicker("", selection: $date, in: Self.earliest...Date(), displayedComponents: .date)
+                    DatePicker("", selection: $choice.date, in: Self.earliest...Date(), displayedComponents: .date)
                         .datePickerStyle(.graphical)
                         .labelsHidden()
                         .accessibilityIdentifier("\(identifier)-picker")
@@ -540,9 +536,16 @@ struct GalleryDateJumpDialog: View {
     /// no node chosen is an empty append, which does nothing.
     private var append: String {
         if picksDate {
-            let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+            let parts = Calendar.current.dateComponents([.year, .month, .day], from: choice.date)
             return String(format: "seek=%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
         }
         return node.map { "jump=\($0)" } ?? ""
     }
+}
+
+/// JumpDateSelector's state: the mode, the chosen node and the picker's date.
+struct GalleryDateJumpChoice: Equatable {
+    var picksDate = false
+    var node: String?
+    var date = Date()
 }

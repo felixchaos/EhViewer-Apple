@@ -1962,8 +1962,13 @@ enum EhOfflineUIFixture {
             }
             switch ProcessInfo.processInfo.environment["EH_FIXTURE_CLOUD"] {
             case "one" where favoritesOrder != nil:
-                // A cursor-paged page, as the site serves favorites: 跳页 opens the date jump.
-                return GalleryListResult(galleries: [cloud], pages: -1, nextHref: url + "&next=fixture-favorites")
+                // A full cursor-paged page, as the site serves favorites: 跳页 opens the date jump
+                // while the next page is still far below.
+                let rows = [cloud] + (1...30).map {
+                    GalleryInfo(gid: 900010000200 + Int64($0), token: "fixture", title: "Synthetic Cloud Row \($0)",
+                                favoriteSlot: 0)
+                }
+                return GalleryListResult(galleries: rows, pages: -1, nextHref: url + "&next=fixture-favorites")
             case "one": return GalleryListResult(galleries: [cloud])
             case "failure": throw URLError(.notConnectedToInternet)
             default: return GalleryListResult()

@@ -73,6 +73,8 @@ final class FavoritesSceneModel {
     }
     /// The page jump's inline error (非法数字 / 越界); the dialog stays open to show it.
     var pageJumpError: String?
+    /// The date-jump dialog's last choice, for as long as the scene lives.
+    var dateJumpChoice = GalleryDateJumpChoice()
     /// guideCollections is on screen: Back is swallowed (onBackPressed returns early).
     var isGuideShown = false
     /// mModifyGiList: the galleries a delete or move acts on.
@@ -162,7 +164,8 @@ final class FavoritesSceneModel {
     static func fetchPage(_ url: String) async throws -> FavoritesParser.FavResult {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
-            return .init(galleryListResult: try EhOfflineUIFixture.listResponse(url))
+            return .init(galleryListResult: try EhOfflineUIFixture.listResponse(url),
+                         favOrder: EhOfflineUIFixture.favoritesOrder(for: url))
         }
         #endif
         return try await download(url)

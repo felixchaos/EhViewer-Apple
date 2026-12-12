@@ -102,6 +102,8 @@ struct GalleryListView: View {
     /// 跳页模式切换 (对齐 Android JumpDateSelector: DATE_PICKER_TYPE / DATE_NODE_TYPE)
     /// 跳页模式: 0 = 快捷跳转, 1 = 日期选择, 2 = 页码跳转
     @State private var pageJumpText = ""
+    /// GalleryListScene keeps its one date-jump dialog, so it opens on the last choice.
+    @State private var dateJumpChoice = GalleryDateJumpChoice()
     @State private var pageJumpError: String?
 
     /// 标签导航路径 — iPad 双栏布局中支持标签推入左侧
@@ -1181,9 +1183,7 @@ struct GalleryListView: View {
             HStack(spacing: 4) {
                 // The hint leads with a magnifier 1.25 × the text size (GalleryListScene hint span).
                 if viewModel.queryDraft.text.isEmpty && viewModel.queryDraft.tokens.isEmpty {
-                    EhDrawableIcon("v_magnify_x24", size: 19)
-                        .foregroundStyle(EhColor.textTertiary)
-                        .accessibilityHidden(true)
+                    EhSearchHintMagnifier()
                 }
                 searchCardTextField
             }
@@ -1836,6 +1836,7 @@ struct GalleryListView: View {
                               onCancel: close)
         } else {
             GalleryDateJumpDialog(resultCount: viewModel.resultCount, identifier: "gallery-list-date-jump",
+                                  choice: $dateJumpChoice,
                                   onJump: { append in
                                       guard !append.isEmpty else { return }
                                       close()
