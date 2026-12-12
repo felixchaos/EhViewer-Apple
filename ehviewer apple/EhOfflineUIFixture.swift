@@ -912,6 +912,13 @@ enum EhOfflineUIFixture {
         let fixturePage = ProcessInfo.processInfo.environment["EH_FIXTURE_LAUNCH_PAGE"].flatMap(Int.init) ?? 0
         AppSettings.shared.launchPage = (0...5).contains(fixturePage) ? fixturePage : 0
         try? EhDatabase.shared.deleteLocalFavorite(gid: synthetic.gid)
+        // The comment blacklist outlives a launch; only a test that checks that keeps it.
+        if ProcessInfo.processInfo.environment["EH_FIXTURE_KEEP_BLACKLIST"] != "1" {
+            for record in (try? EhDatabase.shared.getAllBlackList()) ?? []
+            where record.badgayname.hasPrefix("Fixture ") {
+                if let id = record.id { try? EhDatabase.shared.deleteBlackList(id: id) }
+            }
+        }
         try? EhDatabase.shared.deleteLocalFavorite(gid: cloud.gid)
         if deepReaderDirectory {
             GalleryCache.shared.putDetail(.init(info: synthetic, previewPages: 5, previewSet: directoryPreviews(batch: 0)))
@@ -1237,10 +1244,22 @@ enum EhOfflineUIFixture {
         enabled && gid == synthetic.gid && ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENTS"] == "refresh"
     }
 
+    enum CommentFixtureError: Error { case rejected }
+
+    /// `EH_FIXTURE_COMMENT_FAILURES=1`: loading all comments and fetching a comment's
+    /// editable text both fail.
+    static func commentFailure(gid: Int64) throws {
+        guard enabled, gid == synthetic.gid,
+              ProcessInfo.processInfo.environment["EH_FIXTURE_COMMENT_FAILURES"] == "1" else { return }
+        throw CommentFixtureError.rejected
+    }
+
     static let allFixtureComments = GalleryCommentList(comments: [
         GalleryComment(id: 601, voteUpAble: true, user: "Fixture vote author", comment: "Fixture votable comment"),
         GalleryComment(id: 602, user: "Fixture next author", comment: "Fixture newly loaded reply"),
-        GalleryComment(id: 603, user: "Fixture third author", comment: "Fixture third reply")
+        GalleryComment(id: 603, user: "Fixture third author", comment: "Fixture third reply"),
+        GalleryComment(id: 604, user: "Fixture link author",
+                       comment: #"<a href="https://e-hentai.org/g/900010019002/112233aabb/">Fixture gallery link</a>"#)
     ])
 
     static func seedReaderFiles() async -> Bool {

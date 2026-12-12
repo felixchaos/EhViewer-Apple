@@ -34,6 +34,7 @@ struct GalleryCommentsView: View {
     #if os(iOS)
     @Environment(\.ehWorkspaceBackRequest) private var backRequest
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
     #endif
     @State private var itemDialog: GalleryComment?
     @State private var voteStatus: CommentVoteStatus?
@@ -111,13 +112,16 @@ struct GalleryCommentsView: View {
                     try requireCurrentSession()
                     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
                     if EhOfflineUIFixture.commentsRefreshFixture(gid: gid) {
-                        return EhOfflineUIFixture.allFixtureComments
+                        try await Task.sleep(for: .milliseconds(300))
+                        try EhOfflineUIFixture.commentFailure(gid: gid)
+                        return CommentBlacklist.visible(EhOfflineUIFixture.allFixtureComments)
                     }
                     #endif
-                    return try await EhAPI.shared.getAllComments(gid: gid, token: token)
+                    return CommentBlacklist.visible(try await EhAPI.shared.getAllComments(gid: gid, token: token))
                 }
+                // RefreshCommentListener.onFailure: the progress row turns back into the
+                // 点击加载更多评论 row, without a message.
                 if sessionIsCurrent, let updated { onChanged(updated, openedSession) }
-                if vm.loadFailed { EhToast.failure("评论加载失败") }
             }
             .task(id: voteRequest) { await vote() }
             .task(id: editRequest?.id) { await loadEditableText() }
@@ -145,7 +149,7 @@ struct GalleryCommentsView: View {
                 .padding()
                 .accessibilityIdentifier("gallery-comments-session-ended")
                 .ehTopAlignedPage()
-        } else if vm.comments.isEmpty && !vm.hasMore {
+        } else if vm.comments.isEmpty {
             // `tip`: big_sad_pandroid over 暂时没有评论.
             EhTip(text: "暂时没有评论", identifier: "gallery-comments-tip")
         } else {
@@ -187,22 +191,40 @@ struct GalleryCommentsView: View {
         }
     }
 
+    /// GalleryCommentsScene.onItemClick: a tap on a link opens it, anywhere else the item
+    /// dialog. The row is a tap target, not a Button, so the text's links take their taps.
     private func commentRow(_ comment: GalleryComment) -> some View {
-        Button {
-            itemDialog = comment
-        } label: {
-            GalleryCommentRow(user: comment.user, time: comment.time) {
-                commentText(comment)
-            }
-            .contentShape(Rectangle())
+        GalleryCommentRow(user: comment.user, time: comment.time) {
+            commentText(comment)
+                .tint(EhColor.accent)
+                .environment(\.openURL, OpenURLAction { openCommentLink($0) })
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .onTapGesture { itemDialog = comment }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { itemDialog = comment }
         .accessibilityIdentifier("gallery-comment-row-\(comment.id)")
+    }
+
+    /// UrlOpener.openUrl: a gallery link opens its detail in the app, anything else the browser.
+    private func openCommentLink(_ url: URL) -> OpenURLAction.Result {
+        #if os(iOS)
+        let target: GalleryInfo? = switch GallerySearchLink(url.absoluteString) {
+        case .detail(let gid, let token)?: GalleryInfo(gid: gid, token: token)
+        default: nil
+        }
+        if let target, let sceneNavigation {
+            sceneNavigation.openGallery(WorkspaceGalleryDestination(gallery: target))
+            return .handled
+        }
+        #endif
+        return .systemAction
     }
 
     /// The body, then the score (`  +N`) and the edit time, both bold, 0.8x, secondary.
     private func commentText(_ comment: GalleryComment) -> Text {
-        var text = Text(verbatim: GalleryCommentText.plain(comment.comment))
+        var text = Text(GalleryCommentText.attributed(comment.comment))
         let suffixFont = Font.system(size: 14 * 0.8, weight: .bold)
         if comment.id != 0 && comment.score != 0 {
             let score = comment.score > 0 ? "+\(comment.score)" : "\(comment.score)"
@@ -251,12 +273,12 @@ struct GalleryCommentsView: View {
                             onCancel: { itemDialog = nil })
     }
 
-    /// Android stores the commenter in its BlackList table and drops the row at once. The
-    /// iOS 屏蔽列表 is the filter store (SettingsView), so the commenter goes there as an
-    /// uploader rule (the same user-name namespace).
+    /// Android stores the commenter in its BlackList table and drops the row at once
+    /// (EhDB.insertBlackList, mCommentList.DeleteComment). The user's other comments go the
+    /// next time the list is parsed.
     private func blacklist(_ comment: GalleryComment) {
         do {
-            try GalleryFilterStore.shared.apply(.add(mode: 1, text: comment.user))
+            try CommentBlacklist.block(comment)
         } catch {
             EhToast.failure("加入黑名单失败")
             debugLog("[Comments] 加入黑名单失败: \(error)")
@@ -383,9 +405,10 @@ struct GalleryCommentsView: View {
                     url: galleryUrl, comment: text, editId: editing.map { String($0) })
                 #endif
                 guard sessionIsCurrent else { return }
+                let visible = CommentBlacklist.visible(list)
                 cancelLoading()
-                vm.replaceComments(list)
-                onChanged(list, openedSession)
+                vm.replaceComments(visible)
+                onChanged(visible, openedSession)
                 draft = ""
                 EhToast.success(editing == nil ? "评论成功" : "评论已被修改")
             } catch is CancellationError {
@@ -405,6 +428,7 @@ struct GalleryCommentsView: View {
             let original: String
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             if EhOfflineUIFixture.commentsFixture(gid: gid) {
+                try EhOfflineUIFixture.commentFailure(gid: gid)
                 original = "[b]Fixture original[/b]"
             } else {
                 original = try await EhAPI.shared.getEditComment(
@@ -420,7 +444,8 @@ struct GalleryCommentsView: View {
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled else { return }
-            EhToast.failure("无法获取评论原文")
+            // GetEditCommentListener.onFailure.
+            EhToast.failure("修改评论失败\n" + EhError.localizedMessage(for: error))
         }
     }
 }
