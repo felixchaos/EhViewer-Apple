@@ -768,10 +768,13 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_THEME_LIGHT"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        // Downloads as the launch page is the root scene: a Toolbar scene there keeps the drawer
+        // button (a pushed Downloads shows only the back arrow, HistoryScene/DownloadsScene).
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "4"
         app.launchArguments = ["-download_list_pagination", "YES", "-download_page_size", "50"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
-        try selectDrawerDestination("downloads", in: app)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
         let page2 = app.buttons["downloads-page-number-2"].firstMatch
         XCTAssertTrue(page2.waitForExistence(timeout: 14))
         page2.tap()
@@ -833,10 +836,13 @@ final class TabletSidebarUITests: XCTestCase {
         app.launchEnvironment["EH_FIXTURE_DETAIL_COVER"] = "1"
         app.launchEnvironment["EH_FIXTURE_HISTORY_WIDE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DOWNLOAD_PAGINATION"] = "1"
+        // History as the launch page is the root scene, which keeps the drawer button; Settings
+        // and Downloads are opened from it, so History stays mounted under them.
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "5"
         app.launchArguments = ["-download_list_pagination", "YES", "-download_page_size", "50"]
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
-        try selectDrawerDestination("history", in: app)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
 
         // History is one card grid at every width (HistoryScene); the cards follow 详情卡片宽度.
         let history = app.topScene.scrollViews["history-grid"].firstMatch
@@ -1341,35 +1347,31 @@ final class TabletSidebarUITests: XCTestCase {
         throw XCTSkip("Requires iOS wide navigation")
         #endif
     }
+
+    /// Android closes an open drawer before Back leaves the scene. The drawer opens from a scene
+    /// that has the drawer button, here a tag's gallery list over a detail over History (the
+    /// launch page): the first Back closes only the drawer, the next ones walk the detail stack.
     @MainActor func testDrawerBackClosesBeforeDetailNavigation() throws {
         #if os(iOS)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = XCUIApplication()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchArguments += ["-list_mode", "2"]
-        app.launch()
+        let app = launchDrawerStackFixture(historyTag: true, launchPage: 5)
         try XCTSkipUnless(app.frame.width >= 696, "Requires wide navigation.")
 
-        let card = app.descendants(matching: .any)["gallery-grid-900010000152"].firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 8))
-        XCTAssertTrue(card.isHittable)
-        let anchor = card.frame
-        app.tapGalleryCell(card)
+        let item = app.topScene.staticTexts["Synthetic tag history item"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(item.isHittable)
+        let anchor = item.frame
+        openHistoryTagList(in: app)
+        let tagList = tagListTitle(in: app)
+        let sceneBack = app.sceneBackButton
+        XCTAssertTrue(sceneBack.isHittable)
 
-        let detailBack = app.sceneBackButton
-        XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
-        let detailTitle = app.staticTexts["Resume list filler 2"].firstMatch
-        XCTAssertTrue(detailTitle.exists)
-
-        let menu = app.sceneDrawerButton
-        menu.tap()
+        try tapCenter(of: app.sceneDrawerButton, in: app)
         let drawer = app.descendants(matching: .any)["adaptive-tab-sidebar"].firstMatch
         XCTAssertTrue(drawer.waitForExistence(timeout: 5))
-        // Derive the gesture from the actual rendered drawer, not a menu
-        // button on the covered navigation surface.
+        // Derive the gesture from the actual rendered drawer.
         let leadingX = drawer.frame.minX - app.frame.minX + 8
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let y = drawer.frame.midY - app.frame.minY
@@ -1381,14 +1383,18 @@ final class TabletSidebarUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: long, withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(drawer.waitForNonExistence(timeout: 5),
                       "Unconsumed drawer edge: panel \(drawer.frame), window \(app.frame), start (\(leadingX), \(y))")
-        XCTAssertTrue(detailBack.isHittable, "The first Back action must leave the same detail open.")
-        XCTAssertTrue(detailTitle.isHittable)
+        XCTAssertTrue(tagList.isHittable, "The first Back action must leave the same scene open.")
+        XCTAssertTrue(sceneBack.isHittable)
 
         app.popScene()
-        XCTAssertTrue(detailBack.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(card.isHittable)
-        XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
-        XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-read"].firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+        app.popScene()
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        XCTAssertTrue(item.isHittable)
+        XCTAssertEqual(item.frame.minX, anchor.minX, accuracy: 2)
+        XCTAssertEqual(item.frame.minY, anchor.minY, accuracy: 2)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1443,33 +1449,35 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    /// Home, Popular and Top List start with `startSceneFirstly`: the whole back stack closes. The
+    /// drawer is opened from the tag's gallery list over a detail (detail has no drawer button).
     @MainActor func testExplicitRootFromDetailDoesNotKeepOldBackStack() throws {
         #if os(iOS)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = XCUIApplication()
-        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
-        app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
-        app.launchArguments += ["-list_mode", "2"]
-        app.launch()
+        let app = launchDrawerStackFixture(historyTag: true, launchPage: 5)
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
 
-        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
-        let detailBack = app.sceneBackButton
-        XCTAssertTrue(gallery.waitForExistence(timeout: 8))
-        gallery.tap()
-        XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
+        let item = app.topScene.staticTexts["Synthetic tag history item"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription)
+        openHistoryTagList(in: app)
+        let detailRead = app.topScene.buttons["gallery-detail-read"].firstMatch
         try selectDrawerDestination("popular", in: app)
         let popular = app.buttons["gallery-grid-900010000004"].firstMatch
         XCTAssertTrue(popular.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(popular.isHittable)
-        XCTAssertFalse(detailBack.exists)
-        XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
+        XCTAssertFalse(app.sceneBackButton.exists)
+        XCTAssertFalse(tagListTitle(in: app).exists)
+        XCTAssertFalse(detailRead.exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "scene-covered").count, 0,
+                       app.debugDescription)
         try selectDrawerDestination("home", in: app)
+        let gallery = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(gallery.waitForExistence(timeout: 8))
         XCTAssertTrue(gallery.isHittable, "Reopening Home must show its list, not the old detail.")
-        XCTAssertFalse(detailBack.exists)
+        XCTAssertFalse(app.sceneBackButton.exists)
+        XCTAssertFalse(detailRead.exists)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1487,23 +1495,18 @@ final class TabletSidebarUITests: XCTestCase {
         app.launch()
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
 
-        let origin = app.staticTexts["Synthetic tag history item"].firstMatch
-        XCTAssertTrue(origin.waitForExistence(timeout: 8), app.debugDescription)
-        origin.tap()
-        let tag = app.buttons["route fixture"].firstMatch
-        XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription)
-        tag.tap()
+        // History (the launch page) → detail → the tag's gallery list, which has the drawer button.
+        openHistoryTagList(in: app)
         // XCTest lists covered scenes too: ask whether the tag scene is the one on top.
         let workspaceBack = app.topScene.buttons["scene-back"].firstMatch
-        let tags = app.topScene.staticTexts["workspace-tags"].firstMatch
+        let tags = tagListTitle(in: app)
         XCTAssertTrue(workspaceBack.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(tags.exists)
-        let originalTags = tags.label
         try selectDrawerDestination("downloads", in: app)
         XCTAssertFalse(tags.exists, app.debugDescription)
         try popDrawerVisit(in: app)
+        app.waitForSceneToSettle()
         XCTAssertTrue(tags.waitForExistence(timeout: 5), "Returning from an ordinary destination must retain the tag workspace.")
-        XCTAssertEqual(tags.label, originalTags)
+        XCTAssertTrue(app.topScene.staticTexts["Synthetic history tag result"].firstMatch.exists)
         XCTAssertTrue(workspaceBack.isHittable)
         try selectDrawerDestination("toplist", in: app)
         XCTAssertTrue(app.staticTexts["Synthetic ranking launch"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
@@ -1514,12 +1517,15 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    /// FavoritesScene is singleTask: picked again from a scene above an earlier Favorites, that
+    /// Favorites comes back and every scene over it closes. Favorites → (its drawer) History →
+    /// detail → the tag's gallery list → (its drawer) Favorites, then Back is Home again.
     @MainActor func testDrawerReusesEarlierFavoritesAndPreservesHomeAnchor() throws {
         #if os(iOS)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launchDrawerStackFixture()
+        let app = launchDrawerStackFixture(historyTag: true)
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
         let card = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
@@ -1528,8 +1534,11 @@ final class TabletSidebarUITests: XCTestCase {
 
         try selectDrawerDestination("favorites", in: app)
         try selectDrawerDestination("history", in: app)
+        openHistoryTagList(in: app)
         try selectDrawerDestination("favorites", in: app)
+        XCTAssertFalse(tagListTitle(in: app).exists, app.debugDescription)
         try popDrawerVisit(in: app)
+        app.waitForSceneToSettle()
         XCTAssertTrue(card.isHittable)
         XCTAssertEqual(card.frame.minX, anchor.minX, accuracy: 2)
         XCTAssertEqual(card.frame.minY, anchor.minY, accuracy: 2)
@@ -1539,34 +1548,55 @@ final class TabletSidebarUITests: XCTestCase {
         #endif
     }
 
+    /// MainActivity's launch modes: HistoryScene is singleTop, so picking History from a scene
+    /// above an earlier History pushes a new one; DownloadsScene is singleTask, so picking it
+    /// again brings back the earlier Downloads and closes what lies over it. The drawer opens
+    /// only from scenes with the button: gallery lists, Favorites and a root Toolbar scene.
     @MainActor func testDrawerHistoryPushesAgainWhileDownloadsReusesEarlierVisit() throws {
         #if os(iOS)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let app = launchDrawerStackFixture()
+        let app = launchDrawerStackFixture(historyTag: true)
         try XCTSkipUnless(app.frame.width >= 800, "Requires wide navigation")
         let card = app.buttons["gallery-grid-900010000152"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 8))
 
         try selectDrawerDestination("history", in: app)
-        try selectDrawerDestination("downloads", in: app)
+        openHistoryTagList(in: app)
         try selectDrawerDestination("history", in: app)
+        XCTAssertTrue(app.topScene.buttons["history-clear-all"].waitForExistence(timeout: 5), app.debugDescription)
         try popDrawerVisit(in: app)
+        app.waitForSceneToSettle()
 
-        // If History had reused a lower scene, this would already be Home.
-        try assertCheckedDrawerDestination("downloads", in: app)
+        // If History had reused the lower scene, the tag list and detail would be gone.
+        XCTAssertTrue(tagListTitle(in: app).waitForExistence(timeout: 5), app.debugDescription)
+        app.popScene()
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-read"].firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+        app.popScene()
+        // Back on the first History, pushed over Home: a Toolbar scene with only the back arrow.
+        XCTAssertTrue(app.topScene.buttons["history-clear-all"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.sceneDrawerButton.exists)
         try popDrawerVisit(in: app)
-        try assertCheckedDrawerDestination("history", in: app)
-        try popDrawerVisit(in: app)
+        app.waitForSceneToSettle()
         XCTAssertTrue(card.isHittable)
-
-        try selectDrawerDestination("downloads", in: app)
-        try selectDrawerDestination("history", in: app)
-        try selectDrawerDestination("downloads", in: app)
-        try popDrawerVisit(in: app)
-        XCTAssertTrue(card.isHittable, "Reopening an earlier Downloads must trim the overlying History.")
         XCTAssertFalse(app.topScene.buttons["scene-back"].exists)
+
+        // Downloads as the launch page is the root, a Toolbar scene with the drawer button.
+        app.terminate()
+        let downloads = launchDrawerStackFixture(launchPage: 4)
+        // Favorites' SearchBar title; Downloads has a Toolbar instead.
+        let favorites = downloads.topScene.buttons["search-bar-title"].firstMatch
+        XCTAssertTrue(downloads.sceneDrawerButton.waitForExistence(timeout: 8), downloads.debugDescription)
+        XCTAssertFalse(downloads.topScene.buttons["scene-back"].exists)
+        try selectDrawerDestination("favorites", in: downloads)
+        XCTAssertTrue(favorites.waitForExistence(timeout: 5), downloads.debugDescription)
+        XCTAssertTrue(downloads.sceneBackButton.exists)
+        try selectDrawerDestination("downloads", in: downloads)
+        XCTAssertFalse(favorites.exists, "Reopening the earlier Downloads must close the Favorites over it.")
+        XCTAssertFalse(downloads.topScene.buttons["scene-back"].exists, downloads.debugDescription)
+        try assertCheckedDrawerDestination("downloads", in: downloads)
         #else
         throw XCTSkip("Requires iOS wide navigation")
         #endif
@@ -1815,13 +1845,35 @@ final class TabletSidebarUITests: XCTestCase {
     }
 
     #if os(iOS)
-    @MainActor private func launchDrawerStackFixture(launch: Bool = true) -> XCUIApplication {
+    @MainActor private func launchDrawerStackFixture(launch: Bool = true, historyTag: Bool = false,
+                                                     launchPage: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_DIRECT_COLD"] = "scrolled-reset"
+        if historyTag { app.launchEnvironment["EH_FIXTURE_HISTORY_TAG"] = "1" }
+        if let launchPage { app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "\(launchPage)" }
         app.launchArguments += ["-list_mode", "2"]
         if launch { app.launch() }
         return app
+    }
+
+    /// History → the fixture's tagged gallery → its `route fixture` tag: the gallery list scene
+    /// GalleryDetailScene.onTagClick starts, which has the drawer button.
+    @MainActor private func openHistoryTagList(in app: XCUIApplication,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let item = app.topScene.staticTexts["Synthetic tag history item"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription, file: file, line: line)
+        app.tapToPushScene(item, file: file, line: line)
+        let tag = app.topScene.buttons["route fixture"].firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 8), app.debugDescription, file: file, line: line)
+        app.tapToPushScene(tag, file: file, line: line)
+        XCTAssertTrue(tagListTitle(in: app).waitForExistence(timeout: 8), app.debugDescription, file: file, line: line)
+        XCTAssertTrue(app.sceneDrawerButton.exists, app.debugDescription, file: file, line: line)
+    }
+
+    @MainActor private func tagListTitle(in app: XCUIApplication) -> XCUIElement {
+        app.topScene.buttons.matching(
+            NSPredicate(format: "identifier == 'search-bar-title' AND label == %@", "artist:route fixture")).firstMatch
     }
 
     @MainActor private func popDrawerVisit(in app: XCUIApplication) throws {
