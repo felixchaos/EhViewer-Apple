@@ -11,12 +11,17 @@ struct DownloadStartRequest {
     var didSubmit: (@MainActor () async -> Void)? = nil
 }
 
-/// Starts downloads for the scenes of a workspace (the shell owns the label dialog).
-struct DownloadStartNavigation: Sendable {
-    let open: @MainActor @Sendable (DownloadStartRequest) -> Void
+/// Starts downloads for the scenes of a workspace (the shell owns the label dialog). Equal for
+/// the layer's lifetime: it carries the layer's one actions object.
+struct DownloadStartNavigation: Sendable, Equatable {
+    let actions: WorkspaceSceneActions
 
     @MainActor
-    func callAsFunction(_ request: DownloadStartRequest) { open(request) }
+    func callAsFunction(_ request: DownloadStartRequest) { actions.startDownload(request) }
+
+    static func == (lhs: DownloadStartNavigation, rhs: DownloadStartNavigation) -> Bool {
+        lhs.actions === rhs.actions
+    }
 }
 
 private struct DownloadStartNavigationKey: EnvironmentKey {

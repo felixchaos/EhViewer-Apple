@@ -47,8 +47,18 @@ extension EnvironmentValues {
     }
 }
 
-struct TagWorkspaceNavigation {
-    let open: (TagWorkspaceRoute) -> Void
+/// Opens a tag's gallery list over the calling page's layer. Equal for the layer's lifetime:
+/// it carries the layer's one actions object.
+struct TagWorkspaceNavigation: Equatable {
+    let actions: WorkspaceSceneActions
+
+    func open(_ route: TagWorkspaceRoute) {
+        actions.openTag(route)
+    }
+
+    static func == (lhs: TagWorkspaceNavigation, rhs: TagWorkspaceNavigation) -> Bool {
+        lhs.actions === rhs.actions
+    }
 }
 
 private struct TagWorkspaceNavigationKey: EnvironmentKey {

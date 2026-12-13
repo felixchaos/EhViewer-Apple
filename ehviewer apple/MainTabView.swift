@@ -64,6 +64,8 @@ struct MainTabView: View {
     @State private var downloadLabelRequest: DownloadStartRequest?
     /// Scene slides in flight (push, pop). See `ehSceneIsSettled`.
     @State private var sceneMotions = 0
+    /// Each layer's actions object (`WorkspaceSceneActions`) and the handlers behind them.
+    @State private var sceneHost = WorkspaceSceneHost()
     #if os(macOS)
     /// An archive opened from another app (IncomingArchive), read in the reader's sheet.
     @State private var incomingReader: ReaderLaunch?
@@ -137,7 +139,8 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        let _ = EhDiagnostics.count("MainTabView")
+        let _ = EhBodyCounter.count("MainTabView")
+        let _ = sceneHost.update(sceneHandlers, layers: navigation.layers.map(\.id))
         workspaceSurface
             .background {
                 WorkspaceNativeWindowProbe { window in
@@ -185,6 +188,7 @@ struct MainTabView: View {
                     .accessibilityIdentifier("offline-restore-detail-card-width")
                 }
             }
+            .overlay(alignment: .bottomLeading) { EhFixtureBodyCountProbe() }
             #endif
             #if os(iOS)
             .ehLightStatusBar()
@@ -271,12 +275,7 @@ struct MainTabView: View {
             ZStack {
                 ForEach(navigation.layers) { workspace in
                     let current = workspace.id == active.id
-                    #if os(iOS)
-                    let openDrawer: () -> Void = {
-                        guard active.id == workspace.id, !isDirectReaderPresented else { return }
-                        setDrawerPresented(true)
-                    }
-                    #endif
+                    let actions = sceneHost.actions(for: workspace.id)
                     VStack(spacing: 0) {
                         #if os(macOS)
                         if let route = workspace.route {
@@ -296,19 +295,7 @@ struct MainTabView: View {
                                 .accessibilityHidden(!current)
                         }
                         #endif
-                        #if os(iOS)
-                        MainTabWorkspace(workspace: workspace,
-                                         clipboardInbox: clipboardInbox,
-                                         canDeliverClipboard: { canDeliverClipboard(to: workspace) }) { gallery in
-                            guard current, active.id == workspace.id,
-                                  directReader == nil else { return }
-                            directReader = ReaderLaunch(gallery: gallery)
-                        }
-                        #else
-                        MainTabWorkspace(workspace: workspace,
-                                         clipboardInbox: clipboardInbox,
-                                         canDeliverClipboard: { canDeliverClipboard(to: workspace) })
-                        #endif
+                        MainTabWorkspace(workspace: workspace, clipboardInbox: clipboardInbox, actions: actions)
                     }
                     .background(EhColor.windowBackground)
                     .offset(x: current ? 0 : -distance * 0.26)
@@ -328,7 +315,12 @@ struct MainTabView: View {
                     .accessibilityIdentifier(current && !isDirectReaderPresented
                                              ? "scene-top" : "scene-covered")
                     .ehSuspendTabBarDriver(!current)
+                    // What changes (active, settled, Back, clipboard) goes down as small Equatable
+                    // values, read only by the views that use them. The actions are the layer's one
+                    // long-lived object, so the values carrying them stay equal across the shell's
+                    // passes and no scene runs its body again because the shell did.
                     .environment(\.ehWorkspaceIsActive, current)
+                    .environment(\.ehWorkspaceCanDeliverClipboard, canDeliverClipboard(to: workspace))
                     #if os(macOS)
                     .environment(\.ehMacWorkspaceCommandGate, MacWorkspaceCommandGate(workspaceID: workspace.id) {
                         active.id == workspace.id
@@ -337,29 +329,12 @@ struct MainTabView: View {
                     #if os(iOS)
                     .environment(\.ehSceneIsSettled, sceneMotions == 0)
                     .environment(\.ehSceneChrome, EhSceneChrome(
-                        isPushed: navigation.layers.first?.id != workspace.id,
-                        canGoBack: current && workspace.hasBackAction,
-                        goBack: popWorkspace,
-                        openDrawer: openDrawer))
-                    .environment(\.ehSceneNavigation, EhSceneNavigation(open: { page in
-                        EhDiagnostics.log("open page: top=\(active.id == workspace.id) reader=\(isDirectReaderPresented) "
-                                          + "layers=\(navigation.layers.count) motions=\(sceneMotions)")
-                        guard active.id == workspace.id, !isDirectReaderPresented else { return }
-                        moveScenes { navigation.push(page) }
-                        EhDiagnostics.log("open page: pushed, layers=\(navigation.layers.count)")
-                    }, closeGroup: closeScenes))
+                        isPushed: navigation.layers.first?.id != workspace.id, actions: actions))
+                    .environment(\.ehSceneCanGoBack, current && workspace.hasBackAction)
+                    .environment(\.ehSceneNavigation, EhSceneNavigation(actions: actions))
                     #endif
-                    .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
-                        guard active.id == workspace.id, !isDirectReaderPresented else { return }
-                        push(route)
-                    })
-                    .environment(\.ehDownloadStart, DownloadStartNavigation { request in
-                        guard active.id == workspace.id, downloadLabelRequest == nil, !isDirectReaderPresented,
-                              !request.galleries.isEmpty else { return }
-                        Task { @MainActor in
-                            downloadLabelRequest = await DownloadStartFlow.start(request)
-                        }
-                    })
+                    .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation(actions: actions))
+                    .environment(\.ehDownloadStart, DownloadStartNavigation(actions: actions))
                     .transition(distance > 0 ? .offset(x: distance) : .opacity)
                 }
             }
@@ -722,6 +697,43 @@ struct MainTabView: View {
         .background(EhColor.windowBackground)
     }
 
+    /// What the layers' `WorkspaceSceneActions` do. Each handler reads the shell's state when it
+    /// is called and acts only for the layer on top.
+    private var sceneHandlers: WorkspaceSceneHost.Handlers {
+        var handlers = WorkspaceSceneHost.Handlers()
+        handlers.goBack = { popWorkspace() }
+        handlers.openTag = { workspaceID, route in
+            guard active.id == workspaceID, !isDirectReaderPresented else { return }
+            push(route)
+        }
+        handlers.startDownload = { workspaceID, request in
+            guard active.id == workspaceID, downloadLabelRequest == nil, !isDirectReaderPresented,
+                  !request.galleries.isEmpty else { return }
+            Task { @MainActor in
+                downloadLabelRequest = await DownloadStartFlow.start(request)
+            }
+        }
+        #if os(iOS)
+        handlers.openDrawer = { workspaceID in
+            guard active.id == workspaceID, !isDirectReaderPresented else { return }
+            setDrawerPresented(true)
+        }
+        handlers.open = { workspaceID, page in
+            EhDiagnostics.log("open page: top=\(active.id == workspaceID) reader=\(isDirectReaderPresented) "
+                              + "layers=\(navigation.layers.count) motions=\(sceneMotions)")
+            guard active.id == workspaceID, !isDirectReaderPresented else { return }
+            moveScenes { navigation.push(page) }
+            EhDiagnostics.log("open page: pushed, layers=\(navigation.layers.count)")
+        }
+        handlers.closeGroup = { group in closeScenes(group) }
+        handlers.requestDirectRead = { workspaceID, gallery in
+            guard active.id == workspaceID, directReader == nil else { return }
+            directReader = ReaderLaunch(gallery: gallery)
+        }
+        #endif
+        return handlers
+    }
+
     private func popWorkspace() {
         EhDiagnostics.log("back button: target=\(String(describing: navigation.backTarget)) layers=\(navigation.layers.count)")
         guard let target = navigation.backTarget else { return }
@@ -764,16 +776,16 @@ struct MainTabView: View {
     }
 }
 
+/// One layer's content. Its inputs are the layer, the window's clipboard inbox and the layer's
+/// actions object, all references that stay the same, and it reads no environment value that a
+/// navigation step changes, so the shell's passes do not run its body (or its pages') again.
 private struct MainTabWorkspace: View {
     @Bindable var workspace: WorkspaceLayer
     let clipboardInbox: WindowClipboardInbox?
-    let canDeliverClipboard: () -> Bool
-    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    let actions: WorkspaceSceneActions
     @State private var isBatchSelecting = false
-    #if os(iOS)
-    @Environment(\.ehSceneNavigation) private var sceneNavigation
-    #endif
     #if os(macOS)
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.ehMacWorkspaceCommandGate) private var macCommandGate
     @State private var selectedGalleries: [Tab: GalleryInfo] = [:]
     @State private var selectedGalleryOrigins: [Tab: WorkspaceGalleryDestination] = [:]
@@ -789,24 +801,19 @@ private struct MainTabWorkspace: View {
     }
 
     #if os(iOS)
-    let onRequestDirectRead: (GalleryInfo) -> Void
     @State private var nestedNavigation = false
     #endif
 
-    private var acceptedClipboard: WindowClipboardInbox.Request? {
-        guard workspaceIsActive, canDeliverClipboard(), !isBatchSelecting else { return nil }
-        return clipboardInbox?.pending
-    }
-
-    private func openAcceptedClipboard() {
-        guard let request = acceptedClipboard, let gallery = clipboardInbox?.take(request.id) else { return }
-        #if os(macOS)
-        selectedGalleryOrigins[selectedTab] = nil
-        selectedGalleries[selectedTab] = gallery
-        #else
-        // A copied gallery link opens as a detail scene, like any other detail.
-        sceneNavigation?.openGallery(WorkspaceGalleryDestination(gallery: gallery))
-        #endif
+    private var clipboardDelivery: some View {
+        WorkspaceClipboardDelivery(inbox: clipboardInbox, isBatchSelecting: isBatchSelecting) { gallery in
+            #if os(macOS)
+            selectedGalleryOrigins[selectedTab] = nil
+            selectedGalleries[selectedTab] = gallery
+            #else
+            // A copied gallery link opens as a detail scene, like any other detail.
+            actions.open(.gallery(WorkspaceGalleryDestination(gallery: gallery)))
+            #endif
+        }
     }
 
     var body: some View {
@@ -854,7 +861,7 @@ private struct MainTabWorkspace: View {
             mountedMacTabs.insert(tab)
         }
         .focusedSceneValue(\.ehMacTabCommands, macTabCommands)
-        .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
+        .background { clipboardDelivery }
         #else
         // One scene per layer (docs/ios-shell-architecture.md): no tab row,
         // no retained hidden tabs, no shell header. The page draws its header.
@@ -864,7 +871,6 @@ private struct MainTabWorkspace: View {
                     if let page = workspace.page { page.make() } else { tabContent(selectedTab) }
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .environment(\.ehWorkspaceIsActive, workspaceIsActive)
                     .ehTabBarDriver(active: true)
                     .environment(\.ehHomeReselect, workspace.homeReselect)
                     .environment(\.ehWorkspaceBackRequest, workspace.backRequest)
@@ -877,7 +883,7 @@ private struct MainTabWorkspace: View {
         .onPreferenceChange(EhHidesTabBarKey.self) { nestedNavigation = workspace.page == nil && $0 }
         .onChange(of: !nestedNavigation && !isBatchSelecting,
                   initial: true) { _, canGoBack in workspace.canGoBack = canGoBack }
-        .onChange(of: acceptedClipboard, initial: true) { openAcceptedClipboard() }
+        .background { clipboardDelivery }
         #endif
     }
 
@@ -950,7 +956,7 @@ private struct MainTabWorkspace: View {
         if let route = workspace.route, workspace.entryTab == tab {
             #if os(iOS)
             BrowseHomeView(route: $workspace.navigation.browse, workspaceRoute: route,
-                           onRequestDirectRead: onRequestDirectRead)
+                           onRequestDirectRead: actions.requestDirectRead)
             #else
             BrowseHomeView(route: $workspace.navigation.browse, workspaceRoute: route)
             #endif
@@ -959,7 +965,7 @@ private struct MainTabWorkspace: View {
         case .home:
             // 浏览容器：顶部横向切页承载首页/订阅/热门/排行
             #if os(iOS)
-            BrowseHomeView(route: $workspace.navigation.browse, onRequestDirectRead: onRequestDirectRead)
+            BrowseHomeView(route: $workspace.navigation.browse, onRequestDirectRead: actions.requestDirectRead)
             #else
             BrowseHomeView(route: $workspace.navigation.browse)
             #endif
@@ -982,6 +988,45 @@ private struct MainTabWorkspace: View {
             ProfileHomeView()
         }
         }
+    }
+}
+
+/// Opens a gallery link copied in another app in the layer on top. A leaf of its own: whether the
+/// shell can take the link now (`ehWorkspaceCanDeliverClipboard`) and whether the layer is
+/// active change on every push, pop and drawer, and only this view reads them.
+private struct WorkspaceClipboardDelivery: View {
+    let inbox: WindowClipboardInbox?
+    let isBatchSelecting: Bool
+    let open: (GalleryInfo) -> Void
+    @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
+    @Environment(\.ehWorkspaceCanDeliverClipboard) private var canDeliver
+
+    private var accepted: WindowClipboardInbox.Request? {
+        guard workspaceIsActive, canDeliver, !isBatchSelecting else { return nil }
+        return inbox?.pending
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: accepted, initial: true) {
+                guard let request = accepted, let gallery = inbox?.take(request.id) else { return }
+                open(gallery)
+            }
+    }
+}
+
+private struct EhWorkspaceCanDeliverClipboardKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    /// The shell can open a copied gallery link in this layer now: it is on top and no reader,
+    /// dialog, drawer or window activity covers it.
+    var ehWorkspaceCanDeliverClipboard: Bool {
+        get { self[EhWorkspaceCanDeliverClipboardKey.self] }
+        set { self[EhWorkspaceCanDeliverClipboardKey.self] = newValue }
     }
 }
 

@@ -44,13 +44,25 @@ private struct EhSceneActivity<Content: View>: View {
 }
 
 /// Opens scene pages in the layer that shows the calling page. Absent outside the iOS shell.
-struct EhSceneNavigation {
-    let open: (EhScenePage) -> Void
+/// Equal for the layer's lifetime: it carries the layer's one actions object.
+struct EhSceneNavigation: Equatable {
+    let actions: WorkspaceSceneActions
+
+    func open(_ page: EhScenePage) {
+        actions.open(page)
+    }
+
     /// Closes the scenes of `group` on top of the stack, as a flow finishing does.
-    var closeGroup: (String) -> Void = { _ in }
+    func closeGroup(_ group: String) {
+        actions.closeGroup(group)
+    }
 
     func openGallery(_ destination: WorkspaceGalleryDestination) {
         open(.gallery(destination))
+    }
+
+    static func == (lhs: EhSceneNavigation, rhs: EhSceneNavigation) -> Bool {
+        lhs.actions === rhs.actions
     }
 }
 
@@ -238,6 +250,10 @@ private struct EhToolbarActivity: ViewModifier {
     let presentation: EhToolbarActivityPresentation
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ehWorkspaceIsActive) private var isActive
+    #if os(iOS)
+    /// The header's Back, one object for the activity's lifetime so its chrome stays equal.
+    @State private var chromeActions = EhActivityChromeActions()
+    #endif
 
     private func back() {
         switch presentation {
@@ -248,11 +264,12 @@ private struct EhToolbarActivity: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
+        let _ = chromeActions.setBack(back)
         content
             // The header's back arrow (`EhSceneNavigationButton`, toolbar mode) finishes the
             // activity; an activity has no drawer.
-            .environment(\.ehSceneChrome, EhSceneChrome(isPushed: true, canGoBack: true,
-                                                        goBack: back, openDrawer: {}))
+            .environment(\.ehSceneChrome, EhSceneChrome(isPushed: true, actions: chromeActions))
+            .environment(\.ehSceneCanGoBack, true)
             .overlay(alignment: .top) { EhStatusBarStrip() }
             .toolbar(.hidden, for: .navigationBar)
             .modifier(EhToolbarActivityEdgeBack(presentation: presentation, back: back))
@@ -267,6 +284,15 @@ private struct EhToolbarActivity: ViewModifier {
 }
 
 #if os(iOS)
+/// A Toolbar activity's chrome: Back finishes the activity (the latest `back` its modifier
+/// handed over); there is no drawer.
+private final class EhActivityChromeActions: EhSceneChromeActions {
+    private var back: () -> Void = {}
+    func setBack(_ back: @escaping () -> Void) { self.back = back }
+    func goBack() { back() }
+    func openDrawer() {}
+}
+
 /// The leading-edge swipe goes Back like the toolbar's arrow: UIKit's own interactive pop on a
 /// stack (kept alive although the navigation bar is hidden), the shared edge gesture on the first
 /// screen of a window activity.
