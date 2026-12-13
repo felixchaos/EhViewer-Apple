@@ -467,6 +467,7 @@ public actor EhAPI {
         try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
+        Self.postEventPane(in: body)
         return try GalleryDetailParser.parse(body)
     }
 
@@ -1202,6 +1203,7 @@ public actor EhAPI {
         try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
+        Self.postEventPane(in: body)
         guard let quota = HomeParser.parse(body) else { throw EhError.parseError("无法读取图片配额。") }
         return quota
     }
@@ -1222,6 +1224,7 @@ public actor EhAPI {
         try checkResponse(response, data: data, revision: revision)
 
         let body = String(data: data, encoding: .utf8) ?? ""
+        Self.postEventPane(in: body)
         // The POST has already run. An unrecognized result must not prompt
         // callers to automatically retry a potentially charged operation.
         return HomeParser.parse(body) ?? HomeDetail()
@@ -1309,6 +1312,14 @@ public actor EhAPI {
 
         let body = String(data: data, encoding: .utf8) ?? ""
         return EhNewsDetail(rawHtml: body)
+    }
+
+    /// EhEngine.getGalleryDetail / getHomeDetail / resetLimit hand a page's `#eventpane` to
+    /// EhApplication.showEventPane; the app decides whether to show it (显示E站事件).
+    private static func postEventPane(in body: String) {
+        // Most pages have none: skip a second full parse of the document.
+        guard body.contains("eventpane"), let html = EhEventParser.parse(body) else { return }
+        NotificationCenter.default.post(name: .ehEventPaneReceived, object: nil, userInfo: ["html": html])
     }
 
     // MARK: - 响应检查 (对应 Android doThrowException)
@@ -1508,6 +1519,8 @@ public enum EhError: LocalizedError, Sendable {
 public extension Notification.Name {
     /// Sad Panda / igneous 失效检测通知 — UI 应观察并提示用户重新登录
     static let ehSadPandaDetected = Notification.Name("ehSadPandaDetected")
+    /// A page carried the site's event pane; `userInfo["html"]` is its inner HTML.
+    static let ehEventPaneReceived = Notification.Name("ehEventPaneReceived")
 }
 
 // MARK: - API 返回类型 (GalleryListResult, GalleryPageResult, RateResult 定义在 EhModels)

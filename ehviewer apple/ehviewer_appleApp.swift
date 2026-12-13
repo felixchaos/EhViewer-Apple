@@ -40,6 +40,7 @@ struct EhViewerApp: App {
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
             EhOfflineUIFixture.seed()
+            Task { @MainActor in EhEventPane.shared.startAtLaunch() }
             return
         }
         #endif
@@ -61,6 +62,9 @@ struct EhViewerApp: App {
             directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
                 .appendingPathComponent("url_cache")
         )
+
+        // SplashActivity: 显示E站事件 asks news.php for the event pane, after the first frame.
+        Task { @MainActor in EhEventPane.shared.startAtLaunch() }
 
         // 初始化 SpiderDen 图片缓存
         SpiderDen.initialize()

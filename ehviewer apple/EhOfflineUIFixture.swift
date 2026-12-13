@@ -398,6 +398,21 @@ enum EhOfflineUIFixture {
         throw GalleryRefreshFixtureError.rejected
     }
 
+    /// `EH_FIXTURE_EH_EVENT=1`: news.php answers with the daily event pane (three paragraphs,
+    /// the last with a link), in place of the request SplashActivity sends at launch.
+    static var ehEventNewsPage: String? {
+        guard enabled, ProcessInfo.processInfo.environment["EH_FIXTURE_EH_EVENT"] == "1" else { return nil }
+        return """
+        <html><body><div id="newsouter"><div id="newsinner">
+        <div id="eventpane" style="width:720px; height:80px; text-align:center !important">
+          <p style="font-size:10pt; font-weight:bold">It is the dawn of a new day!</p>
+          <p>Reflecting on your journey so far, you find that you are a little wiser.</p>
+          <p>You gain <strong>30</strong> EXP, <strong>10,393</strong> Credits!
+            <a href="https://e-hentai.org/news.php?fixture=event">Read the news</a></p>
+        </div></div></div></body></html>
+        """
+    }
+
     static var galleryResourceFixture: Bool { galleryInfoMode?.hasPrefix("resource-") == true }
     private enum GalleryResourceFixtureError: Error { case rejected }
     private static var galleryTorrentRequests = 0

@@ -229,6 +229,12 @@ struct MainTabView: View {
             // phone's scene stack (no split panes), only its metrics change.
             let slides = true
             let drawerOpen = navigation.isDrawerPresented
+            // EhApplication.showEventPane: over whatever is on screen when the pane arrives.
+            .ehWindowOverlay(isPresented: EhEventPane.shared.current != nil) {
+                if let pane = EhEventPane.shared.current {
+                    EhEventPaneDialog(pane: pane).id(pane.id)
+                }
+            }
             #else
             let slides = false
             #endif

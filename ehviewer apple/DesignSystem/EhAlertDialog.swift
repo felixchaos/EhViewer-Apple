@@ -155,12 +155,29 @@ struct EhAlertDialog<Content: View>: View {
 }
 
 /// AlertDialog.setMessage: the message under the title (or alone, as 清除所有阅读历史？ is).
+/// A spanned message (`Html.fromHtml` with LinkMovementMethod) keeps its bold runs and
+/// tappable `colorAccent` links.
 struct EhMessageDialog: View {
     var title: String? = nil
-    let message: String
+    let message: AttributedString
     var identifier: String? = nil
     let buttons: [EhDialogButton]
     var onCancel: () -> Void = {}
+
+    init(title: String? = nil, message: String, identifier: String? = nil,
+         buttons: [EhDialogButton], onCancel: @escaping () -> Void = {}) {
+        self.init(title: title, attributedMessage: AttributedString(message), identifier: identifier,
+                  buttons: buttons, onCancel: onCancel)
+    }
+
+    init(title: String? = nil, attributedMessage: AttributedString, identifier: String? = nil,
+         buttons: [EhDialogButton], onCancel: @escaping () -> Void = {}) {
+        self.title = title
+        self.message = attributedMessage
+        self.identifier = identifier
+        self.buttons = buttons
+        self.onCancel = onCancel
+    }
 
     var body: some View {
         EhAlertDialog(title: title, identifier: identifier, buttons: buttons, onCancel: onCancel) {
@@ -168,6 +185,7 @@ struct EhMessageDialog: View {
                 Text(message)
                     .font(.system(size: EhDialogMetrics.messageSize))
                     .foregroundStyle(EhColor.textPrimary)
+                    .tint(EhColor.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, EhDialogMetrics.padding)
