@@ -295,6 +295,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         dragFastScroll(thumb, in: app, to: 0.96)
         waitForHittable(last, in: app)
         XCTAssertFalse(first.isHittable)
+        assertCardsInWindow(app)
         let anchor = last.frame
         app.tapToPushScene(last)
         XCTAssertTrue(app.sceneBackButton.waitForExistence(timeout: 8), app.debugDescription)
@@ -307,6 +308,57 @@ final class FavoritesOfflineUITests: XCTestCase {
         waitForHittable(thumb, in: app)
         dragFastScroll(thumb, in: app, to: 0.10)
         waitForHittable(first, in: app)
+    }
+
+    /// A two-column phone grid scrolled to its end and rotated keeps its end on screen
+    /// (EhReflowAnchor restores the last card, in the second column) without moving sideways.
+    @MainActor func testFavoritesGridEndRotatedToLandscapeStaysInWindow() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_FAST_LIBRARY"] = "1"
+        app.launchEnvironment["EH_FIXTURE_LAUNCH_PAGE"] = "3"
+        app.launchArguments = ["-detail_card_width", "1"]
+        app.launch()
+        chooseCategory(0, in: app)
+
+        let prefix = "Cloud Favorite route item "
+        let last = app.topScene.staticTexts[prefix + "23"].firstMatch
+        let thumb = app.descendants(matching: .any)["favorites-fast-scroll-thumb"].firstMatch
+        XCTAssertTrue(app.topScene.staticTexts[prefix + "0"].firstMatch.waitForExistence(timeout: 12),
+                      app.debugDescription)
+        XCTAssertTrue(thumb.waitForExistence(timeout: 5), app.debugDescription)
+        dragFastScroll(thumb, in: app, to: 0.96)
+        waitForHittable(last, in: app)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let card22 = app.topScene.descendants(matching: .any)["favorites-card-900010022022"].firstMatch
+        let card23 = app.topScene.descendants(matching: .any)["favorites-card-900010022023"].firstMatch
+        let sideBySide = NSPredicate { _, _ in
+            card22.exists && card23.exists && abs(card22.frame.minY - card23.frame.minY) < 3
+                && card22.frame.maxX <= card23.frame.minX + 1
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: sideBySide, object: nil)],
+                                     timeout: 7), .completed, "The landscape grid has two columns.\n\(app.debugDescription)")
+        waitForHittable(last, in: app)
+        assertCardsInWindow(app)
+        waitForHittable(thumb, in: app)
+    }
+
+    /// Every Favorites card on screen lies whole within the window's width: a grid scrolled
+    /// sideways cuts its last column at the window's edge.
+    @MainActor private func assertCardsInWindow(_ app: XCUIApplication,
+                                                file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        let cards = app.topScene.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'favorites-card-'")).allElementsBoundByIndex
+        XCTAssertFalse(cards.isEmpty, app.debugDescription, file: file, line: line)
+        for card in cards where card.frame.intersects(window) {
+            XCTAssertGreaterThanOrEqual(card.frame.minX, window.minX, card.identifier, file: file, line: line)
+            XCTAssertLessThanOrEqual(card.frame.maxX, window.maxX, card.identifier, file: file, line: line)
+        }
     }
 
     /// Drags a fast-scroll thumb to a height of the window (0 top, 1 bottom).
@@ -2566,5 +2618,6 @@ final class FavoritesOfflineUITests: XCTestCase {
     @MainActor func testSuccessfulEmptyCloudAndLocalFavoriteReopen() { checkFlow(cloud: "empty") }
     @MainActor func testCloudFailureStillShowsLocalAndStableHeader() { checkFlow(cloud: "failure") }
     @MainActor func testMixedLocalCloudAndNavigation() { checkFlow(cloud: "one") }
+
 }
 #endif

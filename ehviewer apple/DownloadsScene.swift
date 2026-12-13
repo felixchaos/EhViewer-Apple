@@ -296,15 +296,16 @@ struct DownloadsScene: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, metrics.inset)
                 .padding(.vertical, 4)
+                .ehCardGridSafeAreaContent()
             }
+            .ehCardGridSafeArea()
             .scrollPosition(id: $gridAnchor, anchor: .top)
             .ehReflowAnchor($gridAnchor, width: paneWidth, lastID: listing.visible.last?.gallery.gid)
             .animation(.easeInOut(duration: 0.2), value: model.coverDragOrder)
             .overlay { liftedCover(listing) }
             .accessibilityIdentifier(workspaceIsActive ? "downloads-grid" : "downloads-inactive-grid")
             .ehWorkspaceFastScroll(.downloads, enabled: listing.visible.count > 1,
-                                   position: .init(ids: listing.visible.map(\.gallery.gid), binding: $gridAnchor,
-                                                  columns: metrics.columns))
+                                   position: .init(ids: listing.visible.map(\.gallery.gid), binding: $gridAnchor))
             .task(id: model.notificationScrollGID) {
                 guard let gid = model.notificationScrollGID,
                       listing.visibleGids.contains(gid) else { return }

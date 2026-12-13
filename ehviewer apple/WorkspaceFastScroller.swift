@@ -37,23 +37,14 @@ private extension EnvironmentValues {
 /// naming the card at the thumb's place in that binding. Moving the scroll view's offset under
 /// SwiftUI left the binding naming the card the drag started from, and SwiftUI's next update
 /// scrolled the list back to it.
-///
-/// The scroller names the first card of a row. Named, a card in a later column is scrolled to
-/// horizontally as well: in a landscape two-column grid the vertical list then sat 124 pt to
-/// the right (contentOffset.x -124), cut at the window's edge, until something reset it.
 struct WorkspaceFastScrollPosition {
     /// The cards in list order.
     let ids: [Int64]
     let binding: Binding<Int64?>
-    /// The grid's columns: `ids` fill its rows in order.
-    var columns = 1
 
     @MainActor func scroll(to fraction: CGFloat) {
         guard !ids.isEmpty else { return }
-        let columns = max(1, columns)
-        let rows = (ids.count + columns - 1) / columns
-        let row = Int((CGFloat(rows - 1) * min(1, max(0, fraction))).rounded())
-        let id = ids[row * columns]
+        let id = ids[Int((CGFloat(ids.count - 1) * min(1, max(0, fraction))).rounded())]
         if binding.wrappedValue != id { binding.wrappedValue = id }
     }
 }

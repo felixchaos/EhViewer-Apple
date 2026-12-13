@@ -260,13 +260,15 @@ struct FavoritesScene: View {
             .scrollTargetLayout()
             .padding(.horizontal, metrics.inset)
             .padding(.vertical, 4)
+            .ehCardGridSafeAreaContent()
             pagination
+                .ehCardGridSafeAreaContent()
         }
+        .ehCardGridSafeArea()
         .scrollPosition(id: $model.scrollAnchor, anchor: .top)
         .ehReflowAnchor($model.scrollAnchor, width: paneWidth, lastID: rows.last?.gid)
         .modifier(FavoritesListBehavior(rowCount: rows.count, refresh: pullRefresh,
-                                        position: .init(ids: rows.map(\.gid), binding: $model.scrollAnchor,
-                                                        columns: metrics.columns)))
+                                        position: .init(ids: rows.map(\.gid), binding: $model.scrollAnchor)))
         .accessibilityIdentifier("favorites-list")
     }
 

@@ -724,8 +724,10 @@ struct GalleryListView: View {
                 .padding(.vertical, 4)
                 galleryScrollPagination
             }
+            .ehCardGridSafeAreaContent()
             .background(EhColor.windowBackground)
         }
+        .ehCardGridSafeArea()
         // RecyclerView keeps its anchor child when the columns change (GalleryAdapterNew.setType).
         .scrollPosition(id: $listAnchor, anchor: .top)
         .ehReflowAnchor($listAnchor, width: listPaneWidth, lastID: viewModel.galleries.last?.gid)

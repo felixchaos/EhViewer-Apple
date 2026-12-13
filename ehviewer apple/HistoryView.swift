@@ -152,7 +152,9 @@ extension HistoryView {
             .scrollTargetLayout()
             .padding(.horizontal, metrics.inset)
             .padding(.vertical, 4)
+            .ehCardGridSafeAreaContent()
         }
+        .ehCardGridSafeArea()
         .scrollPosition(id: $gridAnchor, anchor: .top)
         .ehReflowAnchor($gridAnchor, width: paneWidth, lastID: records.last?.gid)
         .onChange(of: records.map(\.gid)) { old, new in
@@ -164,7 +166,7 @@ extension HistoryView {
         }
         .accessibilityIdentifier("history-grid")
         .ehWorkspaceFastScroll(.history, enabled: records.count > 1,
-                               position: .init(ids: records.map(\.gid), binding: $gridAnchor, columns: metrics.columns))
+                               position: .init(ids: records.map(\.gid), binding: $gridAnchor))
     }
 
     private func historyCard(_ record: HistoryRecord, gallery: GalleryInfo,
