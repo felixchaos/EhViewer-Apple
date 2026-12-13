@@ -152,6 +152,8 @@ struct EhViewerApp: App {
                 defaultRoot
                 #endif
             }
+            // A ZIP or CBZ opened from another app (CFBundleDocumentTypes).
+            .onOpenURL { url in IncomingArchiveInbox.shared.submit(url) }
             // Android's width-dependent dimensions for this window (EhWindowMetrics).
             .ehWindowMetricsRoot()
             .task {

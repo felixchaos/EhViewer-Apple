@@ -1167,6 +1167,13 @@ enum EhOfflineUIFixture {
         if let identifier = ProcessInfo.processInfo.environment["EH_FIXTURE_IMAGE_ARCHIVE"],
            UUID(uuidString: identifier) != nil {
             seedImageArchive(identifier: identifier)
+            // `EH_FIXTURE_OPEN_ARCHIVE=1`: the seeded CBZ arrives as if another app opened it
+            // in EhViewer (onOpenURL).
+            if ProcessInfo.processInfo.environment["EH_FIXTURE_OPEN_ARCHIVE"] == "1",
+               ProcessInfo.processInfo.environment["EH_FIXTURE_IMAGE_ARCHIVE_CHUNKS"] == nil,
+               let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                IncomingArchiveInbox.shared.submit(documents.appendingPathComponent("image-fixture-" + identifier + ".cbz"))
+            }
         }
         if let identifier = ProcessInfo.processInfo.environment["EH_FIXTURE_IMPORT"],
            UUID(uuidString: identifier) != nil {

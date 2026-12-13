@@ -156,6 +156,8 @@ final class DownloadsSceneModel {
             let snapshot = await manager.getAllTasks()
             guard !Task.isCancelled else { return }
             tasks = snapshot
+            // An archive opened from another app is imported outside this scene.
+            importedArchives = DownloadsImportedArchives.load(from: .standard)
             refreshSearch()
             if isInitial {
                 isInitial = false
@@ -697,15 +699,14 @@ final class DownloadsSceneModel {
         Task {
             defer { isImporting = false }
             do {
-                let manager = AppDownloadRuntime.manager
-                let gallery = kind == .archive
-                    ? try await manager.importImageArchive(url)
-                    : try await manager.importImageFolder(url, label: label)
+                let gallery: GalleryInfo
                 if kind == .archive {
+                    gallery = try await LocalArchiveImport.importArchive(url)
                     importedArchives.insert(gallery.gid)
-                    DownloadsImportedArchives.save(importedArchives, to: .standard)
+                } else {
+                    gallery = try await AppDownloadRuntime.manager.importImageFolder(url, label: label)
+                    DownloadsImportSources.record(url, for: gallery.gid, in: .standard)
                 }
-                DownloadsImportSources.record(url, for: gallery.gid, in: .standard)
                 var next = controls
                 next.reload()
                 apply(next)

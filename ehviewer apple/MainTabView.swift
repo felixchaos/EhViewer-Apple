@@ -64,6 +64,10 @@ struct MainTabView: View {
     @State private var downloadLabelRequest: DownloadStartRequest?
     /// Scene slides in flight (push, pop). See `ehSceneIsSettled`.
     @State private var sceneMotions = 0
+    #if os(macOS)
+    /// An archive opened from another app (IncomingArchive), read in the reader's sheet.
+    @State private var incomingReader: ReaderLaunch?
+    #endif
     #if os(iOS)
     @State private var directReader: ReaderLaunch?
     @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
@@ -107,6 +111,20 @@ struct MainTabView: View {
         #else
         return true
         #endif
+    }
+
+    private func openIncomingArchive() {
+        guard let url = IncomingArchiveInbox.shared.take() else { return }
+        Task {
+            guard let gallery = await LocalArchiveImport.prepare(url) else { return }
+            #if os(iOS)
+            setDrawerPresented(false)
+            // A new file replaces whatever the reader shows.
+            directReader = ReaderLaunch(gallery: gallery)
+            #else
+            incomingReader = ReaderLaunch(gallery: gallery)
+            #endif
+        }
     }
 
     private func openDownloadNotification() {
@@ -211,9 +229,20 @@ struct MainTabView: View {
                 }
             }
             #endif
+            // EhApplication.showEventPane: over whatever is on screen when the pane arrives.
+            .ehWindowOverlay(isPresented: EhEventPane.shared.current != nil) {
+                if let pane = EhEventPane.shared.current {
+                    EhEventPaneDialog(pane: pane).id(pane.id)
+                }
+            }
             // Dialogs, popup menus and guides of every scene, the drawer and settings: over the
             // whole window, status bar and home indicator included (EhWindowOverlay).
             .ehWindowOverlayHost()
+            // GalleryActivity's ACTION_VIEW: an archive from another app opens in the reader.
+            .onChange(of: IncomingArchiveInbox.shared.pending, initial: true) { openIncomingArchive() }
+            #if os(macOS)
+            .ehReaderModal($incomingReader)
+            #endif
             // MainActivity.onCreate → checkCellularNetwork: with 移动网络警告 on, a launch on a
             // mobile network says 正在使用移动网络 once. Android asks nothing when a download starts.
             .task {
@@ -229,12 +258,6 @@ struct MainTabView: View {
             // phone's scene stack (no split panes), only its metrics change.
             let slides = true
             let drawerOpen = navigation.isDrawerPresented
-            // EhApplication.showEventPane: over whatever is on screen when the pane arrives.
-            .ehWindowOverlay(isPresented: EhEventPane.shared.current != nil) {
-                if let pane = EhEventPane.shared.current {
-                    EhEventPaneDialog(pane: pane).id(pane.id)
-                }
-            }
             #else
             let slides = false
             #endif

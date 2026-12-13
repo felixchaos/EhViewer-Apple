@@ -156,6 +156,46 @@ final class OfflineImageArchiveUITests: XCTestCase {
         XCTAssertTrue(app.waitForReaderPage("2/2", timeout: 8), "The reader resumes on the saved page.")
         app.closeReader()
     }
+    /// GalleryActivity's ACTION_VIEW: a CBZ opened from another app goes straight to the
+    /// reader. iOS reads it after importing it into 下载 (the fixture hands the seeded file to
+    /// the app as onOpenURL would); opening the same file again reopens that gallery.
+    @MainActor func testArchiveOpenedFromAnotherAppReadsInTheReader() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let id = UUID().uuidString
+        let name = "image-fixture-" + id
+        let app = XCUIApplication()
+        app.startsFromReaderDefaults()
+        app.launchArguments += ["-reading_direction", "<integer>0</integer>"]
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_IMAGE_ARCHIVE"] = id
+        app.launchEnvironment["EH_FIXTURE_OPEN_ARCHIVE"] = "1"
+        app.launch()
+        XCTAssertTrue(app.waitForReaderPage("1/2", timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.readerImage(1).waitForExistence(timeout: 8))
+        app.tapReaderRight()
+        XCTAssertTrue(app.waitForReaderPage("2/2"), app.debugDescription)
+        app.closeReader()
+
+        // The import is an unlabelled 📦 download.
+        app.openDrawerDestination("downloads")
+        XCTAssertTrue(app.topScene.buttons["fab-primary"].firstMatch.waitForExistence(timeout: 6))
+        if !app.sceneTitle.label.hasPrefix("默认(") { app.showDownloadLabel("downloads-label-default") }
+        let gallery = app.downloadsGrid.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(gallery.label.hasPrefix("📦"), gallery.label)
+
+        // The same file again: no second import, the reader resumes that gallery.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.waitForReaderPage("2/2", timeout: 15), app.debugDescription)
+        app.closeReader()
+        app.openDrawerDestination("downloads")
+        XCTAssertTrue(gallery.waitForExistence(timeout: 8), app.debugDescription)
+        let copies = app.downloadsGrid.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name))
+        XCTAssertEqual(copies.count, 1, app.debugDescription)
+    }
+
     @MainActor func testNeutralSixPageArchiveImportsAndResumesAfterRelaunch() throws {
         let environment = ProcessInfo.processInfo.environment
         let rawCount = environment["EH_TABLET_QA_ARCHIVE_CHUNKS"]

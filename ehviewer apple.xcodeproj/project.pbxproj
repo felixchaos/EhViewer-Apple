@@ -101,6 +101,7 @@
 				"ehviewer appleTests/SettingsBackupTests.swift",
 				"ehviewer appleTests/ThumbnailImageLoaderTests.swift",
 				"ehviewer appleTests/StartupGateTests.swift",
+				"ehviewer appleTests/IncomingArchiveTests.swift",
 				"ehviewer appleTests/TorrentDownloaderTests.swift",
 				"ehviewer appleTests/ehviewer_appleTests.swift",
 				Info.plist,
@@ -143,6 +144,7 @@
 				"ehviewer appleTests/SettingsBackupTests.swift",
 				"ehviewer appleTests/ThumbnailImageLoaderTests.swift",
 				"ehviewer appleTests/StartupGateTests.swift",
+				"ehviewer appleTests/IncomingArchiveTests.swift",
 				"ehviewer appleTests/TorrentDownloaderTests.swift",
 				"ehviewer appleTests/ehviewer_appleTests.swift",
 			);
