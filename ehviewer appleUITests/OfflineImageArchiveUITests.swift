@@ -52,15 +52,8 @@ final class OfflineImageArchiveUITests: XCTestCase {
         NativeFilesPickerRegression.openLocalAppFolder(app)
         let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@",
                                                  name, name)).firstMatch
-        if !file.waitForExistence(timeout: 3) {
-            let search = try XCTUnwrap(app.searchFields.allElementsBoundByIndex.last(where: \.isHittable),
-                                       app.debugDescription)
-            search.tap()
-            search.typeText("settings-fixture")
-            let submit = app.keyboards.buttons["Search"].firstMatch
-            if submit.exists { submit.tap() }
-        }
-        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        // The tile may be below the rows Files exposes; the helper scrolls to it. Searching
+        // instead finds an earlier run's file while the new one is not indexed yet.
         NativeFilesPickerRegression.tapVisibleFile(file, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["Browse View (Picker)"].firstMatch.waitForNonExistence(timeout: 8))
         XCUIDevice.shared.orientation = .landscapeLeft

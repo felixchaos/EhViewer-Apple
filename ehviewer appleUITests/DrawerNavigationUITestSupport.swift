@@ -220,7 +220,16 @@ extension XCUIApplication {
             let row = element.frame, screen = frame
             return row.height > screen.height || (row.minY >= screen.minY - 1 && row.maxY <= screen.maxY + 1)
         }
-        for _ in 0..<maxSwipes where !reachable() { swipeUp(velocity: .slow) }
+        // Drag and hold rather than swipe: a swipe's fling can carry a row from below the fold
+        // to under the toolbar in one go. A row that did end up above the middle is brought
+        // back down.
+        for _ in 0..<maxSwipes where !reachable() {
+            let above = element.exists && !element.frame.isEmpty && element.frame.midY < frame.midY
+            let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+            let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            (above ? high : low).press(forDuration: 0.05, thenDragTo: above ? low : high,
+                                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         XCTAssertTrue(reachable(), debugDescription, file: file, line: line)
     }
 
