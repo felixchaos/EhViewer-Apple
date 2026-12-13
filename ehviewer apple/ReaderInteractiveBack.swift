@@ -7,6 +7,7 @@ import UIKit
 /// existing list/detail and scroll position are what the drag reveals.
 struct ReaderInteractiveBack: ViewModifier {
     var enabled = true
+    var installsBridge = true
     let onDismiss: () -> Void
 
     @State private var offset: CGFloat = 0
@@ -15,10 +16,12 @@ struct ReaderInteractiveBack: ViewModifier {
     func body(content: Content) -> some View {
         content.offset(x: offset).allowsHitTesting(!finishing)
             .background {
-                LeadingEdgeBackBridge(enabled: enabled && !finishing, onProgress: updateOffset, onFinish: finish)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .ignoresSafeArea(.container)
-                    .allowsHitTesting(false)
+                if installsBridge {
+                    LeadingEdgeBackBridge(enabled: enabled && !finishing, onProgress: updateOffset, onFinish: finish)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(.container)
+                        .allowsHitTesting(false)
+                }
             }
     }
 

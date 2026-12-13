@@ -67,7 +67,7 @@ extension View {
     func ehReaderModal(_ launch: Binding<ReaderLaunch?>, onDismiss: (() -> Void)? = nil) -> some View {
         #if os(iOS)
         fullScreenCover(item: launch, onDismiss: onDismiss) { item in
-            item.reader().presentationBackground(.clear)
+            ReaderCover(item: item)
         }
         #else
         sheet(item: launch, onDismiss: onDismiss) { item in
@@ -76,3 +76,15 @@ extension View {
         #endif
     }
 }
+
+
+#if os(iOS)
+private struct ReaderCover: View {
+    let item: ReaderLaunch
+
+    var body: some View {
+        item.reader()
+            .presentationBackground(EhTraitStormExperiment.shared.opaqueCover ? AnyShapeStyle(Color.black) : AnyShapeStyle(Color.clear))
+    }
+}
+#endif

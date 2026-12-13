@@ -59,6 +59,7 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            EhDiagnostics.count("EdgeBackBridge.layout")
             attach()
         }
 

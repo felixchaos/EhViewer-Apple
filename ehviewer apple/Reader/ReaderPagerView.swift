@@ -242,7 +242,9 @@ final class ReaderPagerView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        EhDiagnostics.count("ReaderPager.layout")
         if bounds.size != lastLayoutSize {
+            EhDiagnostics.log("reader pager size \(Int(bounds.width))x\(Int(bounds.height)) pages=\(pageCount)")
             // A new viewport places every page again (Android recreates on rotation).
             lastLayoutSize = bounds.size
             stopAnimation()

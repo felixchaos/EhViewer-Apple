@@ -280,6 +280,7 @@ struct GalleryDetailView: View {
     }
 
     var body: some View {
+        let _ = EhDiagnostics.count("GalleryDetailView")
         let state = pageState
         ZStack {
             scrollContent
@@ -854,6 +855,8 @@ struct GalleryDetailView: View {
     }
 
     private func openReader(at position: ReaderLaunch.Position = .resume) {
+        EhDiagnostics.log("detail read: gid=\(gallery.gid) active=\(workspaceIsActive) idle=\(navigation.isIdle) "
+                          + "open=\(readerLaunch != nil) pages=\(vm.detail?.info.pages ?? gallery.pages)")
         guard workspaceIsActive, navigation.isIdle, readerLaunch == nil else { return }
         readerLaunch = ReaderLaunch(gid: gallery.gid, token: gallery.token,
                                     pages: vm.detail?.info.pages ?? gallery.pages,

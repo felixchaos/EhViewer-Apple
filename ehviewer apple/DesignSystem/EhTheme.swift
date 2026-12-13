@@ -260,8 +260,20 @@ private struct EhAppAppearanceModifier: ViewModifier {
         content.environment(\.ehAppearance, theme)
             .preferredColorScheme(theme.colorScheme)
             // Generic widget tint is `colorAccent`; spinners use `progressColor`.
-            .tint(EhColor.accent)
+            .tint(tint)
             .progressViewStyle(EhProgressStyle())
+    }
+
+    private var tint: AnyShapeStyle? {
+        #if os(iOS)
+        switch EhTraitStormExperiment.shared.tint {
+        case .role: AnyShapeStyle(EhColor.accent)
+        case .plain: AnyShapeStyle(EhTraitStormExperiment.plainAccent)
+        case .none: nil
+        }
+        #else
+        AnyShapeStyle(EhColor.accent)
+        #endif
     }
 }
 

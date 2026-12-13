@@ -116,6 +116,11 @@ struct ImageReaderView: View {
     }
 
     var body: some View {
+        let _ = EhDiagnostics.count("ImageReaderView")
+        let experiment = EhTraitStormExperiment.shared
+        let _ = EhDiagnostics.event("reader.body", "stage \(experiment.index)")
+        let fullscreen = settings.readingFullscreen && !showsPanel && !experiment.showsStatusBar
+        let darkByEnvironment = experiment.darkByEnvironment
         ZStack {
             (isBlackTheme ? Color.black : Color(ReaderPalette.background))
                 .ignoresSafeArea()
@@ -145,31 +150,46 @@ struct ImageReaderView: View {
         // Spinner dropdowns take this layer.
         .ehWindowOverlayHost(replacing: true)
         .animation(.easeOut(duration: 0.15), value: showsPanel)
-        .statusBarHidden(settings.readingFullscreen && !showsPanel)
-        .persistentSystemOverlays(settings.readingFullscreen && !showsPanel ? .hidden : .automatic)
+        .statusBarHidden(fullscreen)
+        .persistentSystemOverlays(fullscreen ? .hidden : .automatic)
         .toolbar(.hidden, for: .navigationBar)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(darkByEnvironment || experiment.noDark ? nil : .dark)
         .background {
-            WorkspaceNativeWindowProbe { window in
-                readerWindow.window = window
-                updateSystemOwnership()
+            if !experiment.noBridges {
+                WorkspaceNativeWindowProbe { window in
+                    readerWindow.window = window
+                    updateSystemOwnership()
+                }
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
             }
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
         }
         .background {
-            KeyCommandCatcher(enabled: acceptsInput, restoration: keyboardRestoration, onKey: handleKey)
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
+            if !experiment.noBridges {
+                KeyCommandCatcher(enabled: acceptsInput, restoration: keyboardRestoration, onKey: handleKey)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+        }
+        .background {
+            if !experiment.noBridges {
+                EhDiagnosticsProbe(name: EhTraitStormExperiment.probeName).ignoresSafeArea().allowsHitTesting(false)
+            }
         }
         .onReceive(WorkspaceNativeWindowSource.updates) { _ in updateSystemOwnership() }
-        .onChange(of: systemRequests) { _, _ in updateSystemOwnership() }
+        .onChange(of: systemRequests) { _, requests in
+            EhDiagnostics.event("reader.requests", "\(requests)")
+            updateSystemOwnership()
+        }
+        .onChange(of: scenePhase) { _, phase in EhDiagnostics.event("reader.scenePhase", "\(phase)") }
         .onAppear(perform: setUp)
         .onDisappear(perform: tearDown)
         .task {
+            EhDiagnostics.log("reader open: gid=\(gid) pages=\(pages) start=\(initialPage.map(String.init) ?? "resume")")
             await vm.openGallery(gid: gid, token: token, pageCount: pages,
                                  previewSet: previewSet, previewHandoff: previewHandoff,
                                  initialPage: initialPage, galleryHint: galleryHint)
+            EhDiagnostics.log("reader opened: total=\(vm.totalPages) page=\(vm.currentPage) cancelled=\(Task.isCancelled)")
             guard !Task.isCancelled else { return }
             failedToOpen = vm.totalPages == 0
             openedEmpty = failedToOpen && OfflineGallery.isImported(gid: gid, token: token)
@@ -191,7 +211,9 @@ struct ImageReaderView: View {
         .overlay(alignment: .trailing) { if !showsMenu { fixtureOverlay } }
         #endif
         .accessibilityAction(.escape, close)
-        .modifier(ReaderInteractiveBack(enabled: !showsMenu && pressedPage == nil, onDismiss: close))
+        .modifier(ReaderInteractiveBack(enabled: !showsMenu && pressedPage == nil,
+                                        installsBridge: !experiment.noBridges, onDismiss: close))
+        .transformEnvironment(\.colorScheme) { if darkByEnvironment { $0 = .dark } }
     }
 
     // MARK: - Pages
@@ -529,6 +551,7 @@ struct ImageReaderView: View {
     }
 
     private func updateSystemOwnership() {
+        EhDiagnostics.count("ReaderSystemOwnership")
         let requests = systemRequests
         ReaderSystemFlagOwnership.idleTimer.update(readerInstanceID, requested: requests.keepsScreenOn)
         ReaderBatteryStatus.shared.update(readerInstanceID, requested: requests.monitorsBattery)
@@ -549,6 +572,10 @@ struct ImageReaderView: View {
             showsGuide = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_GUIDE"] == "1"
         }
         #endif
+        EhDiagnostics.log("reader setUp: direction=\(direction) guide=\(showsGuide) fullscreen=\(settings.readingFullscreen) "
+                          + "battery=\(settings.showBattery) clock=\(settings.showClock) progress=\(settings.showProgress) "
+                          + "lightness=\(settings.customScreenLightness) volume=\(settings.volumePage) "
+                          + "keepOn=\(settings.keepScreenOn) scale=\(settings.readerScaleMode)")
         vm.startPageInput()
         isReaderVisible = true
         updateSystemOwnership()
@@ -575,7 +602,15 @@ extension ImageReaderView {
     /// Probes for the reader data-layer UI tests (decode budget, disk cache, volume keys, export).
     @ViewBuilder var fixtureOverlay: some View {
         let environment = ProcessInfo.processInfo.environment
-        if environment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] == "1" {
+        if environment["EH_FIXTURE_RENDER_COUNT"] == "1" {
+            // What the app has laid out and drawn since launch, read without causing any of it.
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                Text("Fixture renders").font(.caption2)
+                    .accessibilityIdentifier("fixture-render-count")
+                    .accessibilityValue(Text(verbatim: "\(EhDiagnostics.totalCount)"))
+            }
+            .padding(4).background(.black).foregroundStyle(.white).allowsHitTesting(false)
+        } else if environment["EH_FIXTURE_NATIVE_EXPORT_TRACE"] == "1" {
             Text("Fixture Files cancellations: \(fixtureFileCancellations)").font(.caption2)
                 .padding(4).background(.black).foregroundStyle(.white).allowsHitTesting(false)
         } else if EhOfflineUIFixture.autoPageFixture {
@@ -697,6 +732,7 @@ private struct ReaderViewport: UIViewRepresentable {
     }
 
     func updateUIView(_ host: UIView, context: Context) {
+        EhDiagnostics.count("ReaderViewport.update")
         host.isUserInteractionEnabled = acceptsTouches
         controller.direction = direction
         if direction == .topToBottom {
@@ -746,6 +782,7 @@ private struct ReaderInfoHeader: View {
     private var settings: AppSettings { .shared }
 
     var body: some View {
+        let _ = EhDiagnostics.count("ReaderInfoHeader")
         ZStack(alignment: .top) {
             HStack(alignment: .top) {
                 if settings.showBattery { battery }
@@ -855,6 +892,7 @@ private struct ReaderGuideOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             let w = geometry.size.width, h = geometry.size.height
+            let _ = EhDiagnostics.count("ReaderGuide.geometry")
             ZStack {
                 (isBlackTheme ? Color.black : Color(white: 0x30 / 255)).opacity(0xE5 / 255)
                 if step == 0 {

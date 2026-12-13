@@ -109,6 +109,7 @@ private struct EhWindowOverlayHost: ViewModifier {
     @State private var isShowing = false
 
     func body(content: Content) -> some View {
+        let _ = EhDiagnostics.count("EhWindowOverlayHost")
         if inherited != nil && !replacing {
             content
         } else if keepsPresenter, let inherited {

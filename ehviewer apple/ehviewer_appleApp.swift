@@ -164,6 +164,7 @@ struct EhViewerApp: App {
             #if os(iOS)
             .modifier(ScreenRotationSceneBridge())
             .modifier(SwitcherPrivacySceneBridge())
+            .background { EhDiagnosticsProbe(name: "rootProbe").ignoresSafeArea().allowsHitTesting(false) }
             #endif
         }
         #if os(macOS)

@@ -1,5 +1,6 @@
 import Foundation
 #if os(iOS)
+import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 #endif
@@ -29,6 +30,13 @@ nonisolated enum EhDiagnostics {
         queue.async { append(line) }
     }
 
+    /// A line that must be on disk before the caller goes on (a hang report: the app may be
+    /// killed next).
+    private static func logNow(_ message: String) {
+        let line = String(format: "%9.3f ", CFAbsoluteTimeGetCurrent() - launch) + message + "\n"
+        queue.sync { append(line) }
+    }
+
     private static func append(_ line: String) {
         let manager = FileManager.default
         try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -46,13 +54,49 @@ nonisolated enum EhDiagnostics {
         }
     }
 
-    // MARK: - Counters (main thread)
+    // MARK: - Counters
 
-    @MainActor private static var counts: [String: Int] = [:]
+    private static let countLock = NSLock()
+    nonisolated(unsafe) private static var counts: [String: Int] = [:]
+    nonisolated(unsafe) private static var total = 0
 
-    /// Counts an event (a view body, a geometry callback); totals are written every five seconds.
-    @MainActor static func count(_ name: String) {
+    /// Every event counted since launch: it stands still while nothing on screen changes.
+    static var totalCount: Int {
+        countLock.lock()
+        defer { countLock.unlock() }
+        return total
+    }
+
+    /// Counts an event (a view body, a layout pass); totals are written every five seconds, and
+    /// with every hang report.
+    static func count(_ name: String) {
+        countLock.lock()
         counts[name, default: 0] += 1
+        total += 1
+        countLock.unlock()
+    }
+
+    private static func countSummary(reset: Bool) -> String {
+        countLock.lock()
+        let snapshot = counts
+        if reset { counts.removeAll(keepingCapacity: true) }
+        countLock.unlock()
+        return snapshot.sorted { $0.value > $1.value }.prefix(16)
+            .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+    }
+
+    nonisolated(unsafe) private static var eventCounts: [String: Int] = [:]
+
+    /// Counts an event and writes its first forty occurrences, then every 2000th: enough to
+    /// read a value that flips forever without filling the file.
+    static func event(_ name: String, _ detail: @autoclosure () -> String) {
+        countLock.lock()
+        counts[name, default: 0] += 1
+        total += 1
+        let seen = eventCounts[name, default: 0] + 1
+        eventCounts[name] = seen
+        countLock.unlock()
+        if seen <= 40 || seen % 2000 == 0 { log("\(name) #\(seen) \(detail())") }
     }
 
     // MARK: - Start
@@ -82,7 +126,19 @@ nonisolated enum EhDiagnostics {
             + " assistiveTouch=\(UIAccessibility.isAssistiveTouchRunning)"
         #endif
         log(header)
+        #if arch(arm64)
+        mainThread = mach_thread_self()
+        #endif
         startStallMonitor()
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        // Blocks the main thread once, to check that a hang is reported with its call stack.
+        if let seconds = ProcessInfo.processInfo.environment["EH_FIXTURE_MAIN_HANG"].flatMap(Double.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                // Under a UIKit method, so that the report has an Objective-C frame to name.
+                UIView.performWithoutAnimation { Thread.sleep(forTimeInterval: seconds) }
+            }
+        }
+        #endif
         #if os(iOS)
         let center = NotificationCenter.default
         center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { _ in
@@ -95,6 +151,17 @@ nonisolated enum EhDiagnostics {
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
             log("memory warning")
         }
+        // What can move a layout from outside it: the keyboard's frame and the key window.
+        center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: nil) { note in
+            let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+            event("keyboard", "frame=\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))")
+        }
+        center.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: nil) { note in
+            event("keyWindow", "became \(note.object.map { String(describing: type(of: $0)) } ?? "nil")")
+        }
+        center.addObserver(forName: UIWindow.didResignKeyNotification, object: nil, queue: nil) { note in
+            event("keyWindow", "resigned \(note.object.map { String(describing: type(of: $0)) } ?? "nil")")
+        }
         installTouchProbes()
         #endif
     }
@@ -103,8 +170,11 @@ nonisolated enum EhDiagnostics {
 
     private static let pingQueue = DispatchQueue(label: "eh.diagnostics.ping", qos: .userInteractive)
     nonisolated(unsafe) private static var pingTimer: DispatchSourceTimer?
-    /// Written on `pingQueue` only.
+    /// These four are read and written on `pingQueue` only.
     nonisolated(unsafe) private static var pingOutstanding = false
+    nonisolated(unsafe) private static var pingSent = 0.0
+    nonisolated(unsafe) private static var lastTick = 0.0
+    nonisolated(unsafe) private static var hangReports = 0
 
     @MainActor private static var pings = 0
     @MainActor private static var late50 = 0
@@ -114,16 +184,32 @@ nonisolated enum EhDiagnostics {
     @MainActor private static var lastSummary = CFAbsoluteTimeGetCurrent()
 
     /// Asks the main thread to answer every 50 ms and records how late each answer is: a late
-    /// answer is a frame (or many) the user saw freeze.
+    /// answer is a frame (or many) the user saw freeze. An answer that is a second late or more
+    /// is a hang: its reports carry what the main thread is running, since a hang that never
+    /// ends writes nothing itself.
     private static func startStallMonitor() {
         let timer = DispatchSource.makeTimerSource(queue: pingQueue)
         timer.schedule(deadline: .now() + 0.05, repeating: 0.05, leeway: .milliseconds(5))
         timer.setEventHandler {
-            guard !pingOutstanding else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            // A gap between ticks is time the whole process did not run (suspended in the
+            // background): it is not the main thread's.
+            if now - lastTick > 0.5 { pingSent += now - lastTick }
+            lastTick = now
+            if pingOutstanding {
+                let stalled = now - pingSent
+                let due = hangReports < 5 ? Double(hangReports + 1) : Double(hangReports - 3) * 5
+                if stalled >= due, hangReports < 12 {
+                    hangReports += 1
+                    reportHang(stalled)
+                }
+                return
+            }
             pingOutstanding = true
-            let sent = CFAbsoluteTimeGetCurrent()
+            pingSent = now
+            hangReports = 0
             DispatchQueue.main.async {
-                let delay = CFAbsoluteTimeGetCurrent() - sent
+                let delay = CFAbsoluteTimeGetCurrent() - now
                 pingQueue.async { pingOutstanding = false }
                 MainActor.assumeIsolated { record(delay: delay) }
             }
@@ -144,15 +230,180 @@ nonisolated enum EhDiagnostics {
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastSummary >= 5 else { return }
         lastSummary = now
-        if late50 > 0 || !counts.isEmpty {
-            let bodies = counts.sorted { $0.value > $1.value }.prefix(12)
-                .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        let bodies = countSummary(reset: true)
+        if late50 > 0 || !bodies.isEmpty {
             log(String(format: "5s pings=%d >50ms=%d >100ms=%d >250ms=%d worst=%.0fms | %@",
                        pings, late50, late100, late250, worst * 1000, bodies))
         }
         pings = 0; late50 = 0; late100 = 0; late250 = 0; worst = 0
-        counts.removeAll(keepingCapacity: true)
     }
+
+    // MARK: - Hangs
+
+    /// Written from `pingQueue` while the main thread has not answered for `stalled` seconds:
+    /// the counters since the last summary and two samples of the main thread's call stack.
+    private static func reportHang(_ stalled: Double) {
+        var text = String(format: "HANG main thread %.1f s | %@", stalled, countSummary(reset: false))
+        #if arch(arm64)
+        var samples: [[UInt]] = []
+        for sample in 0..<2 {
+            let frames = mainThreadFrames()
+            if let last = samples.last, last == frames {
+                text += "\n      stack \(sample): same"
+            } else {
+                text += "\n      stack \(sample):" + describe(frames)
+            }
+            samples.append(frames)
+            usleep(20_000)
+        }
+        // The stacks are on disk before anything else is looked up.
+        logNow(text)
+        let names = objcMethodNames(holding: samples.flatMap { $0 })
+        if !names.isEmpty { logNow("HANG names:" + names) }
+        #else
+        logNow(text)
+        #endif
+    }
+
+    #if arch(arm64)
+    /// The main thread's Mach port, taken on the main thread at start.
+    nonisolated(unsafe) private static var mainThread: thread_act_t = 0
+    private static let frameCapacity = 44
+    /// Used on `pingQueue` only; allocated once so that nothing allocates while the main thread
+    /// is stopped (it may hold the allocator's lock).
+    nonisolated(unsafe) private static let frameBuffer = UnsafeMutablePointer<UInt>.allocate(capacity: 44)
+
+    /// Stops the main thread for a moment and walks its frame pointers. While it is stopped this
+    /// only makes Mach calls and writes into `frameBuffer`: no allocation, no lock.
+    private static func mainThreadFrames() -> [UInt] {
+        let thread = mainThread
+        let buffer = frameBuffer
+        let capacity = frameCapacity
+        let task = mach_task_self_
+        guard thread != 0 else { return [] }
+        var count = 0
+        guard thread_suspend(thread) == KERN_SUCCESS else { return [] }
+        var state = arm_thread_state64_t()
+        var stateCount = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &state) { pointer in
+            pointer.withMemoryRebound(to: natural_t.self, capacity: Int(stateCount)) {
+                thread_get_state(thread, ARM_THREAD_STATE64, $0, &stateCount)
+            }
+        }
+        if result == KERN_SUCCESS {
+            buffer[0] = UInt(state.__pc)
+            buffer[1] = UInt(state.__lr)
+            count = 2
+            var frame = UInt(state.__fp)
+            while count < capacity, frame != 0, frame & 0x7 == 0 {
+                var pair: (UInt, UInt) = (0, 0)
+                var read: vm_size_t = 0
+                let status = withUnsafeMutablePointer(to: &pair) {
+                    vm_read_overwrite(task, vm_address_t(frame), 16, vm_address_t(UInt(bitPattern: $0)), &read)
+                }
+                guard status == KERN_SUCCESS, read == 16, pair.1 != 0 else { break }
+                buffer[count] = pair.1 & 0x0000_000F_FFFF_FFFF
+                count += 1
+                guard pair.0 > frame else { break }
+                frame = pair.0
+            }
+        }
+        thread_resume(thread)
+        return Array(UnsafeBufferPointer(start: buffer, count: count))
+    }
+
+    /// One line per frame: image, offset in the image (for the build's dSYM) and the nearest
+    /// exported symbol. The system's frameworks carry no local symbols on a device, so for them
+    /// that symbol is only a neighbour ("~").
+    private static func describe(_ frames: [UInt]) -> String {
+        var text = ""
+        for (index, address) in frames.enumerated() {
+            var info = Dl_info()
+            guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let base = info.dli_fbase else {
+                text += String(format: "\n        %2d ? 0x%lx", index, address)
+                continue
+            }
+            let image = info.dli_fname.map { String(cString: $0) }?.split(separator: "/").last.map(String.init) ?? "?"
+            var symbol = ""
+            if let name = info.dli_sname, let start = info.dli_saddr {
+                symbol = " ~" + String(cString: name).prefix(120) + "+\(address - UInt(bitPattern: start))"
+            }
+            text += String(format: "\n        %2d %@ 0x%lx%@", index, image, address - UInt(bitPattern: base), symbol)
+        }
+        return text
+    }
+
+    /// Addresses already looked up; used on `pingQueue` only.
+    nonisolated(unsafe) private static var namedAddresses: Set<UInt> = []
+
+    private typealias ClassNamesForImage = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<UInt32>) -> UnsafeMutablePointer<UnsafePointer<CChar>>?
+    private typealias LookUpClass = @convention(c) (UnsafePointer<CChar>) -> UnsafeRawPointer?
+    private typealias GetClass = @convention(c) (UnsafeRawPointer?) -> UnsafeRawPointer?
+    private typealias CopyMethodList = @convention(c) (UnsafeRawPointer?, UnsafeMutablePointer<UInt32>) -> UnsafeMutablePointer<UnsafeRawPointer?>?
+    private typealias MethodPointer = @convention(c) (UnsafeRawPointer?) -> UnsafeRawPointer?
+    private typealias SelectorName = @convention(c) (UnsafeRawPointer?) -> UnsafePointer<CChar>?
+
+    private static func runtime<Function>(_ name: String, as type: Function.Type) -> Function? {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
+        return unsafeBitCast(symbol, to: type)
+    }
+
+    /// The Objective-C methods that hold UIKit's and Core Animation's frames, one per line as
+    /// `image 0xoffset -[Class selector]+n`. The runtime is asked through its C functions with
+    /// plain pointers only: a class that is merely held as an object can be sent a message,
+    /// which runs its `+initialize` on this thread.
+    private static func objcMethodNames(holding frames: [UInt]) -> String {
+        guard let classNames = runtime("objc_copyClassNamesForImage", as: ClassNamesForImage.self),
+              let lookUp = runtime("objc_lookUpClass", as: LookUpClass.self),
+              let metaclass = runtime("object_getClass", as: GetClass.self),
+              let methodList = runtime("class_copyMethodList", as: CopyMethodList.self),
+              let implementation = runtime("method_getImplementation", as: MethodPointer.self),
+              let selector = runtime("method_getName", as: MethodPointer.self),
+              let selectorName = runtime("sel_getName", as: SelectorName.self) else { return "" }
+        var wanted: [String: [UInt]] = [:]
+        var bases: [String: UInt] = [:]
+        for address in Set(frames) where !namedAddresses.contains(address) {
+            var info = Dl_info()
+            guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let name = info.dli_fname,
+                  let base = info.dli_fbase else { continue }
+            let path = String(cString: name)
+            guard path.hasSuffix("/UIKitCore") || path.hasSuffix("/QuartzCore") else { continue }
+            wanted[path, default: []].append(address)
+            bases[path] = UInt(bitPattern: base)
+        }
+        var text = ""
+        for (path, addresses) in wanted {
+            var best: [UInt: (start: UInt, name: String)] = [:]
+            var classCount: UInt32 = 0
+            guard let classes = classNames(path, &classCount) else { continue }
+            for index in 0..<Int(classCount) {
+                guard let type = lookUp(classes[index]) else { continue }
+                let targets: [(UnsafeRawPointer?, String)] = [(type, "-"), (metaclass(type), "+")]
+                for (target, sign) in targets {
+                    var methodCount: UInt32 = 0
+                    guard let target, let list = methodList(target, &methodCount) else { continue }
+                    for item in 0..<Int(methodCount) {
+                        let start = UInt(bitPattern: implementation(list[item]))
+                        for address in addresses where start <= address && address - start < 20_000
+                            && start > best[address]?.start ?? 0 {
+                            let method = selectorName(selector(list[item])).map { String(cString: $0) } ?? "?"
+                            best[address] = (start, "\(sign)[\(String(cString: classes[index])) \(method)]+\(address - start)")
+                        }
+                    }
+                    free(list)
+                }
+            }
+            free(classes)
+            let image = path.split(separator: "/").last.map(String.init) ?? path
+            for address in addresses.sorted() {
+                namedAddresses.insert(address)
+                guard let found = best[address] else { continue }
+                text += String(format: "\n        %@ 0x%lx %@", image, address - (bases[path] ?? 0), found.name)
+            }
+        }
+        return text
+    }
+    #endif
 
     // MARK: - Touches
 
@@ -245,3 +496,158 @@ nonisolated enum EhDiagnostics {
     }
     #endif
 }
+
+#if os(iOS)
+/// Temporary, for one run on the device. On iPadOS 17 the reader freezes in a storm of
+/// trait-change notifications to its UIKit views (about a thousand a second inside one layout
+/// pass, with no view body running). No simulator here runs that OS, so the app tests the
+/// suspects itself: while the storm lasts, the reader's probe switches them off one at a time,
+/// and the log shows which switch ended it. Stage 0 is the app as shipped.
+@MainActor @Observable
+final class EhTraitStormExperiment {
+    static let shared = EhTraitStormExperiment()
+    nonisolated static let probeName = "readerProbe"
+
+    enum Tint { case role, plain, none }
+
+    private struct Stage {
+        let name: String
+        var tint = Tint.role
+        var darkByEnvironment = false
+        var noDark = false
+        var showsStatusBar = false
+        var opaqueCover = false
+        var noBridges = false
+    }
+
+    private static let stages: [Stage] = [
+        Stage(name: "as shipped"),
+        Stage(name: "tint is a plain colour, not the theme role", tint: .plain),
+        Stage(name: "dark through the environment, not preferredColorScheme", darkByEnvironment: true),
+        Stage(name: "status bar left shown", showsStatusBar: true),
+        Stage(name: "opaque cover", opaqueCover: true),
+        Stage(name: "plain tint + dark through the environment", tint: .plain, darkByEnvironment: true),
+        Stage(name: "plain tint + dark through the environment + status bar + opaque cover",
+              tint: .plain, darkByEnvironment: true, showsStatusBar: true, opaqueCover: true),
+        Stage(name: "no tint, not dark, status bar shown, opaque cover",
+              tint: .none, noDark: true, showsStatusBar: true, opaqueCover: true),
+        Stage(name: "the same, without the reader's UIKit bridges",
+              tint: .none, noDark: true, showsStatusBar: true, opaqueCover: true, noBridges: true),
+    ]
+
+    /// The theme's accent as a plain dynamic colour: one object, the same in every pass.
+    static let plainAccent = Color(uiColor: UIColor { traits in
+        EhColor.accent.uiColor(traits.userInterfaceStyle == .dark ? .dark : .light)
+    })
+
+    /// The stage survives a relaunch, so that the reader opens at once after the run that found it.
+    private static let key = "eh.diagnostics.traitStormStage"
+    private(set) var index = min(max(0, UserDefaults.standard.integer(forKey: key)), stages.count - 1)
+    private var stage: Stage { Self.stages[index] }
+
+    var tint: Tint { stage.tint }
+    var darkByEnvironment: Bool { stage.darkByEnvironment }
+    var noDark: Bool { stage.noDark }
+    var showsStatusBar: Bool { stage.showsStatusBar }
+    var opaqueCover: Bool { stage.opaqueCover }
+    var noBridges: Bool { stage.noBridges }
+
+    func stormContinues() {
+        guard index + 1 < Self.stages.count else {
+            EhDiagnostics.event("experiment.exhausted", "the storm outlasted every stage")
+            return
+        }
+        index += 1
+        UserDefaults.standard.set(index, forKey: Self.key)
+        EhDiagnostics.log("experiment: storm continues, stage \(index): \(stage.name)")
+    }
+}
+
+/// A passive view that reports what UIKit tells it while it is laid out. A size, safe-area
+/// inset or appearance that keeps flipping is how one layout pass never ends, and the device
+/// that shows it has no debugger attached.
+struct EhDiagnosticsProbe: UIViewRepresentable {
+    let name: String
+
+    func makeUIView(context: Context) -> ProbeView { ProbeView(name: name) }
+    func updateUIView(_ view: ProbeView, context: Context) {}
+
+    final class ProbeView: UIView {
+        private let name: String
+        private var size = CGSize(width: -1, height: -1)
+        private var changes = 0
+        private var windowStart = 0.0
+        private var windowChanges = 0
+
+        init(name: String) {
+            self.name = name
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            EhDiagnostics.count(name + ".layout")
+            guard bounds.size != size else { return }
+            size = bounds.size
+            EhDiagnostics.event(name + ".size", "\(Int(size.width))x\(Int(size.height))")
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            let insets = safeAreaInsets
+            EhDiagnostics.event(name + ".safeArea", "top=\(insets.top) left=\(insets.left) bottom=\(insets.bottom) right=\(insets.right)")
+        }
+
+        override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+            super.traitCollectionDidChange(previous)
+            let traits = traitCollection
+            changes += 1
+            // Which traits differ: the first few times, then now and then.
+            if changes <= 6 || changes % 3000 == 0 {
+                let changed = traits.changedTraits(from: previous).map { String(describing: $0) }.joined(separator: ", ")
+                EhDiagnostics.log("\(name) trait change #\(changes): [\(changed)]")
+                if changes <= 3 {
+                    EhDiagnostics.log("\(name) traits before: \(previous?.description ?? "nil")")
+                    EhDiagnostics.log("\(name) traits after: \(traits.description)")
+                }
+            }
+            guard previous?.userInterfaceStyle != traits.userInterfaceStyle
+                    || previous?.horizontalSizeClass != traits.horizontalSizeClass
+                    || previous?.verticalSizeClass != traits.verticalSizeClass else {
+                EhDiagnostics.count(name + ".otherTraits")
+                noteStorm()
+                return
+            }
+            EhDiagnostics.event(name + ".traits", "style \(previous?.userInterfaceStyle.rawValue ?? -1)→\(traits.userInterfaceStyle.rawValue) "
+                                + "h=\(traits.horizontalSizeClass.rawValue) v=\(traits.verticalSizeClass.rawValue)")
+        }
+
+        /// Three hundred trait changes inside half a second is the storm that freezes the reader
+        /// on iPadOS 17: tell the experiment to switch the next suspect off.
+        private func noteStorm() {
+            guard name == EhTraitStormExperiment.probeName else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            if now - windowStart > 0.5 {
+                windowStart = now
+                windowChanges = 0
+            }
+            windowChanges += 1
+            guard windowChanges >= 300 else { return }
+            windowChanges = 0
+            windowStart = now
+            EhTraitStormExperiment.shared.stormContinues()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            EhDiagnostics.event(name + ".window", window == nil ? "left" : "entered")
+        }
+    }
+}
+#endif
+

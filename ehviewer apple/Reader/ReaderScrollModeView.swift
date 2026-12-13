@@ -212,8 +212,10 @@ final class ReaderScrollModeView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        EhDiagnostics.count("ReaderStrip.layout")
         scrollView.frame = bounds
         if bounds.size != lastSize {
+            EhDiagnostics.log("reader strip size \(Int(bounds.width))x\(Int(bounds.height))")
             let anchor = currentAnchor()
             lastSize = bounds.size
             relayout(keeping: anchor)

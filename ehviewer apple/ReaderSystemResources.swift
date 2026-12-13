@@ -69,7 +69,10 @@ final class ReaderBatteryStatus {
 
     func refresh() {
         let next = monitoring.hasOwners ? readSample() : nil
-        if sample != next { sample = next }
+        if sample != next {
+            EhDiagnostics.event("reader.battery", next.map { "\($0.percentage)% charging=\($0.charging)" } ?? "none")
+            sample = next
+        }
     }
 
     func remove(_ reader: UUID) { update(reader, requested: false) }
@@ -92,8 +95,9 @@ extension ReaderBatteryStatus {
         if EhOfflineUIFixture.enabled {
             let fakeMonitor = ReaderSystemFlagOwnership(readFlag: { false }, writeFlag: { _ in })
             return ReaderBatteryStatus(monitoring: fakeMonitor) {
-                guard ProcessInfo.processInfo.environment["EH_FIXTURE_READER_BATTERY"] == "1" else { return nil }
-                return ReaderBatterySample(fraction: 0.61, charging: false)
+                // "1" is a battery at 61 %; "charging" is the same one on a charger.
+                guard let battery = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_BATTERY"] else { return nil }
+                return ReaderBatterySample(fraction: 0.61, charging: battery == "charging")
             }
         }
         #endif

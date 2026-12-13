@@ -56,6 +56,7 @@ final class KeyCommandView: UIView {
         guard self.enabled != enabled || self.restoration != restoration else { return }
         self.enabled = enabled
         self.restoration = restoration
+        EhDiagnostics.event("keyCommand.enabled", "\(enabled)")
         focusRequest &+= 1
         if enabled {
             claimFocus()
@@ -76,6 +77,7 @@ final class KeyCommandView: UIView {
     }
 
     private func claimFocus() {
+        EhDiagnostics.count("KeyCommand.claimFocus")
         guard canBecomeFirstResponder, !isFirstResponder, let window else { return }
         focusRequest &+= 1
         let request = focusRequest
@@ -84,6 +86,7 @@ final class KeyCommandView: UIView {
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.window === window, self.focusRequest == request,
                   self.canBecomeFirstResponder, !self.isFirstResponder else { return }
+            EhDiagnostics.event("keyCommand.focus", "claims first responder")
             _ = self.becomeFirstResponder()
         }
     }
