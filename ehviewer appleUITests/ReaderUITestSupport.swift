@@ -17,6 +17,12 @@ extension XCUIApplication {
         if launchEnvironment["EH_FIXTURE_READER_DEFAULTS"] == nil {
             launchEnvironment["EH_FIXTURE_READER_DEFAULTS"] = UUID().uuidString
         }
+        // Temporary, with EhReaderBisect: `TEST_RUNNER_EH_CENSUS=1` runs the reader's tests with
+        // the diagnostics' call census on and layout requests put off, as on a looping device.
+        if ProcessInfo.processInfo.environment["EH_CENSUS"] == "1" {
+            launchEnvironment["EH_FIXTURE_CENSUS"] = "1"
+            launchEnvironment["EH_FIXTURE_DEFER_LAYOUT"] = "1"
+        }
     }
 
     /// A loaded page image of the open reader (1-based).

@@ -10,12 +10,12 @@ import UIKit.UIGestureRecognizerSubclass
 /// thread stalled has to be read from the device itself.
 ///
 /// Lines go to `Library/Application Support/Diagnostics/eh-diagnostics.log` in the app's
-/// container (not shown in Files), capped at 512 KB with one older file kept. Nothing is sent
+/// container (not shown in Files), capped at 2 MB with one older file kept. Nothing is sent
 /// anywhere; the file is copied off the device over its developer connection.
 nonisolated enum EhDiagnostics {
     private static let queue = DispatchQueue(label: "eh.diagnostics", qos: .utility)
     private static let launch = CFAbsoluteTimeGetCurrent()
-    private static let limit = 512 * 1024
+    private static let limit = 2 * 1024 * 1024
 
     private static let directory: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -69,19 +69,19 @@ nonisolated enum EhDiagnostics {
 
     /// Counts an event (a view body, a layout pass); totals are written every five seconds, and
     /// with every hang report.
-    static func count(_ name: String) {
+    static func count(_ name: String, totalled: Bool = true) {
         countLock.lock()
         counts[name, default: 0] += 1
-        total += 1
+        if totalled { total += 1 }
         countLock.unlock()
     }
 
-    private static func countSummary(reset: Bool) -> String {
+    private static func countSummary(reset: Bool, limit: Int = 24) -> String {
         countLock.lock()
         let snapshot = counts
         if reset { counts.removeAll(keepingCapacity: true) }
         countLock.unlock()
-        return snapshot.sorted { $0.value > $1.value }.prefix(16)
+        return snapshot.sorted { $0.value > $1.value }.prefix(limit)
             .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
     }
 
@@ -126,6 +126,9 @@ nonisolated enum EhDiagnostics {
             + " assistiveTouch=\(UIAccessibility.isAssistiveTouchRunning)"
         #endif
         log(header)
+        // Build 2026121206 stored the stage of an experiment that is gone; drop this line once
+        // no device carries that build's settings.
+        UserDefaults.standard.removeObject(forKey: "eh.diagnostics.traitStormStage")
         #if arch(arm64)
         mainThread = mach_thread_self()
         #endif
@@ -163,12 +166,369 @@ nonisolated enum EhDiagnostics {
             event("keyWindow", "resigned \(note.object.map { String(describing: type(of: $0)) } ?? "nil")")
         }
         installTouchProbes()
+        installHooks()
         #endif
     }
+
+    // MARK: - Who asks for layout, and what UIKit is told while the loop runs
+
+    #if os(iOS)
+    /// The reader's hosting view and its layer, as addresses: compared on every hooked call in
+    /// the app, so nothing is retained. Everything in this section runs on the main thread.
+    nonisolated(unsafe) private static var watchedView: UInt = 0
+    nonisolated(unsafe) private static var watchedLayer: UInt = 0
+    nonisolated(unsafe) private static weak var watchedHost: UIView?
+    nonisolated(unsafe) private static var watchedRequests = 0
+    nonisolated(unsafe) private static var requestsInLayout = 0
+    nonisolated(unsafe) private static var insideViewRequest = false
+    nonisolated(unsafe) private static var hostLayoutDepth = 0
+    nonisolated(unsafe) private static var loopWindowStart = 0.0
+    nonisolated(unsafe) private static var loopWindowCount = 0
+    nonisolated(unsafe) private static var censusActive = false
+    nonisolated(unsafe) private static var censusSeen: [String: Int] = [:]
+    nonisolated(unsafe) private static var censusStacks = 0
+    nonisolated(unsafe) private static var defersLayout = false
+    /// A simulator run that puts requests off from the start, whatever the bisection says.
+    nonisolated(unsafe) private static var fixtureDefersLayout = false
+    nonisolated(unsafe) private static var deferredPending = false
+    nonisolated(unsafe) private static var mappedClasses: Set<ObjectIdentifier> = []
+
+    nonisolated(unsafe) private static weak var watcher: UIView?
+
+    /// `watcher` is the probe that reports: when the reader's views are made again, the new
+    /// probe arrives before the old one leaves, and the old one's leaving must change nothing.
+    @MainActor static func watchLayoutRequests(of view: UIView?, by probe: UIView) {
+        if view == nil, watcher !== probe { return }
+        watcher = view == nil ? nil : probe
+        if let view, view === watchedHost { return }
+        watchedHost = view
+        watchedView = view.map { UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0
+        watchedLayer = view.map { UInt(bitPattern: Unmanaged.passUnretained($0.layer).toOpaque()) } ?? 0
+        watchedRequests = 0
+        requestsInLayout = 0
+        loopWindowCount = 0
+        censusActive = false
+        defersLayout = false
+        guard let view else {
+            log("layout requests watched on nothing")
+            return
+        }
+        log("layout requests watched on \(className(view))")
+        describeWatched(why: "opened")
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        // Lets a simulator run every hook's counting path and the put-off path, which only the
+        // loop switches on.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["EH_FIXTURE_CENSUS"] == "1" { restartCensus() }
+        if environment["EH_FIXTURE_DEFER_LAYOUT"] == "1" {
+            fixtureDefersLayout = true
+            setDefersLayout(true)
+        }
+        #endif
+    }
+
+    /// From now on every hooked UIKit call is counted under its receiver's class, and the
+    /// third call of each kind is logged with its call stack.
+    @MainActor static func restartCensus() {
+        censusSeen.removeAll(keepingCapacity: true)
+        censusStacks = 0
+        censusActive = true
+        log("census on")
+    }
+
+    /// While on, a layout request the hosting view gets during its own layout is handed on a
+    /// frame later instead of at once: the pass ends, and the next one starts from the run loop.
+    @MainActor static func setDefersLayout(_ requested: Bool) {
+        let on = requested || fixtureDefersLayout
+        guard on != defersLayout else { return }
+        defersLayout = on
+        log("layout requests made during the host's own layout are \(on ? "put off a frame" : "passed on")")
+    }
+
+    private static func className(_ object: AnyObject) -> String {
+        String(String(cString: object_getClassName(object)).prefix(72))
+    }
+
+    private static func address(_ object: AnyObject) -> String {
+        String(format: "%lx", UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque()))
+    }
+
+    /// The views around the watched hosting view, its children and its controller: a child
+    /// whose address differs between two of these was made again in between.
+    @MainActor static func describeWatched(why: String) {
+        guard let host = watchedHost else { return }
+        var text = "host surroundings (\(why)):"
+        var node: UIView? = host
+        while let view = node {
+            let frame = view.frame
+            text += "\n        ^ \(className(view)) \(address(view)) \(Int(frame.minX)),\(Int(frame.minY)) "
+                + "\(Int(frame.width))x\(Int(frame.height)) subviews=\(view.subviews.count)"
+            node = view.superview
+        }
+        for (index, child) in host.subviews.prefix(24).enumerated() {
+            let frame = child.frame
+            text += "\n        child \(index) \(className(child)) \(address(child)) \(Int(frame.minX)),\(Int(frame.minY)) "
+                + "\(Int(frame.width))x\(Int(frame.height)) subviews=\(child.subviews.count)"
+        }
+        var responder: UIResponder? = host
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        if let controller = responder as? UIViewController {
+            text += "\n        controller \(className(controller)) \(address(controller)) "
+                + "style=\(controller.modalPresentationStyle.rawValue) "
+                + "override=\(controller.overrideUserInterfaceStyle.rawValue) "
+                + "presenting=\(controller.presentingViewController.map { className($0) } ?? "nil") "
+                + "parent=\(controller.parent.map { className($0) } ?? "nil")"
+            logMethodMap(of: controller, upTo: UIViewController.self)
+        }
+        log(text)
+        logMethodMap(of: host, upTo: UIView.self)
+    }
+
+    /// Where each Objective-C method of an object's classes starts, once per class: SwiftUI's
+    /// frames come without names on a device, and these are the doors UIKit calls it through.
+    @MainActor static func logMethodMap(of object: AnyObject, upTo stop: AnyClass) {
+        var type: AnyClass? = object_getClass(object)
+        while let current = type, current != stop {
+            type = class_getSuperclass(current)
+            guard mappedClasses.insert(ObjectIdentifier(current)).inserted else { continue }
+            var text = "method map \(String(cString: class_getName(current)).prefix(110)):"
+            var methodCount: UInt32 = 0
+            guard let list = class_copyMethodList(current, &methodCount) else { continue }
+            for index in 0..<Int(methodCount) {
+                let start = UInt(bitPattern: method_getImplementation(list[index]))
+                var info = Dl_info()
+                guard dladdr(UnsafeRawPointer(bitPattern: start), &info) != 0, let base = info.dli_fbase else { continue }
+                let image = info.dli_fname.map { String(cString: $0) }?.split(separator: "/").last.map(String.init) ?? "?"
+                text += String(format: "\n        %@ 0x%lx %@", image, start - UInt(bitPattern: base),
+                               NSStringFromSelector(method_getName(list[index])))
+            }
+            free(list)
+            log(text)
+        }
+    }
+
+    /// One pass of the reader's hosting view: three hundred inside half a second is the loop.
+    private static func hostLaidOut() {
+        count("host.layout", totalled: false)
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - loopWindowStart > 0.5 {
+            loopWindowStart = now
+            loopWindowCount = 0
+        }
+        loopWindowCount += 1
+        guard loopWindowCount >= 300 else { return }
+        loopWindowCount = 0
+        loopWindowStart = now
+        MainActor.assumeIsolated { EhReaderBisect.shared.loopContinues() }
+    }
+
+    /// The method a class implements itself: one it only inherits is left alone.
+    private static func ownMethod(_ type: AnyClass, _ name: String) -> (Method, Selector)? {
+        let selector = NSSelectorFromString(name)
+        guard let method = class_getInstanceMethod(type, selector) else {
+            log("hook: \(NSStringFromClass(type)) has no \(name)")
+            return nil
+        }
+        if let parent = class_getSuperclass(type), class_getInstanceMethod(parent, selector) == method {
+            log("hook: \(NSStringFromClass(type)) inherits \(name)")
+            return nil
+        }
+        return (method, selector)
+    }
+
+    @MainActor private static func installHooks() {
+        hookHostLayout()
+        hookLayoutRequests(UIView.self, "UIView.setNeedsLayout", isView: true)
+        hookLayoutRequests(CALayer.self, "CALayer.setNeedsLayout", isView: false)
+        // Calls that ask UIKit for something, not the ones UIKit makes to be overridden: UIKit
+        // looks at who overrides those.
+        for name in ["invalidateIntrinsicContentSize", "setNeedsUpdateConstraints", "setNeedsDisplay",
+                     "removeFromSuperview", "layoutIfNeeded", "updateTraitsIfNeeded"] {
+            hookPlain(UIView.self, name)
+        }
+        for name in ["setNeedsStatusBarAppearanceUpdate", "setNeedsUpdateOfHomeIndicatorAutoHidden",
+                     "setNeedsUpdateOfScreenEdgesDeferringSystemGestures", "updateTraitsIfNeeded"] {
+            hookPlain(UIViewController.self, name)
+        }
+        for name in ["setNeedsDisplay", "removeFromSuperlayer"] { hookPlain(CALayer.self, name) }
+        for name in ["addSubview:", "bringSubviewToFront:", "sendSubviewToBack:", "setBackgroundColor:", "setTintColor:"] {
+            hookObject(UIView.self, name)
+        }
+        hookObject(CALayer.self, "addSublayer:")
+        hookObjectInteger(UIView.self, "insertSubview:atIndex:")
+        for name in ["insertSubview:aboveSubview:", "insertSubview:belowSubview:"] { hookTwoObjects(UIView.self, name) }
+        hookTwoObjects(UIViewController.self, "setOverrideTraitCollection:forChildViewController:")
+        hookInteger(UIView.self, "setOverrideUserInterfaceStyle:")
+        hookInteger(UIViewController.self, "setOverrideUserInterfaceStyle:")
+    }
+
+    /// Counts a hooked call under its receiver's class while the census is on.
+    private static func censusCall(_ object: AnyObject, _ label: String) {
+        guard Thread.isMainThread else { return }
+        let name = String(String(cString: object_getClassName(object)).prefix(40)) + " " + label
+        count(name, totalled: false)
+        let seen = (censusSeen[name] ?? 0) + 1
+        censusSeen[name] = seen
+        guard seen == 3, censusStacks < 30 else { return }
+        censusStacks += 1
+        #if arch(arm64)
+        let frames = Thread.callStackReturnAddresses.prefix(40).map { $0.uintValue }
+        lookupQueue.async {
+            logNow("census stack \(name):" + describe(frames))
+            let names = objcMethodNames(holding: frames)
+            if !names.isEmpty { logNow("census names:" + names) }
+        }
+        #endif
+    }
+
+    private static func hookPlain(_ type: AnyClass, _ name: String) {
+        guard let (method, selector) = ownMethod(type, name) else { return }
+        typealias Original = @convention(c) (AnyObject, Selector) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let label = name
+        let block: @convention(block) (AnyObject) -> Void = { object in
+            if censusActive { censusCall(object, label) }
+            original(object, selector)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func hookObject(_ type: AnyClass, _ name: String) {
+        guard let (method, selector) = ownMethod(type, name) else { return }
+        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let label = name
+        let block: @convention(block) (AnyObject, AnyObject?) -> Void = { object, argument in
+            if censusActive { censusCall(object, label) }
+            original(object, selector, argument)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func hookTwoObjects(_ type: AnyClass, _ name: String) {
+        guard let (method, selector) = ownMethod(type, name) else { return }
+        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let label = name
+        let block: @convention(block) (AnyObject, AnyObject?, AnyObject?) -> Void = { object, first, second in
+            if censusActive { censusCall(object, label) }
+            original(object, selector, first, second)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func hookObjectInteger(_ type: AnyClass, _ name: String) {
+        guard let (method, selector) = ownMethod(type, name) else { return }
+        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?, Int) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let label = name
+        let block: @convention(block) (AnyObject, AnyObject?, Int) -> Void = { object, argument, index in
+            if censusActive { censusCall(object, label) }
+            original(object, selector, argument, index)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func hookInteger(_ type: AnyClass, _ name: String) {
+        guard let (method, selector) = ownMethod(type, name) else { return }
+        typealias Original = @convention(c) (AnyObject, Selector, Int) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let label = name
+        let block: @convention(block) (AnyObject, Int) -> Void = { object, value in
+            if censusActive { censusCall(object, label) }
+            original(object, selector, value)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    /// Wraps the layout of every view to know when the watched hosting view is inside its own.
+    private static func hookHostLayout() {
+        guard let (method, selector) = ownMethod(UIView.self, "layoutSublayersOfLayer:") else { return }
+        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let block: @convention(block) (AnyObject, AnyObject?) -> Void = { object, layer in
+            let address = UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque())
+            guard address != 0, address == watchedView else {
+                original(object, selector, layer)
+                return
+            }
+            hostLaidOut()
+            let depth = hostLayoutDepth
+            hostLayoutDepth = depth + 1
+            original(object, selector, layer)
+            hostLayoutDepth = depth
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    /// Wraps `setNeedsLayout`: the watched view's requests are counted, the first ones logged
+    /// with their call stacks (in a layout pass that never ends, this is who keeps asking),
+    /// and, while requests are put off, the ones made during its own layout wait a frame.
+    private static func hookLayoutRequests(_ type: AnyClass, _ kind: String, isView: Bool) {
+        guard let (method, selector) = ownMethod(type, "setNeedsLayout") else { return }
+        typealias Original = @convention(c) (AnyObject, Selector) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+        let block: @convention(block) (AnyObject) -> Void = { object in
+            let address = UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque())
+            guard address != 0, address == watchedView || address == watchedLayer, Thread.isMainThread else {
+                if censusActive { censusCall(object, "setNeedsLayout") }
+                original(object, selector)
+                return
+            }
+            // The view's own request reaches its layer next: that one is the same request.
+            if !isView, insideViewRequest {
+                original(object, selector)
+                return
+            }
+            if layoutRequested(kind) {
+                guard !deferredPending else { return }
+                deferredPending = true
+                let retained = UInt(bitPattern: Unmanaged.passRetained(object).toOpaque())
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) {
+                    deferredPending = false
+                    guard let pointer = UnsafeRawPointer(bitPattern: retained) else { return }
+                    let target = Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue()
+                    original(target, NSSelectorFromString("setNeedsLayout"))
+                }
+                return
+            }
+            if isView { insideViewRequest = true }
+            original(object, selector)
+            if isView { insideViewRequest = false }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    /// Counts a layout request of the watched view; true when it is to wait a frame.
+    private static func layoutRequested(_ kind: String) -> Bool {
+        watchedRequests += 1
+        let number = watchedRequests
+        let inLayout = hostLayoutDepth > 0
+        if inLayout { requestsInLayout += 1 }
+        let inLayoutNumber = requestsInLayout
+        count(inLayout ? "host.setNeedsLayout.inLayout" : "host.setNeedsLayout", totalled: false)
+        if number <= 3 || (inLayout && inLayoutNumber <= 6) || number % 5000 == 0 {
+            #if arch(arm64)
+            let frames = Thread.callStackReturnAddresses.prefix(frameCapacity).map { $0.uintValue }
+            let title = "layout request #\(number) (\(kind)\(inLayout ? ", during the host's own layout, #\(inLayoutNumber) of those" : "")):"
+            lookupQueue.async {
+                logNow(title + describe(frames))
+                let names = objcMethodNames(holding: frames)
+                if !names.isEmpty { logNow("layout request names:" + names) }
+            }
+            #endif
+        }
+        guard inLayout, defersLayout else { return false }
+        count("host.layoutPutOff", totalled: false)
+        return true
+    }
+    #endif
 
     // MARK: - Main-thread stalls
 
     private static let pingQueue = DispatchQueue(label: "eh.diagnostics.ping", qos: .userInteractive)
+    /// Names call stacks taken on the main thread, away from the queue that times it.
+    private static let lookupQueue = DispatchQueue(label: "eh.diagnostics.lookup", qos: .utility)
     nonisolated(unsafe) private static var pingTimer: DispatchSourceTimer?
     /// These four are read and written on `pingQueue` only.
     nonisolated(unsafe) private static var pingOutstanding = false
@@ -243,7 +603,7 @@ nonisolated enum EhDiagnostics {
     /// Written from `pingQueue` while the main thread has not answered for `stalled` seconds:
     /// the counters since the last summary and two samples of the main thread's call stack.
     private static func reportHang(_ stalled: Double) {
-        var text = String(format: "HANG main thread %.1f s | %@", stalled, countSummary(reset: false))
+        var text = String(format: "HANG main thread %.1f s | %@", stalled, countSummary(reset: false, limit: 60))
         #if arch(arm64)
         var samples: [[UInt]] = []
         for sample in 0..<2 {
@@ -333,8 +693,9 @@ nonisolated enum EhDiagnostics {
         return text
     }
 
-    /// Addresses already looked up; used on `pingQueue` only.
+    /// Addresses already looked up; guarded by `namesLock`.
     nonisolated(unsafe) private static var namedAddresses: Set<UInt> = []
+    private static let namesLock = NSLock()
 
     private typealias ClassNamesForImage = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<UInt32>) -> UnsafeMutablePointer<UnsafePointer<CChar>>?
     private typealias LookUpClass = @convention(c) (UnsafePointer<CChar>) -> UnsafeRawPointer?
@@ -360,6 +721,8 @@ nonisolated enum EhDiagnostics {
               let implementation = runtime("method_getImplementation", as: MethodPointer.self),
               let selector = runtime("method_getName", as: MethodPointer.self),
               let selectorName = runtime("sel_getName", as: SelectorName.self) else { return "" }
+        namesLock.lock()
+        defer { namesLock.unlock() }
         var wanted: [String: [UInt]] = [:]
         var bases: [String: UInt] = [:]
         for address in Set(frames) where !namedAddresses.contains(address) {
@@ -498,68 +861,186 @@ nonisolated enum EhDiagnostics {
 }
 
 #if os(iOS)
-/// Temporary, for one run on the device. On iPadOS 17 the reader freezes in a storm of
-/// trait-change notifications to its UIKit views (about a thousand a second inside one layout
-/// pass, with no view body running). No simulator here runs that OS, so the app tests the
-/// suspects itself: while the storm lasts, the reader's probe switches them off one at a time,
-/// and the log shows which switch ended it. Stage 0 is the app as shipped.
+/// Temporary, for one run on the device. On iPadOS 17 the reader's hosting view lays itself out
+/// about a thousand times a second for ever once it opens, with no view body running, and no
+/// simulator here runs that OS. While that loop lasts the reader leaves out one of its parts at
+/// a time, then all of them, and at the end keeps every part but hands the hosting view's
+/// layout requests on a frame late; the log shows which stage ended the loop. Stage 0 is the
+/// reader as shipped. The stages start over when the reader goes from loading to showing pages:
+/// the two states draw different things.
 @MainActor @Observable
-final class EhTraitStormExperiment {
-    static let shared = EhTraitStormExperiment()
+final class EhReaderBisect {
+    static let shared = EhReaderBisect()
     nonisolated static let probeName = "readerProbe"
 
-    enum Tint { case role, plain, none }
-
-    private struct Stage {
-        let name: String
-        var tint = Tint.role
-        var darkByEnvironment = false
-        var noDark = false
-        var showsStatusBar = false
-        var opaqueCover = false
-        var noBridges = false
+    struct Parts: OptionSet {
+        let rawValue: Int
+        static let spinner = Parts(rawValue: 1 << 0)
+        static let header = Parts(rawValue: 1 << 1)
+        static let bottomControls = Parts(rawValue: 1 << 2)
+        static let panelAnimation = Parts(rawValue: 1 << 3)
+        static let dialogs = Parts(rawValue: 1 << 4)
+        static let systemBars = Parts(rawValue: 1 << 5)
+        static let darkScheme = Parts(rawValue: 1 << 6)
+        static let bridges = Parts(rawValue: 1 << 7)
+        static let background = Parts(rawValue: 1 << 8)
+        static let exports = Parts(rawValue: 1 << 9)
+        static let edgeBack = Parts(rawValue: 1 << 10)
+        static let viewport = Parts(rawValue: 1 << 11)
+        static let coverBackground = Parts(rawValue: 1 << 12)
+        static let all: Parts = [.spinner, .viewport, .header, .bottomControls, .panelAnimation, .dialogs,
+                                 .systemBars, .darkScheme, .bridges, .background, .exports, .edgeBack,
+                                 .coverBackground]
     }
 
-    private static let stages: [Stage] = [
-        Stage(name: "as shipped"),
-        Stage(name: "tint is a plain colour, not the theme role", tint: .plain),
-        Stage(name: "dark through the environment, not preferredColorScheme", darkByEnvironment: true),
-        Stage(name: "status bar left shown", showsStatusBar: true),
-        Stage(name: "opaque cover", opaqueCover: true),
-        Stage(name: "plain tint + dark through the environment", tint: .plain, darkByEnvironment: true),
-        Stage(name: "plain tint + dark through the environment + status bar + opaque cover",
-              tint: .plain, darkByEnvironment: true, showsStatusBar: true, opaqueCover: true),
-        Stage(name: "no tint, not dark, status bar shown, opaque cover",
-              tint: .none, noDark: true, showsStatusBar: true, opaqueCover: true),
-        Stage(name: "the same, without the reader's UIKit bridges",
-              tint: .none, noDark: true, showsStatusBar: true, opaqueCover: true, noBridges: true),
+    private static let stages: [(name: String, off: Parts, putsOff: Bool)] = [
+        ("as shipped", [], false),
+        ("without the loading spinner", .spinner, false),
+        ("without the pages viewport", .viewport, false),
+        ("without the info header", .header, false),
+        ("without the bottom controls", .bottomControls, false),
+        ("without the panel animation", .panelAnimation, false),
+        ("without the dialog layer", .dialogs, false),
+        ("without hiding the system bars", .systemBars, false),
+        ("without preferredColorScheme", .darkScheme, false),
+        ("without the window and key bridges", .bridges, false),
+        ("without the background colour", .background, false),
+        ("without the export presentations", .exports, false),
+        ("without the edge-back modifier", .edgeBack, false),
+        ("with an opaque cover background", .coverBackground, false),
+        ("with none of these parts", .all, false),
+        ("as shipped, with layout requests made during the layout put off a frame", [], true),
     ]
 
-    /// The theme's accent as a plain dynamic colour: one object, the same in every pass.
-    static let plainAccent = Color(uiColor: UIColor { traits in
-        EhColor.accent.uiColor(traits.userInterfaceStyle == .dark ? .dark : .light)
-    })
+    private(set) var index = 0
+    @ObservationIgnored private var phase = "closed"
+    @ObservationIgnored private var windows = 0
+    @ObservationIgnored private var lastAdvance = 0.0
+    /// The stage whose part is being put back to see whether the loop returns with it.
+    @ObservationIgnored private var checking: Int?
+    /// The stage the reader stays at in this phase: the answer is in the log.
+    @ObservationIgnored private var settled: Int?
+    /// Counts the changes of stage, so that a timer started before one knows it is stale.
+    @ObservationIgnored private var step = 0
 
-    /// The stage survives a relaunch, so that the reader opens at once after the run that found it.
-    private static let key = "eh.diagnostics.traitStormStage"
-    private(set) var index = min(max(0, UserDefaults.standard.integer(forKey: key)), stages.count - 1)
-    private var stage: Stage { Self.stages[index] }
+    func has(_ part: Parts) -> Bool { !Self.stages[index].off.contains(part) }
 
-    var tint: Tint { stage.tint }
-    var darkByEnvironment: Bool { stage.darkByEnvironment }
-    var noDark: Bool { stage.noDark }
-    var showsStatusBar: Bool { stage.showsStatusBar }
-    var opaqueCover: Bool { stage.opaqueCover }
-    var noBridges: Bool { stage.noBridges }
+    /// The reader's state changed (closed, loading, pages, failed): what ended the loop in
+    /// the last one says nothing about this one.
+    func enter(phase next: String) {
+        guard next != phase else { return }
+        EhDiagnostics.log("bisect: phase \(phase) → \(next); \(phase) ended at stage \(index) "
+                          + "(\(Self.stages[index].name)) after \(windows) loop windows")
+        phase = next
+        windows = 0
+        checking = nil
+        settled = nil
+        move(to: 0)
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        fixtureWalk()
+        #endif
+    }
 
-    func stormContinues() {
-        guard index + 1 < Self.stages.count else {
-            EhDiagnostics.event("experiment.exhausted", "the storm outlasted every stage")
+    private func move(to stage: Int) {
+        step += 1
+        if index != stage { index = stage }
+        EhDiagnostics.setDefersLayout(Self.stages[stage].putsOff)
+    }
+
+    /// Three hundred passes (or trait notifications) came inside half a second.
+    func loopContinues() {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastAdvance >= 0.25 else { return }
+        lastAdvance = now
+        windows += 1
+        if windows == 1 {
+            EhDiagnostics.restartCensus()
+            EhDiagnostics.describeWatched(why: "the loop began in phase \(phase)")
+        }
+        if let stage = checking {
+            // Every part was back and so is the loop: that stage's part is needed for it.
+            checking = nil
+            let last = Self.stages.count - 1
+            // A reader without its pages is no use to the person holding the device: for
+            // that part, keep everything and put the layout requests off instead.
+            let stay = phase == "pages" && Self.stages[stage].off.contains(.viewport) ? last : stage
+            settled = stay
+            EhDiagnostics.log("bisect: the loop came back with every part restored, so stage \(stage) "
+                              + "(\(Self.stages[stage].name)) is what ends it; staying at stage \(stay) (\(Self.stages[stay].name))")
+            move(to: stay)
             return
         }
-        index += 1
-        UserDefaults.standard.set(index, forKey: Self.key)
-        EhDiagnostics.log("experiment: storm continues, stage \(index): \(stage.name)")
+        guard index + 1 < Self.stages.count else {
+            EhDiagnostics.event("bisect.exhausted", "the loop outlasted every stage in phase \(phase)")
+            return
+        }
+        if settled != nil {
+            EhDiagnostics.log("bisect: the loop is back at the stage that had ended it; going on")
+            settled = nil
+        }
+        move(to: index + 1)
+        let stage = Self.stages[index]
+        EhDiagnostics.log("bisect: loop continues in phase \(phase), stage \(index): \(stage.name)")
+        let reached = index
+        let mine = step
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard self.step == mine, self.phase != "closed" else { return }
+            EhDiagnostics.log("bisect: the loop ended at stage \(reached) (\(stage.name)) in phase \(self.phase); "
+                              + "restoring every part to see whether it comes back")
+            EhDiagnostics.describeWatched(why: "the loop ended")
+            // Taking a part out also makes SwiftUI build views again, which alone may end a
+            // loop: only if the loop returns with the part is the part what it needs.
+            self.checking = reached
+            self.move(to: 0)
+            let restored = self.step
+            try? await Task.sleep(for: .seconds(3))
+            guard self.step == restored, self.checking == reached else { return }
+            self.checking = nil
+            EhDiagnostics.log("bisect: the loop did not come back with every part restored; "
+                              + "the reader stays as shipped")
+        }
+    }
+
+    #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @ObservationIgnored private var walk = 0
+
+    /// No simulator here has the loop, so a test walks the stages as the loop would, to check
+    /// that the reader survives every one. `EH_FIXTURE_BISECT_WALK` is `all` (every stage,
+    /// then the loop "ends" at the last), `viewport` (it ends where the pages are left out and
+    /// comes back when they return) or `header` (it ends without the header and stays away).
+    private func fixtureWalk() {
+        walk += 1
+        let mine = walk
+        guard phase != "closed", let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_BISECT_WALK"] else { return }
+        let last = phase != "pages" || mode == "all" ? Self.stages.count - 1 : (mode == "viewport" ? 2 : 3)
+        Task { @MainActor in
+            while self.walk == mine, self.index < last, self.settled == nil {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard self.walk == mine else { return }
+                self.lastAdvance = 0
+                self.loopContinues()
+            }
+            guard mode != "header" else { return }
+            // The loop "comes back" once every part is restored.
+            while self.walk == mine, self.settled == nil {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard self.walk == mine, self.checking != nil else { continue }
+                self.lastAdvance = 0
+                self.loopContinues()
+            }
+        }
+    }
+    #endif
+}
+
+/// Applies a modifier, or not, for `EhReaderBisect`.
+struct EhBisectOptional<Wrapped: ViewModifier>: ViewModifier {
+    let installed: Bool
+    let modifier: Wrapped
+
+    func body(content: Content) -> some View {
+        if installed { content.modifier(modifier) } else { content }
     }
 }
 
@@ -627,10 +1108,11 @@ struct EhDiagnosticsProbe: UIViewRepresentable {
                                 + "h=\(traits.horizontalSizeClass.rawValue) v=\(traits.verticalSizeClass.rawValue)")
         }
 
-        /// Three hundred trait changes inside half a second is the storm that freezes the reader
-        /// on iPadOS 17: tell the experiment to switch the next suspect off.
+        /// Three hundred trait notifications inside half a second is the update loop that
+        /// freezes the reader on iPadOS 17: tell the bisection to leave the next part out. (The
+        /// hosting view's own passes are counted too; the bisection takes one step per window.)
         private func noteStorm() {
-            guard name == EhTraitStormExperiment.probeName else { return }
+            guard name == EhReaderBisect.probeName else { return }
             let now = CFAbsoluteTimeGetCurrent()
             if now - windowStart > 0.5 {
                 windowStart = now
@@ -640,12 +1122,27 @@ struct EhDiagnosticsProbe: UIViewRepresentable {
             guard windowChanges >= 300 else { return }
             windowChanges = 0
             windowStart = now
-            EhTraitStormExperiment.shared.stormContinues()
+            EhReaderBisect.shared.loopContinues()
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            // SwiftUI's own view around this one: the door its children's traits come through.
+            if name == EhReaderBisect.probeName, let superview { EhDiagnostics.logMethodMap(of: superview, upTo: UIView.self) }
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             EhDiagnostics.event(name + ".window", window == nil ? "left" : "entered")
+            guard name == EhReaderBisect.probeName else { return }
+            // The SwiftUI hosting view this probe sits in.
+            var host: UIView?
+            var node = superview
+            while let view = node, host == nil {
+                if String(describing: type(of: view)).contains("HostingView") { host = view }
+                node = view.superview
+            }
+            EhDiagnostics.watchLayoutRequests(of: window == nil ? nil : host, by: self)
         }
     }
 }

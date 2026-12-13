@@ -61,13 +61,23 @@ nonisolated struct ReaderLaunch: Identifiable {
     }
 }
 
+#if os(iOS)
+/// The cover's clear background. Temporary, with `EhReaderBisect`: one of its stages draws the
+/// cover opaque instead, with the same modifier so that the reader under it stays the same view.
+private struct ReaderCoverBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content.presentationBackground(EhReaderBisect.shared.has(.coverBackground) ? Color.clear : Color.black)
+    }
+}
+#endif
+
 extension View {
     /// One modal adapter for reader entry points. The app-shell overlay and
     /// macOS detail push use the same launch payload without changing routes.
     func ehReaderModal(_ launch: Binding<ReaderLaunch?>, onDismiss: (() -> Void)? = nil) -> some View {
         #if os(iOS)
         fullScreenCover(item: launch, onDismiss: onDismiss) { item in
-            ReaderCover(item: item)
+            item.reader().modifier(ReaderCoverBackground())
         }
         #else
         sheet(item: launch, onDismiss: onDismiss) { item in
@@ -76,15 +86,3 @@ extension View {
         #endif
     }
 }
-
-
-#if os(iOS)
-private struct ReaderCover: View {
-    let item: ReaderLaunch
-
-    var body: some View {
-        item.reader()
-            .presentationBackground(EhTraitStormExperiment.shared.opaqueCover ? AnyShapeStyle(Color.black) : AnyShapeStyle(Color.clear))
-    }
-}
-#endif

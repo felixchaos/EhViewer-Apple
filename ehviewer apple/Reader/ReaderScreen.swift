@@ -115,22 +115,21 @@ struct ImageReaderView: View {
             pageExports.file == nil && pageExports.share == nil
     }
 
-    var body: some View {
-        let _ = EhDiagnostics.count("ImageReaderView")
-        let experiment = EhTraitStormExperiment.shared
-        let _ = EhDiagnostics.event("reader.body", "stage \(experiment.index)")
-        let fullscreen = settings.readingFullscreen && !showsPanel && !experiment.showsStatusBar
-        let darkByEnvironment = experiment.darkByEnvironment
-        ZStack {
-            (isBlackTheme ? Color.black : Color(ReaderPalette.background))
-                .ignoresSafeArea()
+    /// The pages and what lies over them, with the reader's dialog layer.
+    @ViewBuilder private var surface: some View {
+        let parts = EhReaderBisect.shared
+        let stack = ZStack {
+            if parts.has(.background) {
+                (isBlackTheme ? Color.black : Color(ReaderPalette.background))
+                    .ignoresSafeArea()
+            }
 
             pagesLayer
                 .ignoresSafeArea()
 
-            ReaderInfoHeader(page: vm.currentPage, total: vm.totalPages)
+            if parts.has(.header) { ReaderInfoHeader(page: vm.currentPage, total: vm.totalPages) }
 
-            bottomControls
+            if parts.has(.bottomControls) { bottomControls }
 
             if showsPanel { backButton }
 
@@ -138,24 +137,36 @@ struct ImageReaderView: View {
 
             if showsGuide && vm.totalPages > 0 { guideOverlay }
         }
-        // GalleryMenuHelper's AlertDialog, 菜单.
-        .ehWindowOverlay(isPresented: showsMenu) {
-            ReaderMenuDialog(direction: direction, onApply: applyMenu, onDismiss: { showsMenu = false })
+        if parts.has(.dialogs) {
+            stack
+                // GalleryMenuHelper's AlertDialog, 菜单.
+                .ehWindowOverlay(isPresented: showsMenu) {
+                    ReaderMenuDialog(direction: direction, onApply: applyMenu, onDismiss: { showsMenu = false })
+                }
+                // GalleryActivity.showPageDialog: 第 N 页 over its four items.
+                .ehWindowOverlay(isPresented: pressedPage != nil) {
+                    if let page = pressedPage { pageMenu(page) }
+                }
+                // The reader is a window of its own (a full-screen cover): its dialogs and the
+                // menu's Spinner dropdowns take this layer.
+                .ehWindowOverlayHost(replacing: true)
+        } else {
+            stack
         }
-        // GalleryActivity.showPageDialog: 第 N 页 over its four items.
-        .ehWindowOverlay(isPresented: pressedPage != nil) {
-            if let page = pressedPage { pageMenu(page) }
-        }
-        // The reader is a window of its own (a full-screen cover): its dialogs and the menu's
-        // Spinner dropdowns take this layer.
-        .ehWindowOverlayHost(replacing: true)
-        .animation(.easeOut(duration: 0.15), value: showsPanel)
+    }
+
+    var body: some View {
+        let _ = EhDiagnostics.count("ImageReaderView")
+        let parts = EhReaderBisect.shared
+        let fullscreen = parts.has(.systemBars) && settings.readingFullscreen && !showsPanel
+        surface
+        .animation(parts.has(.panelAnimation) ? .easeOut(duration: 0.15) : nil, value: showsPanel)
         .statusBarHidden(fullscreen)
         .persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .toolbar(.hidden, for: .navigationBar)
-        .preferredColorScheme(darkByEnvironment || experiment.noDark ? nil : .dark)
+        .toolbar(parts.has(.systemBars) ? .hidden : .automatic, for: .navigationBar)
+        .preferredColorScheme(parts.has(.darkScheme) ? .dark : nil)
         .background {
-            if !experiment.noBridges {
+            if parts.has(.bridges) {
                 WorkspaceNativeWindowProbe { window in
                     readerWindow.window = window
                     updateSystemOwnership()
@@ -165,23 +176,38 @@ struct ImageReaderView: View {
             }
         }
         .background {
-            if !experiment.noBridges {
+            if parts.has(.bridges) {
                 KeyCommandCatcher(enabled: acceptsInput, restoration: keyboardRestoration, onKey: handleKey)
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
             }
         }
         .background {
-            if !experiment.noBridges {
-                EhDiagnosticsProbe(name: EhTraitStormExperiment.probeName).ignoresSafeArea().allowsHitTesting(false)
-            }
+            EhDiagnosticsProbe(name: EhReaderBisect.probeName).ignoresSafeArea().allowsHitTesting(false)
         }
+        .modifier(EhBisectOptional(installed: parts.has(.exports),
+                                   modifier: ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            fixtureFileCancellations += 1
+            #endif
+        })))
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        // The probes step aside while 菜单 is open so they never cover its rows.
+        .overlay(alignment: .trailing) { if !showsMenu { fixtureOverlay } }
+        #endif
+        .accessibilityAction(.escape, close)
+        .modifier(EhBisectOptional(installed: parts.has(.edgeBack),
+                                   modifier: ReaderInteractiveBack(enabled: !showsMenu && pressedPage == nil,
+                                                                   onDismiss: close)))
+        // After the two optional modifiers: leaving one of those out must not make the reader
+        // disappear and appear again.
         .onReceive(WorkspaceNativeWindowSource.updates) { _ in updateSystemOwnership() }
         .onChange(of: systemRequests) { _, requests in
             EhDiagnostics.event("reader.requests", "\(requests)")
             updateSystemOwnership()
         }
         .onChange(of: scenePhase) { _, phase in EhDiagnostics.event("reader.scenePhase", "\(phase)") }
+        .onChange(of: bisectPhase, initial: true) { _, phase in EhReaderBisect.shared.enter(phase: phase) }
         .onAppear(perform: setUp)
         .onDisappear(perform: tearDown)
         .task {
@@ -201,26 +227,20 @@ struct ImageReaderView: View {
             guard !Task.isCancelled else { return }
             showsPanel = false
         }
-        .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
-            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-            fixtureFileCancellations += 1
-            #endif
-        }))
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        // The probes step aside while 菜单 is open so they never cover its rows.
-        .overlay(alignment: .trailing) { if !showsMenu { fixtureOverlay } }
-        #endif
-        .accessibilityAction(.escape, close)
-        .modifier(ReaderInteractiveBack(enabled: !showsMenu && pressedPage == nil,
-                                        installsBridge: !experiment.noBridges, onDismiss: close))
-        .transformEnvironment(\.colorScheme) { if darkByEnvironment { $0 = .dark } }
     }
 
     // MARK: - Pages
 
+    /// What the reader is showing, for `EhReaderBisect`: its stages start over with each.
+    private var bisectPhase: String {
+        vm.totalPages > 0 ? "pages" : (failedToOpen ? "failed" : "loading")
+    }
+
     @ViewBuilder
     private var pagesLayer: some View {
+        let parts = EhReaderBisect.shared
         if vm.totalPages > 0 {
+            if parts.has(.viewport) {
             ZStack {
                 ReaderViewport(
                     controller: viewport,
@@ -240,6 +260,7 @@ struct ImageReaderView: View {
                     onFixedScaleChanged: { fixedScale = $0 })
                 pageLoadTasks
             }
+            }
         } else if failedToOpen {
             // Android shows the provider error in red, with no retry, or 空 for no pages (reader.md E.1).
             Text(openedEmpty ? "空" : "奇怪的错误")
@@ -248,7 +269,7 @@ struct ImageReaderView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { location in tapWithoutPages(location) }
-        } else {
+        } else if parts.has(.spinner) {
             ProgressView()
                 .controlSize(.large)
                 .tint(Color(ReaderPalette.ring))
@@ -582,6 +603,7 @@ struct ImageReaderView: View {
     }
 
     private func tearDown() {
+        EhReaderBisect.shared.enter(phase: "closed")
         pageExports.retire()
         isReaderVisible = false
         ReaderSystemFlagOwnership.idleTimer.remove(readerInstanceID)
@@ -787,12 +809,7 @@ private struct ReaderInfoHeader: View {
             HStack(alignment: .top) {
                 if settings.showBattery { battery }
                 Spacer(minLength: 0)
-                if settings.showClock {
-                    TimelineView(.everyMinute) { context in
-                        Text(verbatim: ReaderClockFormat.string(from: context.date))
-                            .accessibilityIdentifier("reader-hud-clock")
-                    }
-                }
+                if settings.showClock { ReaderClock() }
             }
             if settings.showProgress, total > 0 {
                 Text(verbatim: "\(page + 1)/\(total)")
@@ -816,11 +833,7 @@ private struct ReaderInfoHeader: View {
             let low = sample.percentage <= ReaderBatteryDrawable.warnLimit && !sample.charging
             HStack(spacing: 4) {
                 if sample.charging && sample.percentage < 100 {
-                    // mCharger: +2 every 200 ms, never in the warning colour.
-                    TimelineView(.periodic(from: .now, by: 0.2)) { context in
-                        let step = Int(context.date.timeIntervalSinceReferenceDate / 0.2) % 51
-                        ReaderBatteryDrawable(level: step * 2, warns: false)
-                    }
+                    ReaderChargingBattery()
                 } else {
                     ReaderBatteryDrawable(level: sample.percentage,
                                           warns: sample.percentage <= ReaderBatteryDrawable.warnLimit)
@@ -859,6 +872,41 @@ private struct ReaderBatteryDrawable: View {
         }
         .frame(width: (height / 0.618).rounded(.down), height: height)
         .accessibilityHidden(true)
+    }
+}
+
+/// TextClock: the time, redrawn when the minute changes (ACTION_TIME_TICK), by a task that
+/// sleeps to the next minute.
+private struct ReaderClock: View {
+    @State private var now = Date()
+
+    var body: some View {
+        Text(verbatim: ReaderClockFormat.string(from: now))
+            .accessibilityIdentifier("reader-hud-clock")
+            .task {
+                while !Task.isCancelled {
+                    now = Date()
+                    // Minutes turn on multiples of 60 s since the reference date in every time zone.
+                    let untilNextMinute = 60 - now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60)
+                    try? await Task.sleep(for: .seconds(untilNextMinute + 0.05))
+                }
+            }
+    }
+}
+
+/// BatteryView's mCharger: while charging below 100 % the drawable fills in a loop, +2 every
+/// 200 ms, never in the warning colour.
+private struct ReaderChargingBattery: View {
+    @State private var step = 0
+
+    var body: some View {
+        ReaderBatteryDrawable(level: step * 2, warns: false)
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    step = (step + 1) % 51
+                }
+            }
     }
 }
 
