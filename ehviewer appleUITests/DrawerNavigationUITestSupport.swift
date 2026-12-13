@@ -206,14 +206,22 @@ extension XCUIApplication {
         back.tap()
     }
 
-    /// Scrolls the frontmost list until `element` is hittable. A long Settings page creates its
-    /// rows lazily, so a row below the fold may not exist until it has been scrolled near.
+    /// Scrolls the frontmost list until `element` is hittable and on screen as a whole. A long
+    /// Settings page creates its rows lazily, so a row below the fold may not exist until it has
+    /// been scrolled near.
     @MainActor func scrollUntilHittable(_ element: XCUIElement, maxSwipes: Int = 10,
                                         file: StaticString = #filePath, line: UInt = #line) {
         // Let a page that is still being pushed settle before scrolling it.
         _ = element.waitForExistence(timeout: 3)
-        for _ in 0..<maxSwipes where !element.isHittable { swipeUp(velocity: .slow) }
-        XCTAssertTrue(element.isHittable, debugDescription, file: file, line: line)
+        // isHittable holds as soon as a sliver of a row shows at the screen's bottom edge, but
+        // callers tap the row's centre or its switch, which is then still below the screen.
+        func reachable() -> Bool {
+            guard element.isHittable else { return false }
+            let row = element.frame, screen = frame
+            return row.height > screen.height || (row.minY >= screen.minY - 1 && row.maxY <= screen.maxY + 1)
+        }
+        for _ in 0..<maxSwipes where !reachable() { swipeUp(velocity: .slow) }
+        XCTAssertTrue(reachable(), debugDescription, file: file, line: line)
     }
 
     /// Pops pushed scenes (drawer visits such as Favorites, History and Downloads, tag
