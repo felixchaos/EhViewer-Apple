@@ -6,24 +6,52 @@ import SwiftUI
 /// The shell draws no header rows of its own (docs/ios-shell-architecture.md, rule 4).
 /// Each page puts `EhSceneNavigationButton` at the leading edge of its one header,
 /// like Android's `DrawerArrowDrawable` in the SearchBar or Toolbar.
-struct EhSceneChrome {
+///
+/// It stays the same for the layer's lifetime: whether the layer is pushed never changes, and the
+/// actions are one long-lived object compared by identity. What does change, whether Back has
+/// something to do, is `ehSceneCanGoBack`, read only by the header's buttons.
+struct EhSceneChrome: Equatable {
     /// The layer sits above another layer, so its header shows a back arrow.
     var isPushed: Bool
-    /// Back has something to do now: pop the layer, or a page-local back such as leaving
-    /// batch selection. The shell decides this; pages never disable Back themselves.
-    var canGoBack: Bool
-    var goBack: () -> Void
-    var openDrawer: () -> Void
+    let actions: any EhSceneChromeActions
+
+    func goBack() { actions.goBack() }
+    func openDrawer() { actions.openDrawer() }
+
+    static func == (lhs: EhSceneChrome, rhs: EhSceneChrome) -> Bool {
+        lhs.isPushed == rhs.isPushed && lhs.actions === rhs.actions
+    }
 }
+
+/// Back and the drawer of the scene a page is in: the layer's `WorkspaceSceneActions` in the
+/// shell, the activity's own Back in a Toolbar activity.
+@MainActor
+protocol EhSceneChromeActions: AnyObject {
+    func goBack()
+    func openDrawer()
+}
+
+extension WorkspaceSceneActions: EhSceneChromeActions {}
 
 private struct EhSceneChromeKey: EnvironmentKey {
     static let defaultValue: EhSceneChrome? = nil
+}
+
+private struct EhSceneCanGoBackKey: EnvironmentKey {
+    static let defaultValue = true
 }
 
 extension EnvironmentValues {
     var ehSceneChrome: EhSceneChrome? {
         get { self[EhSceneChromeKey.self] }
         set { self[EhSceneChromeKey.self] = newValue }
+    }
+
+    /// Back has something to do now: pop the layer, or a page-local back such as leaving
+    /// batch selection. The shell decides this; pages never disable Back themselves.
+    var ehSceneCanGoBack: Bool {
+        get { self[EhSceneCanGoBackKey.self] }
+        set { self[EhSceneCanGoBackKey.self] = newValue }
     }
 }
 
@@ -38,6 +66,7 @@ extension EnvironmentValues {
 /// back. Only a Toolbar scene at the root, with nothing to go back to, shows the drawer button.
 struct EhSceneNavigationButton: View {
     @Environment(\.ehSceneChrome) private var chrome
+    @Environment(\.ehSceneCanGoBack) private var canGoBack
     @Environment(\.ehWindowMetrics) private var windowMetrics
     /// Pages disable only the drawer (e.g. during batch selection); Back stays with the shell.
     var drawerDisabled = false
@@ -48,7 +77,7 @@ struct EhSceneNavigationButton: View {
             HStack(spacing: 0) {
                 if chrome.isPushed {
                     iconButton("arrow.left", label: "返回", id: "scene-back", action: chrome.goBack)
-                        .disabled(!chrome.canGoBack)
+                        .disabled(!canGoBack)
                 }
                 if !(toolbar && chrome.isPushed) {
                     iconButton("line.3.horizontal", label: "打开导航菜单", id: "scene-drawer", action: chrome.openDrawer)

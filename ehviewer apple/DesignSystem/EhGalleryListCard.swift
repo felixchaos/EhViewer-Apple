@@ -60,7 +60,7 @@ struct EhGalleryListCard: View {
     }()
 
     var body: some View {
-        let _ = EhDiagnostics.count("EhGalleryListCard")
+        let _ = EhBodyCounter.count("EhGalleryListCard")
         HStack(alignment: .top, spacing: 0) {
             // FixedThumb: centerCrop while the cover's aspect is within 0.333...1.333.
             thumb

@@ -66,6 +66,10 @@ struct GalleryListView: View {
     @State private var listAnchor: Int64?
     #endif
     @State private var needsSiteRefresh = false
+    /// What the rows ask of this list (`GalleryRowActions`): the rows of the card list, the
+    /// waterfall and the grid, and the plainer rows of the sidebar list.
+    @State private var rowActions = GalleryRowActions()
+    @State private var sidebarRowActions = GalleryRowActions()
     private var workspaceRoute: TagWorkspaceRoute?
     private var selectedOrigin: ((WorkspaceGalleryDestination) -> Void)?
     @State private var viewModel = GalleryListViewModel()
@@ -309,7 +313,8 @@ struct GalleryListView: View {
 
 
     var body: some View {
-        let _ = EhDiagnostics.count("GalleryListView")
+        let _ = EhBodyCounter.count("GalleryListView")
+        let _ = updateRowActions()
         Group {
             if embeddedFavorites {
                 favoritesListContent
@@ -647,6 +652,43 @@ struct GalleryListView: View {
         selectedGridDestination = destination
     }
 
+    /// Hands the rows this pass's handlers (see `GalleryRowActions`).
+    private func updateRowActions() {
+        let open: (GalleryInfo) -> Void = { showGallery(galleryDestination($0)) }
+        rowActions.read = onRequestDirectRead
+        rowActions.download = requestDownload
+        rowActions.favorite = toggleFavorite
+        rowActions.searchTag = searchTag
+        rowActions.openDetail = open
+        #if os(iOS)
+        rowActions.thumbTap = { thumbTapped($0, thumb: $1, card: $2) }
+        #endif
+        // The sidebar (embedded or split view) selects the tapped card; elsewhere a tap checks
+        // the card in a selection or opens its detail.
+        let showsSidebar = !embeddedFavorites && (isEmbedded || (!isPushed && isRegularWidth))
+        rowActions.tap = showsSidebar ? { selectionBinding.wrappedValue = $0 } : { rowTapped($0) }
+        sidebarRowActions.download = requestDownload
+        sidebarRowActions.favorite = toggleFavorite
+        sidebarRowActions.searchTag = searchTag
+    }
+
+    private func rowTapped(_ gallery: GalleryInfo) {
+        let isBatchSelecting = selectionBindings?.isSelecting.wrappedValue == true
+        #if os(iOS)
+        tapCard(gallery, isBatchSelecting: isBatchSelecting)
+        #else
+        if isBatchSelecting, let selection = selectionBindings?.selected {
+            if selection.wrappedValue.contains(gallery.gid) {
+                selection.wrappedValue.remove(gallery.gid)
+            } else {
+                selection.wrappedValue.insert(gallery.gid)
+            }
+        } else {
+            showGallery(galleryDestination(gallery))
+        }
+        #endif
+    }
+
     private func openSearchLink(_ link: GallerySearchLink) {
         #if os(iOS)
         if let sceneNavigation {
@@ -701,12 +743,8 @@ struct GalleryListView: View {
                         let selected = isBatchSelecting
                             && selectionBindings?.selected.wrappedValue.contains(gallery.gid) == true
                         GalleryRow(gallery: gallery, showJpnTitle: showJpn, showsContextMenu: !isBatchSelecting,
-                                   isActivated: selected,
-                                   onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
-                                   onRequestFavorite: toggleFavorite, onTagTap: searchTag,
-                                   onOpen: { showGallery(galleryDestination($0)) },
-                                   onThumbTap: isBatchSelecting ? nil : { thumbTapped($0, thumb: $1, card: $2) })
-                        .onTap { tapCard(gallery, isBatchSelecting: isBatchSelecting) }
+                                   isActivated: selected, actions: rowActions,
+                                   opensThumbPopup: !isBatchSelecting, handlesTap: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("gallery-list-card-\(gallery.gid)")
@@ -849,7 +887,6 @@ struct GalleryListView: View {
                     // Two value-based links in one native row can both push.
                     // Route explicitly from this card's own hit region instead.
                     makeGridCard(gallery)
-                        .onTap { showGallery(galleryDestination(gallery)) }
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
@@ -859,19 +896,7 @@ struct GalleryListView: View {
                     let selected = isBatchSelecting
                         && selectionBindings?.selected.wrappedValue.contains(gallery.gid) == true
                     GalleryRow(gallery: gallery, showJpnTitle: showJpn, showsContextMenu: !isBatchSelecting,
-                               isActivated: selected,
-                               onRequestRead: onRequestDirectRead,
-                               onRequestDownload: requestDownload,
-                               onRequestFavorite: toggleFavorite,
-                               onTagTap: searchTag,
-                               onOpen: { showGallery(galleryDestination($0)) })
-                    .onTap {
-                        if isBatchSelecting, let sel = selectionBindings?.selected {
-                            if selected { sel.wrappedValue.remove(gallery.gid) } else { sel.wrappedValue.insert(gallery.gid) }
-                        } else {
-                            showGallery(galleryDestination(gallery))
-                        }
-                    }
+                               isActivated: selected, actions: rowActions, handlesTap: true)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .ehPlainListRow()
@@ -921,11 +946,8 @@ struct GalleryListView: View {
                 GalleryWaterfallView(galleries: viewModel.galleries, thumbnailSize: thumbnailSize) { gallery, size in
                     // Not a Button: it would open the detail after the long press too.
                     GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
-                               presentation: .grid, onRequestRead: onRequestDirectRead,
-                               onRequestDownload: requestDownload, onRequestFavorite: toggleFavorite,
-                               onTagTap: searchTag, onOpen: { showGallery(galleryDestination($0)) },
-                               waterfallCoverSize: size)
-                    .onTap { showGallery(galleryDestination(gallery)) }
+                               presentation: .grid, actions: rowActions,
+                               waterfallCoverSize: size, handlesTap: true)
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
@@ -992,10 +1014,7 @@ struct GalleryListView: View {
 
     private func makeGridCard(_ gallery: GalleryInfo) -> GalleryRow {
         GalleryRow(gallery: gallery, showJpnTitle: AppSettings.shared.showJpnTitle,
-                   presentation: .grid,
-                   onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
-                   onRequestFavorite: toggleFavorite, onTagTap: searchTag,
-                   onOpen: { showGallery(galleryDestination($0)) })
+                   presentation: .grid, actions: rowActions, handlesTap: true)
     }
 
     // 嵌入模式内容（无导航包装器，用于三栏布局的 content 列）
@@ -1038,7 +1057,6 @@ struct GalleryListView: View {
                         if presentation == .grid {
                             galleryGridRows { gallery in
                                 makeGridCard(gallery)
-                                    .onTap { selectionBinding.wrappedValue = gallery }
                                     .accessibilityElement(children: .combine)
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityAddTraits(selectionBinding.wrappedValue?.gid == gallery.gid ? .isSelected : [])
@@ -1046,10 +1064,7 @@ struct GalleryListView: View {
                         } else {
                             ForEach(viewModel.galleries, id: \.gid) { gallery in
                                 GalleryRow(gallery: gallery, showJpnTitle: showJpn,
-                                           presentation: presentation,
-                                           onRequestDownload: requestDownload,
-                                           onRequestFavorite: toggleFavorite,
-                                           onTagTap: searchTag)
+                                           presentation: presentation, actions: sidebarRowActions)
                                     .tag(gallery)
                             }
                         }
@@ -2029,6 +2044,34 @@ struct SimpleRatingView: View {
 // MARK: - Gallery Row (对齐 Android item_gallery_list.xml 布局)
 // Perf P0-3: showJpnTitle 从外部传入，禁止在 body 中读 AppSettings.shared
 
+/// What a gallery row asks of its list: read, download, favourite, search a tag, open the detail,
+/// the thumbnail's tag popup, the row's tap.
+///
+/// One object per list, kept for the list's lifetime, and the list hands it its current handlers
+/// on each of its body passes. A row's inputs are then plain data and this one reference, so a
+/// list pass that changes nothing about a row does not run the row's body again, and a row whose
+/// body did not run still calls the list's latest handlers.
+@MainActor
+final class GalleryRowActions {
+    /// For rows that ask nothing of a list.
+    static let none = GalleryRowActions()
+
+    /// 由父视图处理：收藏可能需要弹收藏夹选择器，下载需要移动网络确认，
+    /// 这些都不是一行自己能决定的。
+    var read: ((GalleryInfo) -> Void)?
+    var download: (GalleryInfo) -> Void = { _ in }
+    var favorite: (GalleryInfo) -> Void = { _ in }
+    /// 点标签直接按这个标签搜
+    var searchTag: ((String) -> Void)?
+    /// The dialog's thumb opens the detail, as a tap on the row does.
+    var openDetail: ((GalleryInfo) -> Void)?
+    /// The list card's thumbnail tap (GalleryListScene.onThumbItemClick), with the thumbnail's
+    /// and the card's global frames.
+    var thumbTap: (GalleryInfo, CGRect, CGRect) -> Void = { _, _, _ in }
+    /// The row's tap, for rows that take one (`GalleryRow.handlesTap`).
+    var tap: (GalleryInfo) -> Void = { _ in }
+}
+
 struct GalleryRow: View {
     let gallery: GalleryInfo
     let showJpnTitle: Bool
@@ -2036,34 +2079,20 @@ struct GalleryRow: View {
     var presentation: EhSettings.ListMode = .list
     /// Checked in a selection (`contentColorReactive` activated).
     var isActivated = false
-    /// 由父视图处理：收藏可能需要弹收藏夹选择器，下载需要移动网络确认，
-    /// 这些都不是一行自己能决定的。
-    var onRequestRead: ((GalleryInfo) -> Void)? = nil
-    var onRequestDownload: (GalleryInfo) -> Void = { _ in }
-    var onRequestFavorite: (GalleryInfo) -> Void = { _ in }
-    /// 点标签直接按这个标签搜
-    var onTagTap: ((String) -> Void)? = nil
-    /// The dialog's thumb opens the detail, as a tap on the row does.
-    var onOpen: ((GalleryInfo) -> Void)? = nil
-    /// The list card's thumbnail tap (GalleryListScene.onThumbItemClick), with the thumbnail's
-    /// and the card's global frames.
-    var onThumbTap: ((GalleryInfo, CGRect, CGRect) -> Void)? = nil
+    var actions: GalleryRowActions = .none
+    /// The list card's thumbnail opens the tag popup (`GalleryRowActions.thumbTap`).
+    var opensThumbPopup = false
     var waterfallCoverSize: CGSize? = nil
-    /// The row's tap. It is attached here, under the long press: up to iOS 17 a long press on a
-    /// descendant keeps an ancestor's tap from firing, so a tap added around the row was dead.
-    var onTap: (() -> Void)? = nil
+    /// The row takes its tap (`GalleryRowActions.tap`). It is attached here, under the long press:
+    /// up to iOS 17 a long press on a descendant keeps an ancestor's tap from firing, so a tap
+    /// added around the row was dead.
+    var handlesTap = false
     @State private var showsItemDialog = false
-
-    func onTap(_ action: @escaping () -> Void) -> GalleryRow {
-        var row = self
-        row.onTap = action
-        return row
-    }
 
     @ViewBuilder
     private var tappableContent: some View {
-        if let onTap {
-            rowContent.contentShape(Rectangle()).onTapGesture(perform: onTap)
+        if handlesTap {
+            rowContent.contentShape(Rectangle()).onTapGesture { actions.tap(gallery) }
         } else {
             rowContent
         }
@@ -2071,7 +2100,7 @@ struct GalleryRow: View {
 
     @ViewBuilder
     var body: some View {
-        let _ = EhDiagnostics.count("GalleryRow")
+        let _ = EhBodyCounter.count("GalleryRow")
         if showsContextMenu {
             tappableContent
                 .onLongPressGesture(minimumDuration: 0.5) {
@@ -2101,7 +2130,7 @@ struct GalleryRow: View {
                               isFavourited: GalleryStatusCache.shared.isFavorited(gallery),
                               isActivated: isActivated,
                               showsRating: settings.showGalleryRating,
-                              onThumbTap: onThumbTap.map { tap in { tap(gallery, $0, $1) } })
+                              onThumbTap: opensThumbPopup ? { [actions, gallery] in actions.thumbTap(gallery, $0, $1) } : nil)
         }
     }
 
@@ -2153,8 +2182,11 @@ struct GalleryRow: View {
 
     private var itemDialog: some View {
         GalleryItemDialog(gallery: gallery, showJpnTitle: showJpnTitle,
-                          onRead: onRequestRead, onDownload: onRequestDownload,
-                          onFavorite: onRequestFavorite, onTag: onTagTap, onOpen: onOpen,
+                          onRead: actions.read == nil ? nil : { [actions] in actions.read?($0) },
+                          onDownload: { [actions] in actions.download($0) },
+                          onFavorite: { [actions] in actions.favorite($0) },
+                          onTag: actions.searchTag == nil ? nil : { [actions] in actions.searchTag?($0) },
+                          onOpen: actions.openDetail == nil ? nil : { [actions] in actions.openDetail?($0) },
                           onClose: { showsItemDialog = false })
     }
 }

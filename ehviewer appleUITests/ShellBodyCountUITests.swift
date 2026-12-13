@@ -1,0 +1,111 @@
+import XCTest
+
+/// What the shell re-evaluates on a navigation step, read from the app's own body counters
+/// (`EhFixtureBodyCountProbe`). Nothing about a list row changes when a scene or the drawer
+/// covers the list, so neither a push and pop nor opening and closing the drawer may run a
+/// covered row's body again. The device log once showed every visible row's body running
+/// eight times for one tap-back-tap.
+final class ShellBodyCountUITests: XCTestCase {
+    private struct Counts: CustomStringConvertible {
+        let values: [String: Int]
+        var description: String { values.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ") }
+        subscript(_ name: String) -> Int { values[name, default: 0] }
+    }
+
+    @MainActor private func launch() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_BODY_COUNTS"] = "1"
+        app.launchArguments += ["-list_mode", "0"]
+        app.launch()
+        return app
+    }
+
+    @MainActor private func readCounts(_ app: XCUIApplication) -> Counts {
+        let probe = app.descendants(matching: .any)["fixture-body-counts"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), app.debugDescription)
+        var values: [String: Int] = [:]
+        for pair in ((probe.value as? String) ?? "").split(separator: " ") {
+            let parts = pair.split(separator: "=")
+            guard parts.count == 2 else { continue }
+            let number = parts[1].prefix { $0.isNumber }
+            values[String(parts[0])] = Int(number) ?? 0
+        }
+        return Counts(values: values)
+    }
+
+    /// The counts once they have stood still for a second: the launch, a slide or a fade has ended.
+    @MainActor private func settledCounts(_ app: XCUIApplication, file: StaticString = #filePath,
+                                          line: UInt = #line) -> Counts {
+        var last = readCounts(app)
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "counters stand still")], timeout: 1)
+            let next = readCounts(app)
+            if next.values == last.values { return next }
+            last = next
+        }
+        XCTFail("The body counters never stood still: \(last)", file: file, line: line)
+        return last
+    }
+
+    @MainActor private func assertCoveredListUntouched(from before: Counts, to after: Counts, step: String,
+                                                       file: StaticString = #filePath, line: UInt = #line) {
+        let summary = "\(step): before \(before), after \(after)"
+        record(summary)
+        XCTAssertEqual(after["GalleryRow"] - before["GalleryRow"], 0, summary, file: file, line: line)
+        XCTAssertEqual(after["EhGalleryListCard"] - before["EhGalleryListCard"], 0, summary, file: file, line: line)
+        // Opening and closing are two steps; the list may see each of them once (the layer's
+        // active flag), never again for the slide or the shell's own passes.
+        XCTAssertLessThanOrEqual(after["GalleryListView"] - before["GalleryListView"], 4, summary, file: file, line: line)
+    }
+
+    /// Keeps the numbers in the result bundle, where a passing run can be read too.
+    @MainActor private func record(_ summary: String) {
+        let attachment = XCTAttachment(string: summary)
+        attachment.name = "Body counts"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor func testPushAndPopLeaveTheCoveredListRowsAlone() {
+        let app = launch()
+        let row = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let before = settledCounts(app)
+
+        app.tapToPushScene(row)
+        let back = app.topScene.buttons["gallery-detail-back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
+        let pushed = settledCounts(app)
+        record("push: before \(before), after \(pushed)")
+        back.tap()
+        app.waitForSceneToSettle()
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 6), app.debugDescription)
+        let after = settledCounts(app)
+
+        assertCoveredListUntouched(from: before, to: after, step: "push and pop")
+        XCTAssertLessThanOrEqual(pushed["GalleryListView"] - before["GalleryListView"], 2,
+                                 "push: before \(before), after \(pushed)")
+    }
+
+    @MainActor func testDrawerLeavesTheListRowsAlone() {
+        let app = launch()
+        let row = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let before = settledCounts(app)
+
+        let drawerButton = app.sceneDrawerButton
+        XCTAssertTrue(drawerButton.waitForExistence(timeout: 6), app.debugDescription)
+        drawerButton.tap()
+        let scrim = app.buttons["android-navigation-scrim"].firstMatch
+        XCTAssertTrue(scrim.waitForExistence(timeout: 6), app.debugDescription)
+        _ = settledCounts(app)
+        scrim.tap()
+        XCTAssertTrue(scrim.waitForNonExistence(timeout: 6), app.debugDescription)
+        let after = settledCounts(app)
+
+        assertCoveredListUntouched(from: before, to: after, step: "drawer open and close")
+    }
+}
