@@ -116,6 +116,7 @@ private struct EhWindowOverlayHost: ViewModifier {
                     }
                     .environment(\.ehDialogs, inherited)
                 }
+                .modifier(EhWindowOverlayConsumed())
         } else {
             content
                 .accessibilityHidden(isShowing || presenter.current != nil)
@@ -131,8 +132,21 @@ private struct EhWindowOverlayHost: ViewModifier {
                     }
                     .environment(\.ehDialogs, presenter)
                 }
+                .modifier(EhWindowOverlayConsumed())
                 .environment(\.ehDialogs, presenter)
         }
+    }
+}
+
+/// A layer draws the surfaces handed to it and keeps them: `overlayPreferenceValue` reads the
+/// preferences without stopping them, so a layer nested in another one in the same window (the
+/// reader read directly from a list lies in the shell's layer) would otherwise have its
+/// surfaces drawn a second time by the enclosing layer: two 菜单 dialogs, twice the dim.
+private struct EhWindowOverlayConsumed: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .transformPreference(EhWindowOverlayKey.self) { $0 = [] }
+            .transformPreference(EhWindowOverlayShownKey.self) { $0 = false }
     }
 }
 
