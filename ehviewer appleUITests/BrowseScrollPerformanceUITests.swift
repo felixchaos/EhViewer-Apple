@@ -26,7 +26,10 @@ final class BrowseScrollPerformanceUITests: XCTestCase {
         let initialY = first.frame.midY
         let options = XCTMeasureOptions()
         options.iterationCount = 5
-        options.invocationOptions = [.manuallyStart]
+        // Both ends are manual: the block restores the list before the swipe and checks it
+        // after, and only the swipe (with its deceleration) is measured. `.manuallyStart`
+        // alone still stops at the end of the block, where `stopMeasuring()` is refused.
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
             // Restoration and correctness assertions are outside the timed interval.
             for _ in 0..<3 where !first.isHittable || abs(first.frame.midY - initialY) > 2 {
