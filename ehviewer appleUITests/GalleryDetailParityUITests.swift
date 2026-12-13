@@ -154,6 +154,32 @@ final class GalleryDetailParityUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["gallery-comment-dialog"].exists)
     }
 
+    /// EhUrlOpener.parseUrl: a gallery list link (GalleryListUrlParser) opens a GalleryListScene
+    /// with its ListUrlBuilder in the app, here the /tag/ list, instead of the browser.
+    @MainActor func testCommentListLinkOpensTheGalleryListInTheApp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(["EH_FIXTURE_COMMENTS": "refresh"])
+        openDetailComments(app).tap()
+        let load = app.buttons["gallery-comments-load-all"].firstMatch
+        XCTAssertTrue(load.waitForExistence(timeout: 6))
+        load.tap()
+        let row = app.buttons["gallery-comment-row-606"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6), app.debugDescription)
+        app.scrollUntilHittable(row)
+        XCTAssertTrue(row.label.contains("Fixture list link"), row.label)
+        // The body line is the row's last: 8pt padding under a 14pt line.
+        row.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 40, dy: row.frame.height - 17)).tap()
+        let result = app.topScene.staticTexts["Drawer tag first page"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(app.topScene.buttons["search-bar-title"].firstMatch.label, "artist:drawer fixture")
+        XCTAssertFalse(app.descendants(matching: .any)["gallery-comment-dialog"].exists)
+        // Back returns to the comments.
+        app.sceneBackButton.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6), app.debugDescription)
+    }
+
     /// GetEditCommentListener and RefreshCommentListener failures: 修改评论失败 with the reason;
     /// a failed 点击加载更多评论 turns back into that row without a message.
     @MainActor func testCommentFailuresFollowAndroid() {

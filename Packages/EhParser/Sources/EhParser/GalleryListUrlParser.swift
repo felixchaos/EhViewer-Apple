@@ -1,74 +1,50 @@
 import Foundation
+import EhModels
 
 // MARK: - 画廊列表 URL 解析器 (对应 Android GalleryListUrlParser.java)
 
+/// A gallery list URL of the three site hosts as the ListUrlBuilder Android opens a
+/// GalleryListScene with (EhUrlOpener.parseUrl): `/` with its query (ListUrlBuilder.setQuery),
+/// `/uploader/<name>` (MODE_UPLOADER), `/tag/<tag>` (MODE_TAG) and `/<category>` with its query.
+/// Any other host or path is not a list (nil), so gallery and image page links fall through.
 public enum GalleryListUrlParser {
+    private static let validHosts: Set<String> = ["exhentai.org", "e-hentai.org", "lofi.e-hentai.org"]
+    private static let pathUploader = "/uploader/"
+    private static let pathTag = "/tag/"
 
-    /// 从画廊列表 URL 推断搜索模式、关键词等
-    public struct Result: Sendable {
-        public var mode: Int  // ListUrlBuilder.MODE_*
-        public var category: Int
-        public var keyword: String?
+    public static func parse(_ urlString: String) -> ListUrlBuilder? {
+        guard let url = URLComponents(string: urlString), let scheme = url.scheme, !scheme.isEmpty,
+              let host = url.host, validHosts.contains(host) else { return nil }
+        let path = url.percentEncodedPath
+        let query = url.percentEncodedQuery ?? ""
+        if path == "/" || path.isEmpty {
+            var builder = ListUrlBuilder()
+            builder.setQuery(query)
+            return builder
+        } else if path.hasPrefix(pathUploader) {
+            return keywordBuilder(path, prefix: pathUploader, mode: .uploader)
+        } else if path.hasPrefix(pathTag) {
+            return keywordBuilder(path, prefix: pathTag, mode: .tag)
+        } else if path.hasPrefix("/") {
+            // Integer.parseInt(path.substring(1)): the whole rest must be a number.
+            guard let category = Int(path.dropFirst()) else { return nil }
+            var builder = ListUrlBuilder()
+            builder.setQuery(query)
+            builder.category = category
+            return builder
+        }
+        return nil
     }
 
-    /// 上传者模式正则: /uploader/{name}
-    private static let uploaderPattern = try! NSRegularExpression(
-        pattern: #"/uploader/(.+?)(?:\?|$)"#
-    )
-
-    /// 标签模式正则: /tag/{tag}
-    private static let tagPattern = try! NSRegularExpression(
-        pattern: #"/tag/(.+?)(?:\?|$)"#
-    )
-
-    /// 解析 URL 以推断搜索相关参数
-    public static func parse(_ url: String) -> Result? {
-        guard let comp = URLComponents(string: url) else { return nil }
-
-        let path = comp.path
-
-        // Uploader 模式
-        let nsPath = path as NSString
-        let pathRange = NSRange(location: 0, length: nsPath.length)
-        if let match = uploaderPattern.firstMatch(in: path, range: pathRange),
-           let nameRange = Range(match.range(at: 1), in: path) {
-            let uploader = String(path[nameRange]).removingPercentEncoding ?? String(path[nameRange])
-            return Result(mode: 1, category: 0, keyword: uploader) // MODE_UPLOADER
-        }
-
-        // Tag 模式
-        if let match = tagPattern.firstMatch(in: path, range: pathRange),
-           let tagRange = Range(match.range(at: 1), in: path) {
-            let tag = String(path[tagRange]).removingPercentEncoding ?? String(path[tagRange])
-            return Result(mode: 2, category: 0, keyword: tag) // MODE_TAG
-        }
-
-        // Popular 模式
-        if path.contains("popular") {
-            return Result(mode: 3, category: 0, keyword: nil) // MODE_WHATS_HOT
-        }
-
-        // Watched 模式
-        if path.contains("watched") {
-            return Result(mode: 5, category: 0, keyword: nil) // MODE_SUBSCRIPTION
-        }
-
-        // TopList 模式
-        if path.contains("toplist") {
-            return Result(mode: 7, category: 0, keyword: nil) // MODE_TOP_LIST
-        }
-
-        // Favorites 模式
-        if path.contains("favorites") {
-            return nil // 收藏有独立的 FavListUrlBuilder
-        }
-
-        // 普通搜索模式
-        let queryItems = comp.queryItems ?? []
-        let keyword = queryItems.first(where: { $0.name == "f_search" })?.value
-        let catValue = queryItems.first(where: { $0.name == "f_cats" })?.value
-        let category = catValue.flatMap { Int($0) } ?? 0
-
-        return Result(mode: 0, category: category, keyword: keyword) // MODE_NORMAL
+    /// parseUploader / parseTag: the segment after the prefix up to the next `/`,
+    /// URL-decoded (`+` is a space); an empty one is no list.
+    private static func keywordBuilder(_ path: String, prefix: String, mode: ListUrlBuilder.Mode) -> ListUrlBuilder? {
+        let rest = path.dropFirst(prefix.count)
+        let segment = rest.firstIndex(of: "/").map { String(rest[..<$0]) } ?? String(rest)
+        guard let keyword = ListUrlBuilder.formDecoded(segment), !keyword.isEmpty else { return nil }
+        var builder = ListUrlBuilder()
+        builder.mode = mode
+        builder.keyword = keyword
+        return builder
     }
 }

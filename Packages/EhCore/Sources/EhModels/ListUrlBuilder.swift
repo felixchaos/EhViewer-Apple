@@ -149,7 +149,8 @@ public struct ListUrlBuilder: Sendable, Codable {
             case "f_asianporn": if value == "1" { category |= 0x80 }
             case "f_misc": if value == "1" { category |= 0x1 }
             case "f_search":
-                keyword = value.removingPercentEncoding ?? value
+                // URLDecoder.decode; a malformed value is ignored.
+                if let decoded = Self.formDecoded(value) { keyword = decoded }
             case "advsearch":
                 if value == "1" { enableAdvanceSearch = true }
             case "f_sname": if value == "on" { advanceSearch |= 0x1 }
@@ -194,6 +195,12 @@ public struct ListUrlBuilder: Sendable, Codable {
         } else {
             self.advanceSearch = -1
         }
+    }
+
+    /// java.net.URLDecoder.decode(value, "utf-8"): `+` is a space, `%XX` a UTF-8 byte;
+    /// nil where Java throws (a malformed escape).
+    public static func formDecoded(_ value: String) -> String? {
+        value.replacingOccurrences(of: "+", with: " ").removingPercentEncoding
     }
 
     // MARK: - 关键词清洗

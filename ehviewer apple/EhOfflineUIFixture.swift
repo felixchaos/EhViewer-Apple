@@ -1403,7 +1403,10 @@ enum EhOfflineUIFixture {
         GalleryComment(id: 604, user: "Fixture link author",
                        comment: #"<a href="https://e-hentai.org/g/900010019002/112233aabb/">Fixture gallery link</a>"#),
         GalleryComment(id: 605, user: "Fixture page link author",
-                       comment: #"<a href="https://e-hentai.org/s/0a1b2c3d4e/900010019002-3">Fixture page link</a><br>Fixture &amp; more"#)
+                       comment: #"<a href="https://e-hentai.org/s/0a1b2c3d4e/900010019002-3">Fixture page link</a><br>Fixture &amp; more"#),
+        // A gallery list link: /tag/ opens the list of "Drawer tag first page".
+        GalleryComment(id: 606, user: "Fixture list link author",
+                       comment: #"<a href="https://e-hentai.org/tag/artist:drawer+fixture">Fixture list link</a>"#)
     ])
 
     static func seedReaderFiles() async -> Bool {

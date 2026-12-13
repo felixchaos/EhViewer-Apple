@@ -12,6 +12,7 @@ import EhModels
 import EhAPI
 import EhSettings
 import EhDatabase
+import EhParser
 
 struct GalleryCommentsView: View {
     let gid: Int64
@@ -207,11 +208,19 @@ struct GalleryCommentsView: View {
         .accessibilityIdentifier("gallery-comment-row-\(comment.id)")
     }
 
-    /// UrlOpener.openUrl(url, true) through EhUrlOpener.parseUrl: a gallery link opens its detail
-    /// in the app, an image page link the ProgressScene that finds its gallery and opens that
-    /// detail; anything else the browser.
+    /// UrlOpener.openUrl(url, true) through EhUrlOpener.parseUrl: a gallery list link opens a
+    /// gallery list scene with its ListUrlBuilder, a gallery link its detail in the app, an image
+    /// page link the ProgressScene that finds its gallery and opens that detail; anything else
+    /// the browser.
     private func openCommentLink(_ url: URL) -> OpenURLAction.Result {
         #if os(iOS)
+        if let sceneNavigation, let builder = GalleryListUrlParser.parse(url.absoluteString) {
+            let search = Self.listSearch(builder)
+            let title = GalleryListSceneTitle.title(keyword: search.query, filters: search.initialFilters,
+                                                    isWhatsHot: false)
+            sceneNavigation.open(EhScenePage { AnyView(GalleryListView(detailSearch: search, title: title)) })
+            return .handled
+        }
         if let sceneNavigation, let link = GallerySearchLink(url.absoluteString) {
             switch link {
             case .detail(let gid, let token):
@@ -225,6 +234,19 @@ struct GalleryCommentsView: View {
         }
         #endif
         return .systemAction
+    }
+
+    /// GalleryListScene's ACTION_LIST_URL_BUILDER: the list request a parsed list URL describes.
+    static func listSearch(_ builder: ListUrlBuilder) -> GalleryBrowseSearch {
+        let searchMode: SearchMode = switch builder.mode {
+        case .uploader: .uploader
+        case .tag: .tag
+        default: .normal
+        }
+        return GalleryBrowseSearch(query: builder.keyword ?? "", applying: .init(
+            mode: builder.mode, cacheMode: searchMode.rawValue, category: builder.category,
+            advanceSearch: builder.advanceSearch, minRating: builder.minRating,
+            pageFrom: builder.pageFrom, pageTo: builder.pageTo))
     }
 
     /// The body, then the score (`  +N`) and the edit time, both bold, 0.8x, secondary.

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import EhParser
+import EhModels
 
 @Suite("Offline parser regression")
 struct ParserRegressionTests {
@@ -153,13 +154,35 @@ struct ParserRegressionTests {
         }
     }
 
+    /// GalleryListUrlParser.parse as EhUrlOpener uses it: only the site's list paths of its
+    /// three hosts are lists, built as ListUrlBuilder.setQuery reads them.
     @Test func searchLinkKeepsSpacesAndQualifiedTerms() throws {
         let search = try #require(GalleryListUrlParser.parse(
-            "https://fixture.invalid/?f_search=night%20garden%20language%3Aenglish&f_cats=32"
+            "https://e-hentai.org/?f_search=night%20garden+language%3Aenglish&f_cats=1021&advsearch=1&f_sr=on&f_srdd=4"
         ))
-        #expect(search.mode == 0)
-        #expect(search.category == 32)
+        #expect(search.mode == .normal)
+        // f_cats lists the excluded categories: (~1021) & 0x3FF keeps doujinshi (2).
+        #expect(search.category == 2)
         #expect(search.keyword == "night garden language:english")
-        #expect(GalleryListUrlParser.parse("https://fixture.invalid/favorites.php") == nil)
+        #expect(search.advanceSearch == 0)
+        #expect(search.minRating == 4)
+
+        let tag = try #require(GalleryListUrlParser.parse("https://exhentai.org/tag/female:big+breasts"))
+        #expect(tag.mode == .tag)
+        #expect(tag.keyword == "female:big breasts")
+        let uploader = try #require(GalleryListUrlParser.parse("https://e-hentai.org/uploader/Fixture%20Name/2"))
+        #expect(uploader.mode == .uploader)
+        #expect(uploader.keyword == "Fixture Name")
+        let category = try #require(GalleryListUrlParser.parse("https://lofi.e-hentai.org/4?f_search=x"))
+        #expect(category.category == 4)
+        #expect(category.keyword == "x")
+        #expect(GalleryListUrlParser.parse("https://e-hentai.org")?.mode == .normal)
+
+        #expect(GalleryListUrlParser.parse("https://e-hentai.org/favorites.php") == nil)
+        #expect(GalleryListUrlParser.parse("https://e-hentai.org/g/900010019002/112233aabb/") == nil)
+        #expect(GalleryListUrlParser.parse("https://e-hentai.org/s/0a1b2c3d4e/900010019002-3") == nil)
+        #expect(GalleryListUrlParser.parse("https://e-hentai.org/tag/") == nil)
+        #expect(GalleryListUrlParser.parse("https://forums.e-hentai.org/") == nil)
+        #expect(GalleryListUrlParser.parse("https://fixture.invalid/?f_search=x") == nil)
     }
 }
