@@ -90,9 +90,14 @@ extension View {
 
     /// Shows `content` in the window layer while `isPresented`. Only the active scene's
     /// surfaces are shown: hidden scenes stay in the shell's stack.
-    func ehWindowOverlay<Content: View>(isPresented: Bool,
+    ///
+    /// A modal surface (a dialog, a popup menu) takes the content under it out of the
+    /// accessibility tree. A non-modal one (a PopupWindow that is not focusable, such as the
+    /// list thumbnail's tag popup) leaves the content reachable, as Android leaves the window
+    /// behind it touchable.
+    func ehWindowOverlay<Content: View>(isPresented: Bool, modal: Bool = true,
                                         @ViewBuilder content: () -> Content) -> some View {
-        modifier(EhWindowOverlayItem(isPresented: isPresented, overlay: content()))
+        modifier(EhWindowOverlayItem(isPresented: isPresented, modal: modal, overlay: content()))
     }
 }
 
@@ -152,6 +157,7 @@ private struct EhWindowOverlayConsumed: ViewModifier {
 
 private struct EhWindowOverlayItem<Overlay: View>: ViewModifier {
     let isPresented: Bool
+    var modal = true
     let overlay: Overlay
     @Environment(\.ehDialogs) private var host
     @Environment(\.ehWorkspaceIsActive) private var isActive
@@ -167,7 +173,7 @@ private struct EhWindowOverlayItem<Overlay: View>: ViewModifier {
                 .transformPreference(EhWindowOverlayKey.self) { entries in
                     if shown { entries.append(EhWindowOverlayEntry(id: id, view: AnyView(overlay))) }
                 }
-                .transformPreference(EhWindowOverlayShownKey.self) { $0 = $0 || shown }
+                .transformPreference(EhWindowOverlayShownKey.self) { $0 = $0 || (shown && modal) }
         }
     }
 }

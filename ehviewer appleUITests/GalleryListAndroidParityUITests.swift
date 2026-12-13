@@ -173,6 +173,57 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    /// GalleryListScene.onThumbItemClick (list mode): the thumbnail opens the PopupWindow of the
+    /// gallery's list tags beside it (card width less the thumbnail, thumbnail high); the same
+    /// thumbnail closes it; a tag searches it in place; a touch elsewhere dismisses the popup
+    /// and still reaches what it touched.
+    @MainActor func testThumbnailOpensTheTagPopup() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(["EH_FIXTURE_LIST_ROWS": "1"], waitsForList: false)
+        let thumb = app.topScene.buttons["gallery-list-thumb-900010000400"].firstMatch
+        let card = app.topScene.descendants(matching: .any)["gallery-list-card-900010000400"].firstMatch
+        let popup = app.descendants(matching: .any)["gallery-thumb-tag-popup"].firstMatch
+        XCTAssertTrue(thumb.waitForExistence(timeout: 8), app.debugDescription)
+
+        thumb.tap()
+        XCTAssertTrue(popup.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["gallery-thumb-tag-female:fixture tag"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["gallery-thumb-tag-language:english"].firstMatch.exists)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "popup slides in")], timeout: 0.5)
+        XCTAssertEqual(popup.frame.minX, thumb.frame.maxX, accuracy: 1.5)
+        XCTAssertEqual(popup.frame.minY, thumb.frame.minY, accuracy: 1.5)
+        XCTAssertEqual(popup.frame.height, thumb.frame.height, accuracy: 1.5)
+        // The card element includes CardView's 2dp margin and compat padding around the card.
+        XCTAssertEqual(popup.frame.maxX, card.frame.maxX - 4.6, accuracy: 2)
+
+        // The thumbnail that opened it closes it.
+        thumb.tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5), app.debugDescription)
+
+        // A tag rewrites the list in place (onTagClick) and dismisses the popup.
+        thumb.tap()
+        XCTAssertTrue(popup.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["gallery-thumb-tag-language:english"].firstMatch.tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5), app.debugDescription)
+        let title = app.topScene.buttons["search-bar-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let tagged = NSPredicate(format: "label == %@", "language:english")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: tagged, object: title)], timeout: 8),
+                       .completed, title.label)
+        XCTAssertFalse(app.topScene.buttons["scene-back"].firstMatch.exists, "The tag must not push a new list.")
+
+        // A touch outside the popup dismisses it and reaches the card under it.
+        XCTAssertTrue(thumb.waitForExistence(timeout: 8), app.debugDescription)
+        thumb.tap()
+        XCTAssertTrue(popup.waitForExistence(timeout: 5), app.debugDescription)
+        let next = app.topScene.descendants(matching: .any)["gallery-list-card-900010000401"].firstMatch
+        XCTAssertTrue(next.exists, app.debugDescription)
+        next.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.topScene.buttons["gallery-detail-back"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
     @MainActor private func launch(_ environment: [String: String], waitsForList: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"

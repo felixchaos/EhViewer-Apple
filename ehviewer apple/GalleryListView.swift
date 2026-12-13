@@ -85,6 +85,14 @@ struct GalleryListView: View {
     @State private var internalSelectedOrigin: WorkspaceGalleryDestination?
     @State private var selectedGridDestination: WorkspaceGalleryDestination?
     @State private var selectedSearchLink: GallerySearchLink?
+    #if os(iOS)
+    /// list_thumb_popupwindow: the open popup, the gallery it was opened for (popupWindowPosition),
+    /// and the dialogs its long presses open.
+    @State private var thumbPopup: GalleryThumbTagPopupAnchor?
+    @State private var thumbPopupGid: Int64?
+    @State private var thumbPopupTag: String?
+    @State private var thumbPopupItem: GalleryInfo?
+    #endif
 
     /// 搜索框聚焦态。用 @State 而非 @FocusState：焦点实际由
     /// UISearchTextField 持有，这里只是把它的状态镜像出来供布局使用。
@@ -674,7 +682,7 @@ struct GalleryListView: View {
     /// padding and as many `detail_size` columns as fit (GalleryAdapterNew.setType).
     private func cardList(showJpn: Bool, isBatchSelecting: Bool, metrics: GalleryDetailGridMetrics) -> some View {
         let canReselect = browseSource != nil && !isPushed
-        return ScrollView {
+        let list = ScrollView {
             VStack(spacing: 0) {
                 if canReselect {
                     Color.clear.frame(height: 0)
@@ -697,7 +705,8 @@ struct GalleryListView: View {
                                    isActivated: selected,
                                    onRequestRead: onRequestDirectRead, onRequestDownload: requestDownload,
                                    onRequestFavorite: toggleFavorite, onTagTap: searchTag,
-                                   onOpen: { showGallery(galleryDestination($0)) })
+                                   onOpen: { showGallery(galleryDestination($0)) },
+                                   onThumbTap: isBatchSelecting ? nil : { thumbTapped($0, thumb: $1, card: $2) })
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { tapCard(gallery, isBatchSelecting: isBatchSelecting) }
@@ -729,6 +738,77 @@ struct GalleryListView: View {
             await viewModel.refreshAsync(mode: effectiveMode)
         }
         .modifier(EhCompactHomeScrollOnReselect(enabled: canReselect))
+        return withThumbPopups(list, showJpn: showJpn)
+    }
+
+    /// The thumbnail tag popup over the card list, and the dialogs its long presses open.
+    private func withThumbPopups(_ list: some View, showJpn: Bool) -> some View {
+        list
+        .ehWindowOverlay(isPresented: thumbPopup != nil, modal: false) {
+            if let thumbPopup { thumbTagPopup(thumbPopup) }
+        }
+        .ehWindowOverlay(isPresented: thumbPopupTag != nil) {
+            if let tag = thumbPopupTag { GalleryTagDialog(fullTag: tag, onClose: { thumbPopupTag = nil }) }
+        }
+        .ehWindowOverlay(isPresented: thumbPopupItem != nil) {
+            if let gallery = thumbPopupItem {
+                GalleryItemDialog(gallery: gallery, showJpnTitle: showJpn,
+                                  onRead: onRequestDirectRead, onDownload: requestDownload,
+                                  onFavorite: toggleFavorite, onTag: searchTag,
+                                  onOpen: { showGallery(galleryDestination($0)) },
+                                  onClose: { thumbPopupItem = nil })
+            }
+        }
+        .onChange(of: listPaneWidth) { dismissThumbPopup() }
+        .onChange(of: viewModel.galleries.first?.gid) { dismissThumbPopup() }
+    }
+
+    /// GalleryListScene.onThumbItemClick: a tap on the thumbnail that opened the popup closes
+    /// it (popupWindowPosition outlives a dismissal by an outside touch); a gallery without list
+    /// tags opens its detail; otherwise the popup of its tags opens beside the thumbnail.
+    private func thumbTapped(_ gallery: GalleryInfo, thumb: CGRect, card: CGRect) {
+        let reopened = thumbPopupGid == gallery.gid
+        withAnimation(.easeInOut(duration: 0.2)) {
+            thumbPopupGid = nil
+            thumbPopup = nil
+        }
+        if reopened { return }
+        guard let tags = gallery.simpleTags, !tags.isEmpty else {
+            showGallery(galleryDestination(gallery))
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            thumbPopup = GalleryThumbTagPopupAnchor(gallery: gallery, thumb: thumb, card: card)
+        }
+        thumbPopupGid = gallery.gid
+    }
+
+    private func dismissThumbPopup() {
+        thumbPopupGid = nil
+        thumbPopup = nil
+    }
+
+    private func thumbTagPopup(_ anchor: GalleryThumbTagPopupAnchor) -> some View {
+        GalleryThumbTagPopup(
+            anchor: anchor,
+            onTag: { tag in
+                // onTagClick resets the position and dismisses the popup.
+                dismissThumbPopup()
+                searchTag(tag)
+            },
+            onTagLongPress: { thumbPopupTag = $0 },
+            onOpen: {
+                dismissThumbPopup()
+                showGallery(galleryDestination(anchor.gallery))
+            },
+            onItemLongPress: {
+                Haptics.impact()
+                thumbPopupItem = anchor.gallery
+            },
+            onOutsideTouch: {
+                // PopupWindow.dismiss() only: popupWindowPosition stays.
+                withAnimation(.easeInOut(duration: 0.2)) { thumbPopup = nil }
+            })
     }
 
     private func tapCard(_ gallery: GalleryInfo, isBatchSelecting: Bool) {
@@ -1966,6 +2046,9 @@ struct GalleryRow: View {
     var onTagTap: ((String) -> Void)? = nil
     /// The dialog's thumb opens the detail, as a tap on the row does.
     var onOpen: ((GalleryInfo) -> Void)? = nil
+    /// The list card's thumbnail tap (GalleryListScene.onThumbItemClick), with the thumbnail's
+    /// and the card's global frames.
+    var onThumbTap: ((GalleryInfo, CGRect, CGRect) -> Void)? = nil
     var waterfallCoverSize: CGSize? = nil
     @State private var showsItemDialog = false
 
@@ -1998,7 +2081,8 @@ struct GalleryRow: View {
                               isDownloaded: GalleryStatusCache.shared.isDownloaded(gid: gallery.gid),
                               isFavourited: GalleryStatusCache.shared.isFavorited(gallery),
                               isActivated: isActivated,
-                              showsRating: settings.showGalleryRating)
+                              showsRating: settings.showGalleryRating,
+                              onThumbTap: onThumbTap.map { tap in { tap(gallery, $0, $1) } })
         }
     }
 
@@ -2169,29 +2253,13 @@ struct GalleryItemDialog: View {
                 .accessibilityLabel("查看详情")
                 .accessibilityIdentifier("gallery-row-dialog-thumb")
                 ScrollView {
-                    GalleryTagFlowLayout {
-                        ForEach(chips, id: \.tag) { chip in
-                            Button { onClose(); onTag?(chip.tag) } label: {
-                                GalleryTagChip(text: chip.label, fill: EhColor.tagBackground)
-                            }
-                            .buttonStyle(.plain)
-                            // 暂无预览标签 is a plain chip, not a dimmed button.
-                            .allowsHitTesting(onTag != nil && !chip.tag.isEmpty)
-                        }
-                    }
-                    .padding(.leading, 5)
-                    .padding(.top, 5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    GalleryTagChipGroup(gallery: gallery,
+                                        onTag: onTag.map { search in { tag in onClose(); search(tag) } })
                 }
                 .frame(height: 120)
             }
             .padding(.horizontal, EhDialogMetrics.padding)
         }
-    }
-
-    private var chips: [(tag: String, label: String)] {
-        guard let tags = gallery.simpleTags, !tags.isEmpty else { return [("", "暂无预览标签")] }
-        return tags.map { ($0, EhGalleryRow.tagLabel($0)) }
     }
 }
 

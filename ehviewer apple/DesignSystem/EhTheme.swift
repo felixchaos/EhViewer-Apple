@@ -133,6 +133,8 @@ nonisolated enum EhColor {
     static let contentThemePrimary = EhRole(light: 0xFF009688, dark: 0xFF3A3A3A, black: 0xFF000000)
     /// `contentColorReactive` activated: a checked card.
     static let cardActivated = EhRole(light: 0xFFE0E0E0, dark: 0xFF757575, black: 0xFF616161)
+    /// `popupWindowStyle`: the list thumbnail's tag popup (list_thumb_popupwindow).
+    static let popupWindow = EhRole(light: 0xFFF2F2F2, dark: 0xFF2E2E2E, black: 0xFF151515)
     /// `tile_background_activated`: the overlay on a checked grid tile.
     static let tileActivated = EhRole(0x7F9C27B0)
     /// `dividerColor` / `galleryDetailDivider`.

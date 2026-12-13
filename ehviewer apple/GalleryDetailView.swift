@@ -186,14 +186,12 @@ struct GalleryDetailView: View {
     /// The AlertDialogs this scene opens (GalleryDetailScene, GalleryListSceneDialog).
     private enum DetailDialog: Identifiable {
         case tag(String)
-        case filterTag(String)
         case filterUploader(String)
         case removeDownload(gid: Int64, identity: UUID, root: URL)
 
         var id: String {
             switch self {
             case .tag(let tag): "tag-\(tag)"
-            case .filterTag(let tag): "filter-tag-\(tag)"
             case .filterUploader(let uploader): "filter-uploader-\(uploader)"
             case .removeDownload(let gid, _, _): "remove-\(gid)"
             }
@@ -889,51 +887,6 @@ struct GalleryDetailView: View {
         }
     }
 
-    /// GalleryListSceneDialog.showTagLongPressDialog's title: `<中文名>(<group:tag>)`.
-    private func tagDialogTitle(_ fullTag: String) -> String {
-        guard AppSettings.shared.showTagTranslations else { return fullTag }
-        let db = EhTagDatabase.shared
-        let parts = fullTag.split(separator: ":", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return fullTag }
-        let namespace = db.getTranslation("rows:\(parts[0])") ?? parts[0]
-        let tag = db.getTranslation(fullTag) ?? parts[1]
-        return "\(namespace):\(tag)(\(fullTag))"
-    }
-
-    private func subscribeTag(_ fullTag: String, hidden: Bool) {
-        let name = SubscriptionTagStore.canonicalName(fullTag)
-        guard !name.isEmpty else { return }
-        let scope = SubscriptionTagStore.shared.scope
-        Task {
-            switch await SubscriptionTagStore.shared.add([name], in: scope, hidden: hidden) {
-            case .confirmed: EhToast.success(hidden ? "已排除「\(name)」" : "已订阅「\(name)」")
-            case .failed: EhToast.failure("修改订阅标签失败")
-            case .busy: EhToast.failure("正在修改订阅标签")
-            case .retired: break
-            }
-        }
-    }
-
-    private func addFilter(mode: Int, text: String) {
-        do {
-            try GalleryFilterStore.shared.apply(.add(mode: mode, text: text))
-            EhToast.success("已添加屏蔽项")
-        } catch {
-            EhToast.failure("添加屏蔽项失败")
-            debugLog("[GalleryDetail] 添加屏蔽项失败: \(error)")
-        }
-    }
-
-    private func copyTag(_ fullTag: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = fullTag
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(fullTag, forType: .string)
-        #endif
-        EhToast.success("标签已复制")
-    }
-
     // MARK: - Dialogs
 
     @ViewBuilder
@@ -941,45 +894,7 @@ struct GalleryDetailView: View {
         let close = { self.dialog = nil }
         switch dialog {
         case .tag(let fullTag):
-            // GalleryListSceneDialog.showTagLongPressDialog: 查看定义 and 添加屏蔽项, then 复制
-            // (neutral), 订阅 and 排除 when signed in; only 复制 for a guest.
-            let signedIn = AccountProfileStore.shared.isSignedIn
-            let copy = EhDialogButton("复制", identifier: "gallery-tag-copy", neutral: signedIn) {
-                close(); copyTag(fullTag)
-            }
-            let buttons = signedIn
-                ? [copy,
-                   EhDialogButton("订阅", identifier: "gallery-tag-watch") { close(); subscribeTag(fullTag, hidden: false) },
-                   EhDialogButton("排除", identifier: "gallery-tag-hide") { close(); subscribeTag(fullTag, hidden: true) }]
-                : [copy]
-            EhListDialog(
-                title: tagDialogTitle(fullTag),
-                items: ["查看定义", "添加屏蔽项"],
-                identifier: "gallery-tag-dialog",
-                buttons: buttons,
-                onSelect: { index in
-                    if index == 1 { self.dialog = .filterTag(fullTag); return }
-                    close()
-                    let tag = fullTag.split(separator: ":", maxSplits: 1).last.map(String.init) ?? fullTag
-                    if let url = URL(string: EhURL.tagDefinitionUrl(tag: tag)) {
-                        #if os(iOS)
-                        UIApplication.shared.open(url)
-                        #else
-                        NSWorkspace.shared.open(url)
-                        #endif
-                    }
-                },
-                onCancel: close)
-        case .filterTag(let fullTag):
-            EhMessageDialog(
-                message: "屏蔽标签“\(fullTag)”？",
-                identifier: "gallery-filter-dialog",
-                buttons: [EhDialogButton("确定", identifier: "gallery-filter-confirm") {
-                    close()
-                    let name = SubscriptionTagStore.canonicalName(fullTag)
-                    if !name.isEmpty { addFilter(mode: 2, text: name) }
-                }],
-                onCancel: close)
+            GalleryTagDialog(fullTag: fullTag, onClose: close)
         case .filterUploader(let uploader):
             EhMessageDialog(
                 message: "屏蔽上传者“\(uploader)”？",
@@ -988,7 +903,7 @@ struct GalleryDetailView: View {
                 buttons: [
                     EhDialogButton("确定", identifier: "gallery-filter-confirm") {
                         close()
-                        addFilter(mode: 1, text: uploader)
+                        GalleryFilterStore.shared.addWithTip(mode: 1, text: uploader)
                     },
                 ],
                 onCancel: close)

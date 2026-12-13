@@ -35,6 +35,11 @@ struct EhGalleryListCard: View {
     var isActivated = false
     /// `show_gallery_rating` off leaves the rating INVISIBLE (it keeps its space).
     var showsRating = true
+    /// GalleryAdapterNew's thumb click (list type only): the thumbnail's and the card's frames
+    /// in global coordinates, where the tag popup opens.
+    var onThumbTap: ((_ thumb: CGRect, _ card: CGRect) -> Void)? = nil
+    @State private var thumbFrame: CGRect = .zero
+    @State private var cardFrame: CGRect = .zero
 
     /// The adapters measure `item_gallery_list_thumb_height.xml` (two title lines,
     /// one uploader line, the rating and the category chip with their margins) and
@@ -51,8 +56,7 @@ struct EhGalleryListCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             // FixedThumb: centerCrop while the cover's aspect is within 0.333...1.333.
-            EhCoverThumbnail(url: gallery.thumb, size: Self.thumbSize, cornerRadius: 0, contentMode: .fill)
-                .accessibilityHidden(true)
+            thumb
             ZStack(alignment: .bottomTrailing) {
                 VStack(alignment: .leading, spacing: 0) {
                     // CardTitle: 16sp, two lines.
@@ -116,8 +120,27 @@ struct EhGalleryListCard: View {
             .frame(height: Self.thumbSize.height)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { if onThumbTap != nil { cardFrame = $0 } }
         .ehReactiveCard(activated: isActivated)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var thumb: some View {
+        let cover = EhCoverThumbnail(url: gallery.thumb, size: Self.thumbSize, cornerRadius: 0, contentMode: .fill)
+        if let onThumbTap {
+            cover
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { thumbFrame = $0 }
+                .contentShape(Rectangle())
+                .onTapGesture { onThumbTap(thumbFrame, cardFrame) }
+                .accessibilityElement()
+                .accessibilityLabel("标签")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onThumbTap(thumbFrame, cardFrame) }
+                .accessibilityIdentifier("gallery-list-thumb-\(gallery.gid)")
+        } else {
+            cover.accessibilityHidden(true)
+        }
     }
 
     /// EhUtils.getCategory: the lowercase site name, shown upper-cased (`textAllCaps`).
