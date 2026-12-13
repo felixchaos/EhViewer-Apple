@@ -4,7 +4,7 @@ import EhModels
 /// Translate only explicitly versioned snapshots. Older records keep their historical global
 /// query/category/rating behavior, regardless of the screen from which a user opens them.
 nonisolated enum BrowseQuickSearchSnapshot {
-    private static let storageVersion = 1
+    private static let storageVersion = QuickSearchRecord.browseSnapshotStorageVersion
 
     nonisolated enum Replay {
         case legacy(GalleryBrowseSearch)

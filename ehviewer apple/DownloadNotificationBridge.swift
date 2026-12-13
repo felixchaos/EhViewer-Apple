@@ -13,6 +13,7 @@ import Foundation
 import EhDownload
 #endif
 import EhSettings
+import EhAPI
 
 /// The application owns exactly one queue. Construct it with the bridge
 /// before foreground, background or user commands can reach it.
@@ -24,7 +25,13 @@ enum AppDownloadRuntime {
                                    blockedRemovalGID: EhOfflineUIFixture.downloadBatchBlockedRemovalGID)
         }
         #endif
-        return DownloadManager(listener: DownloadNotificationBridge.shared)
+        // A download from 导入数据 has no page count (Android's DOWNLOADS table has none);
+        // gdata's filecount supplies it when the download starts.
+        return DownloadManager(listener: DownloadNotificationBridge.shared) { gallery in
+            var galleries = [gallery]
+            try await EhAPI.shared.fillGalleryListByApi(galleries: &galleries)
+            return galleries[0].pages
+        }
     }()
 }
 

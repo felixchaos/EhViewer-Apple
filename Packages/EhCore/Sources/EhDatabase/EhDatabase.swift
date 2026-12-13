@@ -201,60 +201,141 @@ public final class EhDatabase: Sendable {
         }
     }
 
-    // MARK: - Android library import
+    // MARK: - 导入数据 / 导出数据 (EhDB.importDB / EhDB.exportDB)
 
-    public func previewAndroidLibrary(_ source: AndroidLibraryImport, historyLimit: Int)
-        throws -> AndroidLibraryImportSummary
-    {
-        guard !isDegraded else { throw AndroidLibraryImportError.destinationUnavailable }
-        return try dbQueue.read { db in
-            try Self.mergeAndroidLibrary(source, historyLimit: historyLimit, into: db, shouldWrite: false)
-        }
+    public enum AndroidDataError: Error, Sendable {
+        case unavailable
     }
 
-    /// Rechecks duplicates and available history slots in the same transaction
-    /// as both inserts. Never trims or replaces destination rows.
-    public func importAndroidLibrary(_ source: AndroidLibraryImport, historyLimit: Int)
-        throws -> AndroidLibraryImportSummary
-    {
-        guard !isDegraded else { throw AndroidLibraryImportError.destinationUnavailable }
+    /// EhDB.importDB's merge, in its order, in one transaction:
+    /// - download labels: a label whose name is not yet listed (DownloadManager.addDownloadLabel);
+    /// - downloads: a gid not yet listed, queued or downloading states reset to none, and a
+    ///   label not yet listed added (DownloadManager.addDownload). The image files are not in
+    ///   the file, so these are records only;
+    /// - download folder names: inserted or replaced (putDownloadDirname);
+    /// - history: a gid not yet listed, then the newest `historyLimit` kept (putHistoryInfo);
+    /// - quick searches: a name not yet listed before the import, as a new row, its time kept
+    ///   unless 0 (insertQuickSearch);
+    /// - local favourites: a gid not yet listed (putLocalFavorite);
+    /// - filters: a mode and text not yet listed before the import, as a new row (addFilter);
+    /// - the comment blacklist: every named row, as a new row. Android checks `contains`, but
+    ///   BlackList has no `equals`, so nothing it reads is ever "listed" (insertBlackList);
+    /// - gallery tags: a gid not yet listed, stamped now (insertGalleryTags). Android's
+    ///   identity `contains` inserts an existing gid too, where the primary key makes greenDAO
+    ///   throw and the whole import report 无法读取文件; the existing row is kept instead.
+    /// Bookmarks are not read back, as importDB's `// TODO`.
+    /// Returns the downloads it added, for the download queue.
+    public func mergeAndroidData(_ data: AndroidData, historyLimit: Int) throws -> [DownloadRecord] {
+        guard !isDegraded else { throw AndroidDataError.unavailable }
         return try dbQueue.write { db in
-            try Self.mergeAndroidLibrary(source, historyLimit: historyLimit, into: db, shouldWrite: true)
+            func labelExists(_ label: String) throws -> Bool {
+                try DownloadLabelRecord.filter(Column("label") == label).fetchCount(db) != 0
+            }
+            for var label in data.downloadLabels {
+                guard try !labelExists(label.label) else { continue }
+                label.id = nil
+                try label.insert(db)
+            }
+
+            var added: [DownloadRecord] = []
+            for var download in data.downloads {
+                guard try !DownloadRecord.exists(db, key: download.gid) else { continue }
+                if download.state == 1 || download.state == 2 { download.state = 0 }
+                if let label = download.label, try !labelExists(label) {
+                    var record = DownloadLabelRecord(label: label, date: Date())
+                    try record.insert(db)
+                }
+                try download.insert(db)
+                added.append(download)
+            }
+
+            for dirname in data.downloadDirnames { try dirname.save(db) }
+
+            for record in data.history {
+                guard try !HistoryRecord.exists(db, key: record.gid) else { continue }
+                try record.insert(db)
+            }
+            try Self.trimHistory(in: db, maxCount: historyLimit)
+
+            let existingNames = Set(try QuickSearchRecord.fetchAll(db).map(\.name))
+            for var search in data.quickSearches where !existingNames.contains(search.name) {
+                search.id = nil
+                search.sortPosition = nil
+                if search.date.timeIntervalSince1970 == 0 { search.date = Date() }
+                try search.insert(db)
+            }
+
+            for record in data.localFavorites {
+                guard try !LocalFavoriteRecord.exists(db, key: record.gid) else { continue }
+                try record.insert(db)
+            }
+
+            let existingFilters = try FilterRecord.fetchAll(db)
+            for var filter in data.filters
+            where !existingFilters.contains(where: { $0.mode == filter.mode && $0.text == filter.text }) {
+                filter.id = nil
+                filter.date = Date()
+                try filter.insert(db)
+            }
+
+            for var entry in data.blackList {
+                entry.id = nil
+                try entry.insert(db)
+            }
+
+            for var tags in data.galleryTags {
+                guard try !GalleryTagsRecord.exists(db, key: tags.gid) else { continue }
+                tags.createTime = Date()
+                tags.updateTime = tags.createTime
+                try tags.insert(db)
+            }
+            return added
         }
     }
 
-    private static func mergeAndroidLibrary(_ source: AndroidLibraryImport, historyLimit: Int,
-                                    into db: Database, shouldWrite: Bool) throws -> AndroidLibraryImportSummary {
-        var favorites = AndroidLibraryImportCounts()
-        var history = AndroidLibraryImportCounts()
-        favorites.invalid = source.invalidFavorites
-        history.invalid = source.invalidHistory
-        for record in source.favorites {
-            if try LocalFavoriteRecord.exists(db, key: record.gid) {
-                favorites.existing += 1
-            } else {
-                if shouldWrite { try record.insert(db) }
-                favorites.new += 1
+    /// What EhDB.exportDB copies, read in one snapshot: downloads, download labels, download
+    /// folder names, history, quick searches, local favourites, bookmarks and filters (not the
+    /// comment blacklist or gallery tags, which it leaves empty).
+    ///
+    /// Android names a download's folder when it first creates it and keeps the name in
+    /// DOWNLOAD_DIRNAME. Here the folder name is derived (`directoryName`), so a download
+    /// without a stored name exports the derived one.
+    ///
+    /// Quick searches are written in their listed order with strictly increasing times,
+    /// since Android orders them by TIME (moveQuickSearch swaps the times).
+    public func androidData(directoryName: (DownloadRecord) -> String) throws -> AndroidData {
+        try dbQueue.read { db in
+            var data = AndroidData()
+            data.downloads = try DownloadRecord.order(Column("date").desc).fetchAll(db)
+            data.downloadLabels = try DownloadLabelRecord.order(Column("date").asc).fetchAll(db)
+            var dirnames = try DownloadDirnameRecord.fetchAll(db)
+            let named = Set(dirnames.map(\.gid))
+            for download in data.downloads where !named.contains(download.gid) {
+                dirnames.append(DownloadDirnameRecord(gid: download.gid, dirname: directoryName(download)))
             }
-        }
-
-        let existingHistoryCount = try HistoryRecord.fetchCount(db)
-        var budget = max(0, max(0, historyLimit) - existingHistoryCount)
-        let newestFirst = source.history.sorted {
-            $0.date == $1.date ? $0.gid > $1.gid : $0.date > $1.date
-        }
-        for record in newestFirst {
-            if try HistoryRecord.exists(db, key: record.gid) {
-                history.existing += 1
-            } else if budget > 0 {
-                if shouldWrite { try record.insert(db) }
-                history.new += 1
-                budget -= 1
-            } else {
-                history.overHistoryLimit += 1
+            data.downloadDirnames = dirnames
+            data.history = try HistoryRecord.order(Column("date").desc).fetchAll(db)
+            var previous: Int64?
+            data.quickSearches = try Self.orderedQuickSearches.fetchAll(db).map { record in
+                var record = record
+                if let previous, AndroidData.milliseconds(record.date) <= previous {
+                    record.date = Date(timeIntervalSince1970: Double(previous + 1) / 1000)
+                }
+                previous = AndroidData.milliseconds(record.date)
+                if record.browseSnapshotVersion == nil {
+                    // A legacy record's mode and page bounds are dormant: export a plain
+                    // keyword search with ListUrlBuilder's unset bounds.
+                    record.mode = 0
+                    record.pageFrom = -1
+                    record.pageTo = -1
+                }
+                return record
             }
+            data.localFavorites = try LocalFavoriteRecord.order(Column("date").desc).fetchAll(db)
+            data.bookmarks = try BookmarkRecord.order(Column("date").desc).fetchAll(db)
+            data.filters = try FilterRecord.order(Column("id").asc).fetchAll(db)
+            return data
         }
-        return .init(favorites: favorites, history: history)
     }
 
     // MARK: - 历史记录操作
@@ -907,79 +988,6 @@ public final class EhDatabase: Sendable {
         }
     }
 
-    // MARK: - 数据导入/导出
-
-    public func exportDatabase(to url: URL) throws -> Bool {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                 withIntermediateDirectories: true)
-        try dbQueue.backup(to: DatabaseQueue(path: url.path))
-        return true
-    }
-
-    public func importDatabase(from url: URL) throws {
-        let srcQueue = try DatabaseQueue(path: url.path)
-        let batchSize = 500
-
-        // 分批导入各表, 避免一次性加载全部记录导致 OOM (V-06 修复)
-        try batchSave(DownloadRecord.self, from: srcQueue, batchSize: batchSize) { incoming, db in
-            var record = incoming
-            if record.originalTitle == nil,
-               let existing = try DownloadRecord.fetchOne(db, key: record.gid),
-               existing.token == record.token {
-                // A legacy backup has no standalone regular-title column.
-                // Do not replace a known title with the backup's absence.
-                record.originalTitle = existing.originalTitle
-            }
-            return record
-        }
-        try batchSave(HistoryRecord.self, from: srcQueue, batchSize: batchSize)
-        try batchSave(LocalFavoriteRecord.self, from: srcQueue, batchSize: batchSize)
-        // QuickSearch/Filter 使用 insert (生成新 autoincrement ID)
-        try batchInsert(QuickSearchRecord.self, from: srcQueue, batchSize: batchSize)
-        try batchInsert(FilterRecord.self, from: srcQueue, batchSize: batchSize)
-    }
-
-    /// 分批导入 (save = INSERT OR REPLACE)
-    private func batchSave<T: FetchableRecord & PersistableRecord>(
-        _ type: T.Type, from source: DatabaseQueue, batchSize: Int,
-        merging: (T, Database) throws -> T = { record, _ in record }
-    ) throws {
-        var offset = 0
-        while true {
-            let batch: [T] = try source.read { db in
-                try T.limit(batchSize, offset: offset).fetchAll(db)
-            }
-            guard !batch.isEmpty else { break }
-            try dbQueue.write { db in
-                for record in batch {
-                    try merging(record, db).save(db)
-                }
-            }
-            if batch.count < batchSize { break }
-            offset += batchSize
-        }
-    }
-
-    /// 分批导入 (insert = 新建记录, 用于 autoincrement 表)
-    private func batchInsert<T: FetchableRecord & PersistableRecord>(
-        _ type: T.Type, from source: DatabaseQueue, batchSize: Int
-    ) throws {
-        var offset = 0
-        while true {
-            let batch: [T] = try source.read { db in
-                try T.limit(batchSize, offset: offset).fetchAll(db)
-            }
-            guard !batch.isEmpty else { break }
-            try dbQueue.write { db in
-                for var record in batch {
-                    try record.insert(db)
-                }
-            }
-            if batch.count < batchSize { break }
-            offset += batchSize
-        }
-    }
-
     // MARK: - 数据库维护 (V-05 修复: 定期 VACUUM)
 
     /// 执行数据库维护 (integrity_check + VACUUM + WAL checkpoint)
@@ -1134,6 +1142,10 @@ public struct QuickSearchRecord: Codable, FetchableRecord, PersistableRecord, Se
     public var browseSnapshotVersion: Int?
     public var date: Date
     public var sortPosition: Int?
+
+    /// The `browseSnapshotVersion` of a Browse list snapshot (mode, category, advanced
+    /// options and page bounds replayed as saved).
+    public static let browseSnapshotStorageVersion = 1
 
     public init(name: String? = nil, mode: Int = 0, category: Int = 0, keyword: String? = nil,
                 date: Date = .init()) {

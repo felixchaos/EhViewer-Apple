@@ -25,13 +25,24 @@ final class OfflineImageArchiveUITests: XCTestCase {
         XCTAssertTrue(advanced.waitForExistence(timeout: 5))
         advanced.tap()
 
+        // Scrolls the settings page toward `item`, wherever it is. XCTest cannot compute an
+        // activation point for a row scrolled wholly outside the window (it fails the test
+        // instead of answering false), so hittability is asked only once the row is inside it.
         func reveal(_ item: XCUIElement) {
             let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81))
             let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.24))
-            for _ in 0..<14 where !item.isHittable {
-                lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+            func shown() -> Bool {
+                guard item.exists else { return false }
+                return app.windows.firstMatch.frame.contains(item.frame) && item.isHittable
             }
-            XCTAssertTrue(item.isHittable, app.debugDescription)
+            for _ in 0..<14 where !shown() {
+                if item.exists, item.frame.maxY < app.windows.firstMatch.frame.midY {
+                    upper.press(forDuration: 0.08, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
+                } else {
+                    lower.press(forDuration: 0.08, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+                }
+            }
+            XCTAssertTrue(shown(), app.debugDescription)
         }
 
         let importer = app.descendants(matching: .any)["settings-backup-import"].firstMatch
@@ -60,12 +71,7 @@ final class OfflineImageArchiveUITests: XCTestCase {
         // 阅读缓存大小 is on 高级 too (advanced_settings.xml).
         let capacity = app.descendants(matching: .any)["settings-reader-cache-capacity"].firstMatch
         let usage = app.staticTexts["settings-reader-cache-usage"].firstMatch
-        for _ in 0..<14 where !capacity.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.24))
-                .press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.81)),
-                       withVelocity: .slow, thenHoldForDuration: 0)
-        }
-        XCTAssertTrue(capacity.isHittable, app.debugDescription)
+        reveal(capacity)
         XCTAssertTrue((capacity.value as? String)?.contains("40 MB") == true)
         reveal(usage)
         let trimmed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "0"),

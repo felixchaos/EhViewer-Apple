@@ -162,6 +162,7 @@ public actor DownloadManager {
     private nonisolated let directoryOverride: URL?
     private let isApplicationActive: @MainActor @Sendable () -> Bool
     private let makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)?
+    private let resolvePageCount: (@Sendable (GalleryInfo) async throws -> Int)?
 
     /// 下载监听器（用于通知集成）
     private weak var listener: DownloadListener?
@@ -187,8 +188,11 @@ public actor DownloadManager {
 
     /// Compose the queue with its internal event consumer before any caller
     /// can start work. Notification permission is a platform concern.
-    public init(listener: DownloadListener) {
-        self.init(database: .shared, listener: listener)
+    /// `resolvePageCount` looks up the page count of a download listed without one (a record
+    /// from 导入数据: Android's DOWNLOADS table has no page count) when it starts.
+    public init(listener: DownloadListener,
+                resolvePageCount: (@Sendable (GalleryInfo) async throws -> Int)? = nil) {
+        self.init(database: .shared, listener: listener, resolvePageCount: resolvePageCount)
     }
 
     #if targetEnvironment(simulator)
@@ -215,12 +219,14 @@ public actor DownloadManager {
             #endif
         },
         makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)? = nil,
+        resolvePageCount: (@Sendable (GalleryInfo) async throws -> Int)? = nil,
         removeGalleryDirectory: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     ) {
         self.database = database
         self.listener = listener
         self.directoryOverride = directory
         self.makeTransfer = makeTransfer
+        self.resolvePageCount = resolvePageCount
         self.isApplicationActive = isApplicationActive
         self.removeGalleryDirectory = removeGalleryDirectory
         // 确保下载目录存在
@@ -330,6 +336,26 @@ public actor DownloadManager {
 
     /// The file scan is read-only and runs off the queue. Confirmation does
     /// not walk the tree again or treat newly discovered paths as consent.
+    /// 导入数据 (EhDB.importDB): merges the file into the library with Android's rules and,
+    /// as DownloadManager.addDownload(List) does, lists each added download. Only records
+    /// arrive; their files are not in the export, so each shows as a download whose pages are
+    /// missing until it is started.
+    public func importAndroidData(_ data: AndroidData, historyLimit: Int) throws {
+        // Load the queue before the write, or its first load would already include the rows
+        // appended below.
+        _ = downloadQueue.count
+        let added = try database.mergeAndroidData(data, historyLimit: historyLimit)
+        guard !added.isEmpty else { return }
+        downloadQueue.append(contentsOf: added.map { DownloadTaskPersistence.restore($0) { _ in 0 } })
+        registeredDownloadsDidChange()
+    }
+
+    /// 导出数据 (EhDB.exportDB): writes the library as Android's export at `url`.
+    public func exportAndroidData(to url: URL) throws {
+        let data = try database.androidData { Self.galleryDirectoryName(gid: $0.gid, title: $0.title) }
+        try data.write(to: url)
+    }
+
     public func previewUnregisteredDownloadCleanup() async throws -> DownloadCleanupPreview {
         let root = try DownloadDirectoryInventory.Root(finishedDeletionRoot)
         let protected = try maintenanceProtectedIDs()
@@ -1126,8 +1152,26 @@ public actor DownloadManager {
         guard activeAttempt == attempt,
               let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { return }
 
-        let gallery = downloadQueue[index].gallery
+        var gallery = downloadQueue[index].gallery
         let quality = downloadQueue[index].quality
+        if gallery.pages <= 0 {
+            // An imported record knows no page count. Look it up before any page is credited.
+            let pages = (try? await resolvePageCount?(gallery)) ?? 0
+            guard activeAttempt == attempt,
+                  let current = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { return }
+            guard pages > 0 else {
+                await settleDownload(attempt, title: gallery.bestTitle, downloaded: 0, completed: false)
+                return
+            }
+            gallery.pages = pages
+            var task = downloadQueue[current]
+            task.gallery = gallery
+            do { try database.updateDownload(DownloadTaskPersistence.record(for: task)) } catch {
+                await settleDownload(attempt, title: gallery.bestTitle, downloaded: 0, completed: false)
+                return
+            }
+            downloadQueue[current].gallery = gallery
+        }
         let dir = galleryDirectory(gid: gallery.gid, title: gallery.bestTitle)
         // Legacy transfers retain their historical path (notably for very
         // long titles). New quality tasks use one path for verification and IO.
@@ -1442,7 +1486,7 @@ public struct DownloadTask: Sendable {
     /// In-memory identity for confirmations; a replacement with the same GID
     /// must not inherit an open confirmation. No persisted schema change.
     public let recordIdentity = UUID()
-    public let gallery: GalleryInfo
+    public internal(set) var gallery: GalleryInfo
     /// DownloadInfo.time: the default list order, rewritten by a cover drag.
     public internal(set) var createdAt: Date
     public let quality: DownloadQuality?

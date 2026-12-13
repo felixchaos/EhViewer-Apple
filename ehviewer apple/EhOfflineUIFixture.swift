@@ -12,7 +12,6 @@ import EhModels
 import EhParser
 import EhSettings
 import EhSpider
-import SQLite3
 
 @MainActor
 enum EhOfflineUIFixture {
@@ -1734,19 +1733,22 @@ enum EhOfflineUIFixture {
         }
         try? EhDatabase.shared.deleteLocalFavorite(gid: 900010000099)
         guard let url = importURL(identifier: identifier) else { return }
-        try? FileManager.default.removeItem(at: url)
-        var db: OpaquePointer?
-        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else { return }
-        defer { sqlite3_close(db) }
-        let fields = "GID INTEGER PRIMARY KEY NOT NULL, TOKEN TEXT, TITLE TEXT, TITLE_JPN TEXT, THUMB TEXT, CATEGORY INTEGER NOT NULL, POSTED TEXT, UPLOADER TEXT, RATING REAL NOT NULL, SIMPLE_LANGUAGE TEXT, TIME INTEGER NOT NULL"
-        sqlite3_exec(db, "CREATE TABLE LOCAL_FAVORITES (\(fields)); CREATE TABLE HISTORY (\(fields), MODE INTEGER NOT NULL);", nil, nil, nil)
-        sqlite3_exec(db, "INSERT INTO LOCAL_FAVORITES (GID,TOKEN,TITLE,CATEGORY,RATING,TIME) VALUES (900010000099,'sample','Imported favorite fixture',1,0,1700000000000);", nil, nil, nil)
+        // Earlier runs' exports would push this one out of the Files picker's visible rows.
+        removeOldImageFixtures(in: url.deletingLastPathComponent(), prefix: "offline-regression-", extension: "db")
+        // An export in Android's schema (EhDB.exportDB), as 导入数据 reads it.
+        var data = AndroidData()
+        data.localFavorites = [LocalFavoriteRecord(gid: 900010000099, token: "sample", title: "Imported favorite fixture",
+                                                   category: 1, date: Date(timeIntervalSince1970: 1_700_000_000))]
         if ProcessInfo.processInfo.environment["EH_FIXTURE_REIMPORT_CLEARED_RESUME"] == "1" {
-            sqlite3_exec(db, "INSERT INTO HISTORY (GID,TOKEN,TITLE,CATEGORY,RATING,TIME,MODE) VALUES (\(prior),'fixture','Reimported previous reading',1,0,1700000001000,0);", nil, nil, nil)
+            data.history.append(HistoryRecord(gid: prior, token: "fixture", title: "Reimported previous reading",
+                                              category: 1, date: Date(timeIntervalSince1970: 1_700_000_001)))
         }
         for index in 0..<55 {
-            sqlite3_exec(db, "INSERT INTO HISTORY (GID,TOKEN,TITLE,CATEGORY,RATING,TIME,MODE) VALUES (\(900010000100 + index),'sample','Imported reading \(index)',1,0,\(1_700_000_000_000 + index),0);", nil, nil, nil)
+            data.history.append(HistoryRecord(gid: Int64(900010000100 + index), token: "sample",
+                                              title: "Imported reading \(index)", category: 1,
+                                              date: Date(timeIntervalSince1970: 1_700_000_000 + Double(index) / 1000)))
         }
+        try? data.write(to: url)
     }
 
     private static let advancedLinkFixture = ProcessInfo.processInfo.environment["EH_FIXTURE_ADVANCED_LINK"] == "1"

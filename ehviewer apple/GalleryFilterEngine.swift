@@ -47,6 +47,11 @@ final class GalleryFilterStore {
         snapshot = Snapshot(revision: snapshot.revision &+ 1, rules: committed)
     }
 
+    /// Publishes rules another writer committed (导入数据).
+    func reload(_ rules: [FilterRecord]) {
+        snapshot = Snapshot(revision: snapshot.revision &+ 1, rules: rules)
+    }
+
     func isTagBlocked(_ tag: String) -> Bool {
         let key = tag.trimmingCharacters(in: .whitespaces).lowercased()
         return snapshot.rules.contains {

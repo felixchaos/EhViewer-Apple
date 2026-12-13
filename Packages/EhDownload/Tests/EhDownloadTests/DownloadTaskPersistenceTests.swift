@@ -193,18 +193,19 @@ import Testing
             let database = try EhDatabase(storageURL: live)
             let manager = DownloadManager(database: database, directory: files)
             #expect(await manager.saveWhileReading(gallery: gallery, pageIndex: 0, data: image, extension: ".png"))
-            #expect(try database.exportDatabase(to: transfer))
+            try await manager.exportAndroidData(to: transfer)
             #expect(SHA256.hash(data: try Data(contentsOf: page)) == digest)
         }
-        let destination = try EhDatabase(storageURL: restoredURL)
-        try destination.importDatabase(from: transfer)
+        // 导出数据 then 导入数据: Android's DOWNLOADS row keeps both titles, so the record
+        // names the same folder (its page count is looked up when the download starts).
+        let destination = DownloadManager(database: try EhDatabase(storageURL: restoredURL), directory: files)
+        try await destination.importAndroidData(try AndroidData(contentsOf: transfer), historyLimit: 100)
         let reopened = DownloadManager(database: try EhDatabase(storageURL: restoredURL), directory: files)
         let row = try #require(await reopened.getAllTasks().first)
         #expect(row.gallery.title == gallery.title)
         #expect(row.gallery.titleJpn == gallery.titleJpn)
         #expect(row.gallery.bestTitle == gallery.bestTitle)
-        #expect(await reopened.localGalleryDirectory(gid: gallery.gid)?.path == expected.path)
-        #expect(await reopened.getDownloadedPageCount(gid: gallery.gid) == 1)
+        #expect(reopened.galleryDirectory(gid: gallery.gid, title: row.gallery.bestTitle).path == expected.path)
         #expect(SHA256.hash(data: try Data(contentsOf: page)) == digest)
         #expect(!FileManager.default.fileExists(atPath: files.appendingPathComponent("111-Offline Title").path))
     }

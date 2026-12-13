@@ -152,13 +152,11 @@ struct SettingsAdvancedPage: View {
 
     // MARK: 导出数据, 导入数据
 
-    /// Android exports and imports its database. iOS imports that export (local favourites
-    /// and history); it cannot write one, so 导出数据 is not ported. Apple's own settings
-    /// backup sits next to it.
+    /// Android's database export and import (AndroidDataPreferences). Apple's own settings
+    /// backup sits next to them.
     @ViewBuilder
     private var data: some View {
-        AndroidLibraryImportControl()
-            .ehPreferenceDivider()
+        AndroidDataPreferences()
         #if os(iOS)
         EhPreference(title: "导出 Apple 端设置", summary: "保存为 JSON 文件，可在其他设备导入",
                      identifier: "settings-backup-share") {

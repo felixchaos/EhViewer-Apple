@@ -432,6 +432,21 @@ final class SettingsControlsRegressionUITests: XCTestCase {
         XCTAssertFalse(slider.isEnabled)
     }
 
+    /// advanced_settings.xml's 导出数据 and 导入数据, with Android's titles and summaries.
+    @MainActor func testAdvancedPageOffersAndroidDataExportAndImport() {
+        let app = launch()
+        open("advanced", in: app)
+        let export = app.buttons["settings-export-data"].firstMatch
+        app.scrollUntilHittable(export, maxSwipes: 12)
+        XCTAssertEqual(export.label, "导出数据")
+        XCTAssertEqual(export.value as? String, "保存数据至外置存储器，例如下载列表，书签列表")
+        let importer = app.buttons["settings-import-data"].firstMatch
+        app.scrollUntilHittable(importer, maxSwipes: 4)
+        XCTAssertEqual(importer.label, "导入数据")
+        XCTAssertEqual(importer.value as? String, "从外置存储器导入数据")
+        XCTAssertLessThan(export.frame.minY, importer.frame.minY, "导出数据 comes before 导入数据.")
+    }
+
     /// Android's 代理 dialog: 取消 drops whatever was typed.
     @MainActor func testProxyDialogCancelDiscardsTheDraft() {
         let app = launch()

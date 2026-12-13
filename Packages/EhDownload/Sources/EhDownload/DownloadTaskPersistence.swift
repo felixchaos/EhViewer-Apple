@@ -24,18 +24,11 @@ enum DownloadTaskPersistence {
     }
 
     static func restore(_ record: DownloadRecord, storedPageCount: (GalleryInfo) -> Int) -> DownloadTask {
-        // If the old regular slot merely repeats the Japanese canonical title,
-        // it is not evidence that the original title was known.
-        let regularTitle = if let japaneseTitle = record.titleJpn {
-            record.originalTitle ?? (record.title == japaneseTitle ? nil : record.title)
-        } else {
-            // Without a preferred title, changing the regular title would
-            // also change bestTitle and detach the existing directory.
-            record.title
-        }
+        // Without a preferred title, the regular title is the canonical one: changing it
+        // would also change bestTitle and detach the existing directory.
         let gallery = GalleryInfo(
             gid: record.gid, token: record.token,
-            title: regularTitle, titleJpn: record.titleJpn,
+            title: record.regularTitle, titleJpn: record.titleJpn,
             thumb: record.thumb, category: EhCategory(rawValue: record.category),
             posted: record.posted, uploader: record.uploader,
             rating: record.rating, pages: record.pages,

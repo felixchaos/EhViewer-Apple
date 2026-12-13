@@ -1524,7 +1524,7 @@ final class FavoritesOfflineUITests: XCTestCase {
         func openImportSettings() -> XCUIElement {
             // 导入数据 is on Settings > 高级 (advanced_settings.xml).
             app.openSettingsPage("advanced")
-            let button = app.buttons["settings-android-library-import"].firstMatch
+            let button = app.buttons["settings-import-data"].firstMatch
             app.scrollUntilHittable(button, maxSwipes: 12)
             return button
         }
@@ -1532,16 +1532,14 @@ final class FavoritesOfflineUITests: XCTestCase {
         func selectFile(using button: XCUIElement) {
             button.tap()
             guard nativePicker else { return }
-            let searchField = app.searchFields.firstMatch
-            XCTAssertTrue(searchField.waitForExistence(timeout: 6))
-            searchField.tap()
-            if (searchField.value as? String) != importID {
-                searchField.typeText(importID)
-            }
+            // The system file chooser (AdvancedFragment lists the export folder): the export is
+            // in this app's own Files folder.
+            NativeFilesPickerRegression.openLocalAppFolder(app)
             let file = app.cells.matching(NSPredicate(format: "identifier CONTAINS %@ OR label CONTAINS %@",
                                                      fileBase, fileBase)).firstMatch
-            XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
-            file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            NativeFilesPickerRegression.tapVisibleFile(file, in: app)
+            XCTAssertTrue(app.descendants(matching: .any)["Browse View (Picker)"].firstMatch
+                .waitForNonExistence(timeout: 8), app.debugDescription)
         }
 
         func leaveImportSettings() {
@@ -1549,32 +1547,10 @@ final class FavoritesOfflineUITests: XCTestCase {
             app.closeSettings()
         }
 
-        let importButton = openImportSettings()
-        selectFile(using: importButton)
-        let preview = app.staticTexts["导入预览"]
-        if !preview.waitForExistence(timeout: 8) { attachHierarchy(app, note: "The import selection did not open preview") }
-        XCTAssertTrue(preview.exists)
-        if clearResume {
-            app.buttons["android-import-cancel"].firstMatch.tap()
-            XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
-            XCTAssertFalse(app.buttons["android-import-outcome-ok"].exists)
-            if verifyPersistence {
-                leaveImportSettings()
-                app.openDrawerDestination("history")
-                XCTAssertTrue(app.topScene.staticTexts["这里是阅读历史"].firstMatch.waitForExistence(timeout: 6),
-                              "Cancelling preview must not commit imported rows.")
-                selectFile(using: openImportSettings())
-            } else {
-                selectFile(using: importButton)
-            }
-            XCTAssertTrue(preview.waitForExistence(timeout: 6))
-        }
-        app.buttons["导入"].tap()
-        let success = app.buttons["android-import-outcome-ok"].firstMatch
-        if !success.waitForExistence(timeout: 8) { attachHierarchy(app, note: "Import failed") }
-        XCTAssertTrue(success.exists)
-        XCTAssertTrue(app.staticTexts["导入数据成功"].exists)
-        success.tap()
+        // 导入数据 imports at once (no preview, as Android), then toasts 导入数据成功.
+        selectFile(using: openImportSettings())
+        if !app.waitForToast("导入数据成功", timeout: 10) { attachHierarchy(app, note: "Import failed") }
+        XCTAssertFalse(app.staticTexts["无法读取文件"].exists)
         leaveImportSettings()
         app.openDrawerDestination("favorites")
         // The mounted scene (or, after the clear, a new one opening on the remembered 收藏夹).
@@ -1609,13 +1585,13 @@ final class FavoritesOfflineUITests: XCTestCase {
             XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
             app.openDrawerDestination("history")
             XCTAssertTrue(importedRead.waitForExistence(timeout: 8))
+            // Importing the same export again adds no duplicate (importDB skips listed gids).
             selectFile(using: openImportSettings())
-            XCTAssertTrue(preview.waitForExistence(timeout: 8))
-            let confirm = app.buttons["android-import-confirm"].firstMatch
-            XCTAssertTrue(confirm.exists)
-            XCTAssertFalse(confirm.isEnabled, "Importing the same export twice must not add duplicates.")
-            app.buttons["android-import-cancel"].firstMatch.tap()
-            XCTAssertTrue(preview.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(app.waitForToast("导入数据成功", timeout: 10), app.debugDescription)
+            leaveImportSettings()
+            app.openDrawerDestination("favorites")
+            XCTAssertTrue(importedFavorite.waitForExistence(timeout: 8))
+            XCTAssertEqual(app.topScene.staticTexts.matching(NSPredicate(format: "label == %@", "Imported favorite fixture")).count, 1)
         }
     }
 

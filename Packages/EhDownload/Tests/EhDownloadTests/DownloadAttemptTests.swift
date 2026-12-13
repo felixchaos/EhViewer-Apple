@@ -1354,6 +1354,69 @@ import EhSpider
         #expect(await manager.runPendingBackgroundDownloads()) // Failed rows aren't retried without user input.
     }
 
+    /// 导入数据 lists Android's downloads as records (DownloadManager.addDownload): queued and
+    /// downloading states reset to none, a missing label added. Android's DOWNLOADS table has
+    /// no page count, so starting one looks it up first; without one it fails, retryable.
+    @Test func importedDownloadsAreListedAndLookUpTheirPagesWhenStarted() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Not the in-memory store: that is the degraded fallback, which refuses imports.
+        let db = try EhDatabase(storageURL: root.appendingPathComponent("library.sqlite"))
+        let transfer = HeldTransfer(gid: 961)
+        let factory = TransferSequence([transfer])
+        let transferredPages = LockedValue(0)
+        let manager = DownloadManager(database: db, directory: root, makeTransfer: { gallery, _, _ in
+            transferredPages.set(gallery.pages)
+            return factory.take()
+        }, resolvePageCount: { gallery in
+            guard gallery.gid == 961 else { throw CocoaError(.fileReadUnknown) }
+            return 1
+        })
+        let listener = RecordingListener()
+        await manager.setListener(listener)
+        let queued = DownloadRecord(gid: 961, token: "neutral", title: "Imported queued",
+                                    state: DownloadManager.stateWait, label: "Android")
+        let running = DownloadRecord(gid: 962, token: "neutral", title: "Imported running",
+                                     state: DownloadManager.stateDownload)
+        try await manager.importAndroidData(AndroidData(downloads: [queued, running]), historyLimit: 100)
+        let tasks = await manager.getAllTasks()
+        #expect(Set(tasks.map(\.gallery.gid)) == [961, 962])
+        #expect(tasks.allSatisfy { $0.state == DownloadManager.stateNone && $0.gallery.pages == 0 })
+        #expect(try db.getAllDownloadLabels().map(\.label) == ["Android"])
+        #expect(await manager.registeredDownloadIDs() == [961, 962])
+
+        #expect(await manager.resumeDownload(gid: 961) == .applied(1))
+        await transfer.waitUntilStarted()
+        #expect(transferredPages.get() == 1)
+        #expect(try db.getDownload(gid: 961)?.pages == 1)
+        await transfer.allowReturn()
+        await listener.waitUntilFinished(count: 1)
+        #expect(try db.getDownload(gid: 961)?.state == DownloadManager.stateFinish)
+
+        #expect(await manager.resumeDownload(gid: 962) == .applied(1))
+        await listener.waitUntilFinished(count: 2)
+        #expect(await listener.successes == [true, false])
+        #expect(try db.getDownload(gid: 962)?.state == DownloadManager.stateFailed)
+        #expect(await manager.getAllTasks().first { $0.gallery.gid == 962 }?.canResume == true)
+    }
+
+    /// 导出数据 writes each download's folder name, derived here, into DOWNLOAD_DIRNAME.
+    @Test func exportNamesEachDownloadFolder() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try EhDatabase(inMemory: true)
+        try db.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: fixture(963), state: DownloadManager.stateFinish)))
+        try db.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: fixture(964), state: DownloadManager.stateNone)))
+        try db.putDownloadDirname(gid: 964, dirname: "964-kept android name")
+        let manager = DownloadManager(database: db, directory: root)
+        let file = root.appendingPathComponent("export.db")
+        try await manager.exportAndroidData(to: file)
+        let data = try AndroidData(contentsOf: file)
+        let names = Dictionary(uniqueKeysWithValues: data.downloadDirnames.map { ($0.gid, $0.dirname) })
+        #expect(names == [963: DownloadManager.galleryDirectoryName(gid: 963, title: "Download fixture 963"),
+                          964: "964-kept android name"])
+    }
+
     private func fixture(_ gid: Int64) -> GalleryInfo {
         GalleryInfo(gid: gid, token: "neutral", title: "Download fixture \(gid)", pages: 1)
     }
@@ -1486,4 +1549,12 @@ private actor RecordingListener: DownloadListener {
     func waitUntilFinished(count: Int = 1) async {
         if finished.count < count { await withCheckedContinuation { finishWaiters.append((count, $0)) } }
     }
+}
+
+private final class LockedValue<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func set(_ newValue: Value) { lock.withLock { value = newValue } }
+    func get() -> Value { lock.withLock { value } }
 }
