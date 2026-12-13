@@ -77,15 +77,17 @@ private struct GalleryLoadingList: View {
 
 /// TorrentDownloadController.showTorrentList: 种子, one row per torrent with its upload time
 /// (`name\n上传时间: posted`), 没有种子 when there are none, the readable error on failure.
-/// A row downloads the torrent (Android saves it to Downloads; iOS hands the link to the system).
+/// The list is requested once per detail (`torrentList`), then shown from memory. A row
+/// downloads that torrent (downLoadPlanB); `onPick` says whether it started.
 struct TorrentListDialog: View {
     let gid: Int64
     let token: String
     let torrentUrl: String?
+    /// TorrentDownloadController.torrentList, kept by the detail.
+    @Binding var torrents: [TorrentInfo]?
+    let onPick: (TorrentInfo) -> Void
     let onClose: () -> Void
 
-    @Environment(\.openURL) private var openURL
-    @State private var torrents: [TorrentInfo]?
     @State private var error: String?
 
     private var phase: GalleryLoadingList.Phase {
@@ -98,15 +100,15 @@ struct TorrentListDialog: View {
     var body: some View {
         EhAlertDialog(title: "种子", identifier: "gallery-torrent-dialog", onCancel: onClose) {
             GalleryLoadingList(phase: phase, identifier: "gallery-torrent") { index in
-                guard let torrent = torrents?[index], let url = URL(string: torrent.url) else { return }
-                onClose()
-                openURL(url)
+                guard let torrents, index < torrents.count else { return }
+                onPick(torrents[index])
             }
         }
         .task { await load() }
     }
 
     private func load() async {
+        guard torrents == nil else { return }
         guard let torrentUrl else { torrents = []; return }
         do {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -120,6 +122,142 @@ struct TorrentListDialog: View {
         } catch {
             if !Task.isCancelled { self.error = EhError.localizedMessage(for: error) }
         }
+    }
+}
+
+/// showTorrentDownloadDialog (notification_contentview.xml in an AlertDialog): the file name
+/// centred on top; while it downloads a 70dp spinner with "N%" and no way to cancel; then
+/// 路径: and 状态: 已完成 with 打开目录 and 好的, or 状态: 失败 with 再试一次 and 好的.
+struct TorrentDownloadDialog: View {
+    let status: TorrentDownloadStatus
+    /// The torrent folder, for 打开目录.
+    let directory: URL
+    let onRetry: () -> Void
+    let onClose: () -> Void
+
+    @Environment(\.openURL) private var openURL
+
+    private var isDownloading: Bool {
+        if case .progress = status.phase { return true }
+        return false
+    }
+
+    var body: some View {
+        EhAlertDialog(identifier: "gallery-torrent-download-dialog", cancelable: !isDownloading, onCancel: onClose) {
+            VStack(spacing: 0) {
+                // CardTitle: 16sp textColorPrimary, up to five lines.
+                Text(verbatim: status.name)
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(5)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("gallery-torrent-download-name")
+                switch status.phase {
+                case .progress(let percent):
+                    ZStack {
+                        EhProgressView(size: 70)
+                        Text(verbatim: "\(percent)%")
+                            .font(.system(size: 20))
+                            .foregroundStyle(EhColor.textPrimary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    // One element: the spinner reads as its percentage.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(percent)%")
+                    .accessibilityIdentifier("gallery-torrent-download-progress")
+                case .finished, .failed:
+                    detail
+                }
+            }
+            // 300dp wide with 14dp sides, 20dp above and below.
+            .padding(.horizontal, 14)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+            .frame(maxWidth: 300, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var detail: some View {
+        let finished = status.phase == .finished
+        return VStack(alignment: .leading, spacing: 0) {
+            // CardMessageMultipleLines / CardMessage: 14sp textColorSecondary.
+            Text(verbatim: "路径: \(status.path)")
+                .font(.system(size: 14))
+                .foregroundStyle(EhColor.textSecondary)
+                .lineLimit(10)
+                .accessibilityIdentifier("gallery-torrent-download-path")
+            Text(verbatim: "状态: " + (finished ? "已完成" : "失败"))
+                .font(.system(size: 14))
+                .foregroundStyle(EhColor.textSecondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("gallery-torrent-download-state")
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            if EhOfflineUIFixture.enabled, finished, let file = status.file {
+                // The saved file as the app sees it, for the UI test.
+                let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
+                Text(verbatim: size.map { "\($0) bytes" } ?? "missing")
+                    .font(.caption2)
+                    .accessibilityIdentifier("gallery-torrent-fixture-file")
+            }
+            #endif
+            HStack(spacing: 0) {
+                if finished {
+                    TorrentDialogButton(title: "打开目录", identifier: "gallery-torrent-download-open") {
+                        onClose()
+                        openDirectory()
+                    }
+                } else {
+                    TorrentDialogButton(title: "再试一次", identifier: "gallery-torrent-download-retry") {
+                        onClose()
+                        onRetry()
+                    }
+                }
+                Spacer(minLength: 1)
+                TorrentDialogButton(title: "好的", identifier: "gallery-torrent-download-ok", action: onClose)
+            }
+        }
+    }
+
+    /// FileUtils.openAssignFolder: the folder in the system's file browser, if it exists.
+    private func openDirectory() {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        #if os(iOS)
+        // The Files app opens a local folder through its shareddocuments scheme.
+        var components = URLComponents()
+        components.scheme = "shareddocuments"
+        components.path = directory.path
+        if let url = components.url { openURL(url) }
+        #else
+        openURL(directory)
+        #endif
+    }
+}
+
+/// A plain `<Button>` under Theme.MaterialComponents: Widget.MaterialComponents.Button,
+/// `colorPrimary` with white 14sp medium upper-case text, 36dp tall in a 48dp touch target,
+/// 4dp corners, 16dp sides.
+private struct TorrentDialogButton: View {
+    let title: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title.uppercased())
+                .font(.system(size: 14, weight: .medium))
+                .tracking(1.25)
+                .foregroundStyle(EhColor.onPrimary)
+                .padding(.horizontal, 16)
+                .frame(minWidth: 64, minHeight: 36)
+                .background(EhColor.primary, in: RoundedRectangle(cornerRadius: 4))
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
     }
 }
 

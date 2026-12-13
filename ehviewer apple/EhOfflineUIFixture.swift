@@ -427,6 +427,23 @@ enum EhOfflineUIFixture {
         return [.init(url: "https://fixture.invalid/atlas.torrent", name: "Field Atlas fixture", posted: "2025-05-06")]
     }
 
+    private static var torrentFileRequests = 0
+    /// The .torrent behind the fixture's list row. `resource-torrent`: the first request fails,
+    /// later ones answer with a small bencoded file, each after a moment so the progress shows.
+    static func torrentFile(_ url: URL) async throws -> Data {
+        guard galleryInfoMode == "resource-torrent", url.absoluteString == "https://fixture.invalid/atlas.torrent"
+        else { throw URLError(.notConnectedToInternet) }
+        torrentFileRequests += 1
+        try await Task.sleep(for: .seconds(3))
+        if torrentFileRequests == 1 { throw URLError(.timedOut) }
+        return Data("d8:announce32:https://fixture.invalid/announce4:infod6:lengthi42e4:name15:Field Atlas.zipee".utf8)
+    }
+
+    /// A previous run's saved torrent would answer before any request.
+    private static func clearTorrentFolder() {
+        try? FileManager.default.removeItem(at: TorrentDownloader.shared.directory)
+    }
+
     static func galleryHathOptions(gid: Int64) throws -> ArchiveListResult? {
         guard enabled else { return nil }
         guard galleryInfoMode == "resource-signed", gid == galleryInfoChild.gid else { throw GalleryResourceFixtureError.rejected }
@@ -825,6 +842,7 @@ enum EhOfflineUIFixture {
 
     static func seed() {
         seedAvatarInputs()
+        if galleryInfoMode == "resource-torrent" { clearTorrentFolder() }
         CrashLogRecorder.apply(enabled: AppSettings.shared.saveCrashLog)
         // Every synthetic session starts unlocked so a failed rotation UI
         // assertion cannot leave the next test stuck in the previous lock.

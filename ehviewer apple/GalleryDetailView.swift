@@ -156,6 +156,11 @@ struct GalleryDetailView: View {
     @State private var ratingRoute: GalleryRatingRoute?
     @State private var showFavoritePicker = false
     @State private var resourceRoute: GalleryResourceRoute?
+    /// TorrentDownloadController.torrentList: requested once, then reused by 种子 and 再试一次.
+    @State private var torrentList: [TorrentInfo]?
+    /// The torrent being saved (showTorrentDownloadDialog), and the list 再试一次 reopens.
+    @State private var torrentStatus: TorrentDownloadStatus?
+    @State private var torrentRetryRoute: GalleryResourceRoute?
     @State private var dialog: DetailDialog?
     @State private var showsMenu = false
     @State private var tagPush: TagSearchDestination?
@@ -307,6 +312,16 @@ struct GalleryDetailView: View {
         .ehWindowOverlay(isPresented: showFavoritePicker) { favoritePicker }
         .ehWindowOverlay(isPresented: resourceRoute != nil) {
             if let resourceRoute { resourceDialog(resourceRoute) }
+        }
+        .ehWindowOverlay(isPresented: torrentStatus != nil) {
+            if let torrentStatus {
+                TorrentDownloadDialog(status: torrentStatus, directory: TorrentDownloader.shared.directory,
+                                      onRetry: {
+                                          // retryTorrentDownload → showTorrentListDialog.
+                                          if resourceRoute == nil { resourceRoute = torrentRetryRoute }
+                                      },
+                                      onClose: { self.torrentStatus = nil })
+            }
         }
         .onChange(of: detailCoverURL) { _, url in
             if displayedCover?.source != url { displayedCover = nil }
@@ -603,11 +618,24 @@ struct GalleryDetailView: View {
         let close = { resourceRoute = nil }
         switch route {
         case .torrent(let gid, let token, let url):
-            TorrentListDialog(gid: gid, token: token, torrentUrl: url, onClose: close)
+            TorrentListDialog(gid: gid, token: token, torrentUrl: url, torrents: $torrentList,
+                              onPick: { pickTorrent($0, from: route) }, onClose: close)
         case .archive(let gid, let token, let url, .hath):
             HathArchiveDialog(gid: gid, token: token, archiveUrl: url, onClose: close)
         case .archive(let gid, let token, let url, .archive):
             ArchiverDialog(gid: gid, token: token, archiveUrl: url, onClose: close)
+        }
+    }
+
+    /// downLoadPlanB: the list closes and the status dialog takes over, unless that torrent is
+    /// still downloading (正在下载…… 请稍后再试, the list stays).
+    private func pickTorrent(_ torrent: TorrentInfo, from route: GalleryResourceRoute) {
+        torrentRetryRoute = route
+        let started = TorrentDownloader.shared.download(torrent) { status in torrentStatus = status }
+        if started {
+            resourceRoute = nil
+        } else {
+            EhToast.info("正在下载…… 请稍后再试")
         }
     }
 

@@ -898,6 +898,18 @@ public actor EhAPI {
         return TorrentParser.parse(body)
     }
 
+    /// The .torrent file itself (DownloadTorrentManager.download): the shared client, so the
+    /// account's cookies go with it. Never a cached copy; an HTTP error is a failure.
+    public func downloadTorrent(url: URL) async throws -> Data {
+        let request = EhRequestBuilder.buildGetRequest(url: url, referer: nil,
+                                                       cachePolicy: .reloadIgnoringLocalCacheData)
+        let (data, response, _) = try await sanitizedData(for: request, allowsOfflineFallback: false)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw EhError.httpError(http.statusCode, "")
+        }
+        return data
+    }
+
     // MARK: - 归档 API (对应 Android downloadArchive)
 
     /// 下载归档 (对应 Android downloadArchive)

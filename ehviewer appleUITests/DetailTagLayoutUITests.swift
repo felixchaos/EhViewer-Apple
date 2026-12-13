@@ -627,6 +627,84 @@ final class DetailTagLayoutUITests: XCTestCase {
         #endif
     }
 
+    /// TorrentDownloadController: a row saves the .torrent in the torrent folder under a status
+    /// dialog. The fixture's first file request fails (状态: 失败, 再试一次 reopens the list it
+    /// already has), the second saves the file (状态: 已完成, 打开目录 opens Files there).
+    @MainActor func testTorrentRowDownloadsTheFileWithStatusAndRetry() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchGalleryInformation("resource-torrent")
+        let home = app.buttons["gallery-grid-900010019001"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 8))
+        app.tapToPushScene(home)
+        let torrent = app.buttons["gallery-detail-torrents"].firstMatch
+        XCTAssertTrue(torrent.waitForExistence(timeout: 8))
+        torrent.tap()
+        let listDialog = app.descendants(matching: .any)["gallery-torrent-dialog"].firstMatch
+        let row = app.buttons["gallery-torrent-item-0"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+        row.tap()
+
+        let status = app.descendants(matching: .any)["gallery-torrent-download-dialog"].firstMatch
+        let progress = app.descendants(matching: .any)["gallery-torrent-download-progress"].firstMatch
+        let name = app.staticTexts["gallery-torrent-download-name"].firstMatch
+        let path = app.staticTexts["gallery-torrent-download-path"].firstMatch
+        let state = app.staticTexts["gallery-torrent-download-state"].firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(status.exists)
+        XCTAssertFalse(listDialog.exists)
+        XCTAssertEqual(progress.label, "0%")
+        XCTAssertEqual(name.label, "Field Atlas fixture.torrent")
+        // Not cancelable while it downloads.
+        app.tapOutsideDialog()
+        XCTAssertTrue(status.exists)
+
+        XCTAssertTrue(state.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(state.label, "状态: 失败")
+        XCTAssertEqual(path.label, "路径: https://fixture.invalid/atlas.torrent")
+        XCTAssertTrue(app.buttons["gallery-torrent-download-ok"].firstMatch.isHittable)
+        let retry = app.buttons["gallery-torrent-download-retry"].firstMatch
+        XCTAssertEqual(retry.label, "再试一次")
+        retry.tap()
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+        // The list comes back from memory: its row is there at once, without loading.
+        XCTAssertTrue(listDialog.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.exists, app.debugDescription)
+        row.tap()
+
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+        let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "状态: 已完成"), object: state)
+        XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 8), .completed, app.debugDescription)
+        XCTAssertTrue(path.label.hasPrefix("路径: "), path.label)
+        XCTAssertTrue(path.label.hasSuffix("/Torrent/Field Atlas fixture.torrent"), path.label)
+        let file = app.staticTexts["gallery-torrent-fixture-file"].firstMatch
+        XCTAssertTrue(file.exists)
+        XCTAssertEqual(file.label, "91 bytes")
+        XCTAssertFalse(app.buttons["gallery-torrent-download-retry"].exists)
+        app.buttons["gallery-torrent-download-ok"].firstMatch.tap()
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+
+        // The saved file answers at once the next time, with no request.
+        torrent.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(state.label, "状态: 已完成")
+        XCTAssertFalse(progress.exists)
+        let open = app.buttons["gallery-torrent-download-open"].firstMatch
+        XCTAssertEqual(open.label, "打开目录")
+        open.tap()
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        XCTAssertTrue(files.wait(for: .runningForeground, timeout: 10), "打开目录 opens the folder in Files")
+        app.activate()
+        XCTAssertTrue(torrent.waitForExistence(timeout: 8))
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor func testWideGalleryResourcesHandleGuestAndEmptyTorrents() throws {
         #if os(iOS)
         continueAfterFailure = false
