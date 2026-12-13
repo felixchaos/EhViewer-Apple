@@ -164,7 +164,7 @@ extension HistoryView {
         }
         .accessibilityIdentifier("history-grid")
         .ehWorkspaceFastScroll(.history, enabled: records.count > 1,
-                               position: .init(ids: records.map(\.gid), binding: $gridAnchor))
+                               position: .init(ids: records.map(\.gid), binding: $gridAnchor, columns: metrics.columns))
     }
 
     private func historyCard(_ record: HistoryRecord, gallery: GalleryInfo,

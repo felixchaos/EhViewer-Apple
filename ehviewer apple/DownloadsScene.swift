@@ -303,7 +303,8 @@ struct DownloadsScene: View {
             .overlay { liftedCover(listing) }
             .accessibilityIdentifier(workspaceIsActive ? "downloads-grid" : "downloads-inactive-grid")
             .ehWorkspaceFastScroll(.downloads, enabled: listing.visible.count > 1,
-                                   position: .init(ids: listing.visible.map(\.gallery.gid), binding: $gridAnchor))
+                                   position: .init(ids: listing.visible.map(\.gallery.gid), binding: $gridAnchor,
+                                                  columns: metrics.columns))
             .task(id: model.notificationScrollGID) {
                 guard let gid = model.notificationScrollGID,
                       listing.visibleGids.contains(gid) else { return }

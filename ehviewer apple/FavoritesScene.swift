@@ -265,7 +265,8 @@ struct FavoritesScene: View {
         .scrollPosition(id: $model.scrollAnchor, anchor: .top)
         .ehReflowAnchor($model.scrollAnchor, width: paneWidth, lastID: rows.last?.gid)
         .modifier(FavoritesListBehavior(rowCount: rows.count, refresh: pullRefresh,
-                                        position: .init(ids: rows.map(\.gid), binding: $model.scrollAnchor)))
+                                        position: .init(ids: rows.map(\.gid), binding: $model.scrollAnchor,
+                                                        columns: metrics.columns)))
         .accessibilityIdentifier("favorites-list")
     }
 
