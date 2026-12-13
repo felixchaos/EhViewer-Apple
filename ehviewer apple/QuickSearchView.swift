@@ -277,7 +277,18 @@ struct QuickSearchDrawerContent: View {
     }
 
     private static func title(_ search: QuickSearchRecord) -> String {
-        search.name ?? QuickSearchTitle.translateKeyword(search.keyword) ?? "未命名"
+        title(search, translates: AppSettings.shared.showTagTranslations)
+    }
+
+    /// BookmarksDraw.onCreate: with tag translation on, a saved name of exactly two `:` parts
+    /// shows translated (TagTranslationUtil.getTagCN), whatever named it. A record without a
+    /// name (iOS only) shows its translated keyword.
+    static func title(_ search: QuickSearchRecord, translates: Bool,
+                      lookup: (String) -> String? = EhTagDatabase.shared.getTranslation) -> String {
+        if let name = search.name {
+            return TagTranslationUtil.displayName(name, translates: translates, lookup: lookup)
+        }
+        return QuickSearchTitle.translateKeyword(search.keyword) ?? "未命名"
     }
 
     /// showQuickSearchTipDialog: CheckBoxDialogBuilder's 读我 message with an unchecked 知道了;
