@@ -1713,9 +1713,24 @@ struct GalleryListView: View {
             selectedSearch: $selectedQuickSearch,
             currentSearch: currentQuickSearchRecord,
             isImageSearch: isImageSearch,
+            currentKeyword: appliedKeyword,
             onTag: applyTag,
             onDismiss: { showQuickSearch = false }
         )
+    }
+
+    /// ListUrlBuilder.getKeyword of the applied request (the drawer's 添加标签 subscribes it):
+    /// what's hot has none; a search or tag list falls back to the keyword it opened with.
+    private var appliedKeyword: String? {
+        let keyword: String
+        switch mode {
+        case .popular, .toplist, .favorites, .imageSearch: return nil
+        case .search(let modeKeyword), .tag(let modeKeyword):
+            keyword = viewModel.searchText.isEmpty ? modeKeyword : viewModel.searchText
+        case .home, .subscription:
+            keyword = viewModel.searchText
+        }
+        return keyword.isEmpty ? nil : keyword
     }
 
     // MARK: - 统一工具栏 (对齐 Android FAB secondaryButtons)

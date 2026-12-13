@@ -379,11 +379,20 @@ struct GalleryRightDrawerPages: View {
     @Binding var selectedSearch: QuickSearchRecord?
     let currentSearch: QuickSearchRecord?
     var isImageSearch = false
+    /// ListUrlBuilder.getKeyword of the applied request: what 添加标签 subscribes.
+    var currentKeyword: String? = nil
     let onTag: (String) -> Void
     let onDismiss: () -> Void
 
     @State private var page: Page = .quickSearch
     private let tagStore = SubscriptionTagStore.shared
+    /// The tag 添加标签 is about to send, with the scope it was read in.
+    @State private var pendingTagScope: SubscriptionTagStore.Scope?
+    @State private var pendingTagText = ""
+    @State private var showsSubscriptionsScene = false
+    #if os(iOS)
+    @Environment(\.ehSceneNavigation) private var sceneNavigation
+    #endif
 
     var body: some View {
         let load = LoadKey(page: page, scope: tagStore.scope)
@@ -439,8 +448,21 @@ struct GalleryRightDrawerPages: View {
             EhDrawerToolbar(title: "订阅", logo: "ic_baseline_subscriptions_24",
                             titleSwitch: EhDrawerToolbarSwitch(identifier: "gallery-right-subscriptions",
                                                                destination: "书签栏",
-                                                               action: { switchTo(.quickSearch) })) { EmptyView() }
-            if let errorMessage = snapshot.loadError, snapshot.rows == nil {
+                                                               action: { switchTo(.quickSearch) })) {
+                // drawer_gallery_list: 添加 (always) adds the list's tag, 设置 opens 标签栏.
+                Button { requestAddTag() } label: { EhDrawableIcon("v_plus_dark_x24") }
+                    .accessibilityLabel("添加")
+                    .accessibilityIdentifier("gallery-right-subscription-add")
+                Button { openSubscriptionsScene() } label: { EhDrawableIcon("v_settings_dark_x24") }
+                    .accessibilityLabel("设置")
+                    .accessibilityIdentifier("gallery-right-subscription-settings")
+            }
+            if snapshot.isMutating {
+                // requestTag: the ProgressView replaces the list while the site adds the tag.
+                EhProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("正在添加标签")
+            } else if let errorMessage = snapshot.loadError, snapshot.rows == nil {
                 EhStateView(kind: .error(title: "无法加载订阅标签",
                                         message: errorMessage),
                             primaryAction: ("重试", { Task { await tagStore.refresh(in: current, force: true) } }))
@@ -448,12 +470,13 @@ struct GalleryRightDrawerPages: View {
                 if tags.isEmpty {
                     GalleryDrawerTip(text: "点击“+”来添加书签")
                 } else {
+                    let translates = AppSettings.shared.showTagTranslations
                     List(tags) { tag in
                         Button {
                             onTag(tag.tagName)
                         } label: {
-                            // item_subscription.xml: a 48dp row with a 16sp label.
-                            Text(EhTagDatabase.shared.getTranslation(tag.tagName) ?? tag.tagName)
+                            // item_subscription.xml: a 48dp row with a 16sp label (UserTag.getName).
+                            Text(TagTranslationUtil.displayName(tag.tagName, translates: translates))
                                 .font(.system(size: 16))
                                 .foregroundStyle(EhColor.textPrimary)
                                 .lineLimit(1)
@@ -474,6 +497,85 @@ struct GalleryRightDrawerPages: View {
             }
         }
         .background(EhColor.windowBackground)
+        .ehWindowOverlay(isPresented: pendingTagScope != nil) { addTagDialog }
+        .ehActivity(isPresented: $showsSubscriptionsScene) { SubscriptionsScene() }
+    }
+
+    /// SubscriptionDraw.addNewTag: 未登录 for a guest; the list's tag (GalleryListScene
+    /// .getAddTagName) else 标签不可用; then EditTextDialogBuilder 添加标签 over the tag, hinted 标签栏,
+    /// with 订阅 (positive) and 排除 (negative).
+    private func requestAddTag() {
+        guard AccountProfileStore.shared.isSignedIn else {
+            EhToast.info("未登录")
+            return
+        }
+        guard let name = addTagName() else { return }
+        pendingTagText = name
+        pendingTagScope = tagStore.scope
+    }
+
+    /// GalleryListScene.getAddTagName: an image search is refused (its own tip), a search
+    /// without a keyword and a tag already subscribed (duplicate_quick_search) have no tag.
+    /// Android's toast queue then shows 标签不可用 after the tip; the app's single toast keeps
+    /// the more specific tip.
+    private func addTagName() -> String? {
+        if isImageSearch {
+            EhToast.info("无法添加图片搜索为书签")
+            return nil
+        }
+        guard let keyword = currentKeyword, !keyword.isEmpty else {
+            EhToast.info("标签不可用")
+            return nil
+        }
+        if let existing = tagStore.snapshot.rows?.first(where: { $0.tagName == keyword }) {
+            EhToast.info("已存在相同的书签，名称为“\(existing.tagName)”。")
+            return nil
+        }
+        return keyword
+    }
+
+    private var addTagDialog: some View {
+        EhTextFieldDialog(title: "添加标签", text: $pendingTagText, hint: "标签栏",
+                          identifier: "gallery-right-add-tag-dialog", fieldIdentifier: "gallery-right-add-tag-name",
+                          buttons: [
+                              EhDialogButton("排除", identifier: "gallery-right-add-tag-hide") { commitAddTag(hidden: true) },
+                              EhDialogButton("订阅", identifier: "gallery-right-add-tag-watch") { commitAddTag(hidden: false) },
+                          ],
+                          onCancel: { pendingTagScope = nil })
+    }
+
+    /// requestTag: tagname_new with tagwatch_new (订阅) or taghide_new (排除); the drawer's list
+    /// shows what the site returns.
+    private func commitAddTag(hidden: Bool) {
+        guard let scope = pendingTagScope else { return }
+        pendingTagScope = nil
+        let name = pendingTagText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        Task {
+            if await tagStore.add([name], in: scope, hidden: hidden) == .failed {
+                EhToast.failure(tagStore.snapshot.operationError ?? "修改订阅标签失败")
+            }
+        }
+    }
+
+    /// SubscriptionDraw.seeDetailPage: 未登录 for a guest, 订阅内容为空 before the list has
+    /// loaded, else SubscriptionsScene as a scene of its own.
+    private func openSubscriptionsScene() {
+        guard AccountProfileStore.shared.isSignedIn else {
+            EhToast.info("未登录")
+            return
+        }
+        guard tagStore.snapshot.rows != nil else {
+            EhToast.info("订阅内容为空")
+            return
+        }
+        #if os(iOS)
+        if let sceneNavigation {
+            sceneNavigation.open(EhScenePage { AnyView(SubscriptionsScene()) })
+            return
+        }
+        #endif
+        showsSubscriptionsScene = true
     }
 
     private func switchTo(_ page: Page) {

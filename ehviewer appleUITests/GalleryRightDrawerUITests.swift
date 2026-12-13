@@ -256,6 +256,95 @@ final class GalleryRightDrawerUITests: XCTestCase {
         #endif
     }
 
+    /// SubscriptionDraw's drawer_gallery_list menu: + adds the list's keyword as a tag
+    /// (标签不可用 without one, the duplicate tip for a subscribed one) through 添加标签 with
+    /// 订阅 / 排除; the settings icon opens SubscriptionsScene (标签栏), whose delete asks 删除标签.
+    @MainActor func testSubscriptionPageAddsTheListTagAndOpensTheTagScene() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_SUBSCRIPTION_TAGS"] = "1"
+        app.launchEnvironment["EH_FIXTURE_ACCOUNT_PROFILE"] = "1"
+        app.launchArguments += ["-list_mode", "0"]
+        app.launch()
+
+        let toSubscriptions = app.buttons["gallery-right-quick-search"].firstMatch
+        let add = app.buttons["gallery-right-subscription-add"].firstMatch
+        let settings = app.buttons["gallery-right-subscription-settings"].firstMatch
+        let close = app.buttons["gallery-right-drawer-close"].firstMatch
+        func openSubscriptionPage() {
+            app.openListRightDrawer()
+            XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+            if !add.isHittable {
+                XCTAssertTrue(toSubscriptions.waitForExistence(timeout: 5))
+                toSubscriptions.tap()
+            }
+            XCTAssertTrue(add.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(settings.exists)
+            XCTAssertTrue(app.buttons["gallery-right-tag-offline"].firstMatch.waitForExistence(timeout: 5))
+        }
+
+        XCTAssertTrue(app.topScene.buttons["search-bar-title"].firstMatch.waitForExistence(timeout: 8))
+        // The home list has no keyword: getAddTagName returns null.
+        openSubscriptionPage()
+        add.tap()
+        XCTAssertTrue(app.waitForToast("标签不可用"), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["gallery-right-add-tag-dialog"].exists)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+
+        app.searchList("artist:neutraladded")
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 8), app.debugDescription)
+        openSubscriptionPage()
+        add.tap()
+        let dialog = app.descendants(matching: .any)["gallery-right-add-tag-dialog"].firstMatch
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(dialog.staticTexts["添加标签"].exists)
+        XCTAssertEqual(app.textFields["gallery-right-add-tag-name"].firstMatch.value as? String, "artist:neutraladded")
+        XCTAssertTrue(app.buttons["gallery-right-add-tag-hide"].exists, "排除 is the negative button.")
+        app.buttons["gallery-right-add-tag-watch"].firstMatch.tap()
+        XCTAssertTrue(dialog.waitForNonExistence(timeout: 5))
+        let added = app.buttons["gallery-right-tag-created-1"].firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: 6), app.debugDescription)
+        // UserTag.getName: the namespace may read translated (艺术家) when the tag database is present.
+        XCTAssertTrue(added.label.hasSuffix(":neutraladded"), added.label)
+        // The same tag again: duplicate_quick_search, no dialog.
+        add.tap()
+        XCTAssertTrue(app.waitForToast("已存在相同的书签，名称为“artist:neutraladded”。"), app.debugDescription)
+        XCTAssertFalse(dialog.exists)
+
+        // 设置: SubscriptionsScene, the Toolbar scene 标签栏 with one row per tag.
+        settings.tap()
+        let title = app.topScene.staticTexts.matching(
+            NSPredicate(format: "identifier == 'scene-title' AND label == '标签栏'")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 6), app.debugDescription)
+        let addedRow = app.topScene.descendants(matching: .any)["subscriptions-row-created-1"].firstMatch
+        let hiddenRow = app.topScene.descendants(matching: .any)["subscriptions-row-fixture-denied"].firstMatch
+        XCTAssertTrue(addedRow.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.topScene.descendants(matching: .any)["subscriptions-row-offline"].firstMatch.exists)
+        XCTAssertTrue(hiddenRow.exists)
+        XCTAssertTrue(addedRow.images["订阅"].exists, "A watched tag shows the eye.")
+        XCTAssertTrue(hiddenRow.images["排除"].exists, "A hidden tag shows the struck eye.")
+        app.topScene.buttons["subscriptions-delete-created-1"].firstMatch.tap()
+        let delete = app.descendants(matching: .any)["subscriptions-delete-dialog"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(delete.staticTexts["删除标签"].exists)
+        XCTAssertTrue(delete.staticTexts["删除“artist:neutraladded”？"].exists)
+        app.buttons["subscriptions-delete-confirm"].firstMatch.tap()
+        XCTAssertTrue(addedRow.waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(hiddenRow.exists)
+        app.sceneBackButton.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        if !close.exists { openSubscriptionPage() }
+        XCTAssertTrue(app.buttons["gallery-right-tag-offline"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(added.exists, "The drawer reads the same tags the scene deleted from.")
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
     @MainActor private func launch(listMode: Int = 2) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
