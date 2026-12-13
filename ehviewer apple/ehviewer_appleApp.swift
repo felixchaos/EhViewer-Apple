@@ -37,6 +37,7 @@ struct EhViewerApp: App {
     #endif
 
     init() {
+        EhDiagnostics.start()
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
             EhOfflineUIFixture.seed()

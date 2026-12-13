@@ -90,7 +90,6 @@ struct MainTabView: View {
         false
         #endif
     }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ehWindowMetrics) private var windowMetrics
 
     private var active: WorkspaceLayer { navigation.active }
@@ -138,6 +137,7 @@ struct MainTabView: View {
     }
 
     var body: some View {
+        let _ = EhDiagnostics.count("MainTabView")
         workspaceSurface
             .background {
                 WorkspaceNativeWindowProbe { window in
@@ -267,7 +267,7 @@ struct MainTabView: View {
             #else
             let slides = false
             #endif
-            let distance = slides && !reduceMotion ? geometry.size.width : 0
+            let distance = slides ? geometry.size.width : 0
             ZStack {
                 ForEach(navigation.layers) { workspace in
                     let current = workspace.id == active.id
@@ -342,8 +342,11 @@ struct MainTabView: View {
                         goBack: popWorkspace,
                         openDrawer: openDrawer))
                     .environment(\.ehSceneNavigation, EhSceneNavigation(open: { page in
+                        EhDiagnostics.log("open page: top=\(active.id == workspace.id) reader=\(isDirectReaderPresented) "
+                                          + "layers=\(navigation.layers.count) motions=\(sceneMotions)")
                         guard active.id == workspace.id, !isDirectReaderPresented else { return }
                         moveScenes { navigation.push(page) }
+                        EhDiagnostics.log("open page: pushed, layers=\(navigation.layers.count)")
                     }, closeGroup: closeScenes))
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation { route in
@@ -404,10 +407,17 @@ struct MainTabView: View {
                     // branches, but share one edge route and one viewport.
                     requiresOwnedHit: false,
                     visibleLeadingEdge: drawerOpen ? drawerBackEdge : nil,
-                    onBegin: { edgeBackTarget = edgeBackAvailable ? navigation.backTarget : nil },
+                    onBegin: {
+                        edgeBackTarget = edgeBackAvailable ? navigation.backTarget : nil
+                        EhDiagnostics.log("edge back begin: available=\(edgeBackAvailable) "
+                                          + "target=\(String(describing: navigation.backTarget)) "
+                                          + "reader=\(isDirectReaderPresented) settings=\(isDrawerSettingsPresented) "
+                                          + "activity=\(drawerActivity != nil) readerOpen=\(ReaderPresence.shared.isAnyOpen)")
+                    },
                     onFinish: { commit, _ in
                         let beganWith = edgeBackTarget
                         edgeBackTarget = nil
+                        EhDiagnostics.log("edge back finish: commit=\(commit) hadTarget=\(beganWith != nil)")
                         guard commit, edgeBackAvailable, let beganWith else { return }
                         commitBack(beganWith)
                     }
@@ -455,7 +465,7 @@ struct MainTabView: View {
     }
 
     private func setDrawerPresented(_ presented: Bool) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+        withAnimation(.easeOut(duration: 0.22)) {
             navigation.setDrawerPresented(presented)
             if !presented { drawerBackEdge = nil }
         }
@@ -713,6 +723,7 @@ struct MainTabView: View {
     }
 
     private func popWorkspace() {
+        EhDiagnostics.log("back button: target=\(String(describing: navigation.backTarget)) layers=\(navigation.layers.count)")
         guard let target = navigation.backTarget else { return }
         commitBack(target)
     }
@@ -720,7 +731,7 @@ struct MainTabView: View {
     private func commitBack(_ target: WorkspaceNavigationSession.BackTarget) {
         #if os(iOS)
         if case .drawer = target {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+            withAnimation(.easeOut(duration: 0.22)) {
                 if navigation.commitBack(target) { drawerBackEdge = nil }
             }
             return
@@ -730,10 +741,6 @@ struct MainTabView: View {
     }
 
     private func push(_ route: TagWorkspaceRoute) {
-        if reduceMotion {
-            navigation.push(route)
-            return
-        }
         let departing = active.id
         sceneMotions += 1
         withAnimation(.easeInOut(duration: 0.28), completionCriteria: .removed) {
@@ -746,10 +753,6 @@ struct MainTabView: View {
 
     /// A push or pop slide. Scenes are settled again once every slide, removals included, ends.
     private func moveScenes(_ action: () -> Void) {
-        if reduceMotion {
-            action()
-            return
-        }
         sceneMotions += 1
         withAnimation(.easeInOut(duration: 0.28), completionCriteria: .removed, action) {
             sceneMotions -= 1
@@ -757,8 +760,7 @@ struct MainTabView: View {
     }
 
     private func transition(_ action: () -> Void) {
-        if reduceMotion { action() }
-        else { withAnimation(.easeInOut(duration: 0.28), action) }
+        withAnimation(.easeInOut(duration: 0.28), action)
     }
 }
 

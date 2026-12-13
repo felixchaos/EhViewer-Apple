@@ -55,7 +55,6 @@ struct GalleryListView: View {
     @Environment(\.ehDownloadStart) private var downloadSetup
     #if os(iOS)
     @Environment(\.ehTabBarScrollVisibility) private var browseChromeVisibility
-    @Environment(\.accessibilityReduceMotion) private var reduceBrowseMotion
     @Environment(\.ehWindowMetrics) private var windowMetrics
     @Environment(\.ehSceneChrome) private var sceneChrome
     @Environment(\.ehSceneNavigation) private var sceneNavigation
@@ -310,7 +309,7 @@ struct GalleryListView: View {
 
 
     var body: some View {
-        // 诊断: 确认 body 是否被无限重渲染 (NSLog 不受缓冲影响，崩溃前也能看到)
+        let _ = EhDiagnostics.count("GalleryListView")
         Group {
             if embeddedFavorites {
                 favoritesListContent
@@ -707,9 +706,8 @@ struct GalleryListView: View {
                                    onRequestFavorite: toggleFavorite, onTagTap: searchTag,
                                    onOpen: { showGallery(galleryDestination($0)) },
                                    onThumbTap: isBatchSelecting ? nil : { thumbTapped($0, thumb: $1, card: $2) })
+                        .onTap { tapCard(gallery, isBatchSelecting: isBatchSelecting) }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture { tapCard(gallery, isBatchSelecting: isBatchSelecting) }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("gallery-list-card-\(gallery.gid)")
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -769,6 +767,7 @@ struct GalleryListView: View {
     /// it (popupWindowPosition outlives a dismissal by an outside touch); a gallery without list
     /// tags opens its detail; otherwise the popup of its tags opens beside the thumbnail.
     private func thumbTapped(_ gallery: GalleryInfo, thumb: CGRect, card: CGRect) {
+        EhDiagnostics.log("list thumb tap gid=\(gallery.gid)")
         let reopened = thumbPopupGid == gallery.gid
         withAnimation(.easeInOut(duration: 0.2)) {
             thumbPopupGid = nil
@@ -814,6 +813,7 @@ struct GalleryListView: View {
     }
 
     private func tapCard(_ gallery: GalleryInfo, isBatchSelecting: Bool) {
+        EhDiagnostics.log("list card tap gid=\(gallery.gid) selecting=\(isBatchSelecting) scenes=\(opensScenes)")
         guard isBatchSelecting, let selection = selectionBindings?.selected else {
             showGallery(galleryDestination(gallery))
             return
@@ -849,8 +849,7 @@ struct GalleryListView: View {
                     // Two value-based links in one native row can both push.
                     // Route explicitly from this card's own hit region instead.
                     makeGridCard(gallery)
-                        .contentShape(Rectangle())
-                        .onTapGesture { showGallery(galleryDestination(gallery)) }
+                        .onTap { showGallery(galleryDestination(gallery)) }
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("gallery-grid-\(gallery.gid)")
@@ -866,8 +865,7 @@ struct GalleryListView: View {
                                onRequestFavorite: toggleFavorite,
                                onTagTap: searchTag,
                                onOpen: { showGallery(galleryDestination($0)) })
-                    .contentShape(Rectangle())
-                    .onTapGesture {
+                    .onTap {
                         if isBatchSelecting, let sel = selectionBindings?.selected {
                             if selected { sel.wrappedValue.remove(gallery.gid) } else { sel.wrappedValue.insert(gallery.gid) }
                         } else {
@@ -927,7 +925,7 @@ struct GalleryListView: View {
                                onRequestDownload: requestDownload, onRequestFavorite: toggleFavorite,
                                onTagTap: searchTag, onOpen: { showGallery(galleryDestination($0)) },
                                waterfallCoverSize: size)
-                    .onTapGesture { showGallery(galleryDestination(gallery)) }
+                    .onTap { showGallery(galleryDestination(gallery)) }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(gallery.suitableTitle(preferJpn: AppSettings.shared.showJpnTitle))
@@ -1040,8 +1038,7 @@ struct GalleryListView: View {
                         if presentation == .grid {
                             galleryGridRows { gallery in
                                 makeGridCard(gallery)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { selectionBinding.wrappedValue = gallery }
+                                    .onTap { selectionBinding.wrappedValue = gallery }
                                     .accessibilityElement(children: .combine)
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityAddTraits(selectionBinding.wrappedValue?.gid == gallery.gid ? .isSelected : [])
@@ -1138,7 +1135,7 @@ struct GalleryListView: View {
                     EhSearchFab { searchPanelShown ? applySearchPanel() : submitSearch() }
                 }
             }
-            .animation(reduceBrowseMotion ? nil : .easeInOut(duration: EhFabMetrics.animation),
+            .animation(.easeInOut(duration: EhFabMetrics.animation),
                        value: isSearchFocused && browsePageVisible)
             // A retained source that leaves the screen takes its search state with it. A scene
             // opened on top (a gallery link from the suggestions) keeps it, as Android's does.
@@ -2052,20 +2049,40 @@ struct GalleryRow: View {
     /// and the card's global frames.
     var onThumbTap: ((GalleryInfo, CGRect, CGRect) -> Void)? = nil
     var waterfallCoverSize: CGSize? = nil
+    /// The row's tap. It is attached here, under the long press: up to iOS 17 a long press on a
+    /// descendant keeps an ancestor's tap from firing, so a tap added around the row was dead.
+    var onTap: (() -> Void)? = nil
     @State private var showsItemDialog = false
+
+    func onTap(_ action: @escaping () -> Void) -> GalleryRow {
+        var row = self
+        row.onTap = action
+        return row
+    }
+
+    @ViewBuilder
+    private var tappableContent: some View {
+        if let onTap {
+            rowContent.contentShape(Rectangle()).onTapGesture(perform: onTap)
+        } else {
+            rowContent
+        }
+    }
 
     @ViewBuilder
     var body: some View {
+        let _ = EhDiagnostics.count("GalleryRow")
         if showsContextMenu {
-            rowContent
+            tappableContent
                 .onLongPressGesture(minimumDuration: 0.5) {
+                    EhDiagnostics.log("list card long press gid=\(gallery.gid)")
                     Haptics.impact()
                     showsItemDialog = true
                 }
                 .accessibilityAction(named: Text("更多操作")) { showsItemDialog = true }
                 .ehWindowOverlay(isPresented: showsItemDialog) { itemDialog }
         } else {
-            rowContent
+            tappableContent
         }
     }
 

@@ -30,7 +30,6 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
     @ViewBuilder let content: () -> Content
     @ViewBuilder let card: () -> Card
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var cardHeight = EhSearchBarMetrics.rowHeight
 
@@ -45,7 +44,7 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
                 .padding(.horizontal, EhSearchBarMetrics.sideInset(windowMetrics))
                 .padding(.top, EhSearchBarMetrics.topInset)
                 .offset(y: isChromeHidden ? -(cardHeight + EhSearchBarMetrics.topInset + 8) : 0)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isChromeHidden)
+                .animation(.easeInOut(duration: 0.3), value: isChromeHidden)
                 .allowsHitTesting(!isChromeHidden)
                 .accessibilityHidden(isChromeHidden)
         }

@@ -518,7 +518,6 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
     var onReselect: ((Tab) -> Void)?
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHiddenByDestination = false
     @State private var tabTop: CGFloat?
     @State private var occlusion = EhFloatingTabBarOcclusion()
@@ -575,7 +574,7 @@ private struct EhFloatingTabBarModifier<Tab: Hashable>: ViewModifier {
             .background {
                 EhColor.windowBackground.ignoresSafeArea(.container, edges: .bottom)
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: shouldHide)
+            .animation(.easeInOut(duration: 0.22), value: shouldHide)
     }
 }
 

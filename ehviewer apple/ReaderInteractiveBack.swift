@@ -9,7 +9,6 @@ struct ReaderInteractiveBack: ViewModifier {
     var enabled = true
     let onDismiss: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
     @State private var finishing = false
 
@@ -24,13 +23,13 @@ struct ReaderInteractiveBack: ViewModifier {
     }
 
     private func updateOffset(_ distance: CGFloat) {
-        guard !reduceMotion, !finishing else { return }
+        guard !finishing else { return }
         withoutAnimation { offset = distance }
     }
 
     private func finish(_ commit: Bool, width: CGFloat) {
         guard !finishing else { return }
-        guard !reduceMotion, width > 0 else {
+        guard width > 0 else {
             if commit {
                 finishing = true
                 onDismiss()

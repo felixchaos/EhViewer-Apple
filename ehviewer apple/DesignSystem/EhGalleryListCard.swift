@@ -38,8 +38,14 @@ struct EhGalleryListCard: View {
     /// GalleryAdapterNew's thumb click (list type only): the thumbnail's and the card's frames
     /// in global coordinates, where the tag popup opens.
     var onThumbTap: ((_ thumb: CGRect, _ card: CGRect) -> Void)? = nil
-    @State private var thumbFrame: CGRect = .zero
-    @State private var cardFrame: CGRect = .zero
+    /// The thumbnail's and the card's window frames, read by the thumbnail tap. Not view state:
+    /// they change on every scrolled frame and on every frame of a scene slide, and writing
+    /// them as state redrew every visible card each time.
+    private final class Frames {
+        var thumb = CGRect.zero
+        var card = CGRect.zero
+    }
+    @State private var frames = Frames()
 
     /// The adapters measure `item_gallery_list_thumb_height.xml` (two title lines,
     /// one uploader line, the rating and the category chip with their margins) and
@@ -54,6 +60,7 @@ struct EhGalleryListCard: View {
     }()
 
     var body: some View {
+        let _ = EhDiagnostics.count("EhGalleryListCard")
         HStack(alignment: .top, spacing: 0) {
             // FixedThumb: centerCrop while the cover's aspect is within 0.333...1.333.
             thumb
@@ -120,7 +127,7 @@ struct EhGalleryListCard: View {
             .frame(height: Self.thumbSize.height)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { if onThumbTap != nil { cardFrame = $0 } }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.card = $0 }
         .ehReactiveCard(activated: isActivated)
         .contentShape(Rectangle())
     }
@@ -130,13 +137,13 @@ struct EhGalleryListCard: View {
         let cover = EhCoverThumbnail(url: gallery.thumb, size: Self.thumbSize, cornerRadius: 0, contentMode: .fill)
         if let onThumbTap {
             cover
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { thumbFrame = $0 }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.thumb = $0 }
                 .contentShape(Rectangle())
-                .onTapGesture { onThumbTap(thumbFrame, cardFrame) }
+                .onTapGesture { onThumbTap(frames.thumb, frames.card) }
                 .accessibilityElement()
                 .accessibilityLabel("标签")
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction { onThumbTap(thumbFrame, cardFrame) }
+                .accessibilityAction { onThumbTap(frames.thumb, frames.card) }
                 .accessibilityIdentifier("gallery-list-thumb-\(gallery.gid)")
         } else {
             cover.accessibilityHidden(true)

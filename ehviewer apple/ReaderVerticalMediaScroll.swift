@@ -60,7 +60,7 @@ final class ReaderVerticalMediaScroll {
         if abs(target - current) > 0.5 {
             onMovement()
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target),
-                                    animated: !UIAccessibility.isReduceMotionEnabled)
+                                    animated: true)
         }
         return true
     }

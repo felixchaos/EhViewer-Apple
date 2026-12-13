@@ -87,7 +87,10 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let owningHost, let window, let hit = touch.view else { return false }
+            guard let owningHost, let window, let hit = touch.view else {
+                EhDiagnostics.log("edge strip touch dropped: host=\(owningHost != nil) window=\(window != nil) hit=\(touch.view != nil)")
+                return false
+            }
             let viewport = convert(bounds, to: window)
             let point = touch.location(in: window)
             if requiresOwnedHit {
@@ -103,8 +106,14 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
             let leading = startsNearWindowEdge ? window.bounds.minX : viewport.minX
             let panelLeading = visibleLeadingEdge ?? viewport.minX
             let trailing = min(viewport.maxX, max(viewport.minX, safeLeading, panelLeading) + 24)
-            return point.x >= leading && point.x < trailing
+            let receives = point.x >= leading && point.x < trailing
                 && point.y >= viewport.minY && point.y <= viewport.maxY
+            if point.x < 60 {
+                EhDiagnostics.log("edge strip touch x=\(Int(point.x)) receives=\(receives) enabled=\(gestureRecognizer.isEnabled) "
+                                  + "owned=\(requiresOwnedHit) viewport=\(Int(viewport.minX))..\(Int(viewport.maxX)) "
+                                  + "strip=\(Int(leading))..\(Int(trailing))")
+            }
+            return receives
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -115,6 +124,9 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
         }
 
         @objc private func changed(_ gesture: InwardEdgeGesture) {
+            if gesture.state != .changed {
+                EhDiagnostics.log("edge gesture state=\(gesture.state.rawValue) distance=\(Int(gesture.distance)) owned=\(requiresOwnedHit)")
+            }
             switch gesture.state {
             case .began:
                 onBegin()
@@ -168,6 +180,7 @@ private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGestu
         if state == .possible {
             guard max(abs(x), abs(y)) >= 8 else { return }
             state = x > abs(y) ? .began : .failed
+            EhDiagnostics.log("edge gesture decides \(x > abs(y) ? "began" : "failed") dx=\(Int(x)) dy=\(Int(y))")
         } else if state == .began || state == .changed {
             state = .changed
         }

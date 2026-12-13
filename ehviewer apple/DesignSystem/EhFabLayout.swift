@@ -84,7 +84,6 @@ struct EhFabLayout: View {
     var trailingInset: CGFloat = EhFabMetrics.cornerMargin
     var bottomInset: CGFloat = EhFabMetrics.cornerMargin
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var visibleItems: [EhFabItem] { items.filter { !$0.isHidden } }
 
@@ -132,7 +131,6 @@ struct EhFabLayout: View {
     }
 
     private var columnAnimation: Animation? {
-        guard !reduceMotion else { return nil }
         return isExpanded
             ? .timingCurve(0, 0, 0.2, 1, duration: EhFabMetrics.animation).delay(EhFabMetrics.animation)
             : .timingCurve(0.4, 0, 1, 1, duration: EhFabMetrics.animation)
@@ -155,8 +153,8 @@ struct EhFabLayout: View {
         }
         .buttonStyle(.plain)
         .scaleEffect(isPrimaryHidden && !isExpanded ? 0 : 1)
-        .animation(reduceMotion ? nil : .easeInOut(duration: EhFabMetrics.animation), value: isPrimaryHidden)
-        .animation(reduceMotion ? nil : .easeInOut(duration: EhFabMetrics.animation), value: isExpanded)
+        .animation(.easeInOut(duration: EhFabMetrics.animation), value: isPrimaryHidden)
+        .animation(.easeInOut(duration: EhFabMetrics.animation), value: isExpanded)
         .accessibilityLabel(isExpanded ? "收起操作" : primaryLabel)
         .accessibilityIdentifier("\(identifierPrefix)-primary")
     }

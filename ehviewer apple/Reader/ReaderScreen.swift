@@ -36,7 +36,6 @@ struct ImageReaderView: View {
     @Environment(\.ehAppearance) private var appearance
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var vm: ReaderViewModel
     @State private var failedToOpen = false
@@ -145,7 +144,7 @@ struct ImageReaderView: View {
         // The reader is a window of its own (a full-screen cover): its dialogs and the menu's
         // Spinner dropdowns take this layer.
         .ehWindowOverlayHost(replacing: true)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: showsPanel)
+        .animation(.easeOut(duration: 0.15), value: showsPanel)
         .statusBarHidden(settings.readingFullscreen && !showsPanel)
         .persistentSystemOverlays(settings.readingFullscreen && !showsPanel ? .hidden : .automatic)
         .toolbar(.hidden, for: .navigationBar)
