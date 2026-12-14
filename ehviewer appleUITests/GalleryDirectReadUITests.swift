@@ -30,8 +30,13 @@ final class GalleryDirectReadUITests: XCTestCase {
         add(attachment)
         let image = try XCTUnwrap(screenshot.image.cgImage)
         // Outside the fitted page and the info header. Check both ends on both
-        // sides so a white edge or an accidental placement cannot pass.
-        for (x, y) in [(0.16, 0.025), (0.84, 0.025), (0.16, 0.985), (0.84, 0.985)] {
+        // sides so a white edge or an accidental placement cannot pass. The 2:3 page leaves
+        // its bands above and below on a phone and beside it on an iPad: there the screen's
+        // corners are in them.
+        let bandsBeside = Double(image.height) / Double(image.width) < 1.5
+        let points = bandsBeside ? [(0.008, 0.008), (0.992, 0.008), (0.008, 0.992), (0.992, 0.992)]
+                                 : [(0.16, 0.025), (0.84, 0.025), (0.16, 0.985), (0.84, 0.985)]
+        for (x, y) in points {
             let rect = CGRect(x: Double(image.width) * x, y: Double(image.height) * y, width: 1, height: 1).integral
             let sample = try XCTUnwrap(image.cropping(to: rect))
             var rgba = [UInt8](repeating: 0, count: 4)

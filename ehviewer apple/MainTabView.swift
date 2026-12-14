@@ -71,7 +71,8 @@ struct MainTabView: View {
     @State private var incomingReader: ReaderLaunch?
     #endif
     #if os(iOS)
-    @State private var directReader: ReaderLaunch?
+    /// GalleryActivity over this window: every reader entry point opens here (`ReaderLayer`).
+    @State private var readerLayer = ReaderLayer()
     @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
     @State private var drawerBackEdge: CGFloat?
     @State private var isDrawerSettingsPresented = false
@@ -85,9 +86,9 @@ struct MainTabView: View {
     @State private var drawerTopInset: CGFloat = 0
     #endif
     #endif
-    private var isDirectReaderPresented: Bool {
+    private var isReaderPresented: Bool {
         #if os(iOS)
-        directReader != nil
+        readerLayer.current != nil
         #else
         false
         #endif
@@ -98,7 +99,7 @@ struct MainTabView: View {
 
     private var canOpenDownloadNotification: Bool {
         #if os(iOS)
-        !isDirectReaderPresented && !isDrawerSettingsPresented && drawerActivity == nil
+        !isReaderPresented && !isDrawerSettingsPresented && drawerActivity == nil
             && downloadLabelRequest == nil
         #else
         downloadLabelRequest == nil
@@ -121,7 +122,7 @@ struct MainTabView: View {
             #if os(iOS)
             setDrawerPresented(false)
             // A new file replaces whatever the reader shows.
-            directReader = ReaderLaunch(gallery: gallery)
+            readerLayer.open(ReaderLaunch(gallery: gallery))
             #else
             incomingReader = ReaderLaunch(gallery: gallery)
             #endif
@@ -208,8 +209,8 @@ struct MainTabView: View {
                 drawerQuota.invalidate()
                 if navigation.isDrawerPresented { refreshDrawerQuota() }
             }
-            .allowsHitTesting(!isDirectReaderPresented && !isDrawerSettingsPresented && drawerActivity == nil)
-            .accessibilityHidden(isDirectReaderPresented || isDrawerSettingsPresented || drawerActivity != nil)
+            .allowsHitTesting(!isReaderPresented && !isDrawerSettingsPresented && drawerActivity == nil)
+            .accessibilityHidden(isReaderPresented || isDrawerSettingsPresented || drawerActivity != nil)
             .overlay {
                 if isDrawerSettingsPresented {
                     SettingsView { isDrawerSettingsPresented = false }
@@ -228,8 +229,8 @@ struct MainTabView: View {
             // The reader covers the workspace and its chrome without changing
             // their safe-area layout or the last scroll-driven chrome state.
             .overlay {
-                if let directReader {
-                    directReader.reader(onRequestClose: { self.directReader = nil })
+                if let entry = readerLayer.current {
+                    entry.launch.reader(onRequestClose: { readerLayer.close(entry.id) })
                         // Accessibility hit-tests the later element first and orders by sort
                         // priority, not by drawing order. The covered scenes stay listed (XCTest
                         // lists hidden SwiftUI elements), so the reader must sort after every
@@ -238,6 +239,8 @@ struct MainTabView: View {
                         .accessibilitySortPriority(-Double(navigation.layers.count + 1))
                 }
             }
+            // For every page, settings and the drawer's activities: `ehReaderModal` opens here.
+            .environment(\.ehReaderLayer, readerLayer)
             #endif
             // EhApplication.showEventPane: over whatever is on screen when the pane arrives.
             .ehWindowOverlay(isPresented: EhEventPane.shared.current != nil) {
@@ -301,9 +304,9 @@ struct MainTabView: View {
                     .offset(x: current ? 0 : -distance * 0.26)
                     .opacity(current || navigation.outgoingLayer == workspace.id ? 1 : 0)
                     .zIndex(Double(navigation.layers.firstIndex { $0.id == workspace.id } ?? 0))
-                    .allowsHitTesting(current && !isDirectReaderPresented)
+                    .allowsHitTesting(current && !isReaderPresented)
                     .accessibilityElement(children: .contain)
-                    .accessibilityHidden(!current || isDirectReaderPresented)
+                    .accessibilityHidden(!current || isReaderPresented)
                     // SwiftUI orders accessibility by geometry, not zIndex, and hit-tests the
                     // later element first: list the scenes in stack order, as drawn, whatever
                     // size each measures. A departing scene (already off the stack) goes last.
@@ -312,7 +315,7 @@ struct MainTabView: View {
                     // Names the scene's place in the stack. XCTest lists accessibility-hidden
                     // SwiftUI elements, so UI tests find the top scene by this, not by visibility.
                     // A shell-wide surface (download editor, direct reader) covers the top scene too.
-                    .accessibilityIdentifier(current && !isDirectReaderPresented
+                    .accessibilityIdentifier(current && !isReaderPresented
                                              ? "scene-top" : "scene-covered")
                     .ehSuspendTabBarDriver(!current)
                     // What changes (active, settled, Back, clipboard) goes down as small Equatable
@@ -386,7 +389,7 @@ struct MainTabView: View {
                         edgeBackTarget = edgeBackAvailable ? navigation.backTarget : nil
                         EhDiagnostics.log("edge back begin: available=\(edgeBackAvailable) "
                                           + "target=\(String(describing: navigation.backTarget)) "
-                                          + "reader=\(isDirectReaderPresented) settings=\(isDrawerSettingsPresented) "
+                                          + "reader=\(isReaderPresented) settings=\(isDrawerSettingsPresented) "
                                           + "activity=\(drawerActivity != nil) readerOpen=\(ReaderPresence.shared.isAnyOpen)")
                     },
                     onFinish: { commit, _ in
@@ -406,7 +409,7 @@ struct MainTabView: View {
     #if os(iOS)
     private var edgeBackAvailable: Bool {
         // A reader opened from a scene covers it; Back then belongs to the reader.
-        navigation.backTarget != nil && !isDirectReaderPresented
+        navigation.backTarget != nil && !isReaderPresented
             && !isDrawerSettingsPresented && drawerActivity == nil && !ReaderPresence.shared.isAnyOpen
     }
 
@@ -703,11 +706,11 @@ struct MainTabView: View {
         var handlers = WorkspaceSceneHost.Handlers()
         handlers.goBack = { popWorkspace() }
         handlers.openTag = { workspaceID, route in
-            guard active.id == workspaceID, !isDirectReaderPresented else { return }
+            guard active.id == workspaceID, !isReaderPresented else { return }
             push(route)
         }
         handlers.startDownload = { workspaceID, request in
-            guard active.id == workspaceID, downloadLabelRequest == nil, !isDirectReaderPresented,
+            guard active.id == workspaceID, downloadLabelRequest == nil, !isReaderPresented,
                   !request.galleries.isEmpty else { return }
             Task { @MainActor in
                 downloadLabelRequest = await DownloadStartFlow.start(request)
@@ -715,20 +718,20 @@ struct MainTabView: View {
         }
         #if os(iOS)
         handlers.openDrawer = { workspaceID in
-            guard active.id == workspaceID, !isDirectReaderPresented else { return }
+            guard active.id == workspaceID, !isReaderPresented else { return }
             setDrawerPresented(true)
         }
         handlers.open = { workspaceID, page in
-            EhDiagnostics.log("open page: top=\(active.id == workspaceID) reader=\(isDirectReaderPresented) "
+            EhDiagnostics.log("open page: top=\(active.id == workspaceID) reader=\(isReaderPresented) "
                               + "layers=\(navigation.layers.count) motions=\(sceneMotions)")
-            guard active.id == workspaceID, !isDirectReaderPresented else { return }
+            guard active.id == workspaceID, !isReaderPresented else { return }
             moveScenes { navigation.push(page) }
             EhDiagnostics.log("open page: pushed, layers=\(navigation.layers.count)")
         }
         handlers.closeGroup = { group in closeScenes(group) }
         handlers.requestDirectRead = { workspaceID, gallery in
-            guard active.id == workspaceID, directReader == nil else { return }
-            directReader = ReaderLaunch(gallery: gallery)
+            guard active.id == workspaceID, !isReaderPresented else { return }
+            readerLayer.open(ReaderLaunch(gallery: gallery))
         }
         #endif
         return handlers

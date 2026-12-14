@@ -47,8 +47,8 @@ struct ReaderInteractiveBack: ViewModifier {
         withAnimation(.easeOut(duration: duration), completionCriteria: .removed) {
             offset = width
         } completion: {
-            // Keep the reader offscreen; the cover's default vertical
-            // dismissal must not pull it back into view after the drag.
+            // The reader leaves from where the drag put it: closing must not
+            // animate it back into view.
             withoutAnimation { onDismiss() }
         }
     }
