@@ -90,8 +90,11 @@ struct MainTabView: View {
     /// The left drawer's finger drag. Only the drawer's slide reads its progress.
     @State private var drawerDrag = LeftDrawerDrag()
     @State private var drawerBackEdge: CGFloat?
-    /// A dialog or popup menu is up in the window layer.
-    @State private var isWindowOverlayShown = false
+    /// Whether a dialog or popup menu is up in the window layer. Read only when a leading edge
+    /// drag begins, so a box, not view state: as view state, every dialog shown or dismissed ran
+    /// the shell's body again, and afterwards a control the body draws itself (the fixture's
+    /// 测试通知) was listed as one window-sized element, so a tap on it landed mid-window.
+    @State private var windowOverlay = WindowOverlayPresence()
     @State private var isDrawerSettingsPresented = false
     @State private var drawerActivity: DrawerActivity?
     @State private var drawerQuota = DrawerImageQuota()
@@ -268,7 +271,7 @@ struct MainTabView: View {
             // Dialogs, popup menus and guides of every scene, the drawer and settings: over the
             // whole window, status bar and home indicator included (EhWindowOverlay).
             #if os(iOS)
-            .ehWindowOverlayHost { isWindowOverlayShown = $0 }
+            .ehWindowOverlayHost { [windowOverlay] in windowOverlay.isShown = $0 }
             #else
             .ehWindowOverlayHost()
             #endif
@@ -449,7 +452,7 @@ struct MainTabView: View {
         guard !isReaderPresented, !isDrawerSettingsPresented, drawerActivity == nil,
               !ReaderPresence.shared.isAnyOpen else { return nil }
         let action = navigation.edgeAction
-        if action == .openDrawer && isWindowOverlayShown { return nil }
+        if action == .openDrawer && windowOverlay.isShown { return nil }
         return action
     }
 
@@ -457,7 +460,7 @@ struct MainTabView: View {
         let action = leadingEdgeAction
         EhDiagnostics.log("leading edge begin: \(action.map { "\($0)" } ?? "nothing") "
                           + "reader=\(isReaderPresented) settings=\(isDrawerSettingsPresented) "
-                          + "activity=\(drawerActivity != nil) dialog=\(isWindowOverlayShown) "
+                          + "activity=\(drawerActivity != nil) dialog=\(windowOverlay.isShown) "
                           + "readerOpen=\(ReaderPresence.shared.isAnyOpen)")
         guard let action else { edgeDrag = nil; return }
         let drag = LeadingEdgeDrag(action: action)
@@ -878,6 +881,11 @@ struct MainTabView: View {
     private func transition(_ action: () -> Void) {
         withAnimation(.easeInOut(duration: 0.28), action)
     }
+}
+
+/// Whether the window layer shows a modal surface (`ehWindowOverlayHost`'s `onShownChange`).
+private final class WindowOverlayPresence {
+    var isShown = false
 }
 
 /// One layer's content. Its inputs are the layer, the window's clipboard inbox and the layer's
