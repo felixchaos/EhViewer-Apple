@@ -70,8 +70,6 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
     // MARK: - 设置通知分类和操作
 
     private func setupNotificationCategories() {
-        let center = UNUserNotificationCenter.current()
-
         // 停止所有下载的操作
         let stopAllAction = UNNotificationAction(
             identifier: "STOP_ALL",
@@ -110,7 +108,8 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
             options: []
         )
 
-        center.setNotificationCategories([downloadingCategory, downloadedCategory, error509Category])
+        let categories: Set = [downloadingCategory, downloadedCategory, error509Category]
+        Self.withCenter { $0.setNotificationCategories(categories) }
     }
 
     // MARK: - 请求通知权限
@@ -295,9 +294,11 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
         )
 
         if let sendOverride { sendOverride(request); return }
-        UNUserNotificationCenter.current().add(request) { error in
-            if let error = error {
-                debugLog("[DownloadNotification] Failed to send: \(error)")
+        Self.withCenter { center in
+            center.add(request) { error in
+                if let error = error {
+                    debugLog("[DownloadNotification] Failed to send: \(error)")
+                }
             }
         }
     }
@@ -313,8 +314,21 @@ final class DownloadNotificationService: NSObject, @unchecked Sendable {
 
     private func removeNotification(id: String) {
         if let removeOverride { removeOverride(id); return }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        Self.withCenter { center in
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+        }
+    }
+
+    /// The one queue for every call into the notification center. Removing a notification
+    /// waits on a synchronous message to usernotificationsd, and the daemon can stall for
+    /// minutes (it waits on SpringBoard): made on the main actor, a download finishing then
+    /// froze the whole app. The queue is serial, so the calls keep the order the service made
+    /// them in (a start's 正在下载 is added before its finish removes it).
+    private nonisolated static let centerQueue = DispatchQueue(label: "eh.download-notifications", qos: .utility)
+
+    private nonisolated static func withCenter(_ body: @escaping @Sendable (UNUserNotificationCenter) -> Void) {
+        centerQueue.async { body(UNUserNotificationCenter.current()) }
     }
 
     // MARK: - 格式化

@@ -295,7 +295,9 @@ struct MainTabView: View {
             #else
             let slides = false
             #endif
-            let distance = slides ? geometry.size.width : 0
+            // A layer spans the window's horizontal insets too (see the layer's safe area below).
+            let distance = slides
+                ? geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing : 0
             ZStack {
                 ForEach(navigation.layers) { workspace in
                     let current = workspace.id == active.id
@@ -322,7 +324,17 @@ struct MainTabView: View {
                         MainTabWorkspace(workspace: workspace, clipboardInbox: clipboardInbox, actions: actions)
                     }
                     .background(EhColor.windowBackground)
+                    // A covered scene keeps its layout, as Android keeps the scene's view as it is.
+                    // SwiftUI derives a view's safe area from where it sits in the window, offset
+                    // included: slid aside, a covered scene lost the landscape notch's horizontal
+                    // insets and its lists were laid out again narrower, so a list at its end came
+                    // back 20 pt short of it after Back. The layer itself stays in place and gives
+                    // up the window's horizontal insets; the scene slides inside it and carries the
+                    // window's insets along as its own.
+                    .safeAreaPadding(.leading, geometry.safeAreaInsets.leading)
+                    .safeAreaPadding(.trailing, geometry.safeAreaInsets.trailing)
                     .offset(x: current ? 0 : -distance * 0.26)
+                    .ignoresSafeArea(.container, edges: .horizontal)
                     .opacity(current || navigation.outgoingLayer == workspace.id ? 1 : 0)
                     .zIndex(Double(navigation.layers.firstIndex { $0.id == workspace.id } ?? 0))
                     .allowsHitTesting(current && !isReaderPresented)
