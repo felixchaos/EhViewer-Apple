@@ -1863,6 +1863,13 @@ final class TabletSidebarUITests: XCTestCase {
         let saveDocument = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "存储", "储存", "保存"])).firstMatch
         XCTAssertTrue(saveDocument.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(saveDocument.isEnabled, app.debugDescription)
+        // The picker's folder outlives the run on a reused simulator, and Save does not finish
+        // over the file an earlier run left there: save under a name of this run's own.
+        let filename = app.textFields["DOCPicker.filenameTextField"].firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 3), app.debugDescription)
+        filename.tap()
+        filename.typeText("_\(Int(Date().timeIntervalSince1970))")
+        XCTAssertTrue(saveDocument.isEnabled, app.debugDescription)
         saveDocument.tap()
         XCTAssertTrue(saveDocument.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(row.isHittable)
