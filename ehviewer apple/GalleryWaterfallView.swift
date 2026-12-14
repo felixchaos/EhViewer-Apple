@@ -206,7 +206,7 @@ private struct GalleryWaterfallViewport<Card: View>: View {
     let scale: CGFloat
     let card: (GalleryInfo, CGSize) -> Card
     @State private var bucket = 0
-    private static var bucketSize: CGFloat { 96 }
+    nonisolated private static var bucketSize: CGFloat { 96 }
 
     private struct VisibleCard: Identifiable {
         let gallery: GalleryInfo
@@ -237,8 +237,16 @@ private struct GalleryWaterfallViewport<Card: View>: View {
             }
         }
         .onGeometryChange(for: Int.self) { geometry in
-            let top = geometry.frame(in: .scrollView(axis: .vertical)).minY
-            return top.isFinite ? Int(floor(-top / 96)) : 0
+            let scroll: NamedCoordinateSpace = .scrollView(axis: .vertical)
+            let top = geometry.frame(in: scroll).minY
+            guard top.isFinite else { return 0 }
+            // The window follows the scroll offset within the grid's own range. A rubber-band
+            // pull past either end shows no new covers (RecyclerView lays out nothing for its
+            // edge effect); following it would drop the covers at the far edge and build them
+            // again on the way back.
+            let visibleHeight = geometry.bounds(of: scroll)?.height ?? 0
+            let offset = min(max(0, -top), max(0, geometry.size.height - visibleHeight))
+            return Int(floor(offset / Self.bucketSize))
         } action: { value in
             bucket = value
         }

@@ -132,13 +132,6 @@ final class ListScrollBodyCountUITests: XCTestCase {
         XCTAssertEqual(after.delta("GalleryListView", since: before), 0, summary)
         // Each row may be built once on the way down and once on the way back up, when the lazy
         // container has let it go; a row on screen is never built again by the scroll.
-        if listMode == 2 && UIDevice.current.userInterfaceIdiom == .pad {
-            let options = XCTExpectedFailure.Options()
-            options.isStrict = false
-            XCTExpectFailure("On a landscape iPad the waterfall (GalleryWaterfallViewport) builds its covers "
-                             + "about 3.5 times each over this script: covers already on screen run again. "
-                             + "The page and the shell stay untouched.", options: options)
-        }
         let rows = after.delta("GalleryRow", since: before)
         XCTAssertLessThanOrEqual(rows, 2 * (deepest + 1), summary)
         XCTAssertLessThanOrEqual(down.delta("GalleryRow", since: before), deepest + 1, summary)
