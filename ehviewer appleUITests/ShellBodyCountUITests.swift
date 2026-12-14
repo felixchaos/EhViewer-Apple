@@ -108,4 +108,33 @@ final class ShellBodyCountUITests: XCTestCase {
 
         assertCoveredListUntouched(from: before, to: after, step: "drawer open and close")
     }
+
+    /// A finger drag moves only the drawer: neither the list nor the shell runs its body on the
+    /// drag's frames, only when it begins and when it settles.
+    @MainActor func testDrawerDragsLeaveTheListAndTheShellAlone() {
+        let app = launch()
+        let row = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let before = settledCounts(app)
+        let y = app.frame.height * 0.5
+
+        func drag(from x: CGFloat, by dx: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        drag(from: 2, by: 200)
+        let scrim = app.buttons["android-navigation-scrim"].firstMatch
+        XCTAssertTrue(scrim.waitForExistence(timeout: 6), app.debugDescription)
+        let opened = settledCounts(app)
+        drag(from: 200, by: -170)
+        XCTAssertTrue(scrim.waitForNonExistence(timeout: 6), app.debugDescription)
+        let after = settledCounts(app)
+
+        assertCoveredListUntouched(from: before, to: after, step: "drawer dragged open and closed")
+        // Each slow drag spans dozens of frames; the shell may run for its begin and its settle.
+        record("shell: before \(before["MainTabView"]), opened \(opened["MainTabView"]), after \(after["MainTabView"])")
+        XCTAssertLessThanOrEqual(opened["MainTabView"] - before["MainTabView"], 2, "drag open: before \(before), after \(opened)")
+        XCTAssertLessThanOrEqual(after["MainTabView"] - opened["MainTabView"], 2, "drag close: before \(opened), after \(after)")
+    }
 }

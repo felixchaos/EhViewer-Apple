@@ -46,6 +46,18 @@ extension View {
     func ehWorkspaceLocalBack(_ available: Bool) -> some View {
         preference(key: EhWorkspaceLocalBackKey.self, value: available)
     }
+
+    /// The scene's right drawer is open or being dragged open (`RightDrawerModifier`).
+    func ehWorkspaceRightDrawerShown(_ shown: Bool) -> some View {
+        preference(key: EhWorkspaceRightDrawerKey.self, value: shown)
+    }
+}
+
+private struct EhWorkspaceRightDrawerKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
 }
 #endif
 
@@ -73,8 +85,13 @@ struct MainTabView: View {
     #if os(iOS)
     /// GalleryActivity over this window: every reader entry point opens here (`ReaderLayer`).
     @State private var readerLayer = ReaderLayer()
-    @State private var edgeBackTarget: WorkspaceNavigationSession.BackTarget?
+    /// The leading edge drag in flight: what it began as, Back or the drawer.
+    @State private var edgeDrag: LeadingEdgeDrag?
+    /// The left drawer's finger drag. Only the drawer's slide reads its progress.
+    @State private var drawerDrag = LeftDrawerDrag()
     @State private var drawerBackEdge: CGFloat?
+    /// A dialog or popup menu is up in the window layer.
+    @State private var isWindowOverlayShown = false
     @State private var isDrawerSettingsPresented = false
     @State private var drawerActivity: DrawerActivity?
     @State private var drawerQuota = DrawerImageQuota()
@@ -120,7 +137,7 @@ struct MainTabView: View {
         Task {
             guard let gallery = await LocalArchiveImport.prepare(url) else { return }
             #if os(iOS)
-            setDrawerPresented(false)
+            setDrawerPresented(false, by: "incoming archive")
             // A new file replaces whatever the reader shows.
             readerLayer.open(ReaderLaunch(gallery: gallery))
             #else
@@ -135,7 +152,7 @@ struct MainTabView: View {
         else { return }
         navigation.openDownloadNotification(destination)
         #if os(iOS)
-        setDrawerPresented(false)
+        setDrawerPresented(false, by: "download notification")
         #endif
     }
 
@@ -250,7 +267,11 @@ struct MainTabView: View {
             }
             // Dialogs, popup menus and guides of every scene, the drawer and settings: over the
             // whole window, status bar and home indicator included (EhWindowOverlay).
+            #if os(iOS)
+            .ehWindowOverlayHost { isWindowOverlayShown = $0 }
+            #else
             .ehWindowOverlayHost()
+            #endif
             // GalleryActivity's ACTION_VIEW: an archive from another app opens in the reader.
             .onChange(of: IncomingArchiveInbox.shared.pending, initial: true) { openIncomingArchive() }
             #if os(macOS)
@@ -357,7 +378,9 @@ struct MainTabView: View {
             // Android's drawer layout paints `colorPrimaryDark` under the status bar
             // (MainActivity.setStatusBarColor); the scrim and the drawer go over it.
             .overlay(alignment: .top) { EhStatusBarStrip() }
-            .onChange(of: active.id) { _, _ in setDrawerPresented(false) }
+            .onChange(of: active.id) { _, _ in setDrawerPresented(false, by: "scene change") }
+            // A drag never outlives the drawer state it began on.
+            .onChange(of: drawerOpen) { drawerDrag.retire() }
             .ehFloatingTabBar(
                 items: MainTab.bottomTabs.map {
                     .init(value: $0, title: $0.rawValue, symbol: $0.icon, selectedSymbol: $0.filledIcon)
@@ -374,31 +397,23 @@ struct MainTabView: View {
             .allowsHitTesting(!drawerOpen)
             .accessibilityHidden(drawerOpen)
             .overlay {
-                if drawerOpen {
-                    navigationDrawer(width: windowMetrics.navigationDrawerWidth)
-                }
+                navigationDrawer(width: windowMetrics.navigationDrawerWidth, isOpen: drawerOpen)
             }
             .background {
+                // The window's one leading edge strip. What a drag there does is decided once,
+                // when it begins (`leadingEdgeAction`).
                 LeadingEdgeBackBridge(
-                    enabled: edgeBackAvailable,
+                    enabled: leadingEdgeAction != nil,
                     // The visible drawer and workspace are sibling overlay
                     // branches, but share one edge route and one viewport.
                     requiresOwnedHit: false,
                     visibleLeadingEdge: drawerOpen ? drawerBackEdge : nil,
-                    onBegin: {
-                        edgeBackTarget = edgeBackAvailable ? navigation.backTarget : nil
-                        EhDiagnostics.log("edge back begin: available=\(edgeBackAvailable) "
-                                          + "target=\(String(describing: navigation.backTarget)) "
-                                          + "reader=\(isReaderPresented) settings=\(isDrawerSettingsPresented) "
-                                          + "activity=\(drawerActivity != nil) readerOpen=\(ReaderPresence.shared.isAnyOpen)")
+                    onBegin: beginLeadingEdgeDrag,
+                    onProgress: { distance in
+                        guard let edgeDrag, edgeDrag.action == .openDrawer else { return }
+                        receiveDrawerDrag(.move(distance), from: .leadingEdge, id: edgeDrag.id)
                     },
-                    onFinish: { commit, _ in
-                        let beganWith = edgeBackTarget
-                        edgeBackTarget = nil
-                        EhDiagnostics.log("edge back finish: commit=\(commit) hadTarget=\(beganWith != nil)")
-                        guard commit, edgeBackAvailable, let beganWith else { return }
-                        commitBack(beganWith)
-                    }
+                    onFinish: { commit, _ in finishLeadingEdgeDrag(commitsBack: commit) }
                 )
                 .allowsHitTesting(false)
             }
@@ -407,46 +422,117 @@ struct MainTabView: View {
     }
 
     #if os(iOS)
-    private var edgeBackAvailable: Bool {
-        // A reader opened from a scene covers it; Back then belongs to the reader.
-        navigation.backTarget != nil && !isReaderPresented
-            && !isDrawerSettingsPresented && drawerActivity == nil && !ReaderPresence.shared.isAnyOpen
+    /// One leading edge drag: what it does, decided when it began, and its name for the drawer's
+    /// drag session.
+    private struct LeadingEdgeDrag {
+        let action: WorkspaceNavigationSession.EdgeAction
+        let id = DrawerDragID.token(UUID())
     }
 
-    private func navigationDrawer(width: CGFloat) -> some View {
-        ZStack {
-            // DrawerLayout DEFAULT_SCRIM_COLOR 0x99000000.
-            Color.black.opacity(0.6).ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                // Spans the window, so its insets are the status bar the drawer reaches under.
-                .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { drawerTopInset = $0 }
-            HStack(spacing: 0) {
-                adaptiveSidebar(width: width)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) {
-                        drawerBackEdge = $0
-                    }
-                Button {
-                    setDrawerPresented(false)
-                } label: {
-                    Color.clear
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
+    /// What a drag in from the leading edge does now (`WorkspaceNavigationSession.edgeAction`). A
+    /// reader, settings or a drawer activity over the window owns its own Back edge. A dialog
+    /// takes the window's touches, as Android's dialog window does, so it keeps the drawer shut;
+    /// Back keeps its edge under one, as before.
+    private var leadingEdgeAction: WorkspaceNavigationSession.EdgeAction? {
+        guard !isReaderPresented, !isDrawerSettingsPresented, drawerActivity == nil,
+              !ReaderPresence.shared.isAnyOpen else { return nil }
+        let action = navigation.edgeAction
+        if action == .openDrawer && isWindowOverlayShown { return nil }
+        return action
+    }
+
+    private func beginLeadingEdgeDrag() {
+        let action = leadingEdgeAction
+        EhDiagnostics.log("leading edge begin: \(action.map { "\($0)" } ?? "nothing") "
+                          + "reader=\(isReaderPresented) settings=\(isDrawerSettingsPresented) "
+                          + "activity=\(drawerActivity != nil) dialog=\(isWindowOverlayShown) "
+                          + "readerOpen=\(ReaderPresence.shared.isAnyOpen)")
+        guard let action else { edgeDrag = nil; return }
+        let drag = LeadingEdgeDrag(action: action)
+        edgeDrag = drag
+        if action == .openDrawer { receiveDrawerDrag(.begin(0), from: .leadingEdge, id: drag.id) }
+    }
+
+    private func finishLeadingEdgeDrag(commitsBack: Bool) {
+        guard let began = edgeDrag else { return }
+        edgeDrag = nil
+        switch began.action {
+        case .back(let target):
+            EhDiagnostics.log("leading edge back finish: commit=\(commitsBack) target=\(target)")
+            guard commitsBack, case .back = leadingEdgeAction else { return }
+            commitBack(target)
+        case .openDrawer:
+            // DrawerLayout settles a cancelled drag as it settles a released one.
+            receiveDrawerDrag(.release(drawerDrag.distance ?? 0, projected: 0), from: .leadingEdge, id: began.id)
+        }
+    }
+
+    /// Every finger drag of the left drawer: the leading edge opening it, a drag over the open
+    /// drawer closing it. The drag's progress stays in `drawerDrag`; only a settled release
+    /// changes the shell's state.
+    private func receiveDrawerDrag(_ phase: DrawerDragPhase, from source: DrawerDragSource, id: DrawerDragID) {
+        let width = windowMetrics.navigationDrawerWidth
+        let isOpen = navigation.isDrawerPresented
+        // Opening needs the drawer unlocked now as when the drag began; an open drawer always
+        // closes (only LOCK_MODE_LOCKED_OPEN would keep it, and no scene sets that).
+        let allowed = !source.opens || leadingEdgeAction == .openDrawer
+        switch phase {
+        case .begin:
+            _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
+            EhDiagnostics.log("left drawer drag begin: source=\(source) open=\(isOpen) "
+                              + "taken=\(drawerDrag.isDragging) width=\(Int(width))")
+        case .move:
+            _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
+        case .release(let distance, let projected):
+            guard drawerDrag.isDragging else { return }
+            let shown = drawerDrag.fraction(isOpen: isOpen)
+            let settlesOpen = source.settles(distance: distance, projected: projected, width: width)
+                ? source.opens : isOpen
+            // Back to where the drag found it in the full 300 ms, on to the other state in the
+            // share of the width left (DrawerLayout.onTouchEvent).
+            let travel = settlesOpen == isOpen ? 1 : (settlesOpen ? 1 - shown : shown)
+            withAnimation(LeftDrawerMotion.animation(travel: travel)) {
+                if let next = drawerDrag.receive(phase, from: source, id: id, allowed: allowed,
+                                                 isOpen: isOpen, width: width) {
+                    applyDrawerPresented(next, by: source == .leadingEdge ? "edge drag" : "drag")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Navigation Menu")
-                .accessibilityIdentifier("android-navigation-scrim")
-                .accessibilityAction(.escape) { popWorkspace() }
             }
-            .accessibilityAction(.escape) { popWorkspace() }
+            EhDiagnostics.log("left drawer drag release: source=\(source) distance=\(Int(distance)) "
+                              + "width=\(Int(width)) settled=\(navigation.isDrawerPresented ? "open" : "closed")")
+        case .cancel:
+            guard drawerDrag.isDragging else { return }
+            withAnimation(LeftDrawerMotion.animation()) {
+                _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
+            }
+            EhDiagnostics.log("left drawer drag cancelled: source=\(source) open=\(isOpen)")
         }
     }
 
-    private func setDrawerPresented(_ presented: Bool) {
-        withAnimation(.easeOut(duration: 0.22)) {
-            navigation.setDrawerPresented(presented)
-            if !presented { drawerBackEdge = nil }
+    private func navigationDrawer(width: CGFloat, isOpen: Bool) -> some View {
+        LeftDrawerLayer(
+            drag: drawerDrag, isOpen: isOpen, width: width,
+            onGeometry: { top, leading in
+                if drawerTopInset != top { drawerTopInset = top }
+                if drawerBackEdge != leading { drawerBackEdge = leading }
+            },
+            onScrimTap: { setDrawerPresented(false, by: "scrim") },
+            onEscape: { popWorkspace() },
+            onCloseDrag: { id, phase in receiveDrawerDrag(phase, from: .leftDrawer, id: id) }
+        ) {
+            adaptiveSidebar(width: width)
         }
+    }
+
+    /// Opens or closes the left drawer with DrawerLayout's slide.
+    private func setDrawerPresented(_ presented: Bool, by cause: String) {
+        withAnimation(LeftDrawerMotion.animation()) { applyDrawerPresented(presented, by: cause) }
+    }
+
+    private func applyDrawerPresented(_ presented: Bool, by cause: String) {
+        let changes = presented != navigation.isDrawerPresented
+        navigation.setDrawerPresented(presented)
+        if !presented { drawerBackEdge = nil }
+        if changes { EhDiagnostics.log("left drawer \(presented ? "opened" : "closed") by \(cause)") }
     }
 
     private func refreshDrawerQuota(force: Bool = false) {
@@ -551,7 +637,7 @@ struct MainTabView: View {
             if accountProfile.isSignedIn {
                 Button {
                     navigation.openDrawerVisit(.profile)
-                    setDrawerPresented(false)
+                    setDrawerPresented(false, by: "account header")
                 } label: {
                     // nav_header_main.xml: white, `text_small` (14sp).
                     Text(accountProfile.displayTitle)
@@ -646,7 +732,7 @@ struct MainTabView: View {
             } else {
                 active.navigation.selectFromSidebar(tab)
             }
-            setDrawerPresented(false)
+            setDrawerPresented(false, by: "row selection")
         } label: {
             // Material NavigationView (nav_drawer_main.xml): 48 high, 14sp medium, icon 22
             // and title 60 from the edge (shot light/10); the checked item is `colorPrimary`
@@ -719,7 +805,7 @@ struct MainTabView: View {
         #if os(iOS)
         handlers.openDrawer = { workspaceID in
             guard active.id == workspaceID, !isReaderPresented else { return }
-            setDrawerPresented(true)
+            setDrawerPresented(true, by: "menu button")
         }
         handlers.open = { workspaceID, page in
             EhDiagnostics.log("open page: top=\(active.id == workspaceID) reader=\(isReaderPresented) "
@@ -746,8 +832,11 @@ struct MainTabView: View {
     private func commitBack(_ target: WorkspaceNavigationSession.BackTarget) {
         #if os(iOS)
         if case .drawer = target {
-            withAnimation(.easeOut(duration: 0.22)) {
-                if navigation.commitBack(target) { drawerBackEdge = nil }
+            withAnimation(LeftDrawerMotion.animation()) {
+                if navigation.commitBack(target) {
+                    drawerBackEdge = nil
+                    EhDiagnostics.log("left drawer closed by back")
+                }
             }
             return
         }
@@ -878,6 +967,7 @@ private struct MainTabWorkspace: View {
                     .environment(\.ehHomeReselect, workspace.homeReselect)
                     .environment(\.ehWorkspaceBackRequest, workspace.backRequest)
                     .onPreferenceChange(EhWorkspaceLocalBackKey.self) { workspace.hasLocalBack = $0 }
+                    .onPreferenceChange(EhWorkspaceRightDrawerKey.self) { workspace.showsRightDrawer = $0 }
                     .onPreferenceChange(EhWorkspaceBatchSelectionKey.self) { isBatchSelecting = $0 }
             }
         }

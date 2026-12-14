@@ -113,6 +113,27 @@ final class WrapperTouchUITests: XCTestCase {
         assertNoWrapperHits(app)
     }
 
+    /// The left drawer dragged open from the leading edge, its row, and the scene the row opens:
+    /// the way the device reached the list that froze.
+    @MainActor func testLeftDrawerAndTheSceneItOpensTakeTheirOwnTouches() {
+        let app = launch(["EH_FIXTURE_FAST_LIBRARY": "1"], arguments: ["-detail_card_width", "1", "-list_mode", "0"])
+        XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 10), app.debugDescription)
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 180, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        let history = app.buttons["adaptive-tab-sidebar-item-history"].firstMatch
+        let open = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            history.exists && history.isHittable && app.buttons["android-navigation-scrim"].firstMatch.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [open], timeout: 5), .completed, app.debugDescription)
+        history.tap()
+        let first = waitForCard("history-card-", in: app)
+        dragList(app.topScene, moving: first, in: app)
+        app.tapToPushScene(hittableCard("history-card-", in: app))
+        XCTAssertTrue(app.sceneBackButton.waitForExistence(timeout: 8), app.debugDescription)
+        assertNoWrapperHits(app)
+    }
+
     /// The thumbnail's tag popup: a touch on the list outside it dismisses it and reaches the
     /// card it touched.
     @MainActor func testThumbnailTagPopupLetsOutsideTouchesThrough() {

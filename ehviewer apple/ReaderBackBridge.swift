@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Shared leading-edge Back for app-owned surfaces. UIKit NavigationStack
-/// routes keep their own native interactive pop rather than registering here.
+/// Shared leading-edge drag for app-owned surfaces: Back on the reader and window activities;
+/// in the shell, Back or the left drawer as the shell decides when a drag begins. UIKit
+/// NavigationStack routes keep their own native interactive pop rather than registering here.
 struct LeadingEdgeBackBridge: UIViewRepresentable {
     let enabled: Bool
     var requiresOwnedHit = true

@@ -461,15 +461,58 @@ struct WorkspaceNavigationSessionTests {
         #expect(session.active.id == current.id)
         #expect(session.layers.count == 2)
     }
+
+    @Test func leadingEdgeOpensTheDrawerOnlyWhereThereIsNoBackAndNoLock() {
+        let session = WorkspaceNavigationSession(launchPage: { 0 })
+        #expect(session.edgeAction == .openDrawer)
+        // Choice mode, or the page's own Back (search, FAB column, right drawer), locks it.
+        session.active.canGoBack = false
+        #expect(session.edgeAction == nil)
+        session.active.canGoBack = true
+        session.active.hasLocalBack = true
+        #expect(session.edgeAction == nil)
+        session.active.hasLocalBack = false
+        session.setDrawerPresented(true)
+        guard case .back(.drawer) = session.edgeAction else { Issue.record("The open drawer is closed by Back"); return }
+        session.setDrawerPresented(false)
+        session.openDrawerVisit(.history)
+        #expect(session.edgeAction == .back(.layer(session.active.id)))
+    }
     #endif
 }
 
 
 @MainActor
-struct RightDrawerDragSessionTests {
+struct DrawerDragSessionTests {
+    @Test func leftDrawerSettlesByDrawerLayoutSensitivities() {
+        var session = DrawerDragSession()
+        let edge = DrawerDragID.token(UUID())
+        // Opening: 10% of the drawer out opens it, less goes back.
+        _ = session.receive(.begin(0), from: .leadingEdge, id: edge, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.move(140), from: .leadingEdge, id: edge, allowed: true, isOpen: false, width: 280)
+        #expect(session.fraction(isOpen: false) == 0.5)
+        #expect(session.receive(.release(27, projected: 0), from: .leadingEdge, id: edge,
+                                allowed: true, isOpen: false, width: 280) == nil)
+        _ = session.receive(.begin(0), from: .leadingEdge, id: edge, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.release(29, projected: 0), from: .leadingEdge, id: edge,
+                                allowed: true, isOpen: false, width: 280) == true)
+        // A locked drawer takes no drag.
+        _ = session.receive(.begin(0), from: .leadingEdge, id: edge, allowed: false, isOpen: false, width: 280)
+        #expect(!session.isDragging)
+        // Closing: below 90% shown closes it, 90% or more stays open.
+        let close = DrawerDragID.token(UUID())
+        _ = session.receive(.begin(10), from: .leftDrawer, id: close, allowed: true, isOpen: true, width: 280)
+        #expect(session.fraction(isOpen: true) < 1)
+        #expect(session.receive(.release(27, projected: 0), from: .leftDrawer, id: close,
+                                allowed: true, isOpen: true, width: 280) == nil)
+        _ = session.receive(.begin(10), from: .leftDrawer, id: close, allowed: true, isOpen: true, width: 280)
+        #expect(session.receive(.release(29, projected: 0), from: .leftDrawer, id: close,
+                                allowed: true, isOpen: true, width: 280) == false)
+    }
+
     @Test func contentAndTrailingEdgeKeepTheirOwnThresholdsAgainstTheSameWidth() {
-        var session = RightDrawerDragSession()
-        let swipe = DrawerDragID.swiftUI(UUID())
+        var session = DrawerDragSession()
+        let swipe = DrawerDragID.token(UUID())
         _ = session.receive(.begin(28), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
         #expect(session.fraction(isOpen: false) == 0.1)
         #expect(session.receive(.release(28, projected: 0), from: .content, id: swipe,
@@ -484,8 +527,8 @@ struct RightDrawerDragSessionTests {
     }
 
     @Test func cancelAndResizeNeverBecomeLateReleases() {
-        var session = RightDrawerDragSession()
-        let swipe = DrawerDragID.swiftUI(UUID())
+        var session = DrawerDragSession()
+        let swipe = DrawerDragID.token(UUID())
         _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
         session.retire()
         #expect(session.receive(.release(95, projected: 240), from: .content, id: swipe,
@@ -499,9 +542,9 @@ struct RightDrawerDragSessionTests {
     }
 
     @Test func aSecondSourceCannotCancelOrFinishTheActiveDrag() {
-        var session = RightDrawerDragSession()
-        let open = DrawerDragID.swiftUI(UUID())
-        let other = DrawerDragID.swiftUI(UUID())
+        var session = DrawerDragSession()
+        let open = DrawerDragID.token(UUID())
+        let other = DrawerDragID.token(UUID())
         _ = session.receive(.begin(30), from: .content, id: open, allowed: true, isOpen: false, width: 280)
         _ = session.receive(.begin(180), from: .trailingEdge, id: other, allowed: true, isOpen: false, width: 280)
         _ = session.receive(.cancel, from: .trailingEdge, id: other, allowed: true, isOpen: false, width: 280)
