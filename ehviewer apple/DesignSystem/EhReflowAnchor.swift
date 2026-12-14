@@ -1,18 +1,29 @@
 import SwiftUI
 
+/// The card at the top of a card grid, as `scrollPosition(id:)` reports it: SwiftUI writes it on
+/// every row the scroll crosses. The page that owns the grid holds this reference and never reads
+/// `id` or builds a binding to it (a `Binding` passed as a view input is read when SwiftUI
+/// compares inputs, which makes the view that built it depend on every write). Only
+/// `ehScrollAnchor` binds it, in its own body; other writers set `id`.
+@MainActor @Observable
+final class EhScrollAnchor {
+    var id: Int64?
+}
+
 extension View {
-    /// Keeps the reached cards on screen when a width change reflows a card grid's columns, as a
-    /// RecyclerView keeps its anchor child: the card `position` names returns to the grid's
-    /// scroll-position anchor, and a grid scrolled to its end stays at its end. `position` is the
-    /// grid's `scrollPosition(id:anchor:)` binding, `width` the width its columns are computed
-    /// from, and `lastID` its last card.
-    func ehReflowAnchor(_ position: Binding<Int64?>, width: CGFloat, lastID: Int64?) -> some View {
-        modifier(EhReflowAnchor(position: position, width: width, lastID: lastID))
+    /// Binds a card grid's scroll position to `anchor` and keeps the reached cards on screen when
+    /// a width change reflows its columns, as a RecyclerView keeps its anchor child: the card the
+    /// anchor names returns to the top, and a grid scrolled to its end stays at its end. `width`
+    /// is the width the columns are computed from, `lastID` the grid's last card.
+    func ehScrollAnchor(_ anchor: EhScrollAnchor, width: CGFloat, lastID: Int64?) -> some View {
+        modifier(EhScrollAnchorModifier(anchor: anchor, width: width, lastID: lastID))
     }
 }
 
-private struct EhReflowAnchor: ViewModifier {
-    @Binding var position: Int64?
+/// Re-evaluated on every crossed row (it reads `anchor.id`); it only re-applies its modifiers to
+/// `content`.
+private struct EhScrollAnchorModifier: ViewModifier {
+    let anchor: EhScrollAnchor
     let width: CGFloat
     let lastID: Int64?
 
@@ -29,7 +40,8 @@ private struct EhReflowAnchor: ViewModifier {
 
     func body(content: Content) -> some View {
         tracked(content)
-            .onChange(of: position) { _, id in
+            .scrollPosition(id: Bindable(anchor).id, anchor: .top)
+            .onChange(of: anchor.id) { _, id in
                 if !isReflowing { kept = id }
             }
             .onChange(of: width, initial: true) { _, new in
@@ -37,11 +49,11 @@ private struct EhReflowAnchor: ViewModifier {
                 let wasSettled = keptWidth != nil
                 keptWidth = new
                 // The new columns are laid out by the next turn: scroll back then, and take
-                // positions again. A binding set to its own value does not scroll, so it is
+                // positions again. A position set to its own value does not scroll, so it is
                 // cleared first.
-                if wasSettled, restore != nil { position = nil }
+                if wasSettled, restore != nil { anchor.id = nil }
                 DispatchQueue.main.async {
-                    if wasSettled, let restore { position = restore }
+                    if wasSettled, let restore { anchor.id = restore }
                     settledScrollWidth = scrollWidth
                 }
             }

@@ -28,7 +28,7 @@ nonisolated enum EhBodyCounter {
 
 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
 /// Counters UI tests read, as accessibility elements at the shell's root: with
-/// `EH_FIXTURE_BODY_COUNTS=1` the body counts of the shell and the gallery list
+/// `EH_FIXTURE_BODY_COUNTS=1` the body counts of the shell and the list pages
 /// (`fixture-body-counts`), with `EH_FIXTURE_WRAPPER_HITS=1` the hosted classes of representable
 /// wrappers that took, or on iPadOS 17 would take, a touch (`fixture-wrapper-hits`). The
 /// `TimelineView` re-reads the counters on its own schedule, so showing them re-evaluates none
@@ -37,7 +37,8 @@ struct EhFixtureProbe: View {
     private static let environment = ProcessInfo.processInfo.environment
     private static let showsBodyCounts = environment["EH_FIXTURE_BODY_COUNTS"] == "1"
     private static let showsWrapperHits = environment["EH_FIXTURE_WRAPPER_HITS"] == "1"
-    private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView"]
+    private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView",
+                                "FavoritesScene", "HistoryView", "DownloadsScene"]
 
     var body: some View {
         if Self.showsBodyCounts || Self.showsWrapperHits {

@@ -39,11 +39,6 @@ struct FavoritesScene: View {
     /// The local list and the drawer's count are read only while the page is on screen.
     private var isObserving: Bool { workspaceIsActive && scenePhase == .active }
 
-    /// SearchBarMover: scrolling down moves the card away; search keeps it.
-    private var isChromeHidden: Bool {
-        !model.isSearching && !model.rows.isEmpty && chromeVisibility?.fillsWindow == true
-    }
-
     /// The drawer is locked while selecting (onIntoCustomChoice) and while the fast
     /// scroller is dragged (onStartDragHandler).
     private var canOpenDrawer: Bool {
@@ -51,8 +46,11 @@ struct FavoritesScene: View {
     }
 
     var body: some View {
+        let _ = EhBodyCounter.count("FavoritesScene")
         EhListSceneFrame(
-            isChromeHidden: isChromeHidden, isFabExpanded: $model.isFabExpanded, fabItems: fabItems,
+            // SearchBarMover: scrolling down moves the card away; search keeps it.
+            hidesChromeOnScroll: !model.isSearching && !model.rows.isEmpty,
+            isFabExpanded: $model.isFabExpanded, fabItems: fabItems,
             fabPrimaryAction: { model.primaryFab() },
             fabPrimaryLabel: model.isSelecting ? "退出选择" : "更多操作",
             // onIntoCustomChoice: the column stays open while selecting.
@@ -265,10 +263,9 @@ struct FavoritesScene: View {
                 .ehCardGridSafeAreaContent()
         }
         .ehCardGridSafeArea()
-        .scrollPosition(id: $model.scrollAnchor, anchor: .top)
-        .ehReflowAnchor($model.scrollAnchor, width: paneWidth, lastID: rows.last?.gid)
+        .ehScrollAnchor(model.scrollAnchor, width: paneWidth, lastID: rows.last?.gid)
         .modifier(FavoritesListBehavior(rowCount: rows.count, refresh: pullRefresh,
-                                        position: .init(ids: rows.map(\.gid), binding: $model.scrollAnchor)))
+                                        position: .init(ids: rows.map(\.gid), anchor: model.scrollAnchor)))
         .accessibilityIdentifier("favorites-list")
     }
 

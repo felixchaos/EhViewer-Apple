@@ -26,7 +26,7 @@ struct DownloadsScene: View {
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var paneWidth: CGFloat = 0
-    @State private var gridAnchor: Int64?
+    @State private var gridAnchor = EhScrollAnchor()
     @State private var fastScrollCaptures: Set<UUID> = []
     @State private var showsLabelDrawer = false
     @State private var isSearchDialogPresented = false
@@ -58,6 +58,7 @@ struct DownloadsScene: View {
     }
 
     var body: some View {
+        let _ = EhBodyCounter.count("DownloadsScene")
         let listing = model.listing
         VStack(spacing: 0) {
             header
@@ -96,7 +97,7 @@ struct DownloadsScene: View {
         }
         .onChange(of: listing.visibleGids) { _, visible in model.pruneSelection(to: visible) }
         .onChange(of: listing.page.index) { _, index in
-            gridAnchor = nil
+            gridAnchor.id = nil
             model.pageDidSettle(index)
         }
         .onChange(of: model.canReorderCovers && workspaceIsActive) { _, allowed in
@@ -299,13 +300,12 @@ struct DownloadsScene: View {
                 .ehCardGridSafeAreaContent()
             }
             .ehCardGridSafeArea()
-            .scrollPosition(id: $gridAnchor, anchor: .top)
-            .ehReflowAnchor($gridAnchor, width: paneWidth, lastID: listing.visible.last?.gallery.gid)
+            .ehScrollAnchor(gridAnchor, width: paneWidth, lastID: listing.visible.last?.gallery.gid)
             .animation(.easeInOut(duration: 0.2), value: model.coverDragOrder)
             .overlay { liftedCover(listing) }
             .accessibilityIdentifier(workspaceIsActive ? "downloads-grid" : "downloads-inactive-grid")
             .ehWorkspaceFastScroll(.downloads, enabled: listing.visible.count > 1,
-                                   position: .init(ids: listing.visible.map(\.gallery.gid), binding: $gridAnchor))
+                                   position: .init(ids: listing.visible.map(\.gallery.gid), anchor: gridAnchor))
             .task(id: model.notificationScrollGID) {
                 guard let gid = model.notificationScrollGID,
                       listing.visibleGids.contains(gid) else { return }

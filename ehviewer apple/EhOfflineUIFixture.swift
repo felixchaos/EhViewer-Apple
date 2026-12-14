@@ -2214,6 +2214,19 @@ enum EhOfflineUIFixture {
                                 favoriteSlot: index % 4 == 1 ? 0 : -2)
                 })
             }
+            // `EH_FIXTURE_LONG_LIST=N`: N more rows after the synthetic gallery on one page, a list
+            // long enough to scroll through without loading another page.
+            if let count = Int(ProcessInfo.processInfo.environment["EH_FIXTURE_LONG_LIST"] ?? ""), count > 0 {
+                let categories: [EhCategory] = [.doujinshi, .manga, .artistCG, .gameCG, .western,
+                                                .nonH, .imageSet, .cosplay, .asianPorn, .misc]
+                return GalleryListResult(galleries: [gallery] + (1...count).map { index in
+                    GalleryInfo(gid: 900010030000 + Int64(index), token: "fixture", title: "Long list row \(index)",
+                                category: categories[index % categories.count],
+                                posted: "2026-12-0\(index % 9 + 1) 12:00", uploader: "Fixture uploader",
+                                rating: Float(index % 6) * 0.9, pages: 10 + index,
+                                simpleTags: ["female:fixture tag", "language:english"])
+                })
+            }
             if coldReaderMode == "scrolled-reset" {
                 let fillers = (0..<12).map { index in
                     GalleryInfo(gid: 900010000150 + Int64(index), token: "fixture",

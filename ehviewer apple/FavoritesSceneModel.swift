@@ -80,8 +80,8 @@ final class FavoritesSceneModel {
     /// mModifyGiList: the galleries a delete or move acts on.
     @ObservationIgnored private var modifyList: [GalleryInfo] = []
     var openedGallery: WorkspaceGalleryDestination?
-    /// The first row's id after a page jump to the top.
-    var scrollAnchor: Int64?
+    /// The card list's scroll position; a page jump of the local list scrolls it to the first row.
+    let scrollAnchor = EhScrollAnchor()
 
     init() {
         // FavoritesScene.onInit: mUrlBuilder.setFavCat(Settings.getRecentFavCat()).
@@ -495,7 +495,7 @@ final class FavoritesSceneModel {
         }
         dialog = nil
         if isLocal {
-            scrollAnchor = rows.first?.gid
+            scrollAnchor.id = rows.first?.gid
         } else {
             cloud.goToPage(page, mode: cloudMode)
         }
