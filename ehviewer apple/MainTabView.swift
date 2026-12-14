@@ -189,7 +189,7 @@ struct MainTabView: View {
                     .accessibilityIdentifier("offline-restore-detail-card-width")
                 }
             }
-            .overlay(alignment: .bottomLeading) { EhFixtureBodyCountProbe() }
+            .overlay(alignment: .bottomLeading) { EhFixtureProbe() }
             #endif
             #if os(iOS)
             .ehLightStatusBar()

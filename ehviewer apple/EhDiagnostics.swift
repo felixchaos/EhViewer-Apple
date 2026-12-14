@@ -574,9 +574,19 @@ nonisolated enum EhDiagnostics {
         guard now - lastSummary >= 5 else { return }
         lastSummary = now
         let bodies = countSummary(reset: true)
-        if late50 > 0 || !bodies.isEmpty {
-            log(String(format: "5s pings=%d >50ms=%d >100ms=%d >250ms=%d worst=%.0fms | %@",
-                       pings, late50, late100, late250, worst * 1000, bodies))
+        var frameText = ""
+        var slowFrames = false
+        #if os(iOS)
+        let frames = FrameMonitor.shared.takeCounts()
+        if frames.frames > 0 {
+            frameText = String(format: " frames=%d >17ms=%d >34ms=%d >67ms=%d worstFrame=%.0fms",
+                               frames.frames, frames.over17, frames.over34, frames.over67, frames.worst * 1000)
+            slowFrames = frames.over17 > 0
+        }
+        #endif
+        if late50 > 0 || !bodies.isEmpty || slowFrames {
+            log(String(format: "5s pings=%d >50ms=%d >100ms=%d >250ms=%d worst=%.0fms%@ | %@",
+                       pings, late50, late100, late250, worst * 1000, frameText, bodies))
         }
         pings = 0; late50 = 0; late100 = 0; late250 = 0; worst = 0
     }
@@ -751,7 +761,74 @@ nonisolated enum EhDiagnostics {
     }
     #endif
 
+    // MARK: - Frame times
+
+    #if os(iOS)
+    /// Frame intervals while the user touches the screen, for the 5-second summary: the pings
+    /// only see blocks over 50 ms, a dropped frame is 17. The display link runs from a touch down
+    /// until 1.5 s after the last touch up, so an idle app has none.
+    @MainActor private final class FrameMonitor: NSObject {
+        static let shared = FrameMonitor()
+        struct Counts { var frames = 0, over17 = 0, over34 = 0, over67 = 0, worst: CFTimeInterval = 0 }
+        private var counts = Counts()
+        private var link: CADisplayLink?
+        private var previous: CFTimeInterval?
+        private var generation = 0
+
+        func touchDown() {
+            generation += 1
+            guard link == nil else { return }
+            previous = nil
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        func touchUp() {
+            generation += 1
+            let ending = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                MainActor.assumeIsolated {
+                    let monitor = FrameMonitor.shared
+                    guard monitor.generation == ending else { return }
+                    monitor.link?.invalidate()
+                    monitor.link = nil
+                }
+            }
+        }
+
+        func takeCounts() -> Counts {
+            defer { counts = Counts() }
+            return counts
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            defer { previous = link.timestamp }
+            guard let previous else { return }
+            let interval = link.timestamp - previous
+            counts.frames += 1
+            if interval > 0.017 { counts.over17 += 1 }
+            if interval > 0.034 { counts.over34 += 1 }
+            if interval > 0.067 { counts.over67 += 1 }
+            counts.worst = max(counts.worst, interval)
+        }
+    }
+    #endif
+
     // MARK: - Touches
+
+    #if os(iOS) && EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+    @MainActor private static var wrapperHits: Set<String> = []
+
+    /// Notes the hosted class of a representable wrapper that took, or on iPadOS 17 would take,
+    /// a touch (see `TouchProbe`).
+    @MainActor fileprivate static func noteWrapperHit(_ hosted: String) { wrapperHits.insert(hosted) }
+
+    /// The distinct hosted classes noted since launch, sorted and joined by commas, or `none`.
+    @MainActor static var wrapperHitSummary: String {
+        wrapperHits.isEmpty ? "none" : wrapperHits.sorted().joined(separator: ",")
+    }
+    #endif
 
     #if os(iOS)
     @MainActor private static func installTouchProbes() {
@@ -793,6 +870,7 @@ nonisolated enum EhDiagnostics {
         private static let states = ["possible", "began", "changed", "ended", "cancelled", "failed"]
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            FrameMonitor.shared.touchDown()
             guard touch == nil, let first = touches.first, let view else { return }
             touch = first
             let point = first.location(in: view)
@@ -808,6 +886,87 @@ nonisolated enum EhDiagnostics {
             EhDiagnostics.log(String(format: "touch down (%.0f,%.0f) of %.0fx%.0f hit: %@ | recognizers: %@",
                                      point.x, point.y, view.bounds.width, view.bounds.height,
                                      chain.joined(separator: " < "), recognizers))
+            if let hit = first.view, let window = view as? UIWindow {
+                Self.reportWrappers(hit: hit, at: point, in: window)
+            }
+        }
+
+        // MARK: Representable wrappers that take touches
+
+        /// SwiftUI's wrapper around a `UIViewRepresentable` is a plain view. On iPadOS 17 it takes
+        /// every touch in its frame that the hosted view refuses; later systems let the touch go
+        /// on. A wrapper that takes a touch on the device, or would take it there, is logged (and
+        /// kept for UI tests in fixture builds): it lies over content whose touches it does not own.
+        private static func reportWrappers(hit: UIView, at point: CGPoint, in window: UIWindow) {
+            if isWrapper(hit) {
+                report(hit, "touch taken by wrapper %@ hosted=%@")
+                return
+            }
+            var found: [UIView] = []
+            collectWrappers(in: window, at: point, from: window, into: &found)
+            for wrapper in found where isInFront(wrapper, of: hit) {
+                report(wrapper, "touch would be taken by wrapper %@ hosted=%@ on iPadOS 17")
+            }
+        }
+
+        /// The full type name, without the addresses Swift prints for private contexts.
+        private static func typeName(_ view: UIView) -> String {
+            String(reflecting: type(of: view))
+                .replacingOccurrences(of: #"\(unknown context at \$[0-9a-f]+\)\."#, with: "",
+                                      options: .regularExpression)
+        }
+
+        private static func isWrapper(_ view: UIView) -> Bool {
+            String(describing: type(of: view)).contains("PlatformViewHost")
+        }
+
+        private static func report(_ wrapper: UIView, _ format: String) {
+            let hosted = wrapper.subviews.first.map { typeName($0) } ?? "nil"
+            EhDiagnostics.log(String(format: format, typeName(wrapper), hosted))
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            EhDiagnostics.noteWrapperHit(hosted)
+            #endif
+        }
+
+        /// Wrappers that classic UIKit hit testing reaches at `point` (window coordinates) and
+        /// keeps, because their hosted view refuses the point.
+        private static func collectWrappers(in node: UIView, at point: CGPoint, from window: UIWindow,
+                                            into found: inout [UIView]) {
+            guard !node.isHidden, node.alpha > 0.01, node.isUserInteractionEnabled else { return }
+            let local = window.convert(point, to: node)
+            // Later systems' wrapper answers `point(inside:)` from its hosted view; on iPadOS 17 it
+            // is UIView's own, its bounds.
+            let wrapper = isWrapper(node)
+            guard wrapper ? node.bounds.contains(local) : node.point(inside: local, with: nil) else { return }
+            // A nil event: some hosted views report a real touch from their hit test.
+            if wrapper, let hosted = node.subviews.first,
+               hosted.hitTest(node.convert(local, to: hosted), with: nil) == nil {
+                found.append(node)
+            }
+            for child in node.subviews { collectWrappers(in: child, at: point, from: window, into: &found) }
+        }
+
+        /// Whether `wrapper` lies in front of `hit`: inside it, or after it where their ancestor
+        /// chains part. A wrapper that contains the hit view is not in front of it.
+        private static func isInFront(_ wrapper: UIView, of hit: UIView) -> Bool {
+            if wrapper === hit || hit.isDescendant(of: wrapper) { return false }
+            if wrapper.isDescendant(of: hit) { return true }
+            func chain(_ view: UIView) -> [UIView] {
+                var views: [UIView] = []
+                var node: UIView? = view
+                while let current = node { views.insert(current, at: 0); node = current.superview }
+                return views
+            }
+            let wrapperChain = chain(wrapper), hitChain = chain(hit)
+            guard wrapperChain.first === hitChain.first else { return false }
+            var index = 1
+            while index < min(wrapperChain.count, hitChain.count), wrapperChain[index] === hitChain[index] {
+                index += 1
+            }
+            let parent = wrapperChain[index - 1]
+            guard let mine = parent.subviews.firstIndex(of: wrapperChain[index]),
+                  let theirs = parent.subviews.firstIndex(of: hitChain[index]) else { return false }
+            return mine > theirs
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches, "up") }
@@ -815,6 +974,7 @@ nonisolated enum EhDiagnostics {
 
         private func finish(_ touches: Set<UITouch>, _ how: String) {
             guard let touch, touches.contains(touch), let began, let view else { return }
+            FrameMonitor.shared.touchUp()
             let point = touch.location(in: view)
             let duration = touch.timestamp - began.time
             let watched = watched

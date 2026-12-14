@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Counts a view body for `EhDiagnostics` (the device log's five-second totals). Fixture builds on
 /// the simulator also keep each name's total since launch, which UI tests read through
-/// `EhFixtureBodyCountProbe` to prove what a navigation step re-evaluates.
+/// `EhFixtureProbe` to prove what a navigation step re-evaluates.
 nonisolated enum EhBodyCounter {
     static func count(_ name: String) {
         EhDiagnostics.count(name)
@@ -27,19 +27,36 @@ nonisolated enum EhBodyCounter {
 }
 
 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-/// With `EH_FIXTURE_BODY_COUNTS=1`, one accessibility element at the shell's root whose value
-/// lists the body counts of the shell and the gallery list. The `TimelineView` re-reads the
-/// counters on its own schedule, so showing them re-evaluates none of the counted bodies.
-struct EhFixtureBodyCountProbe: View {
-    static let isEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_BODY_COUNTS"] == "1"
+/// Counters UI tests read, as accessibility elements at the shell's root: with
+/// `EH_FIXTURE_BODY_COUNTS=1` the body counts of the shell and the gallery list
+/// (`fixture-body-counts`), with `EH_FIXTURE_WRAPPER_HITS=1` the hosted classes of representable
+/// wrappers that took, or on iPadOS 17 would take, a touch (`fixture-wrapper-hits`). The
+/// `TimelineView` re-reads the counters on its own schedule, so showing them re-evaluates none
+/// of the counted bodies.
+struct EhFixtureProbe: View {
+    private static let environment = ProcessInfo.processInfo.environment
+    private static let showsBodyCounts = environment["EH_FIXTURE_BODY_COUNTS"] == "1"
+    private static let showsWrapperHits = environment["EH_FIXTURE_WRAPPER_HITS"] == "1"
     private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView"]
 
     var body: some View {
-        if Self.isEnabled {
+        if Self.showsBodyCounts || Self.showsWrapperHits {
             TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                Text("Fixture bodies").font(.caption2)
-                    .accessibilityIdentifier("fixture-body-counts")
-                    .accessibilityValue(Text(verbatim: EhBodyCounter.summary(Self.names)))
+                VStack(alignment: .leading, spacing: 2) {
+                    if Self.showsBodyCounts {
+                        Text("Fixture bodies")
+                            .accessibilityIdentifier("fixture-body-counts")
+                            .accessibilityValue(Text(verbatim: EhBodyCounter.summary(Self.names)))
+                    }
+                    #if os(iOS)
+                    if Self.showsWrapperHits {
+                        Text("Fixture wrapper hits")
+                            .accessibilityIdentifier("fixture-wrapper-hits")
+                            .accessibilityValue(Text(verbatim: EhDiagnostics.wrapperHitSummary))
+                    }
+                    #endif
+                }
+                .font(.caption2)
             }
             .padding(4).background(.black).foregroundStyle(.white)
             .allowsHitTesting(false)

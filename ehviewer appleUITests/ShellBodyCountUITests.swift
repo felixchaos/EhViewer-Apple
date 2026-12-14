@@ -1,7 +1,7 @@
 import XCTest
 
 /// What the shell re-evaluates on a navigation step, read from the app's own body counters
-/// (`EhFixtureBodyCountProbe`). Nothing about a list row changes when a scene or the drawer
+/// (`EhFixtureProbe`). Nothing about a list row changes when a scene or the drawer
 /// covers the list, so neither a push and pop nor opening and closing the drawer may run a
 /// covered row's body again. The device log once showed every visible row's body running
 /// eight times for one tap-back-tap.

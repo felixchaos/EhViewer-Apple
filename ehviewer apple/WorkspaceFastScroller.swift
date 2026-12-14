@@ -60,13 +60,18 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
     let position: WorkspaceFastScrollPosition?
 
     func body(content: Content) -> some View {
-        content.overlay {
-            // The track finds its scroll view by on-screen geometry, which is final only
+        // A representable never lies over content whose touches it does not own: on iPadOS 17
+        // SwiftUI's wrapper around it takes every touch in its frame that the hosted view
+        // refuses. The scroller is an anchor behind the list; its handle lives in the list's
+        // scroll view, where only the handle's own frame takes touches.
+        content.background {
+            // The anchor finds its scroll view by on-screen geometry, which is final only
             // after a scene slide: attached mid-slide, it missed the list and never returned.
             if isActive && isSettled && enabled {
                 // HandlerDrawable is tinted `widgetColorThemeAccent`.
                 WorkspaceFastScroller(surface: surface, accent: EhColor.fabMini.uiColor(palette),
                                       topInset: topInset, position: position, capture: capture)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -92,8 +97,9 @@ extension View {
     }
 }
 
-/// A right-side drag handle for the currently displayed workspace viewport.
-/// The read/write authority is the one native scroll view beneath this overlay.
+/// A right-side drag handle for the currently displayed workspace viewport. The anchor measures
+/// the viewport and finds its native scroll view, the one read/write authority; the handle is a
+/// subview of that scroll view, kept in front of its content as UIKit's own indicators are.
 private struct WorkspaceFastScroller: UIViewRepresentable {
     let surface: WorkspaceFastScrollSurface
     let accent: UIColor
@@ -101,26 +107,26 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
     let position: WorkspaceFastScrollPosition?
     let capture: (@MainActor (UUID, Bool) -> Void)?
 
-    func makeUIView(context: Context) -> Track { Track() }
+    func makeUIView(context: Context) -> Anchor { Anchor() }
 
-    func updateUIView(_ track: Track, context: Context) {
-        track.capture = capture
-        track.position = position
-        if track.topInset != topInset {
-            track.topInset = topInset
-            track.setNeedsLayout()
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.capture = capture
+        anchor.position = position
+        if anchor.topInset != topInset {
+            anchor.topInset = topInset
+            anchor.setNeedsLayout()
         }
-        track.thumb.mark.backgroundColor = accent
-        track.thumb.accessibilityLabel = surface.label
-        track.thumb.accessibilityIdentifier = surface.identifier
-        track.scheduleBinding()
+        anchor.thumb.mark.backgroundColor = accent
+        anchor.thumb.accessibilityLabel = surface.label
+        anchor.thumb.accessibilityIdentifier = surface.identifier
+        anchor.scheduleBinding()
     }
 
-    static func dismantleUIView(_ track: Track, coordinator: ()) {
-        track.disconnect()
+    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) {
+        anchor.disconnect()
     }
 
-    final class Track: UIView, UIGestureRecognizerDelegate {
+    final class Anchor: UIView, UIGestureRecognizerDelegate {
         var capture: (@MainActor (UUID, Bool) -> Void)?
         var position: WorkspaceFastScrollPosition?
         /// Where a drag holds the thumb. Moving by card lands on a card's row, not on the
@@ -148,12 +154,22 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: self)
+            guard gestureRecognizer === drag else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+            let velocity = drag.velocity(in: self)
             return limits != nil && abs(velocity.y) > abs(velocity.x)
         }
 
+        /// A drag that begins on the handle moves the handle only: the list's own pan (and its
+        /// pull to refresh) waits for the handle's to fail.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === drag && other === scroll?.panGestureRecognizer
+        }
+
         let thumb = Thumb()
+        private let drag = UIPanGestureRecognizer()
+        /// The thumb's frame in this anchor's space, which the drag works in.
+        private var thumbRect: CGRect = .zero
         private weak var scroll: UIScrollView?
         private var samples: [NSKeyValueObservation] = []
         private var bindingScheduled = false
@@ -165,24 +181,19 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
 
         override init(frame: CGRect) {
             super.init(frame: frame)
+            isUserInteractionEnabled = false
             isAccessibilityElement = false
-            addSubview(thumb)
-            thumb.isHidden = true
             thumb.adjust = { [weak self] change in
                 guard let self else { return }
                 move(to: fraction + change)
             }
-            let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+            drag.addTarget(self, action: #selector(dragged(_:)))
             drag.delegate = self
             drag.maximumNumberOfTouches = 1
             thumb.addGestureRecognizer(drag)
         }
 
         required init?(coder: NSCoder) { nil }
-
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            !thumb.isHidden && thumb.frame.contains(point)
-        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -210,7 +221,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
             samples.removeAll()
             scroll = nil
             endCapture(deferred: true)
-            thumb.isHidden = true
+            thumb.removeFromSuperview()
         }
 
         private func bindViewport() {
@@ -226,6 +237,8 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
             if scroll !== candidate {
                 disconnect()
                 scroll = candidate
+                thumb.isHidden = true
+                candidate.addSubview(thumb)
                 samples = [
                     candidate.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                         MainActor.assumeIsolated { self?.layoutThumb() }
@@ -254,15 +267,19 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
 
         private var travel: CGFloat { max(0, bounds.height - topInset - edgeInset - hitHeight) }
 
+        /// Places the thumb on the anchor's right edge at the list's progress. The scroll view's
+        /// bounds origin is its content offset, so the frame follows every offset change.
         private func layoutThumb() {
-            guard limits != nil, travel > 0 else {
+            guard let scroll, limits != nil, travel > 0 else {
                 thumb.isHidden = true
                 return
             }
             let progress = heldFraction ?? fraction
             let y = topInset + travel * progress
-            let right = scroll.map { min(bounds.maxX, $0.convert($0.bounds, to: self).maxX) } ?? bounds.maxX
-            thumb.frame = CGRect(x: right - 30, y: y, width: 30, height: hitHeight)
+            let right = min(bounds.maxX, scroll.convert(scroll.bounds, to: self).maxX)
+            thumbRect = CGRect(x: right - 30, y: y, width: 30, height: hitHeight)
+            thumb.frame = convert(thumbRect, to: scroll)
+            if scroll.subviews.last !== thumb { scroll.bringSubviewToFront(thumb) }
             let percent = Int((progress * 100).rounded())
             if announcedPercent != percent {
                 announcedPercent = percent
@@ -290,7 +307,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
             case .began:
                 capturing = true
                 capture?(token, true)
-                grabOffset = y - pan.translation(in: self).y - thumb.frame.minY
+                grabOffset = y - pan.translation(in: self).y - thumbRect.minY
                 fallthrough
             case .changed, .ended:
                 if let grabOffset, travel > 0 { move(to: (y - grabOffset - topInset) / travel) }
@@ -327,7 +344,7 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         override func accessibilityDecrement() { adjust?(-0.1) }
     }
 }
-/// Locate only the measured viewport adjacent to an overlay, not an
+/// Locate only the measured viewport beside an anchor (in the list's background), not an
 /// underlying retained tab, another window, or a nested scroll control.
 @MainActor
 enum WorkspaceNativeScrollViewport {
@@ -348,8 +365,8 @@ enum WorkspaceNativeScrollViewport {
         guard candidate.isScrollEnabled else { return false }
         let frame = candidate.convert(candidate.bounds, to: window)
         let overlap = measured.intersection(frame)
-        // UIKit can extend under the safe insets while the thumb's SwiftUI
-        // overlay stops before them. Still reject another or nested viewport.
+        // UIKit can extend under the safe insets while the anchor's SwiftUI
+        // frame stops before them. Still reject another or nested viewport.
         let insetAllowance = max(24, window.safeAreaInsets.top + window.safeAreaInsets.bottom + 2)
         return !overlap.isNull && overlap.width >= measured.width * 0.85
             && overlap.height >= measured.height * 0.96

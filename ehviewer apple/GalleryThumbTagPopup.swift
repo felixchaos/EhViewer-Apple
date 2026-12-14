@@ -16,6 +16,7 @@ import SwiftUI
 import EhModels
 #if os(iOS)
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 #endif
 
 /// buildChipGroup: one chip per list tag (its Chinese name or the part after the namespace),
@@ -88,13 +89,15 @@ struct GalleryThumbTagPopup: View {
         let frame = anchor.frame
         GeometryReader { geometry in
             let window = geometry.frame(in: .global)
-            ZStack(alignment: .topLeading) {
-                EhOutsideTouchWatcher(inside: frame, onOutside: onOutsideTouch)
-                    .accessibilityHidden(true)
-                content
-                    .frame(width: frame.width, height: frame.height)
-                    .offset(x: frame.minX - window.minX, y: frame.minY - window.minY)
-            }
+            content
+                .frame(width: frame.width, height: frame.height)
+                .offset(x: frame.minX - window.minX, y: frame.minY - window.minY)
+                .background {
+                    EhOutsideTouchWatcher(inside: frame, onOutside: onOutsideTouch)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .ignoresSafeArea()
         .transition(.offset(x: frame.width))
@@ -118,41 +121,80 @@ struct GalleryThumbTagPopup: View {
 }
 
 /// A touch outside an outside-touchable PopupWindow (ACTION_OUTSIDE) dismisses it while the
-/// touch goes on to the window under it: this view never takes a touch (its hit test answers
-/// nothing) but reports every touch that starts outside `inside` (global coordinates).
+/// touch goes on to the window under it. The view is a zero-size anchor that takes no touch;
+/// while it is in a window, a passive recognizer on that window reports every touch that
+/// starts outside `inside` (global coordinates).
 private struct EhOutsideTouchWatcher: UIViewRepresentable {
     let inside: CGRect
     let onOutside: () -> Void
 
-    func makeUIView(context: Context) -> WatcherView {
-        let view = WatcherView()
-        view.backgroundColor = .clear
-        return view
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.inside = inside
+        anchor.onOutside = onOutside
     }
 
-    func updateUIView(_ view: WatcherView, context: Context) {
-        view.inside = inside
-        view.onOutside = onOutside
+    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) {
+        anchor.detach()
     }
 
-    final class WatcherView: UIView {
+    final class Anchor: UIView {
         var inside: CGRect = .zero
         var onOutside: () -> Void = {}
-        private var lastEvent: (timestamp: TimeInterval, point: CGPoint)?
+        private var watcher: TouchWatcher?
 
-        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            guard let event, event.type == .touches else { return nil }
-            let global = convert(point, to: nil)
-            // UIKit may ask more than once for one touch.
-            if lastEvent?.timestamp != event.timestamp, !inside.contains(global) {
-                lastEvent = (event.timestamp, global)
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            guard let window else { return }
+            let watcher = TouchWatcher { [weak self] point in
+                guard let self, !inside.contains(point) else { return }
                 let report = onOutside
                 DispatchQueue.main.async { report() }
             }
-            return nil
+            window.addGestureRecognizer(watcher)
+            self.watcher = watcher
         }
 
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+        func detach() {
+            guard let watcher else { return }
+            watcher.view?.removeGestureRecognizer(watcher)
+            self.watcher = nil
+        }
+    }
+
+    /// Sees each touch begin, in window coordinates, without taking part: it never recognizes,
+    /// cancels, delays or blocks anything, and fails once it has reported.
+    final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+        private let onTouch: (CGPoint) -> Void
+
+        init(onTouch: @escaping (CGPoint) -> Void) {
+            self.onTouch = onTouch
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesBegan = false
+            delaysTouchesEnded = false
+            delegate = self
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            for touch in touches { onTouch(touch.location(in: nil)) }
+            state = .failed
+        }
     }
 }
 #endif
