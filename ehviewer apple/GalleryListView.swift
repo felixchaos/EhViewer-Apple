@@ -54,7 +54,6 @@ struct GalleryListView: View {
     #endif
     @Environment(\.ehDownloadStart) private var downloadSetup
     #if os(iOS)
-    @Environment(\.ehTabBarScrollVisibility) private var browseChromeVisibility
     @Environment(\.ehWindowMetrics) private var windowMetrics
     @Environment(\.ehSceneChrome) private var sceneChrome
     @Environment(\.ehSceneNavigation) private var sceneNavigation
@@ -62,8 +61,8 @@ struct GalleryListView: View {
     @Environment(\.displayScale) private var displayScale
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @State private var listPaneWidth: CGFloat = 0
-    /// The card list's scroll-position anchor, kept across column reflows (EhReflowAnchor).
-    @State private var listAnchor: Int64?
+    /// The card list's scroll-position anchor, kept across column reflows.
+    @State private var listAnchor = EhScrollAnchor()
     #endif
     @State private var needsSiteRefresh = false
     /// What the rows ask of this list (`GalleryRowActions`): the rows of the card list, the
@@ -427,14 +426,6 @@ struct GalleryListView: View {
         }
     }
 
-    private var hidesBrowseChrome: Bool {
-        #if os(iOS)
-        browseSource != nil && !isSearchFocused && browseChromeVisibility?.fillsWindow == true
-        #else
-        false
-        #endif
-    }
-
     private var keyboardDoneToolbar: KeyboardDoneToolbar { KeyboardDoneToolbar(isShown: isSearchFocused) }
 
     @ViewBuilder
@@ -716,7 +707,7 @@ struct GalleryListView: View {
                 if width > 0, abs(width - listPaneWidth) >= 1 { listPaneWidth = width }
             }
             // A new request starts at its top.
-            .onChange(of: viewModel.galleries.first?.gid) { _, _ in listAnchor = nil }
+            .onChange(of: viewModel.galleries.first?.gid) { _, _ in listAnchor.id = nil }
     }
 
     /// The RecyclerView of `item_gallery_list` cards: 2dp card margins, `gallery_list_margin_*`
@@ -765,8 +756,7 @@ struct GalleryListView: View {
         }
         .ehCardGridSafeArea()
         // RecyclerView keeps its anchor child when the columns change (GalleryAdapterNew.setType).
-        .scrollPosition(id: $listAnchor, anchor: .top)
-        .ehReflowAnchor($listAnchor, width: listPaneWidth, lastID: viewModel.galleries.last?.gid)
+        .ehScrollAnchor(listAnchor, width: listPaneWidth, lastID: viewModel.galleries.last?.gid)
         .accessibilityIdentifier("gallery-responsive-list")
         .ehTabBarAutoHide(enabled: !isBatchSelecting, fillsWindow: browseSource != nil)
         .scrollDismissesKeyboard(.immediately)
@@ -1139,7 +1129,8 @@ struct GalleryListView: View {
         } else {
             // A retained browse source that is not on screen keeps its rows but not its
             // SearchBar or FAB: the scene has one of each, like Android's single scene.
-            EhListSceneFrame(isChromeHidden: hidesBrowseChrome, isFabExpanded: $isFabExpanded,
+            EhListSceneFrame(hidesChromeOnScroll: browseSource != nil && !isSearchFocused,
+                             isFabExpanded: $isFabExpanded,
                              fabItems: listFabItems, showsFab: showsListFab && browsePageVisible,
                              content: { searchStateContent(content) }) {
                 if browsePageVisible { searchCard }

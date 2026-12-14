@@ -15,8 +15,8 @@
 import SwiftUI
 
 struct EhListSceneFrame<Content: View, Card: View>: View {
-    /// The list was scrolled down: the card and the primary FAB step aside.
-    let isChromeHidden: Bool
+    /// Scrolling the list down moves the card and the primary FAB aside (`EhTabBarScrollVisibility`).
+    let hidesChromeOnScroll: Bool
     @Binding var isFabExpanded: Bool
     let fabItems: [EhFabItem]
     var showsFab = true
@@ -31,7 +31,14 @@ struct EhListSceneFrame<Content: View, Card: View>: View {
     @ViewBuilder let card: () -> Card
 
     @Environment(\.ehWindowMetrics) private var windowMetrics
+    @Environment(\.ehTabBarScrollVisibility) private var scrollVisibility
     @State private var cardHeight = EhSearchBarMetrics.rowHeight
+
+    /// The list was scrolled down: the card and the primary FAB step aside. Read here, where they
+    /// are drawn, so a hide or reveal re-evaluates this frame and not the page around the list.
+    private var isChromeHidden: Bool {
+        hidesChromeOnScroll && scrollVisibility?.fillsWindow == true
+    }
 
     var body: some View {
         ZStack(alignment: .top) {

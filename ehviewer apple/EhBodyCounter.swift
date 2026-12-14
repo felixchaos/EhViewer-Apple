@@ -28,11 +28,12 @@ nonisolated enum EhBodyCounter {
 
 #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
 /// With `EH_FIXTURE_BODY_COUNTS=1`, one accessibility element at the shell's root whose value
-/// lists the body counts of the shell and the gallery list. The `TimelineView` re-reads the
+/// lists the body counts of the shell and the list pages. The `TimelineView` re-reads the
 /// counters on its own schedule, so showing them re-evaluates none of the counted bodies.
 struct EhFixtureBodyCountProbe: View {
     static let isEnabled = ProcessInfo.processInfo.environment["EH_FIXTURE_BODY_COUNTS"] == "1"
-    private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView"]
+    private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView",
+                                "FavoritesScene", "HistoryView", "DownloadsScene"]
 
     var body: some View {
         if Self.isEnabled {

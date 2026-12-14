@@ -33,19 +33,19 @@ private extension EnvironmentValues {
     }
 }
 
-/// A list whose position SwiftUI owns through `scrollPosition(id:)`: the scroller moves it by
-/// naming the card at the thumb's place in that binding. Moving the scroll view's offset under
-/// SwiftUI left the binding naming the card the drag started from, and SwiftUI's next update
-/// scrolled the list back to it.
+/// A list whose position SwiftUI owns through `scrollPosition(id:)` (`ehScrollAnchor`): the
+/// scroller moves it by naming the card at the thumb's place in that anchor. Moving the scroll
+/// view's offset under SwiftUI left the anchor naming the card the drag started from, and
+/// SwiftUI's next update scrolled the list back to it.
 struct WorkspaceFastScrollPosition {
     /// The cards in list order.
     let ids: [Int64]
-    let binding: Binding<Int64?>
+    let anchor: EhScrollAnchor
 
     @MainActor func scroll(to fraction: CGFloat) {
         guard !ids.isEmpty else { return }
         let id = ids[Int((CGFloat(ids.count - 1) * min(1, max(0, fraction))).rounded())]
-        if binding.wrappedValue != id { binding.wrappedValue = id }
+        if anchor.id != id { anchor.id = id }
     }
 }
 
@@ -82,7 +82,7 @@ extension View {
 
     /// `topInset` is the FastScroller's top padding: 8dp, or `gallery_padding_top_search_bar`
     /// (64dp) under a SearchBar card, which the handle must not slide beneath (FavoritesScene).
-    /// A list with a `scrollPosition(id:)` binding passes it as `position`, so that one owner
+    /// A list with a scroll anchor (`ehScrollAnchor`) passes it as `position`, so that one owner
     /// moves the list; without one the scroller sets the scroll view's offset itself.
     func ehWorkspaceFastScroll(_ surface: WorkspaceFastScrollSurface, enabled: Bool,
                                topInset: CGFloat = 8,

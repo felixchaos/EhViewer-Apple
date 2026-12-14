@@ -27,7 +27,7 @@ struct HistoryView: View {
     @AppStorage(AppSettings.detailCardWidthKey) private var detailCardWidth = 0
     @Environment(\.ehWindowMetrics) private var windowMetrics
     @State private var paneWidth: CGFloat = 0
-    @State private var gridAnchor: Int64?
+    @State private var gridAnchor = EhScrollAnchor()
     /// The gallery a card opened.
     @State private var openedGallery: WorkspaceGalleryDestination?
     @State private var isConfirmingClear = false
@@ -49,6 +49,7 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        let _ = EhBodyCounter.count("HistoryView")
         content
             .task(id: observationLimit) {
                 guard let limit = observationLimit else { return }
@@ -155,18 +156,17 @@ extension HistoryView {
             .ehCardGridSafeAreaContent()
         }
         .ehCardGridSafeArea()
-        .scrollPosition(id: $gridAnchor, anchor: .top)
-        .ehReflowAnchor($gridAnchor, width: paneWidth, lastID: records.last?.gid)
+        .ehScrollAnchor(gridAnchor, width: paneWidth, lastID: records.last?.gid)
         .onChange(of: records.map(\.gid)) { old, new in
             // A requery (opening a detail moves its record to the top) keeps the adapter
             // position, as RecyclerView does, not the anchored record wherever it went.
-            guard let anchor = gridAnchor, let index = old.firstIndex(of: anchor),
+            guard let anchor = gridAnchor.id, let index = old.firstIndex(of: anchor),
                   index < new.count, new[index] != anchor else { return }
-            gridAnchor = new[index]
+            gridAnchor.id = new[index]
         }
         .accessibilityIdentifier("history-grid")
         .ehWorkspaceFastScroll(.history, enabled: records.count > 1,
-                               position: .init(ids: records.map(\.gid), binding: $gridAnchor))
+                               position: .init(ids: records.map(\.gid), anchor: gridAnchor))
     }
 
     private func historyCard(_ record: HistoryRecord, gallery: GalleryInfo,
