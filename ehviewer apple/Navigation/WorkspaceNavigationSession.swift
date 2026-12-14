@@ -31,6 +31,32 @@ final class WorkspaceNavigationSession {
         return active.canGoBack ? .layer(active.id) : nil
     }
 
+    #if os(iOS)
+    /// What a drag in from the leading edge does.
+    enum EdgeAction: Equatable {
+        case back(BackTarget), openDrawer
+    }
+
+    /// The one decision for the leading edge: Back where the stack has a Back target (the iPad
+    /// has no system Back, so Back owns the edge on a pushed scene), else the left drawer where
+    /// the top scene leaves it unlocked, else nothing.
+    var edgeAction: EdgeAction? {
+        if let backTarget { return .back(backTarget) }
+        return isDrawerDragUnlocked ? .openDrawer : nil
+    }
+
+    /// BaseScene.setDrawerLockMode(LOCK_MODE_LOCKED_CLOSED, LEFT) as the scenes call it: choice
+    /// mode (DownloadsScene, FavoritesScene) and a page still pushed in the layer's own stack
+    /// leave `canGoBack` false; an expanded FAB, a search state or the open right drawer are the
+    /// page's own Back (`hasLocalBack`), and a scene with those up keeps the left drawer shut
+    /// (GalleryListScene.onExpand, onStateChange). With the right drawer out, DrawerLayout moves
+    /// that one with any drag (DragHelperCallback.clampViewPositionHorizontal). The open drawer
+    /// itself is closed by Back.
+    private var isDrawerDragUnlocked: Bool {
+        drawerPresentation == nil && active.canGoBack && !active.hasLocalBack && !active.showsRightDrawer
+    }
+    #endif
+
     /// A gesture commits only to the route it started on. Cancelling a
     /// gesture never invokes this method, and an obsolete target is ignored.
     @discardableResult
@@ -144,6 +170,8 @@ final class WorkspaceLayer: Identifiable {
     #if os(iOS)
     var homeReselect: UUID?
     var hasLocalBack = false
+    /// The page's right drawer is open or being dragged.
+    var showsRightDrawer = false
     var backRequest: UUID?
     #endif
 

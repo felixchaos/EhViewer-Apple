@@ -78,8 +78,11 @@ extension View {
     /// Installs the window layer. The shell does it once over everything it draws; a sheet,
     /// which is a window of its own, gets its own (`ehSheetSurface`). Views shown outside
     /// both (the More tab's settings, macOS) install one unless an enclosing view did.
-    func ehWindowOverlayHost(replacing: Bool = false) -> some View {
-        modifier(EhWindowOverlayHost(replacing: replacing))
+    ///
+    /// `onShownChange` hears whether a modal surface (a dialog, a popup menu) is up in this layer:
+    /// Android's dialog window then takes every touch, the drawers' drags included.
+    func ehWindowOverlayHost(replacing: Bool = false, onShownChange: ((Bool) -> Void)? = nil) -> some View {
+        modifier(EhWindowOverlayHost(replacing: replacing, onShownChange: onShownChange))
     }
 
     /// A layer of a surface that is itself in the window layer (a dialog), for the popups it
@@ -104,6 +107,7 @@ extension View {
 private struct EhWindowOverlayHost: ViewModifier {
     let replacing: Bool
     var keepsPresenter = false
+    var onShownChange: ((Bool) -> Void)? = nil
     @Environment(\.ehDialogs) private var inherited
     @State private var presenter = EhDialogPresenter()
     @State private var isShowing = false
@@ -140,6 +144,9 @@ private struct EhWindowOverlayHost: ViewModifier {
                 }
                 .modifier(EhWindowOverlayConsumed())
                 .environment(\.ehDialogs, presenter)
+                .onChange(of: isShowing || presenter.current != nil, initial: true) { _, shown in
+                    onShownChange?(shown)
+                }
         }
     }
 }

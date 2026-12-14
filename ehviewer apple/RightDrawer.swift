@@ -1,79 +1,7 @@
 import SwiftUI
 #if os(iOS)
 import UIKit
-import UIKit.UIGestureRecognizerSubclass
 #endif
-
-enum DrawerDragSource: Equatable {
-    case content, trailingEdge, drawerLip, backScrim
-
-    var opens: Bool { self == .content || self == .trailingEdge }
-
-    func settles(distance: CGFloat, projected: CGFloat, width: CGFloat) -> Bool {
-        switch self {
-        case .content: distance >= width * 0.1
-        case .trailingEdge, .drawerLip: distance > width * 0.3 || projected > 200
-        case .backScrim: distance >= 80
-        }
-    }
-}
-
-enum DrawerDragID: Equatable {
-    case native(ObjectIdentifier)
-    case swiftUI(UUID)
-}
-
-enum DrawerDragPhase {
-    case begin(CGFloat), move(CGFloat), release(CGFloat, projected: CGFloat), cancel
-}
-
-/// The only owner of transient progress and the only decision about a drag
-/// changing visibility. A stale move/release cannot begin a new transaction.
-struct RightDrawerDragSession {
-    private struct Drag {
-        let id: DrawerDragID
-        let source: DrawerDragSource
-        let width: CGFloat
-        var distance: CGFloat
-    }
-
-    private var drag: Drag?
-
-    var isDragging: Bool { drag != nil }
-
-    mutating func retire() { drag = nil }
-
-    func fraction(isOpen: Bool) -> CGFloat {
-        guard let drag, drag.source.opens != isOpen, drag.source != .backScrim else {
-            return isOpen ? 1 : 0
-        }
-        let traveled = min(1, max(0, drag.distance / drag.width))
-        return isOpen ? 1 - traveled : traveled
-    }
-
-    /// Returns the new visibility only after a valid release.
-    mutating func receive(_ phase: DrawerDragPhase, from source: DrawerDragSource,
-                          id: DrawerDragID, allowed: Bool, isOpen: Bool, width: CGFloat) -> Bool? {
-        if case let .begin(distance) = phase {
-            guard drag == nil, allowed, source.opens != isOpen, width > 0 else { return nil }
-            drag = Drag(id: id, source: source, width: width, distance: distance)
-            return nil
-        }
-        guard let active = drag, active.id == id, active.source == source else { return nil }
-        guard allowed, source.opens != isOpen, active.width == width else { retire(); return nil }
-        switch phase {
-        case .begin: break
-        case let .move(distance): drag?.distance = distance
-        case let .release(distance, projected):
-            retire()
-            if source.settles(distance: distance, projected: projected, width: width) { return source.opens }
-        case .cancel: retire()
-        }
-        return nil
-    }
-}
-
-typealias DrawerTouchInput = @MainActor @Sendable (DrawerDragID, DrawerDragPhase) -> Void
 
 #if os(iOS)
 private struct DrawerTouchDelivery: Sendable {
@@ -100,12 +28,15 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     let drawerContent: () -> DrawerContent
 
     @State private var drawerWidth: CGFloat = 0
-    @State private var session = RightDrawerDragSession()
+    @State private var session = DrawerDragSession()
     #if os(iOS)
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.ehFloatingTabBarOcclusion) private var tabBarOcclusion
     @State private var modalOwner = UUID()
     #endif
+    /// What changed `isOpen` from inside the drawer (a drag, the scrim), for the device log.
+    /// Any other change came from the page: its button, Back or a row.
+    @State private var changeCause = DrawerChangeCause()
 
     private static var animation: Animation { .spring(response: 0.3, dampingFraction: 0.85) }
 
@@ -124,6 +55,8 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                     .accessibilityAddTraits(isOpen ? .isModal : [])
             }
             #if os(iOS)
+            // Keeps the shell's left drawer shut while this one is out.
+            .ehWorkspaceRightDrawerShown(isOpen || session.isDragging)
             .onChange(of: isOpen && workspaceIsActive, initial: true) { _, covering in
                 tabBarOcclusion?.setObscured(covering, owner: modalOwner)
             }
@@ -134,7 +67,10 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                 let width = EhWindowMetrics.rightDrawerWidth(in: size.width)
                 if width != drawerWidth { drawerWidth = width }
             }
-            .onChange(of: isOpen) { retireDrag() }
+            .onChange(of: isOpen) { _, open in
+                retireDrag()
+                EhDiagnostics.log("right drawer \(open ? "opened" : "closed") by \(changeCause.take() ?? "page")")
+            }
             .onChange(of: scope) { retireDrag() }
             .onChange(of: allowsEdgeOpening) { retireDrag() }
             .onChange(of: allowsContentOpening) { retireDrag() }
@@ -180,15 +116,35 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     }
 
     private func update(_ phase: DrawerDragPhase, from source: DrawerDragSource, id: DrawerDragID, allowed: Bool) {
-        if let next = session.receive(phase, from: source, id: id, allowed: allowed,
-                                      isOpen: isOpen, width: drawerWidth) { isOpen = next }
+        let wasDragging = session.isDragging
+        let next = session.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: drawerWidth)
+        switch phase {
+        case .begin(let distance):
+            EhDiagnostics.log("right drawer drag begin: source=\(source) open=\(isOpen) allowed=\(allowed) "
+                              + "taken=\(session.isDragging && !wasDragging) distance=\(Int(distance))")
+        case .release(let distance, let projected) where wasDragging:
+            EhDiagnostics.log("right drawer drag release: source=\(source) distance=\(Int(distance)) "
+                              + "projected=\(Int(projected)) width=\(Int(drawerWidth)) "
+                              + "settled=\((next ?? isOpen) ? "open" : "closed")")
+        case .cancel where wasDragging && !session.isDragging:
+            EhDiagnostics.log("right drawer drag cancelled: source=\(source)")
+        default: break
+        }
+        if let next {
+            changeCause.cause = "\(source) drag"
+            isOpen = next
+        }
     }
 
     private func retireDrag() {
         if session.isDragging { session.retire() }
     }
 
-    private func close() { withAnimation(Self.animation) { isOpen = false } }
+    private func close() {
+        guard isOpen else { return }
+        changeCause.cause = "scrim"
+        withAnimation(Self.animation) { isOpen = false }
+    }
 
     private func dragTarget(_ source: DrawerDragSource) -> some View {
         DrawerDragTarget(source: source) { receive($1, from: source, id: $0) }
@@ -256,6 +212,16 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     }
 }
 
+/// A box, not view state: noting the cause must not run the page's body again.
+private final class DrawerChangeCause {
+    var cause: String?
+
+    func take() -> String? {
+        defer { cause = nil }
+        return cause
+    }
+}
+
 /// A SwiftUI input adapter only; release thresholds and offsets are not view
 /// state. It also reports cancellation when SwiftUI supplies no onEnded.
 private struct DrawerDragTarget: View {
@@ -275,7 +241,7 @@ private struct DrawerDragTarget: View {
                     if let id {
                         input(id, .move(max(0, x)))
                     } else if x > y {
-                        let next = DrawerDragID.swiftUI(UUID())
+                        let next = DrawerDragID.token(UUID())
                         id = next
                         input(next, .begin(x))
                     }
@@ -313,18 +279,6 @@ extension View {
 }
 
 #if os(iOS)
-private extension DrawerDragPhase {
-    init?(_ state: UIGestureRecognizer.State, distance: CGFloat, projected: CGFloat = 0) {
-        switch state {
-        case .began: self = .begin(distance)
-        case .changed: self = .move(distance)
-        case .ended: self = .release(distance, projected: projected)
-        case .failed, .cancelled: self = .cancel
-        default: return nil
-        }
-    }
-}
-
 /// Install on this waterfall's own scroll view, not on the window or a
 /// SwiftUI hosting ancestor. This is also available on iPadOS 17.
 struct GalleryDrawerContentInput: UIViewRepresentable {
@@ -341,8 +295,8 @@ struct GalleryDrawerContentInput: UIViewRepresentable {
 
     @MainActor final class Anchor: UIView, UIGestureRecognizerDelegate {
         fileprivate var input: DrawerTouchDelivery?
-        fileprivate lazy var pan: GalleryContentDrawerGesture = {
-            let recognizer = GalleryContentDrawerGesture(target: self, action: #selector(changed(_:)))
+        fileprivate lazy var pan: LeftwardDrawerDragGesture = {
+            let recognizer = LeftwardDrawerDragGesture(target: self, action: #selector(changed(_:)))
             recognizer.delegate = self
             return recognizer
         }()
@@ -393,58 +347,11 @@ struct GalleryDrawerContentInput: UIViewRepresentable {
             return other === scroll.panGestureRecognizer
         }
 
-        @objc private func changed(_ gesture: GalleryContentDrawerGesture) {
+        @objc private func changed(_ gesture: LeftwardDrawerDragGesture) {
             guard let phase = DrawerDragPhase(gesture.state, distance: gesture.distance) else { return }
             input?.receive(.native(ObjectIdentifier(gesture)), phase)
         }
     }
-}
-
-@MainActor
-private final class GalleryContentDrawerGesture: UIGestureRecognizer {
-    private weak var tracked: UITouch?
-    private var start = CGPoint.zero
-    private(set) var distance: CGFloat = 0
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard tracked == nil, touches.count == 1, let touch = touches.first else {
-            state = state == .possible ? .failed : .cancelled
-            return
-        }
-        tracked = touch
-        start = touch.location(in: view)
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let tracked, touches.contains(tracked) else { return }
-        let point = tracked.location(in: view)
-        let x = start.x - point.x, y = abs(point.y - start.y)
-        distance = max(0, x)
-        if state == .possible {
-            guard max(abs(x), y) >= 8 else { return }
-            state = x > y ? .began : .failed
-        } else if state == .began || state == .changed {
-            state = .changed
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let tracked, touches.contains(tracked) else { return }
-        distance = max(0, start.x - tracked.location(in: view).x)
-        state = state == .began || state == .changed ? .ended : .failed
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        state = state == .began || state == .changed ? .cancelled : .failed
-    }
-
-    override func reset() {
-        super.reset()
-        tracked = nil
-        distance = 0
-    }
-
-    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 }
 
 #endif
