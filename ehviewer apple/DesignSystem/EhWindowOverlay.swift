@@ -19,6 +19,11 @@ import SwiftUI
 final class EhDialogPresenter {
     fileprivate(set) var current: AnyView?
     fileprivate var token = 0
+    /// Whether a modal surface (a dialog, a popup menu) is up in this layer. Android's dialog
+    /// window then takes every touch, so the window's own gesture recognizers (the drawers'
+    /// drags and scrim taps, the leading edge) ask this when a touch begins. Not observed: as
+    /// view state it ran the shell's body again for every dialog shown or dismissed.
+    @ObservationIgnored fileprivate(set) var isModalShown = false
 
     func present<Dialog: View>(_ dialog: Dialog) {
         token += 1
@@ -79,10 +84,11 @@ extension View {
     /// which is a window of its own, gets its own (`ehSheetSurface`). Views shown outside
     /// both (the More tab's settings, macOS) install one unless an enclosing view did.
     ///
-    /// `onShownChange` hears whether a modal surface (a dialog, a popup menu) is up in this layer:
-    /// Android's dialog window then takes every touch, the drawers' drags included.
-    func ehWindowOverlayHost(replacing: Bool = false, onShownChange: ((Bool) -> Void)? = nil) -> some View {
-        modifier(EhWindowOverlayHost(replacing: replacing, onShownChange: onShownChange))
+    /// The layer's presenter goes down to its content as `ehDialogs`. A view outside the layer
+    /// that must know whether a modal surface is up in it (the shell, for its leading edge) owns
+    /// the presenter and passes it in.
+    func ehWindowOverlayHost(replacing: Bool = false, presenter: EhDialogPresenter? = nil) -> some View {
+        modifier(EhWindowOverlayHost(replacing: replacing, given: presenter))
     }
 
     /// A layer of a surface that is itself in the window layer (a dialog), for the popups it
@@ -107,10 +113,12 @@ extension View {
 private struct EhWindowOverlayHost: ViewModifier {
     let replacing: Bool
     var keepsPresenter = false
-    var onShownChange: ((Bool) -> Void)? = nil
+    var given: EhDialogPresenter? = nil
     @Environment(\.ehDialogs) private var inherited
-    @State private var presenter = EhDialogPresenter()
+    @State private var own = EhDialogPresenter()
     @State private var isShowing = false
+
+    private var presenter: EhDialogPresenter { given ?? own }
 
     func body(content: Content) -> some View {
         let _ = EhDiagnostics.count("EhWindowOverlayHost")
@@ -144,8 +152,8 @@ private struct EhWindowOverlayHost: ViewModifier {
                 }
                 .modifier(EhWindowOverlayConsumed())
                 .environment(\.ehDialogs, presenter)
-                .onChange(of: isShowing || presenter.current != nil, initial: true) { _, shown in
-                    onShownChange?(shown)
+                .onChange(of: isShowing || presenter.current != nil, initial: true) { [presenter] _, shown in
+                    presenter.isModalShown = shown
                 }
         }
     }

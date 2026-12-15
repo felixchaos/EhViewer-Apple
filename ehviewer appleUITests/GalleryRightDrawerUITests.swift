@@ -39,9 +39,11 @@ final class GalleryRightDrawerUITests: XCTestCase {
         subscriptions.tap()
         XCTAssertTrue(quick.isHittable, app.debugDescription)
         let leftEdge = app.buttons["scene-drawer"].frame.minX + 6
-        at(leftEdge, y).press(forDuration: 0.05, thenDragTo: at(leftEdge + 40, y),
+        // DrawerLayout CLOSE_SENSITIVITY 0.9: a drag that leaves 90% of the drawer (280 pt) out
+        // lets it settle back open.
+        at(leftEdge, y).press(forDuration: 0.05, thenDragTo: at(leftEdge + 20, y),
                              withVelocity: .slow, thenHoldForDuration: 0.15)
-        XCTAssertTrue(close.isHittable, "A short Back swipe must not dismiss the drawer.")
+        XCTAssertTrue(close.isHittable, "A drag that leaves 90% of the drawer out must not dismiss it.")
         at(leftEdge, y).press(forDuration: 0.05, thenDragTo: at(leftEdge + 155, y),
                              withVelocity: .fast, thenHoldForDuration: 0.1)
         XCTAssertTrue(close.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -130,6 +132,28 @@ final class GalleryRightDrawerUITests: XCTestCase {
         at(x, next.frame.midY).tap()
         XCTAssertTrue(app.buttons["gallery-detail-read"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(drawer.isHittable)
+        #else
+        throw XCTSkip("Requires iOS")
+        #endif
+    }
+
+    /// DrawerLayout moves only the drawer that is out: with the left drawer open, a leftward drag
+    /// in from the trailing edge closes the left drawer and leaves the right one shut.
+    @MainActor func testTrailingEdgeLeavesTheRightDrawerShutWhileTheLeftIsOut() throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        let app = launch()
+        XCTAssertTrue(app.buttons["gallery-grid-900010000152"].firstMatch.waitForExistence(timeout: 8))
+        let close = app.buttons["gallery-right-drawer-close"].firstMatch
+        let leftScrim = app.buttons["android-navigation-scrim"].firstMatch
+        app.buttons["scene-drawer"].firstMatch.tap()
+        XCTAssertTrue(leftScrim.waitForExistence(timeout: 5), app.debugDescription)
+        app.openListRightDrawer()
+        XCTAssertTrue(leftScrim.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(close.exists, "The right drawer stays shut while the left one is out.")
+        // With the left drawer gone the same edge opens the right one.
+        app.openListRightDrawer()
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
         #else
         throw XCTSkip("Requires iOS")
         #endif

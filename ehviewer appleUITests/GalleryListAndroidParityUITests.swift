@@ -130,6 +130,32 @@ final class GalleryListAndroidParityUITests: XCTestCase {
         XCTAssertFalse(app.buttons["quick-search-tip-confirm"].firstMatch.exists, "知道了 was remembered.")
     }
 
+    /// A dialog takes the window's touches, as Android's dialog window does: a tap on the 读我
+    /// dialog where it lies over the open drawer's scrim is not the scrim's, so the drawer stays.
+    @MainActor func testDialogOverTheOpenRightDrawerKeepsItsTouches() {
+        continueAfterFailure = false
+        let app = launch(["EH_FIXTURE_QUICK_SEARCH_TIP": "1"])
+        app.searchList("tipkeyword")
+        app.openListRightDrawer()
+        let add = app.buttons["quick-search-save-current"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 6), app.debugDescription)
+        let scrim = app.buttons["gallery-right-drawer-scrim"].firstMatch
+        XCTAssertTrue(scrim.waitForExistence(timeout: 3), app.debugDescription)
+        let drawerEdge = scrim.frame.maxX
+        add.tap()
+        let tip = app.staticTexts["画廊列表的状态将被保存为书签。如果你想保存搜索面板的状态，请先执行搜索。"].firstMatch
+        XCTAssertTrue(tip.waitForExistence(timeout: 5), app.debugDescription)
+        // The message itself: no control of the dialog's is there to take the tap.
+        let x = tip.frame.minX + 12
+        XCTAssertLessThan(x, drawerEdge, "The dialog's message lies over the drawer's scrim.")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: tip.frame.midY)).tap()
+        XCTAssertTrue(tip.exists, "A tap on the message leaves the dialog up.")
+        app.tapOutsideDialog()
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(add.waitForExistence(timeout: 3) && add.isHittable,
+                      "The drawer stayed out under the dialog.\n\(app.debugDescription)")
+    }
+
     /// guideQuickSearch: the list's first run shows 书签栏; 知道了 opens the right drawer.
     @MainActor func testQuickSearchGuideOpensRightDrawer() {
         continueAfterFailure = false

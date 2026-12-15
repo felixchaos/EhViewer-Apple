@@ -53,6 +53,21 @@ extension View {
     }
 }
 
+private struct EhWorkspaceSceneCoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Something of the shell's lies over the top scene: the left drawer (open or being dragged),
+    /// a reader, settings or a drawer activity. The scene's right drawer then takes no touch from
+    /// the window (DrawerLayout moves only the drawer that is out). Not a dialog: that is no view
+    /// state, and `DrawerDragInput` asks the window layer for it when a touch begins.
+    var ehWorkspaceSceneCovered: Bool {
+        get { self[EhWorkspaceSceneCoveredKey.self] }
+        set { self[EhWorkspaceSceneCoveredKey.self] = newValue }
+    }
+}
+
 private struct EhWorkspaceRightDrawerKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
@@ -90,11 +105,12 @@ struct MainTabView: View {
     /// The left drawer's finger drag. Only the drawer's slide reads its progress.
     @State private var drawerDrag = LeftDrawerDrag()
     @State private var drawerBackEdge: CGFloat?
-    /// Whether a dialog or popup menu is up in the window layer. Read only when a leading edge
-    /// drag begins, so a box, not view state: as view state, every dialog shown or dismissed ran
-    /// the shell's body again, and afterwards a control the body draws itself (the fixture's
-    /// 测试通知) was listed as one window-sized element, so a tap on it landed mid-window.
-    @State private var windowOverlay = WindowOverlayPresence()
+    /// The window layer's presenter. The shell owns it to ask, when a leading edge drag begins,
+    /// whether a dialog or popup menu is up (`isModalShown`, which is not observed: as view state,
+    /// every dialog shown or dismissed ran the shell's body again, and afterwards a control the
+    /// body draws itself (the fixture's 测试通知) was listed as one window-sized element, so a tap
+    /// on it landed mid-window).
+    @State private var windowDialogs = EhDialogPresenter()
     @State private var isDrawerSettingsPresented = false
     @State private var drawerActivity: DrawerActivity?
     @State private var drawerQuota = DrawerImageQuota()
@@ -271,7 +287,7 @@ struct MainTabView: View {
             // Dialogs, popup menus and guides of every scene, the drawer and settings: over the
             // whole window, status bar and home indicator included (EhWindowOverlay).
             #if os(iOS)
-            .ehWindowOverlayHost { [windowOverlay] in windowOverlay.isShown = $0 }
+            .ehWindowOverlayHost(presenter: windowDialogs)
             #else
             .ehWindowOverlayHost()
             #endif
@@ -371,6 +387,7 @@ struct MainTabView: View {
                         isPushed: navigation.layers.first?.id != workspace.id, actions: actions))
                     .environment(\.ehSceneCanGoBack, current && workspace.hasBackAction)
                     .environment(\.ehSceneNavigation, EhSceneNavigation(actions: actions))
+                    .environment(\.ehWorkspaceSceneCovered, sceneCovered)
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation(actions: actions))
                     .environment(\.ehDownloadStart, DownloadStartNavigation(actions: actions))
@@ -444,15 +461,25 @@ struct MainTabView: View {
         let id = DrawerDragID.token(UUID())
     }
 
+    /// A reader, settings or a drawer activity lies over the whole window, the left drawer
+    /// included, and owns its own touches and Back edge.
+    private var windowCovered: Bool {
+        isReaderPresented || isDrawerSettingsPresented || drawerActivity != nil || ReaderPresence.shared.isAnyOpen
+    }
+
+    /// See `ehWorkspaceSceneCovered`.
+    private var sceneCovered: Bool {
+        navigation.isDrawerPresented || drawerDrag.isDragging || windowCovered
+    }
+
     /// What a drag in from the leading edge does now (`WorkspaceNavigationSession.edgeAction`). A
     /// reader, settings or a drawer activity over the window owns its own Back edge. A dialog
     /// takes the window's touches, as Android's dialog window does, so it keeps the drawer shut;
     /// Back keeps its edge under one, as before.
     private var leadingEdgeAction: WorkspaceNavigationSession.EdgeAction? {
-        guard !isReaderPresented, !isDrawerSettingsPresented, drawerActivity == nil,
-              !ReaderPresence.shared.isAnyOpen else { return nil }
+        guard !windowCovered else { return nil }
         let action = navigation.edgeAction
-        if action == .openDrawer && windowOverlay.isShown { return nil }
+        if action == .openDrawer && windowDialogs.isModalShown { return nil }
         return action
     }
 
@@ -460,7 +487,7 @@ struct MainTabView: View {
         let action = leadingEdgeAction
         EhDiagnostics.log("leading edge begin: \(action.map { "\($0)" } ?? "nothing") "
                           + "reader=\(isReaderPresented) settings=\(isDrawerSettingsPresented) "
-                          + "activity=\(drawerActivity != nil) dialog=\(windowOverlay.isShown) "
+                          + "activity=\(drawerActivity != nil) dialog=\(windowDialogs.isModalShown) "
                           + "readerOpen=\(ReaderPresence.shared.isAnyOpen)")
         guard let action else { edgeDrag = nil; return }
         let drag = LeadingEdgeDrag(action: action)
@@ -478,7 +505,7 @@ struct MainTabView: View {
             commitBack(target)
         case .openDrawer:
             // DrawerLayout settles a cancelled drag as it settles a released one.
-            receiveDrawerDrag(.release(drawerDrag.distance ?? 0, projected: 0), from: .leadingEdge, id: began.id)
+            receiveDrawerDrag(.release(drawerDrag.distance ?? 0), from: .leadingEdge, id: began.id)
         }
     }
 
@@ -498,15 +525,13 @@ struct MainTabView: View {
                               + "taken=\(drawerDrag.isDragging) width=\(Int(width))")
         case .move:
             _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
-        case .release(let distance, let projected):
+        case .release(let distance):
             guard drawerDrag.isDragging else { return }
-            let shown = drawerDrag.fraction(isOpen: isOpen)
-            let settlesOpen = source.settles(distance: distance, projected: projected, width: width)
-                ? source.opens : isOpen
             // Back to where the drag found it in the full 300 ms, on to the other state in the
             // share of the width left (DrawerLayout.onTouchEvent).
-            let travel = settlesOpen == isOpen ? 1 : (settlesOpen ? 1 - shown : shown)
-            withAnimation(LeftDrawerMotion.animation(travel: travel)) {
+            let settle = DrawerMotion.settle(shown: drawerDrag.fraction(isOpen: isOpen), from: isOpen,
+                                             to: drawerDrag.settlesOpen(after: distance, isOpen: isOpen))
+            withAnimation(settle) {
                 if let next = drawerDrag.receive(phase, from: source, id: id, allowed: allowed,
                                                  isOpen: isOpen, width: width) {
                     applyDrawerPresented(next, by: source == .leadingEdge ? "edge drag" : "drag")
@@ -516,7 +541,7 @@ struct MainTabView: View {
                               + "width=\(Int(width)) settled=\(navigation.isDrawerPresented ? "open" : "closed")")
         case .cancel:
             guard drawerDrag.isDragging else { return }
-            withAnimation(LeftDrawerMotion.animation()) {
+            withAnimation(DrawerMotion.animation()) {
                 _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
             }
             EhDiagnostics.log("left drawer drag cancelled: source=\(source) open=\(isOpen)")
@@ -525,7 +550,7 @@ struct MainTabView: View {
 
     private func navigationDrawer(width: CGFloat, isOpen: Bool) -> some View {
         LeftDrawerLayer(
-            drag: drawerDrag, isOpen: isOpen, width: width,
+            drag: drawerDrag, isOpen: isOpen, width: width, takesTouches: !windowCovered,
             onGeometry: { top, leading in
                 if drawerTopInset != top { drawerTopInset = top }
                 if drawerBackEdge != leading { drawerBackEdge = leading }
@@ -540,7 +565,7 @@ struct MainTabView: View {
 
     /// Opens or closes the left drawer with DrawerLayout's slide.
     private func setDrawerPresented(_ presented: Bool, by cause: String) {
-        withAnimation(LeftDrawerMotion.animation()) { applyDrawerPresented(presented, by: cause) }
+        withAnimation(DrawerMotion.animation()) { applyDrawerPresented(presented, by: cause) }
     }
 
     private func applyDrawerPresented(_ presented: Bool, by cause: String) {
@@ -847,7 +872,7 @@ struct MainTabView: View {
     private func commitBack(_ target: WorkspaceNavigationSession.BackTarget) {
         #if os(iOS)
         if case .drawer = target {
-            withAnimation(LeftDrawerMotion.animation()) {
+            withAnimation(DrawerMotion.animation()) {
                 if navigation.commitBack(target) {
                     drawerBackEdge = nil
                     EhDiagnostics.log("left drawer closed by back")
@@ -881,11 +906,6 @@ struct MainTabView: View {
     private func transition(_ action: () -> Void) {
         withAnimation(.easeInOut(duration: 0.28), action)
     }
-}
-
-/// Whether the window layer shows a modal surface (`ehWindowOverlayHost`'s `onShownChange`).
-private final class WindowOverlayPresence {
-    var isShown = false
 }
 
 /// One layer's content. Its inputs are the layer, the window's clipboard inbox and the layer's
