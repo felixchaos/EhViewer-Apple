@@ -582,7 +582,7 @@ struct GalleryRightDrawerPages: View {
         }
         #if os(iOS)
         if let sceneNavigation {
-            sceneNavigation.open(EhScenePage { AnyView(SubscriptionsScene()) })
+            sceneNavigation.open(EhScenePage(kind: "subscriptions") { AnyView(SubscriptionsScene()) })
             return
         }
         #endif

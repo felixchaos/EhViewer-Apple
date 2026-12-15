@@ -14,16 +14,19 @@ struct EhScenePage {
     /// The scene has no left drawer (Android `needShowLeftDrawer()` false), so the leading edge
     /// does not open it there.
     var locksLeftDrawer = false
+    /// What the page is, for the diagnostics' hitch profile.
+    let kind: String
     let make: @MainActor () -> AnyView
 
-    init(group: String? = nil, locksLeftDrawer: Bool = false, make: @escaping @MainActor () -> AnyView) {
+    init(kind: String = "page", group: String? = nil, locksLeftDrawer: Bool = false, make: @escaping @MainActor () -> AnyView) {
+        self.kind = kind
         self.group = group
         self.locksLeftDrawer = locksLeftDrawer
         self.make = make
     }
 
     static func gallery(_ destination: WorkspaceGalleryDestination) -> EhScenePage {
-        EhScenePage { AnyView(destination.view()) }
+        EhScenePage(kind: "detail") { AnyView(destination.view()) }
     }
 
     /// An Android activity opened over the app (sign-in, tag selector, the drawer's editors,
@@ -32,7 +35,10 @@ struct EhScenePage {
     /// leading edge goes back there too.
     static func activity<Content: View>(group: String? = nil,
                                         @ViewBuilder _ content: @escaping @MainActor () -> Content) -> EhScenePage {
-        EhScenePage(group: group, locksLeftDrawer: true) { AnyView(EhSceneActivity(content: content)) }
+        let name = String(describing: Content.self).prefix { $0 != "<" }.prefix(40)
+        return EhScenePage(kind: "activity " + name, group: group, locksLeftDrawer: true) {
+            AnyView(EhSceneActivity(content: content))
+        }
     }
 }
 

@@ -192,7 +192,7 @@ struct TopListScene: View {
     private func open(_ destination: TopListDestination) {
         #if os(iOS)
         if let sceneNavigation {
-            sceneNavigation.open(EhScenePage { AnyView(Self.page(for: destination)) })
+            sceneNavigation.open(EhScenePage(kind: "list") { AnyView(Self.page(for: destination)) })
             return
         }
         #endif

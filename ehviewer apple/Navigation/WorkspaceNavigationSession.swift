@@ -9,7 +9,10 @@ final class WorkspaceNavigationSession {
         case drawer(UUID), local(UUID), layer(UUID)
     }
 
-    private(set) var layers: [WorkspaceLayer]
+    /// The top layer names the hitch profiler's context (`EhDiagnostics.setHitchContext`).
+    private(set) var layers: [WorkspaceLayer] {
+        didSet { EhDiagnostics.setHitchContext(active.hitchContext) }
+    }
     private(set) var outgoingLayer: UUID?
     private var drawerPresentation: UUID?
     var isDrawerPresented: Bool { drawerPresentation != nil }
@@ -18,6 +21,7 @@ final class WorkspaceNavigationSession {
     init(launchPage: @escaping () -> Int) {
         self.launchPage = launchPage
         layers = [WorkspaceLayer(launchPage: launchPage())]
+        EhDiagnostics.setHitchContext(active.hitchContext)
     }
 
     var active: WorkspaceLayer { layers[layers.count - 1] }
@@ -167,6 +171,14 @@ final class WorkspaceLayer: Identifiable {
         guard page == nil else { return nil }
         #endif
         return drawerVisit ?? navigation.sidebarSelection
+    }
+    /// What this layer shows, as a short tag for the diagnostics' hitch profile.
+    var hitchContext: String {
+        #if os(iOS)
+        if let page { return page.kind }
+        #endif
+        if route != nil { return "tag list" }
+        return shownDestination.map { String(describing: $0) } ?? "?"
     }
     var canGoBack = true
     var hasBackAction: Bool {

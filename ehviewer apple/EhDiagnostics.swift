@@ -35,7 +35,7 @@ nonisolated enum EhDiagnostics {
 
     /// A line that must be on disk before the caller goes on (a hang report: the app may be
     /// killed next).
-    private static func logNow(_ message: String) {
+    static func logNow(_ message: String) {
         let line = String(format: "%9.3f ", CFAbsoluteTimeGetCurrent() - launch) + message + "\n"
         queue.sync { append(line) }
     }
@@ -130,7 +130,10 @@ nonisolated enum EhDiagnostics {
         #endif
         log(header)
         #if arch(arm64)
-        mainThread = mach_thread_self()
+        captureMainThread()
+        #endif
+        #if os(iOS) && arch(arm64)
+        startHitchProfiler()
         #endif
         startStallMonitor()
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
@@ -584,9 +587,14 @@ nonisolated enum EhDiagnostics {
             slowFrames = frames.over17 > 0
         }
         #endif
-        if late50 > 0 || !bodies.isEmpty || slowFrames {
-            log(String(format: "5s pings=%d >50ms=%d >100ms=%d >250ms=%d worst=%.0fms%@ | %@",
-                       pings, late50, late100, late250, worst * 1000, frameText, bodies))
+        #if os(iOS)
+        let busyText = takeBusySummary()
+        #else
+        let busyText = ""
+        #endif
+        if late50 > 0 || !bodies.isEmpty || slowFrames || !busyText.isEmpty {
+            log(String(format: "5s pings=%d >50ms=%d >100ms=%d >250ms=%d worst=%.0fms%@%@ | %@",
+                       pings, late50, late100, late250, worst * 1000, frameText, busyText, bodies))
         }
         pings = 0; late50 = 0; late100 = 0; late250 = 0; worst = 0
     }
@@ -599,19 +607,26 @@ nonisolated enum EhDiagnostics {
         var text = String(format: "HANG main thread %.1f s | %@", stalled, countSummary(reset: false, limit: 60))
         #if arch(arm64)
         var samples: [[UInt]] = []
+        var leafFrames: [UInt] = []
         for sample in 0..<2 {
-            let frames = mainThreadFrames()
+            let count = walkMainThread(into: frameBuffer, capacity: walkCapacity)
+            let frames = Array(UnsafeBufferPointer(start: frameBuffer, count: count))
             if let last = samples.last, last == frames {
                 text += "\n      stack \(sample): same"
             } else {
-                text += "\n      stack \(sample):" + describe(frames)
+                // The leaf frames, then the app's own frames deeper down.
+                let kept = keptFrames(frameBuffer, count: count, leaf: frameCapacity, app: 40)
+                text += "\n      stack \(sample):" + describe(kept.leaf)
+                let deeper = kept.app.filter { $0.index >= frameCapacity }
+                if !deeper.isEmpty { text += "\n        -- app frames deeper down" + describe(deeper) }
+                leafFrames += kept.leaf.map { $0.address }
             }
             samples.append(frames)
             usleep(20_000)
         }
         // The stacks are on disk before anything else is looked up.
         logNow(text)
-        let names = objcMethodNames(holding: samples.flatMap { $0 })
+        let names = objcMethodNames(holding: leafFrames)
         if !names.isEmpty { logNow("HANG names:" + names) }
         #else
         logNow(text)
@@ -619,71 +634,36 @@ nonisolated enum EhDiagnostics {
     }
 
     #if arch(arm64)
-    /// The main thread's Mach port, taken on the main thread at start.
-    nonisolated(unsafe) private static var mainThread: thread_act_t = 0
+    /// Leaf frames in a hang report and in a logged call stack.
     private static let frameCapacity = 44
     /// Used on `pingQueue` only; allocated once so that nothing allocates while the main thread
     /// is stopped (it may hold the allocator's lock).
-    nonisolated(unsafe) private static let frameBuffer = UnsafeMutablePointer<UInt>.allocate(capacity: 44)
-
-    /// Stops the main thread for a moment and walks its frame pointers. While it is stopped this
-    /// only makes Mach calls and writes into `frameBuffer`: no allocation, no lock.
-    private static func mainThreadFrames() -> [UInt] {
-        let thread = mainThread
-        let buffer = frameBuffer
-        let capacity = frameCapacity
-        let task = mach_task_self_
-        guard thread != 0 else { return [] }
-        var count = 0
-        guard thread_suspend(thread) == KERN_SUCCESS else { return [] }
-        var state = arm_thread_state64_t()
-        var stateCount = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &state) { pointer in
-            pointer.withMemoryRebound(to: natural_t.self, capacity: Int(stateCount)) {
-                thread_get_state(thread, ARM_THREAD_STATE64, $0, &stateCount)
-            }
-        }
-        if result == KERN_SUCCESS {
-            buffer[0] = UInt(state.__pc)
-            buffer[1] = UInt(state.__lr)
-            count = 2
-            var frame = UInt(state.__fp)
-            while count < capacity, frame != 0, frame & 0x7 == 0 {
-                var pair: (UInt, UInt) = (0, 0)
-                var read: vm_size_t = 0
-                let status = withUnsafeMutablePointer(to: &pair) {
-                    vm_read_overwrite(task, vm_address_t(frame), 16, vm_address_t(UInt(bitPattern: $0)), &read)
-                }
-                guard status == KERN_SUCCESS, read == 16, pair.1 != 0 else { break }
-                buffer[count] = pair.1 & 0x0000_000F_FFFF_FFFF
-                count += 1
-                guard pair.0 > frame else { break }
-                frame = pair.0
-            }
-        }
-        thread_resume(thread)
-        return Array(UnsafeBufferPointer(start: buffer, count: count))
-    }
+    nonisolated(unsafe) private static let frameBuffer = UnsafeMutablePointer<UInt>.allocate(capacity: walkCapacity)
 
     /// One line per frame: image, offset in the image (for the build's dSYM) and the nearest
     /// exported symbol. The system's frameworks carry no local symbols on a device, so for them
     /// that symbol is only a neighbour ("~").
-    private static func describe(_ frames: [UInt]) -> String {
-        var text = ""
-        for (index, address) in frames.enumerated() {
-            var info = Dl_info()
-            guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let base = info.dli_fbase else {
-                text += String(format: "\n        %2d ? 0x%lx", index, address)
-                continue
-            }
-            let image = info.dli_fname.map { String(cString: $0) }?.split(separator: "/").last.map(String.init) ?? "?"
-            var symbol = ""
-            if let name = info.dli_sname, let start = info.dli_saddr {
-                symbol = " ~" + String(cString: name).prefix(120) + "+\(address - UInt(bitPattern: start))"
-            }
-            text += String(format: "\n        %2d %@ 0x%lx%@", index, image, address - UInt(bitPattern: base), symbol)
+    static func describe(_ frames: [UInt]) -> String {
+        describe(frames.enumerated().map { (index: $0.offset, address: $0.element) })
+    }
+
+    /// The same, for frames kept from a longer stack: each line carries the frame's depth.
+    static func describe(_ frames: [(index: Int, address: UInt)]) -> String {
+        frames.map { String(format: "\n        %2d ", $0.index) + frameText($0.address) }.joined()
+    }
+
+    /// `image 0x<offset in image> ~<nearest symbol>+<n>`, or `? 0x<address>` outside any image.
+    static func frameText(_ address: UInt) -> String {
+        var info = Dl_info()
+        guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let base = info.dli_fbase else {
+            return String(format: "? 0x%lx", address)
         }
-        return text
+        let image = info.dli_fname.map { String(cString: $0) }?.split(separator: "/").last.map(String.init) ?? "?"
+        var symbol = ""
+        if let name = info.dli_sname, let start = info.dli_saddr {
+            symbol = " ~" + String(cString: name).prefix(120) + "+\(address - UInt(bitPattern: start))"
+        }
+        return String(format: "%@ 0x%lx%@", image, address - UInt(bitPattern: base), symbol)
     }
 
     /// Addresses already looked up; guarded by `namesLock`.

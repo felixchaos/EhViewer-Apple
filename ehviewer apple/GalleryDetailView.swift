@@ -232,7 +232,8 @@ struct GalleryDetailView: View {
         if case .version(let target) = child {
             sceneNavigation.openGallery(target)
         } else {
-            sceneNavigation.open(EhScenePage { AnyView(detailChild(child)) })
+            let kind = "detail " + String(describing: child).prefix { $0 != "(" }
+            sceneNavigation.open(EhScenePage(kind: kind) { AnyView(detailChild(child)) })
         }
     }
     #endif

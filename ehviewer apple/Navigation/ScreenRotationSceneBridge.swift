@@ -26,6 +26,7 @@ final class ReaderPresence {
     func setOpen(_ reader: UUID, _ open: Bool) {
         if open { if !openReaders.contains(reader) { openReaders.insert(reader) } }
         else if openReaders.contains(reader) { openReaders.remove(reader) }
+        EhDiagnostics.setHitchOverlay(isAnyOpen ? "reader" : nil)
     }
 
     var isAnyOpen: Bool { !openReaders.isEmpty }

@@ -534,7 +534,7 @@ struct GalleryListView: View {
            EhOfflineUIFixture.enabled, StandaloneListFixture.enabled {
             if opensScenes {
                 Button("Fixture standalone list") {
-                    sceneNavigation?.open(EhScenePage { AnyView(StandaloneListFixture.page) })
+                    sceneNavigation?.open(EhScenePage(kind: "list") { AnyView(StandaloneListFixture.page) })
                 }
             } else {
                 NavigationLink("Fixture standalone list", value: StandaloneListFixture.route)
@@ -683,7 +683,7 @@ struct GalleryListView: View {
         #if os(iOS)
         if let sceneNavigation {
             let destination = galleryDestination
-            sceneNavigation.open(EhScenePage {
+            sceneNavigation.open(EhScenePage(kind: "list") {
                 AnyView(GallerySearchLinkPage(link: link, destination: destination))
             })
             return

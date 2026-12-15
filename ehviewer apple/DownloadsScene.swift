@@ -519,7 +519,7 @@ struct DownloadsScene: View {
     private func openLabelManager() {
         showsLabelDrawer = false
         if let sceneNavigation {
-            sceneNavigation.open(EhScenePage { AnyView(DownloadsLabelsScene()) })
+            sceneNavigation.open(EhScenePage(kind: "download labels") { AnyView(DownloadsLabelsScene()) })
         } else {
             isLabelManagerSheetPresented = true
         }

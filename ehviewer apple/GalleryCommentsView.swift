@@ -218,7 +218,7 @@ struct GalleryCommentsView: View {
             let search = Self.listSearch(builder)
             let title = GalleryListSceneTitle.title(keyword: search.query, filters: search.initialFilters,
                                                     isWhatsHot: false)
-            sceneNavigation.open(EhScenePage { AnyView(GalleryListView(detailSearch: search, title: title)) })
+            sceneNavigation.open(EhScenePage(kind: "list") { AnyView(GalleryListView(detailSearch: search, title: title)) })
             return .handled
         }
         if let sceneNavigation, let link = GallerySearchLink(url.absoluteString) {
@@ -226,7 +226,7 @@ struct GalleryCommentsView: View {
             case .detail(let gid, let token):
                 sceneNavigation.openGallery(WorkspaceGalleryDestination(gallery: GalleryInfo(gid: gid, token: token)))
             case .page:
-                sceneNavigation.open(EhScenePage {
+                sceneNavigation.open(EhScenePage(kind: "list") {
                     AnyView(GallerySearchLinkPage(link: link, destination: { WorkspaceGalleryDestination(gallery: $0) }))
                 })
             }
