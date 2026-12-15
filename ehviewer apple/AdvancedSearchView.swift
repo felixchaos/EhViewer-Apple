@@ -183,6 +183,11 @@ struct GalleryQuerySuggestionRows: View {
 
     @State private var match: (query: String, rows: [GalleryListViewModel.TagSuggestionItem])?
 
+    private struct SuggestionRequest: Equatable {
+        let text: String
+        let databaseGeneration: Int
+    }
+
     private var matchingHistory: [String] {
         GallerySearchQuery.matchingSuggestionHistory(history, query: query)
     }
@@ -228,7 +233,9 @@ struct GalleryQuerySuggestionRows: View {
                 }
             }
         }
-        .task(id: completionText) { [completionText] in
+        // 标签库加载完成或更新时 loadGeneration 会变：加载期间取到的空建议要重取
+        .task(id: SuggestionRequest(text: completionText,
+                                    databaseGeneration: EhTagDatabase.shared.loadGeneration)) { [completionText] in
             guard let suffix = GallerySearchQuery.suggestionLookup(completionText) else {
                 match = nil
                 return

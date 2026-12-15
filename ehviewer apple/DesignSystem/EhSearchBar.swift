@@ -224,14 +224,18 @@ struct EhTokenSearchField: UIViewRepresentable {
             field.selectedTextRange = field.textRange(from: end, to: end)
         }
 
-        // 只在内容真的不同时重建 token，否则每次 body 求值都会打断输入
+        // 只在内容真的不同时重建 token，否则每次 body 求值都会打断输入。
+        // 显示名也要比：标签库加载完成前建的 token 没有中文，库就绪后要换上译名。
         let current = field.tokens.compactMap { $0.representedObject as? String }
-        if current != tokens {
-            field.tokens = tokens.map { tag in
-                let token = UISearchToken(icon: nil, text: Self.displayName(for: tag))
+        let names = tokens.map(Self.displayName(for:))
+        let shown = context.coordinator.tokenNames
+        if current != tokens || zip(tokens, names).contains(where: { shown[$0] != $1 }) {
+            field.tokens = zip(tokens, names).map { tag, name in
+                let token = UISearchToken(icon: nil, text: name)
                 token.representedObject = tag
                 return token
             }
+            context.coordinator.tokenNames = Dictionary(zip(tokens, names), uniquingKeysWith: { first, _ in first })
         }
 
         context.coordinator.applyHostFocus(to: field)
@@ -274,6 +278,8 @@ struct EhTokenSearchField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: EhTokenSearchField
+        /// token 上显示的名字，按标签值索引 (UISearchToken 不提供读取)
+        var tokenNames: [String: String] = [:]
         private weak var attachedField: NativeField?
         private var lastPresentedHostFocus: Bool?
         private var focusOnAttachment = false

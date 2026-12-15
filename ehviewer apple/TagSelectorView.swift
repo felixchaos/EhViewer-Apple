@@ -75,7 +75,8 @@ struct TagSelectorView: View {
         .background(EhColor.windowBackground)
         // TagSelectorActivity sets its title in code, in English.
         .ehPushedPageHeader("Tag Selector")
-        .task { loadAll() }
+        // 标签库加载完成或更新时 loadGeneration 会变：加载期间打开的选择器要重新取标签
+        .task(id: EhTagDatabase.shared.loadGeneration) { loadAll() }
     }
 
     // MARK: - Selected card (card_selected_tags)

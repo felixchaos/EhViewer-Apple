@@ -7,10 +7,16 @@
 //
 
 import Foundation
+import Observation
+import os
 
 /// 标签翻译数据库
 /// 支持从 eh-tag-translation 项目下载的数据库文件
-public final class EhTagDatabase: @unchecked Sendable {
+///
+/// 数据放在不可变快照里：加载在后台串行队列上建出新快照，再回主线程原子替换。
+/// 读接口只在取快照指针时短暂持锁，从不等待加载；首次加载完成前返回未翻译结果。
+/// 实现了 `Observable`：在 SwiftUI body 里调用过读接口的视图会在新快照安装后自动刷新。
+public final class EhTagDatabase: Observable, @unchecked Sendable {
     public static let shared = EhTagDatabase()
 
     // MARK: - Namespace 映射 (对应 Android NAMESPACE_TO_PREFIX/PREFIX_TO_NAMESPACE)
@@ -47,80 +53,147 @@ public final class EhTagDatabase: @unchecked Sendable {
         "r:": "reclass"
     ]
 
-    // MARK: - 线程安全存储 (V-01 fix)
+    // MARK: - 存储：不可变快照
 
-    /// 并发读 + barrier 写保护队列 — 所有对 _translations 的访问必须通过此队列
-    private let queue = DispatchQueue(label: "com.ehviewer.tags", attributes: .concurrent)
+    /// 一次加载的全部结果。建好之后不再修改，读者拿到引用后无需加锁即可读取。
+    final class Snapshot: Sendable {
+        /// 安装顺序号：0 是初始的空快照，之后每装一个新快照加一
+        let generation: Int
+        let isLoaded: Bool
+        let version: String?
+        /// 标签翻译字典 (键已 lowercased，含全称与缩写两种形式)
+        let translations: [String: String]
+        /// 预排序键数组 — 用于二分查找前缀匹配 (已 lowercased，只含全称)
+        let sortedKeys: [String]
+        /// 对应 sortedKeys 同索引的翻译值 (原始大小写)
+        let sortedValues: [String]
+        /// 对应 sortedKeys 同索引的翻译值 (已 lowercased，用于中文子串匹配)
+        let sortedLcValues: [String]
 
-    /// 标签翻译字典 — 仅在 barrier 块中写入
-    private var _translations: [String: String] = [:]
+        init(generation: Int, isLoaded: Bool, version: String?, translations: [String: String],
+             sortedKeys: [String], sortedValues: [String], sortedLcValues: [String]) {
+            self.generation = generation
+            self.isLoaded = isLoaded
+            self.version = version
+            self.translations = translations
+            self.sortedKeys = sortedKeys
+            self.sortedValues = sortedValues
+            self.sortedLcValues = sortedLcValues
+        }
 
-    /// 预排序键数组 — 用于二分查找前缀匹配 (已 lowercased)
-    private var _sortedKeys: [String] = []
-    /// 对应 _sortedKeys 同索引的翻译值 (原始大小写)
-    private var _sortedValues: [String] = []
-    /// 对应 _sortedKeys 同索引的翻译值 (已 lowercased，用于中文子串匹配)
-    private var _sortedLcValues: [String] = []
+        static func empty(generation: Int) -> Snapshot {
+            Snapshot(generation: generation, isLoaded: false, version: nil, translations: [:],
+                     sortedKeys: [], sortedValues: [], sortedLcValues: [])
+        }
 
-    /// 数据库是否已加载 — 通过 queue.sync 读取
-    private var _isLoaded = false
-
-    /// 数据库版本 — 通过 queue.sync 读取
-    private var _version: String?
-
-    /// 线程安全读取 isLoaded
-    public var isLoaded: Bool { queue.sync { _isLoaded } }
-
-    /// 线程安全读取 version
-    public var version: String? { queue.sync { _version } }
-
-    /// 数据库文件路径
-    private var databasePath: URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        return caches.appendingPathComponent("eh_tag_translation.json")
+        /// 二分查找 — 定位第一个 >= prefix 的索引
+        func lowerBound(for prefix: String) -> Int {
+            var lo = 0, hi = sortedKeys.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if sortedKeys[mid] < prefix {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            return lo
+        }
     }
 
-    private init() {
-        // 在后台 barrier 块中加载 — 不阻塞主线程
-        queue.async(flags: .barrier) { [self] in
-            _loadDatabaseSync()
-            if !_isLoaded {
+    /// 当前快照。锁只保护这一个指针的读写，读者取到引用后立即放锁。
+    /// 解析在 loadQueue 上进行，从不持有这把锁，所以读者永远不会等待加载。
+    private let current = OSAllocatedUnfairLock(initialState: Snapshot.empty(generation: 0))
+
+    /// 加载队列：读文件、解析、建索引都在这里串行执行
+    private let loadQueue = DispatchQueue(label: "com.ehviewer.tags.load", qos: .utility)
+
+    /// 下一个快照的序号 — 只在 loadQueue 上读写
+    private var nextGeneration = 1
+
+    /// 测试用：每次解析前在 loadQueue 上调用，测试可借此把加载卡住
+    private let beforeParse: (@Sendable () -> Void)?
+
+    /// 观察：任何读接口都会登记一次 access，新快照在主线程安装时发出 mutation，
+    /// 于是在 body 里查过翻译的 SwiftUI 视图会在数据库就绪后自动重算。
+    private let registrar = ObservationRegistrar()
+
+    /// 只用作观察的 key path
+    private var snapshot: Snapshot { current.withLock { $0 } }
+
+    /// 读者入口：登记观察，再取当前快照引用 (锁只覆盖指针读取)
+    private func read() -> Snapshot {
+        registrar.access(self, keyPath: \.snapshot)
+        return current.withLock { $0 }
+    }
+
+    /// 数据库是否已加载
+    public var isLoaded: Bool { read().isLoaded }
+
+    /// 数据库版本
+    public var version: String? { read().version }
+
+    /// 每装入一份新数据库就变一次 (首次加载前为 0)。
+    /// 把一次性算好并存起来的结果 (如 `.task(id:)` 里取的建议列表) 绑到它上面，
+    /// 数据库就绪或更新后就会重算。
+    public var loadGeneration: Int { read().generation }
+
+    /// 数据库文件路径
+    private let databasePath: URL
+
+    private convenience init() {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        self.init(databaseURL: caches.appendingPathComponent("eh_tag_translation.json"), beforeParse: nil)
+        // 在后台加载 — 不阻塞主线程；加载期间读者看到空快照 (与 Android 加载完成前 getInstance 为 null 一致)
+        Task {
+            await self.loadDatabase()
+            if !self.isLoaded {
                 print("[EhTagDatabase] Database not found, attempting download...")
-                Task { try? await self.updateDatabase(forceUpdate: false) }
+                try? await self.updateDatabase(forceUpdate: false)
             }
         }
     }
 
-    // MARK: - 公开接口 (线程安全读)
+    /// 测试用：指定数据库文件，并可在每次解析前插入钩子。不会自动加载，也不会联网。
+    @_spi(Testing)
+    public init(databaseURL: URL, beforeParse: (@Sendable () -> Void)?) {
+        self.databasePath = databaseURL
+        self.beforeParse = beforeParse
+    }
 
-    /// 获取标签翻译 — 线程安全
+    /// 测试用：从文件重新加载，新快照安装后才返回
+    @_spi(Testing)
+    public func reload() async {
+        await loadDatabase()
+    }
+
+    // MARK: - 公开接口 (无锁读取当前快照)
+
+    /// 获取标签翻译
     /// - Parameter tag: 英文标签 (格式: "namespace:tag" 或 "tag")
     /// - Returns: 中文翻译，如果没有则返回 nil
     public func getTranslation(_ tag: String) -> String? {
-        queue.sync {
-            guard _isLoaded else { return nil }
-            return _translations[tag.lowercased()]
-        }
+        let snapshot = read()
+        guard snapshot.isLoaded else { return nil }
+        return snapshot.translations[tag.lowercased()]
     }
 
-    /// 翻译标签数组 — 线程安全，单次锁定
+    /// 翻译标签数组
     /// - Parameter tags: 英文标签数组
     /// - Returns: 翻译结果数组 (保留原始标签如果没有翻译)
     public func translateTags(_ tags: [String]) -> [String] {
-        queue.sync {
-            guard _isLoaded else { return tags }
-            return tags.map { _translations[$0.lowercased()] ?? $0 }
-        }
+        let snapshot = read()
+        guard snapshot.isLoaded else { return tags }
+        return tags.map { snapshot.translations[$0.lowercased()] ?? $0 }
     }
 
-    /// 获取带翻译的标签 (英文 + 中文) — 线程安全
+    /// 获取带翻译的标签 (英文 + 中文)
     /// - Parameter tag: 英文标签
     /// - Returns: (英文, 中文?) 元组
     public func getTagWithTranslation(_ tag: String) -> (english: String, chinese: String?) {
-        queue.sync {
-            guard _isLoaded else { return (tag, nil) }
-            return (tag, _translations[tag.lowercased()])
-        }
+        let snapshot = read()
+        guard snapshot.isLoaded else { return (tag, nil) }
+        return (tag, snapshot.translations[tag.lowercased()])
     }
 
     /// namespace 转前缀
@@ -166,38 +239,38 @@ public final class EhTagDatabase: @unchecked Sendable {
     ///   - limit: 返回结果数量上限，默认 40
     /// - Returns: 匹配的标签列表 [(chinese, english)]
     public func suggest(_ keyword: String, limit: Int = 40) -> [(chinese: String, english: String)] {
-        queue.sync {
-            guard _isLoaded, !keyword.isEmpty else { return [] }
+        let snapshot = read()
+        guard snapshot.isLoaded, !keyword.isEmpty else { return [] }
 
-            let lowered = Self.normalizeQueryPrefix(keyword.lowercased())
-            var results: [(chinese: String, english: String)] = []
-            var seen = Set<String>()
+        let lowered = Self.normalizeQueryPrefix(keyword.lowercased())
+        let sortedKeys = snapshot.sortedKeys
+        var results: [(chinese: String, english: String)] = []
+        var seen = Set<String>()
 
-            // Phase 1: 二分查找前缀匹配 (最常见: 用户输入 "a:big" 匹配 "a:big breasts")
-            let startIdx = _lowerBound(for: lowered)
-            for i in startIdx..<_sortedKeys.count {
+        // Phase 1: 二分查找前缀匹配 (最常见: 用户输入 "a:big" 匹配 "a:big breasts")
+        let startIdx = snapshot.lowerBound(for: lowered)
+        for i in startIdx..<sortedKeys.count {
+            guard results.count < limit else { break }
+            let key = sortedKeys[i]
+            guard key.hasPrefix(lowered) else { break } // 前缀区间结束
+            seen.insert(key)
+            results.append((chinese: snapshot.sortedValues[i], english: key))
+        }
+
+        // Phase 2: 子串匹配 + 中文匹配 (补充不足的结果)
+        if results.count < limit {
+            for i in 0..<sortedKeys.count {
                 guard results.count < limit else { break }
-                let key = _sortedKeys[i]
-                guard key.hasPrefix(lowered) else { break } // 前缀区间结束
-                seen.insert(key)
-                results.append((chinese: _sortedValues[i], english: key))
-            }
-
-            // Phase 2: 子串匹配 + 中文匹配 (补充不足的结果)
-            if results.count < limit {
-                for i in 0..<_sortedKeys.count {
-                    guard results.count < limit else { break }
-                    let key = _sortedKeys[i]
-                    guard !seen.contains(key) else { continue }
-                    if key.contains(lowered) || _sortedLcValues[i].contains(lowered) {
-                        seen.insert(key)
-                        results.append((chinese: _sortedValues[i], english: key))
-                    }
+                let key = sortedKeys[i]
+                guard !seen.contains(key) else { continue }
+                if key.contains(lowered) || snapshot.sortedLcValues[i].contains(lowered) {
+                    seen.insert(key)
+                    results.append((chinese: snapshot.sortedValues[i], english: key))
                 }
             }
-
-            return results
         }
+
+        return results
     }
 
     /// 列出某个命名空间下的标签 (供标签选择器按分组浏览)
@@ -208,24 +281,24 @@ public final class EhTagDatabase: @unchecked Sendable {
     ///   - filter: 可选的关键词过滤，中英文都会匹配
     public func tags(inNamespace namespace: String, filter: String = "", limit: Int = 300)
         -> [(chinese: String, english: String)] {
-        queue.sync {
-            guard _isLoaded else { return [] }
-            let prefix = namespace.lowercased() + ":"
-            let lowered = filter.lowercased()
+        let snapshot = read()
+        guard snapshot.isLoaded else { return [] }
+        let prefix = namespace.lowercased() + ":"
+        let lowered = filter.lowercased()
+        let sortedKeys = snapshot.sortedKeys
 
-            var results: [(chinese: String, english: String)] = []
-            let startIdx = _lowerBound(for: prefix)
-            for i in startIdx..<_sortedKeys.count {
-                guard results.count < limit else { break }
-                let key = _sortedKeys[i]
-                guard key.hasPrefix(prefix) else { break }
-                if !lowered.isEmpty {
-                    guard key.contains(lowered) || _sortedLcValues[i].contains(lowered) else { continue }
-                }
-                results.append((chinese: _sortedValues[i], english: key))
+        var results: [(chinese: String, english: String)] = []
+        let startIdx = snapshot.lowerBound(for: prefix)
+        for i in startIdx..<sortedKeys.count {
+            guard results.count < limit else { break }
+            let key = sortedKeys[i]
+            guard key.hasPrefix(prefix) else { break }
+            if !lowered.isEmpty {
+                guard key.contains(lowered) || snapshot.sortedLcValues[i].contains(lowered) else { continue }
             }
-            return results
+            results.append((chinese: snapshot.sortedValues[i], english: key))
         }
+        return results
     }
 
     /// 索引里实际存在标签的命名空间 (按 namespaceToPrefix 的顺序)
@@ -377,45 +450,57 @@ public final class EhTagDatabase: @unchecked Sendable {
 
     // MARK: - 私有方法
 
-    /// 异步加载 — 在 barrier 块中执行 JSON 解析 (更新数据库后调用)
+    /// 在 loadQueue 上读文件并建出新快照，再回到主线程安装。安装完成后才返回。
     private func loadDatabase() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            queue.async(flags: .barrier) { [self] in
-                _loadDatabaseSync()
-                cont.resume()
+        let snapshot = await withCheckedContinuation { (cont: CheckedContinuation<Snapshot, Never>) in
+            loadQueue.async { [self] in
+                let generation = nextGeneration
+                nextGeneration += 1
+                beforeParse?()
+                cont.resume(returning: Self.loadSnapshot(from: databasePath, generation: generation))
             }
+        }
+        await install(snapshot)
+    }
+
+    /// 安装新快照并通知观察者 — 在主线程执行，让 SwiftUI 在主线程收到变更
+    @MainActor
+    private func install(_ snapshot: Snapshot) {
+        // 两次加载的安装顺序可能与解析顺序不同；旧快照不得覆盖新快照
+        guard snapshot.generation > current.withLock({ $0.generation }) else { return }
+        registrar.withMutation(of: self, keyPath: \.snapshot) {
+            current.withLock { $0 = snapshot }
         }
     }
 
-    /// 同步加载 — 必须在 barrier 块中调用
-    private func _loadDatabaseSync() {
-        guard FileManager.default.fileExists(atPath: databasePath.path) else {
-            _isLoaded = false
-            return
+    /// 读文件并解析成快照 — 文件不存在或解析失败时返回未加载的空快照
+    private static func loadSnapshot(from url: URL, generation: Int) -> Snapshot {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return .empty(generation: generation)
         }
 
         do {
-            let data = try Data(contentsOf: databasePath)
-            try _parseDatabaseSync(data)
-            _isLoaded = true
+            let data = try Data(contentsOf: url)
+            return try parseDatabase(data, generation: generation)
         } catch {
             print("[EhTagDatabase] Failed to load database: \(error)")
-            _isLoaded = false
+            return .empty(generation: generation)
         }
     }
 
-    /// 解析数据库 JSON 并构建排序索引 — 必须在 barrier 块中调用 (V-02 fix)
+    /// 解析数据库 JSON 并构建排序索引 (V-02 fix)
     /// 格式: { "head": {...}, "data": [ { "namespace": "...", "data": { "tag": { "name": "中文名" } } } ] }
-    private func _parseDatabaseSync(_ data: Data) throws {
+    private static func parseDatabase(_ data: Data, generation: Int) throws -> Snapshot {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw TagDatabaseError.invalidFormat
         }
 
         // 解析版本
+        var parsedVersion: String?
         if let head = json["head"] as? [String: Any],
            let version = head["committer"] as? [String: Any],
            let when = version["when"] as? String {
-            _version = when
+            parsedVersion = when
         }
 
         // 解析标签数据
@@ -455,12 +540,10 @@ public final class EhTagDatabase: @unchecked Sendable {
             }
         }
 
-        _translations = newTranslations
-
         // 构建预排序索引 (用于二分查找前缀匹配, V-03)
         //
         // 只收全称形式（artist: / female: …），不收缩写（a: / f: …）。
-        // 两种形式在 _translations 里都要留着——按任一形式查翻译都得能命中——
+        // 两种形式在 translations 里都要留着——按任一形式查翻译都得能命中——
         // 但建议列表里两份是同一个标签，同时出现就是「a:machine head」和
         // 「artist:machine head」并排，用户看到的是重复项。
         // Android 在解析阶段就把缩写规范成全称（EhTagDatabase.parseTag 里的
@@ -468,25 +551,18 @@ public final class EhTagDatabase: @unchecked Sendable {
         let sorted = newTranslations
             .filter { !Self.isAbbreviatedKey($0.key) }
             .sorted { $0.key < $1.key }
-        _sortedKeys = sorted.map { $0.key }
-        _sortedValues = sorted.map { $0.value }
-        _sortedLcValues = sorted.map { $0.value.lowercased() }
 
         print("[EhTagDatabase] Loaded \(newTranslations.count) translations, sorted index built")
-    }
 
-    /// 二分查找 — 定位第一个 >= prefix 的索引 (queue 内部调用)
-    private func _lowerBound(for prefix: String) -> Int {
-        var lo = 0, hi = _sortedKeys.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if _sortedKeys[mid] < prefix {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
-        }
-        return lo
+        return Snapshot(
+            generation: generation,
+            isLoaded: true,
+            version: parsedVersion,
+            translations: newTranslations,
+            sortedKeys: sorted.map { $0.key },
+            sortedValues: sorted.map { $0.value },
+            sortedLcValues: sorted.map { $0.value.lowercased() }
+        )
     }
 }
 
