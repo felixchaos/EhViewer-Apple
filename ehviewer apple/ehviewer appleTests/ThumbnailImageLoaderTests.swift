@@ -8,7 +8,8 @@ import UIKit
 import Testing
 @testable import ehviewer_apple
 
-@MainActor
+/// Serialized: one test swaps `URLCache.shared`, which the others read.
+@MainActor @Suite(.serialized)
 struct ThumbnailImageLoaderTests {
     private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgSDsDAAGcATPhsmC5AAAAAElFTkSuQmCC")!
 
@@ -159,6 +160,55 @@ struct ThumbnailImageLoaderTests {
         #expect(image?.image.size.width == 1)
         #expect(image?.receipt.request.url == next.url)
         #expect(admission.inFlightCount == 0)
+    }
+
+    /// The URL cache lives in a database and files on disk; a list builds a row for each cover
+    /// it loads, so looking a cover up or storing it must not happen on the main thread.
+    @Test func coverCacheIsReadAndWrittenOffTheMainThread() async throws {
+        let url = try fixtureURL()
+        let probe = MainThreadCacheProbe()
+        probe.marker = url.lastPathComponent
+        let shared = URLCache.shared
+        URLCache.shared = probe
+        defer { URLCache.shared = shared }
+        let loader = ThumbnailImageLoader { req in (png, try response(req, status: 200)) }
+        defer { probe.removeCachedResponse(for: ThumbnailImageLoader.request(for: url, site: .eHentai)) }
+
+        #expect(await loader.load(url: url, site: .eHentai, fixCoverLink: false) != nil)
+        #expect(probe.lookups > 0)
+        #expect(probe.stores > 0)
+        #expect(probe.onMainThread == 0)
+    }
+
+    /// Counts the cache calls for one cover, and those of them made on the main thread.
+    nonisolated private final class MainThreadCacheProbe: URLCache, @unchecked Sendable {
+        /// Inherits URLCache's initializers, which call each other: one of its own would have to
+        /// override them all.
+        var marker = ""
+        private let lock = NSLock()
+        private var counts = (lookups: 0, stores: 0, onMainThread: 0)
+        var lookups: Int { lock.withLock { counts.lookups } }
+        var stores: Int { lock.withLock { counts.stores } }
+        var onMainThread: Int { lock.withLock { counts.onMainThread } }
+
+        private func note(_ request: URLRequest, store: Bool) {
+            guard request.url?.lastPathComponent == marker else { return }
+            let main = Thread.isMainThread
+            lock.withLock {
+                if store { counts.stores += 1 } else { counts.lookups += 1 }
+                if main { counts.onMainThread += 1 }
+            }
+        }
+
+        override func cachedResponse(for request: URLRequest) -> CachedURLResponse? {
+            note(request, store: false)
+            return super.cachedResponse(for: request)
+        }
+
+        override func storeCachedResponse(_ cachedResponse: CachedURLResponse, for request: URLRequest) {
+            note(request, store: true)
+            super.storeCachedResponse(cachedResponse, for: request)
+        }
     }
 
     private func fixtureURL() throws -> URL {

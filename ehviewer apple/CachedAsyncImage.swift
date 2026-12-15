@@ -379,7 +379,7 @@ final class ThumbnailImageLoader {
         for request in requests {
             guard !Task.isCancelled else { return nil }
             if let cached = ThumbnailMemoryCache.shared.get(request, context: context) { return cached }
-            if let data = Self.cachedData(for: request),
+            if let data = await Self.cachedDataOffMain(for: request),
                let loaded = await ThumbnailDecoder.decode(data, for: request) {
                 guard !Task.isCancelled else { return nil }
                 ThumbnailMemoryCache.shared.set(loaded, for: request, context: context)
@@ -404,6 +404,18 @@ final class ThumbnailImageLoader {
         guard let bytes = cachedData(for: receipt.request), bytes.count <= 12 * 1024 * 1024,
               Data(SHA256.hash(data: bytes)) == receipt.digest else { return nil }
         return bytes
+    }
+
+    /// URLCache keeps its entries in a database and files on disk: looking one up or storing one
+    /// is file work, done off the main thread, which builds the list's rows meanwhile.
+    private nonisolated static func cachedDataOffMain(for request: URLRequest) async -> Data? {
+        await Task.detached(priority: .userInitiated) { cachedData(for: request) }.value
+    }
+
+    private nonisolated static func storeOffMain(_ data: Data, response: URLResponse, for request: URLRequest) async {
+        await Task.detached(priority: .utility) {
+            URLCache.shared.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
+        }.value
     }
 
     private nonisolated static func cachedData(for request: URLRequest) -> Data? {
@@ -435,7 +447,7 @@ final class ThumbnailImageLoader {
                 }
 
                 guard let img = await ThumbnailDecoder.decode(data, for: request), !Task.isCancelled else { return nil }
-                URLCache.shared.storeCachedResponse(CachedURLResponse(response: response, data: data), for: request)
+                await Self.storeOffMain(data, response: response, for: request)
                 return img
             } catch is CancellationError {
                 return nil
