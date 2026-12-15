@@ -841,6 +841,8 @@ enum EhOfflineUIFixture {
     }
 
     static func seed() {
+        EhFixtureAutoScroll.startIfAsked()
+        if placeholderCovers { URLCache.shared.removeAllCachedResponses() }
         seedAvatarInputs()
         if galleryInfoMode == "resource-torrent" { clearTorrentFolder() }
         CrashLogRecorder.apply(enabled: AppSettings.shared.saveCrashLog)
@@ -1846,7 +1848,24 @@ enum EhOfflineUIFixture {
     static var placeholderCovers: Bool {
         enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_PLACEHOLDER_COVERS"] == "1"
     }
-    private static let placeholderCoverHost = "eh-placeholder-cover.invalid"
+    nonisolated private static let placeholderCoverHost = "eh-placeholder-cover.invalid"
+
+    static func isPlaceholderCover(_ url: URL) -> Bool { placeholderCovers && url.host == placeholderCoverHost }
+
+    /// Serves the generated covers the way the site's covers arrive: through the thumbnail
+    /// loader (its URL cache, memory cache and off-main decode), with the "download" drawn off
+    /// the main thread. The URL cache is emptied at launch (`seed`), so every run starts cold.
+    static let placeholderCoverLoader = ThumbnailImageLoader { request in
+        let data = await Task.detached(priority: .userInitiated) {
+            request.url.flatMap(placeholderCoverPNG(for:))
+        }.value
+        guard let data, let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Type": "image/png"]) else {
+            throw URLError(.fileDoesNotExist)
+        }
+        return (data, response)
+    }
 
     /// EH_FIXTURE_FAV_ORDER=f|p: favorites pages report that order (FavoritesParser favOrder),
     /// so 排序 opens; a page asked with `inline_set=fs_<order>` switches it for the launch.
@@ -1888,7 +1907,7 @@ enum EhOfflineUIFixture {
         return gallery
     }
 
-    private static func placeholderCoverPNG(for url: URL) -> Data? {
+    nonisolated private static func placeholderCoverPNG(for url: URL) -> Data? {
         guard url.host == placeholderCoverHost,
               let gid = Int64(url.pathComponents.dropFirst().first ?? ""),
               case let dims = url.deletingPathExtension().lastPathComponent.split(separator: "x").compactMap({ Int($0) }),

@@ -270,6 +270,11 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
         defer { if activeLoad == id { activeLoad = nil } }
 
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+        if EhOfflineUIFixture.isPlaceholderCover(url) {
+            accept(await EhOfflineUIFixture.placeholderCoverLoader.load(
+                url: url, site: site, fixCoverLink: fixCoverLink, context: context), id: id)
+            return
+        }
         if let fixture = EhOfflineUIFixture.coverImageData(for: url) {
             let request = ThumbnailImageLoader.request(for: url, site: site)
             accept(await ThumbnailDecoder.decode(fixture, for: request), id: id)
