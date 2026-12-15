@@ -484,81 +484,74 @@ struct WorkspaceNavigationSessionTests {
 
 @MainActor
 struct DrawerDragSessionTests {
-    @Test func leftDrawerSettlesByDrawerLayoutSensitivities() {
+    /// DrawerLayout's OPEN_SENSITIVITY 0.1 and CLOSE_SENSITIVITY 0.9, the same for both drawers.
+    @Test(arguments: [(DrawerDragSource.leadingEdge, DrawerDragSource.leftDrawer),
+                      (DrawerDragSource.trailingEdge, DrawerDragSource.rightDrawer)])
+    func bothDrawersSettleByDrawerLayoutSensitivities(opening: DrawerDragSource, closing: DrawerDragSource) {
         var session = DrawerDragSession()
         let edge = DrawerDragID.token(UUID())
         // Opening: 10% of the drawer out opens it, less goes back.
-        _ = session.receive(.begin(0), from: .leadingEdge, id: edge, allowed: true, isOpen: false, width: 280)
-        _ = session.receive(.move(140), from: .leadingEdge, id: edge, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.begin(0), from: opening, id: edge, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.move(140), from: opening, id: edge, allowed: true, isOpen: false, width: 280)
         #expect(session.fraction(isOpen: false) == 0.5)
-        #expect(session.receive(.release(27, projected: 0), from: .leadingEdge, id: edge,
+        #expect(!session.settlesOpen(after: 27, isOpen: false))
+        #expect(session.receive(.release(27), from: opening, id: edge,
                                 allowed: true, isOpen: false, width: 280) == nil)
-        _ = session.receive(.begin(0), from: .leadingEdge, id: edge, allowed: true, isOpen: false, width: 280)
-        #expect(session.receive(.release(29, projected: 0), from: .leadingEdge, id: edge,
+        _ = session.receive(.begin(0), from: opening, id: edge, allowed: true, isOpen: false, width: 280)
+        #expect(session.settlesOpen(after: 28, isOpen: false))
+        #expect(session.receive(.release(28), from: opening, id: edge,
                                 allowed: true, isOpen: false, width: 280) == true)
         // A locked drawer takes no drag.
-        _ = session.receive(.begin(0), from: .leadingEdge, id: edge, allowed: false, isOpen: false, width: 280)
+        _ = session.receive(.begin(0), from: opening, id: edge, allowed: false, isOpen: false, width: 280)
         #expect(!session.isDragging)
-        // Closing: below 90% shown closes it, 90% or more stays open.
+        // Closing: the drawer follows the finger; below 90% shown closes it, 90% or more stays open.
         let close = DrawerDragID.token(UUID())
-        _ = session.receive(.begin(10), from: .leftDrawer, id: close, allowed: true, isOpen: true, width: 280)
+        _ = session.receive(.begin(10), from: closing, id: close, allowed: true, isOpen: true, width: 280)
         #expect(session.fraction(isOpen: true) < 1)
-        #expect(session.receive(.release(27, projected: 0), from: .leftDrawer, id: close,
+        #expect(session.receive(.release(28), from: closing, id: close,
                                 allowed: true, isOpen: true, width: 280) == nil)
-        _ = session.receive(.begin(10), from: .leftDrawer, id: close, allowed: true, isOpen: true, width: 280)
-        #expect(session.receive(.release(29, projected: 0), from: .leftDrawer, id: close,
+        _ = session.receive(.begin(10), from: closing, id: close, allowed: true, isOpen: true, width: 280)
+        #expect(!session.settlesOpen(after: 29, isOpen: true))
+        #expect(session.receive(.release(29), from: closing, id: close,
                                 allowed: true, isOpen: true, width: 280) == false)
-    }
-
-    @Test func contentAndTrailingEdgeKeepTheirOwnThresholdsAgainstTheSameWidth() {
-        var session = DrawerDragSession()
-        let swipe = DrawerDragID.token(UUID())
-        _ = session.receive(.begin(28), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
-        #expect(session.fraction(isOpen: false) == 0.1)
-        #expect(session.receive(.release(28, projected: 0), from: .content, id: swipe,
-                                allowed: true, isOpen: false, width: 280) == true)
-        #expect(session.fraction(isOpen: true) == 1)
-        _ = session.receive(.begin(28), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
-        #expect(session.receive(.release(28, projected: 84), from: .trailingEdge, id: swipe,
-                                allowed: true, isOpen: false, width: 280) == nil)
-        _ = session.receive(.begin(28), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
-        #expect(session.receive(.release(28, projected: 220), from: .trailingEdge, id: swipe,
-                                allowed: true, isOpen: false, width: 280) == true)
+        // An opening source cannot drag an open drawer, a closing one a closed drawer.
+        _ = session.receive(.begin(40), from: opening, id: edge, allowed: true, isOpen: true, width: 280)
+        _ = session.receive(.begin(40), from: closing, id: close, allowed: true, isOpen: false, width: 280)
+        #expect(!session.isDragging)
     }
 
     @Test func cancelAndResizeNeverBecomeLateReleases() {
         var session = DrawerDragSession()
         let swipe = DrawerDragID.token(UUID())
-        _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.begin(95), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
         session.retire()
-        #expect(session.receive(.release(95, projected: 240), from: .content, id: swipe,
+        #expect(session.receive(.release(95), from: .trailingEdge, id: swipe,
                                 allowed: true, isOpen: false, width: 280) == nil)
-        _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
-        #expect(session.receive(.release(95, projected: 240), from: .content, id: swipe,
+        _ = session.receive(.begin(95), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.release(95), from: .trailingEdge, id: swipe,
                                 allowed: true, isOpen: false, width: 220) == nil)
-        _ = session.receive(.begin(95), from: .content, id: swipe, allowed: true, isOpen: false, width: 280)
-        #expect(session.receive(.cancel, from: .content, id: swipe, allowed: false, isOpen: false, width: 280) == nil)
+        _ = session.receive(.begin(95), from: .trailingEdge, id: swipe, allowed: true, isOpen: false, width: 280)
+        #expect(session.receive(.cancel, from: .trailingEdge, id: swipe, allowed: false, isOpen: false, width: 280) == nil)
         #expect(session.fraction(isOpen: false) == 0)
     }
 
-    @Test func aSecondSourceCannotCancelOrFinishTheActiveDrag() {
+    @Test func aSecondDragCannotCancelOrFinishTheActiveDrag() {
         var session = DrawerDragSession()
         let open = DrawerDragID.token(UUID())
         let other = DrawerDragID.token(UUID())
-        _ = session.receive(.begin(30), from: .content, id: open, allowed: true, isOpen: false, width: 280)
+        _ = session.receive(.begin(30), from: .trailingEdge, id: open, allowed: true, isOpen: false, width: 280)
         _ = session.receive(.begin(180), from: .trailingEdge, id: other, allowed: true, isOpen: false, width: 280)
         _ = session.receive(.cancel, from: .trailingEdge, id: other, allowed: true, isOpen: false, width: 280)
-        #expect(session.receive(.release(180, projected: 230), from: .trailingEdge, id: other,
+        #expect(session.receive(.release(180), from: .trailingEdge, id: other,
                                 allowed: true, isOpen: false, width: 280) == nil)
-        #expect(session.receive(.release(30, projected: 0), from: .content, id: open,
+        #expect(session.receive(.release(30), from: .trailingEdge, id: open,
                                 allowed: true, isOpen: false, width: 280) == true)
-        _ = session.receive(.begin(45), from: .backScrim, id: other, allowed: true, isOpen: true, width: 280)
-        #expect(session.fraction(isOpen: true) == 1)
-        #expect(session.receive(.release(45, projected: 230), from: .backScrim, id: other,
-                                allowed: true, isOpen: true, width: 280) == nil)
-        _ = session.receive(.begin(85), from: .drawerLip, id: other, allowed: true, isOpen: true, width: 280)
+        _ = session.receive(.begin(85), from: .rightDrawer, id: other, allowed: true, isOpen: true, width: 280)
         #expect(session.fraction(isOpen: true) < 0.7)
-        #expect(session.receive(.release(85, projected: 0), from: .drawerLip, id: other,
+        _ = session.receive(.begin(20), from: .rightDrawer, id: open, allowed: true, isOpen: true, width: 280)
+        #expect(session.receive(.release(20), from: .rightDrawer, id: open,
+                                allowed: true, isOpen: true, width: 280) == nil)
+        #expect(session.receive(.release(85), from: .rightDrawer, id: other,
                                 allowed: true, isOpen: true, width: 280) == false)
     }
 }

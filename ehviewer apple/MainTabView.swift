@@ -53,6 +53,21 @@ extension View {
     }
 }
 
+private struct EhWorkspaceSceneCoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Something of the shell's lies over the top scene: the left drawer (open or being dragged),
+    /// a reader, settings or a drawer activity. The scene's right drawer then takes no touch from
+    /// the window (DrawerLayout moves only the drawer that is out). Not a dialog: the shell keeps
+    /// that state out of its view state (`WindowOverlayPresence`), so no body would see it end.
+    var ehWorkspaceSceneCovered: Bool {
+        get { self[EhWorkspaceSceneCoveredKey.self] }
+        set { self[EhWorkspaceSceneCoveredKey.self] = newValue }
+    }
+}
+
 private struct EhWorkspaceRightDrawerKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
@@ -371,6 +386,7 @@ struct MainTabView: View {
                         isPushed: navigation.layers.first?.id != workspace.id, actions: actions))
                     .environment(\.ehSceneCanGoBack, current && workspace.hasBackAction)
                     .environment(\.ehSceneNavigation, EhSceneNavigation(actions: actions))
+                    .environment(\.ehWorkspaceSceneCovered, sceneCovered)
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation(actions: actions))
                     .environment(\.ehDownloadStart, DownloadStartNavigation(actions: actions))
@@ -444,6 +460,12 @@ struct MainTabView: View {
         let id = DrawerDragID.token(UUID())
     }
 
+    /// See `ehWorkspaceSceneCovered`.
+    private var sceneCovered: Bool {
+        navigation.isDrawerPresented || drawerDrag.isDragging || isReaderPresented || isDrawerSettingsPresented
+            || drawerActivity != nil || ReaderPresence.shared.isAnyOpen
+    }
+
     /// What a drag in from the leading edge does now (`WorkspaceNavigationSession.edgeAction`). A
     /// reader, settings or a drawer activity over the window owns its own Back edge. A dialog
     /// takes the window's touches, as Android's dialog window does, so it keeps the drawer shut;
@@ -478,7 +500,7 @@ struct MainTabView: View {
             commitBack(target)
         case .openDrawer:
             // DrawerLayout settles a cancelled drag as it settles a released one.
-            receiveDrawerDrag(.release(drawerDrag.distance ?? 0, projected: 0), from: .leadingEdge, id: began.id)
+            receiveDrawerDrag(.release(drawerDrag.distance ?? 0), from: .leadingEdge, id: began.id)
         }
     }
 
@@ -498,15 +520,13 @@ struct MainTabView: View {
                               + "taken=\(drawerDrag.isDragging) width=\(Int(width))")
         case .move:
             _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
-        case .release(let distance, let projected):
+        case .release(let distance):
             guard drawerDrag.isDragging else { return }
-            let shown = drawerDrag.fraction(isOpen: isOpen)
-            let settlesOpen = source.settles(distance: distance, projected: projected, width: width)
-                ? source.opens : isOpen
             // Back to where the drag found it in the full 300 ms, on to the other state in the
             // share of the width left (DrawerLayout.onTouchEvent).
-            let travel = settlesOpen == isOpen ? 1 : (settlesOpen ? 1 - shown : shown)
-            withAnimation(LeftDrawerMotion.animation(travel: travel)) {
+            let settle = DrawerMotion.settle(shown: drawerDrag.fraction(isOpen: isOpen), from: isOpen,
+                                             to: drawerDrag.settlesOpen(after: distance, isOpen: isOpen))
+            withAnimation(settle) {
                 if let next = drawerDrag.receive(phase, from: source, id: id, allowed: allowed,
                                                  isOpen: isOpen, width: width) {
                     applyDrawerPresented(next, by: source == .leadingEdge ? "edge drag" : "drag")
@@ -516,7 +536,7 @@ struct MainTabView: View {
                               + "width=\(Int(width)) settled=\(navigation.isDrawerPresented ? "open" : "closed")")
         case .cancel:
             guard drawerDrag.isDragging else { return }
-            withAnimation(LeftDrawerMotion.animation()) {
+            withAnimation(DrawerMotion.animation()) {
                 _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)
             }
             EhDiagnostics.log("left drawer drag cancelled: source=\(source) open=\(isOpen)")
@@ -540,7 +560,7 @@ struct MainTabView: View {
 
     /// Opens or closes the left drawer with DrawerLayout's slide.
     private func setDrawerPresented(_ presented: Bool, by cause: String) {
-        withAnimation(LeftDrawerMotion.animation()) { applyDrawerPresented(presented, by: cause) }
+        withAnimation(DrawerMotion.animation()) { applyDrawerPresented(presented, by: cause) }
     }
 
     private func applyDrawerPresented(_ presented: Bool, by cause: String) {
@@ -847,7 +867,7 @@ struct MainTabView: View {
     private func commitBack(_ target: WorkspaceNavigationSession.BackTarget) {
         #if os(iOS)
         if case .drawer = target {
-            withAnimation(LeftDrawerMotion.animation()) {
+            withAnimation(DrawerMotion.animation()) {
                 if navigation.commitBack(target) {
                     drawerBackEdge = nil
                     EhDiagnostics.log("left drawer closed by back")

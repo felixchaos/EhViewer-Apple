@@ -1,29 +1,8 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
-
-#if os(iOS)
-private struct DrawerTouchDelivery: Sendable {
-    let receive: DrawerTouchInput
-}
-
-private struct DrawerTouchInputKey: EnvironmentKey {
-    static let defaultValue: DrawerTouchDelivery? = nil
-}
-
-private extension EnvironmentValues {
-    var galleryDrawerTouchInput: DrawerTouchDelivery? {
-        get { self[DrawerTouchInputKey.self] }
-        set { self[DrawerTouchInputKey.self] = newValue }
-    }
-}
-#endif
 
 struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     @Binding var isOpen: Bool
     let allowsEdgeOpening: Bool
-    var allowsContentOpening = false
     var scope: AnyHashable? = nil
     let drawerContent: () -> DrawerContent
 
@@ -32,13 +11,12 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     #if os(iOS)
     @Environment(\.ehWorkspaceIsActive) private var workspaceIsActive
     @Environment(\.ehFloatingTabBarOcclusion) private var tabBarOcclusion
+    @Environment(\.ehWorkspaceSceneCovered) private var sceneCovered
     @State private var modalOwner = UUID()
     #endif
     /// What changed `isOpen` from inside the drawer (a drag, the scrim), for the device log.
     /// Any other change came from the page: its button, Back or a row.
     @State private var changeCause = DrawerChangeCause()
-
-    private static var animation: Animation { .spring(response: 0.3, dampingFraction: 0.85) }
 
     func body(content: Content) -> some View {
         openingInput(content)
@@ -73,44 +51,44 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
             }
             .onChange(of: scope) { retireDrag() }
             .onChange(of: allowsEdgeOpening) { retireDrag() }
-            .onChange(of: allowsContentOpening) { retireDrag() }
             .onDisappear(perform: retireDrag)
     }
 
     @ViewBuilder private func openingInput(_ content: Content) -> some View {
         #if os(iOS)
-        if allowsContentOpening {
-            content.environment(\.galleryDrawerTouchInput,
-                allowsEdgeOpening && !isOpen
-                    ? DrawerTouchDelivery { receive($1, from: .content, id: $0) }
-                    : nil)
-        } else {
-            content
-                .environment(\.galleryDrawerTouchInput, nil)
-                .background {
-                    ReaderLegacyEdgePan(leading: false, edgeWidth: 30,
-                                        enabled: !isOpen && allowsEdgeOpening,
-                                        limitsToWindowSafeArea: true) { pan in
-                        let distance = max(0, -pan.translation(in: pan.view).x)
-                        let projected = distance - pan.velocity(in: pan.view).x * 0.2
-                        guard let phase = DrawerDragPhase(pan.state, distance: distance,
-                                                         projected: projected) else { return }
-                        receive(phase, from: .trailingEdge, id: .native(ObjectIdentifier(pan)))
-                    }
-                    .allowsHitTesting(false)
-                }
+        content.background {
+            // Android opens the right drawer from the screen edge only (gallery-list.md §A).
+            DrawerDragInput(name: "right drawer edge", region: .trailingEdge(30), enabled: canOpen) {
+                receive($1, from: .trailingEdge, id: $0)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         #else
         content
         #endif
     }
 
+    /// The scene leaves its drawer unlocked and nothing of the shell lies over it: with the left
+    /// drawer out, DrawerLayout moves that one only.
+    private var canOpen: Bool {
+        #if os(iOS)
+        !isOpen && allowsEdgeOpening && !sceneCovered
+        #else
+        !isOpen && allowsEdgeOpening
+        #endif
+    }
+
     private func receive(_ phase: DrawerDragPhase, from source: DrawerDragSource, id: DrawerDragID) {
-        let allowed = !source.opens || (allowsEdgeOpening && (allowsContentOpening == (source == .content)))
+        let allowed = !source.opens || canOpen
         switch phase {
-        case .release, .cancel:
-            withAnimation(Self.animation) { update(phase, from: source, id: id, allowed: allowed) }
-        case .begin, .move:
+        case .release(let distance) where session.isDragging:
+            let settle = DrawerMotion.settle(shown: session.fraction(isOpen: isOpen), from: isOpen,
+                                             to: session.settlesOpen(after: distance, isOpen: isOpen))
+            withAnimation(settle) { update(phase, from: source, id: id, allowed: allowed) }
+        case .cancel where session.isDragging:
+            withAnimation(DrawerMotion.animation()) { update(phase, from: source, id: id, allowed: allowed) }
+        default:
             update(phase, from: source, id: id, allowed: allowed)
         }
     }
@@ -122,10 +100,9 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
         case .begin(let distance):
             EhDiagnostics.log("right drawer drag begin: source=\(source) open=\(isOpen) allowed=\(allowed) "
                               + "taken=\(session.isDragging && !wasDragging) distance=\(Int(distance))")
-        case .release(let distance, let projected) where wasDragging:
+        case .release(let distance) where wasDragging:
             EhDiagnostics.log("right drawer drag release: source=\(source) distance=\(Int(distance)) "
-                              + "projected=\(Int(projected)) width=\(Int(drawerWidth)) "
-                              + "settled=\((next ?? isOpen) ? "open" : "closed")")
+                              + "width=\(Int(drawerWidth)) settled=\((next ?? isOpen) ? "open" : "closed")")
         case .cancel where wasDragging && !session.isDragging:
             EhDiagnostics.log("right drawer drag cancelled: source=\(source)")
         default: break
@@ -143,11 +120,27 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
     private func close() {
         guard isOpen else { return }
         changeCause.cause = "scrim"
-        withAnimation(Self.animation) { isOpen = false }
+        withAnimation(DrawerMotion.animation()) { isOpen = false }
     }
 
-    private func dragTarget(_ source: DrawerDragSource) -> some View {
-        DrawerDragTarget(source: source) { receive($1, from: source, id: $0) }
+    /// The page beside the open drawer. It takes the page's touches; on iOS its tap is
+    /// `DrawerDragInput`'s, so a drag released over it does not also count as a tap.
+    private var scrim: some View {
+        #if os(iOS)
+        Rectangle().fill(.clear).contentShape(Rectangle())
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("关闭右侧抽屉")
+            .accessibilityIdentifier("gallery-right-drawer-scrim")
+            .accessibilityAction { close() }
+        #else
+        Button(action: close) {
+            Rectangle().fill(.clear).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("关闭右侧抽屉")
+        .accessibilityIdentifier("gallery-right-drawer-scrim")
+        #endif
     }
 
     private func drawer(width: CGFloat) -> some View {
@@ -166,16 +159,23 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
             }
             if isOpen {
                 HStack(spacing: 0) {
-                    Button(action: close) {
-                        Rectangle().fill(.clear).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("关闭右侧抽屉")
-                    .accessibilityIdentifier("gallery-right-drawer-scrim")
-                    .overlay(alignment: .leading) { dragTarget(.backScrim).frame(width: 24) }
+                    scrim
                     Color.clear.frame(width: width).allowsHitTesting(false)
                 }
                 .ignoresSafeArea(edges: .vertical)
+                #if os(iOS)
+                // A rightward drag over the scrim or the drawer's 12 pt lip closes it; inside
+                // the drawer its own pages take horizontal drags. A tap on the scrim closes it.
+                .background {
+                    DrawerDragInput(name: "right drawer", rightward: true,
+                                    region: .excludingTrailing(max(0, width - 12)),
+                                    tapRegion: .excludingTrailing(width), onTap: { close() }) {
+                        receive($1, from: .rightDrawer, id: $0)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                #endif
             }
 
             if isPresent {
@@ -192,9 +192,6 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
                 #if os(iOS)
                 .overlay(alignment: .top) { EhStatusBarStrip() }
                 #endif
-                .overlay(alignment: .leading) {
-                    if isOpen { dragTarget(.drawerLip).frame(width: 12) }
-                }
                 .offset(x: width * (1 - fraction))
                 .allowsHitTesting(isOpen)
                 .accessibilityElement(children: .contain)
@@ -204,8 +201,8 @@ struct RightDrawerModifier<DrawerContent: View>: ViewModifier {
             }
 
             #if os(macOS)
-            if !isOpen && allowsEdgeOpening {
-                dragTarget(.trailingEdge).frame(width: min(30, width))
+            if canOpen {
+                DrawerDragTarget { receive($1, from: .trailingEdge, id: $0) }.frame(width: min(30, width))
             }
             #endif
         }
@@ -222,10 +219,10 @@ private final class DrawerChangeCause {
     }
 }
 
-/// A SwiftUI input adapter only; release thresholds and offsets are not view
-/// state. It also reports cancellation when SwiftUI supplies no onEnded.
+#if os(macOS)
+/// The trailing edge strip's drag on the Mac, a SwiftUI input adapter only; the drag model
+/// decides. It also reports cancellation when SwiftUI supplies no onEnded.
 private struct DrawerDragTarget: View {
-    let source: DrawerDragSource
     let input: DrawerTouchInput
     @GestureState private var isDragging = false
     @State private var id: DrawerDragID?
@@ -233,14 +230,13 @@ private struct DrawerDragTarget: View {
     var body: some View {
         Rectangle().fill(.clear)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: source == .trailingEdge ? 5 : 12, coordinateSpace: .global)
+            .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
                 .updating($isDragging) { _, flag, _ in flag = true }
                 .onChanged { value in
-                    let x = directed(value.translation.width)
-                    let y = abs(value.translation.height)
+                    let x = -value.translation.width
                     if let id {
                         input(id, .move(max(0, x)))
-                    } else if x > y {
+                    } else if x > abs(value.translation.height) {
                         let next = DrawerDragID.token(UUID())
                         id = next
                         input(next, .begin(x))
@@ -248,13 +244,7 @@ private struct DrawerDragTarget: View {
                 }
                 .onEnded { value in
                     guard let id else { return }
-                    let x = directed(value.translation.width)
-                    let y = abs(value.translation.height)
-                    if source == .backScrim && x <= y * 1.6 {
-                        input(id, .cancel)
-                    } else {
-                        input(id, .release(max(0, x), projected: directed(value.predictedEndTranslation.width)))
-                    }
+                    input(id, .release(max(0, -value.translation.width)))
                     self.id = nil
                 })
             .onChange(of: isDragging) { if !isDragging { cancel() } }
@@ -262,14 +252,13 @@ private struct DrawerDragTarget: View {
             .accessibilityHidden(true)
     }
 
-    private func directed(_ x: CGFloat) -> CGFloat { source.opens ? -x : x }
-
     private func cancel() {
         guard let id else { return }
         input(id, .cancel)
         self.id = nil
     }
 }
+#endif
 
 extension View {
     func rightDrawer<Content: View>(isOpen: Binding<Bool>, allowsEdgeOpening: Bool = true,
@@ -277,81 +266,3 @@ extension View {
         modifier(RightDrawerModifier(isOpen: isOpen, allowsEdgeOpening: allowsEdgeOpening, drawerContent: content))
     }
 }
-
-#if os(iOS)
-/// Install on this waterfall's own scroll view, not on the window or a
-/// SwiftUI hosting ancestor. This is also available on iPadOS 17.
-struct GalleryDrawerContentInput: UIViewRepresentable {
-    @Environment(\.galleryDrawerTouchInput) private var input
-
-    func makeUIView(context: Context) -> Anchor { Anchor() }
-    func updateUIView(_ anchor: Anchor, context: Context) {
-        if anchor.pan.isEnabled != (input != nil) { anchor.pan.isEnabled = input != nil }
-        anchor.input = input
-        anchor.attach()
-    }
-
-    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
-
-    @MainActor final class Anchor: UIView, UIGestureRecognizerDelegate {
-        fileprivate var input: DrawerTouchDelivery?
-        fileprivate lazy var pan: LeftwardDrawerDragGesture = {
-            let recognizer = LeftwardDrawerDragGesture(target: self, action: #selector(changed(_:)))
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        override init(frame: CGRect = .zero) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            isAccessibilityElement = false
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            attach()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            attach()
-        }
-
-        func attach() {
-            guard window != nil else { detach(); return }
-            var parent = superview
-            while let view = parent {
-                if let scroll = view as? UIScrollView {
-                    if pan.view !== scroll {
-                        detach()
-                        scroll.addGestureRecognizer(pan)
-                    }
-                    return
-                }
-                parent = view.superview
-            }
-            detach()
-        }
-
-        func detach() {
-            guard let target = pan.view else { return }
-            input?.receive(.native(ObjectIdentifier(pan)), .cancel)
-            target.removeGestureRecognizer(pan)
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = gesture.view as? UIScrollView else { return false }
-            return other === scroll.panGestureRecognizer
-        }
-
-        @objc private func changed(_ gesture: LeftwardDrawerDragGesture) {
-            guard let phase = DrawerDragPhase(gesture.state, distance: gesture.distance) else { return }
-            input?.receive(.native(ObjectIdentifier(gesture)), phase)
-        }
-    }
-}
-
-#endif

@@ -19,6 +19,10 @@ final class LeftDrawerDrag {
 
     func fraction(isOpen: Bool) -> CGFloat { session.fraction(isOpen: isOpen) }
 
+    func settlesOpen(after distance: CGFloat, isOpen: Bool) -> Bool {
+        session.settlesOpen(after: distance, isOpen: isOpen)
+    }
+
     /// Returns the new visibility only after a valid release (`DrawerDragSession`).
     func receive(_ phase: DrawerDragPhase, from source: DrawerDragSource, id: DrawerDragID,
                  allowed: Bool, isOpen: Bool, width: CGFloat) -> Bool? {
@@ -35,15 +39,6 @@ final class LeftDrawerDrag {
 
     private func syncDragging() {
         if isDragging != session.isDragging { isDragging = session.isDragging }
-    }
-}
-
-enum LeftDrawerMotion {
-    /// DrawerLayout.startAnimation: LinearOutSlowInInterpolator, 300 ms (ANIMATE_TIME) for the
-    /// drawer's whole width and that share of it for a drawer already partly out. A drawer
-    /// going back to where the drag found it takes the full 300 ms (`staticDuration`).
-    static func animation(travel: CGFloat = 1) -> Animation {
-        .timingCurve(0, 0, 0.2, 1, duration: 0.3 * min(1, max(0.05, travel)))
     }
 }
 
@@ -83,15 +78,16 @@ struct LeftDrawerLayer<Panel: View>: View {
             if isOpen {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: width).allowsHitTesting(false)
-                    Button(action: onScrimTap) {
-                        Color.clear
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close Navigation Menu")
-                    .accessibilityIdentifier("android-navigation-scrim")
-                    .accessibilityAction(.escape, onEscape)
+                    // Takes the scene's touches; its tap is DrawerDragInput's (see there).
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .accessibilityElement()
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel("Close Navigation Menu")
+                        .accessibilityIdentifier("android-navigation-scrim")
+                        .accessibilityAction(.default, onScrimTap)
+                        .accessibilityAction(.escape, onEscape)
                 }
             }
             if isPresent {
@@ -104,7 +100,9 @@ struct LeftDrawerLayer<Panel: View>: View {
         }
         .background {
             if isOpen {
-                LeftDrawerCloseDragInput(input: onCloseDrag)
+                // A leftward drag anywhere over the open drawer or its scrim; a tap on the scrim.
+                DrawerDragInput(name: "left drawer", region: .whole, tapRegion: .excludingLeading(width),
+                                onTap: onScrimTap, input: onCloseDrag)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -139,74 +137,4 @@ private struct LeftDrawerFade: ViewModifier {
     }
 }
 
-/// The open drawer's closing drag. The anchor lies in the layer's background and takes no touch
-/// itself (on iPadOS 17 a representable over content takes every touch its UIView refuses); the
-/// recognizer goes on the window and receives only touches inside the layer.
-private struct LeftDrawerCloseDragInput: UIViewRepresentable {
-    let input: (DrawerDragID, DrawerDragPhase) -> Void
-
-    func makeUIView(context: Context) -> Anchor { Anchor() }
-
-    func updateUIView(_ anchor: Anchor, context: Context) {
-        anchor.input = input
-        anchor.attach()
-    }
-
-    static func dismantleUIView(_ anchor: Anchor, coordinator: ()) { anchor.detach() }
-
-    @MainActor final class Anchor: UIView, UIGestureRecognizerDelegate {
-        var input: ((DrawerDragID, DrawerDragPhase) -> Void)?
-        private lazy var drag: LeftwardDrawerDragGesture = {
-            let recognizer = LeftwardDrawerDragGesture(target: self, action: #selector(changed(_:)))
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        override init(frame: CGRect = .zero) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            isAccessibilityElement = false
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            attach()
-        }
-
-        func attach() {
-            guard let window else { detach(); return }
-            guard drag.view !== window else { return }
-            detach()
-            window.addGestureRecognizer(drag)
-        }
-
-        func detach() {
-            guard let view = drag.view else { return }
-            // A recognizer taken off its view sends nothing more: end its drag here.
-            if drag.state == .began || drag.state == .changed {
-                input?(.native(ObjectIdentifier(drag)), .cancel)
-            }
-            view.removeGestureRecognizer(drag)
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let window else { return false }
-            return convert(bounds, to: window).contains(touch.location(in: window))
-        }
-
-        /// The drawer's own list scrolls vertically only once the drag has turned out vertical.
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard let scroll = other.view as? UIScrollView else { return false }
-            return other === scroll.panGestureRecognizer
-        }
-
-        @objc private func changed(_ gesture: LeftwardDrawerDragGesture) {
-            guard let phase = DrawerDragPhase(gesture.state, distance: gesture.distance) else { return }
-            input?(.native(ObjectIdentifier(gesture)), phase)
-        }
-    }
-}
 #endif

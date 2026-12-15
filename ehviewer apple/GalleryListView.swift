@@ -466,7 +466,6 @@ struct GalleryListView: View {
     private var quickSearchDrawer: some ViewModifier {
         // Android opens the right drawer from the screen edge only (gallery-list.md §A, GLS:888).
         RightDrawerModifier(isOpen: $showQuickSearch, allowsEdgeOpening: canSlideGalleryDrawer,
-                            allowsContentOpening: false,
                             scope: AnyHashable(effectiveMode), drawerContent: { galleryRightDrawer })
     }
 
@@ -948,10 +947,6 @@ struct GalleryListView: View {
             // Gaps between covers are part of the scrolling surface too.
             .contentShape(Rectangle())
             .background(EhColor.windowBackground)
-            .background {
-                GalleryDrawerContentInput()
-                    .allowsHitTesting(false)
-            }
         }
         .accessibilityIdentifier("gallery-waterfall-scroll")
         .ehTabBarAutoHide(fillsWindow: browseSource != nil)
