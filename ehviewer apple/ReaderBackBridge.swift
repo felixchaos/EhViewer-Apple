@@ -53,6 +53,8 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
         var onProgress: (CGFloat) -> Void = { _ in }
         var onFinish: (Bool, CGFloat) -> Void = { _, _ in }
         private weak var owningHost: UIView?
+        /// The gate that refused the last content touch, for the log.
+        private var lastContentRefusal: String?
 
         fileprivate lazy var edge: InwardEdgeGesture = {
             let gesture = InwardEdgeGesture(target: self, action: #selector(changed(_:)))
@@ -137,13 +139,16 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
                 }
                 return false
             }
-            // One short line per touch: where it began and the gate that refused it, if any.
+            // One short line per edge touch: whether it was taken, or the gate that refused it. A
+            // refused content touch is logged when its reason changes: under a reader or at the
+            // root every touch is refused the same way.
             let gate = refusal?(origin) ?? (origin == .content ? contentHitRefusal(of: touch, at: point) : nil)
-            if origin == .edge || gate != nil {
+            if origin == .edge || (gate != nil && gate != lastContentRefusal) {
                 EhDiagnostics.log("leading swipe touch \(origin) x=\(Int(point.x)) "
                                   + (gate.map { "refused=\($0)" } ?? "admitted") + " enabled=\(gestureRecognizer.isEnabled) "
                                   + "owned=\(requiresOwnedHit) strip=\(Int(leading))..\(Int(trailing))")
             }
+            if origin == .content { lastContentRefusal = gate }
             guard gate == nil else { return false }
             edge.origin = origin
             return true
@@ -178,11 +183,20 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
             return nil
         }
 
+        /// A drag from the edge strip decides before a scroll view under it may pan: the strip is
+        /// narrow, and the drawer or Back must not move together with a list. A drag begun in the
+        /// scene leaves every pan as it is: it fails at the slop unless it runs rightward, and
+        /// where it begins first UIKit ends the pans that have not; a pan that began in the same
+        /// event runs beside it, which a vertical list does not show. Making every pan in the
+        /// window wait would change how each scroll in the app starts.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             guard let owningHost, let scroll = other.view as? UIScrollView,
-                  other === scroll.panGestureRecognizer else { return false }
-            return scroll.isDescendant(of: owningHost)
+                  other === scroll.panGestureRecognizer, scroll.isDescendant(of: owningHost) else { return false }
+            // UIKit asks once per touch, after the touch was taken (`origin` is this touch's).
+            EhDiagnostics.event(edge.origin == .edge ? "LeadingSwipe.panWaits" : "LeadingSwipe.panFree",
+                                "\(type(of: scroll))")
+            return edge.origin == .edge
         }
 
         @objc private func changed(_ gesture: InwardEdgeGesture) {
@@ -285,7 +299,11 @@ private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGestu
             }
             guard max(abs(x), abs(y)) >= 8 else { return }
             state = x > abs(y) ? .began : .failed
-            EhDiagnostics.log("edge gesture decides \(x > abs(y) ? "began" : "failed") origin=\(origin) dx=\(Int(x)) dy=\(Int(y))")
+            // Not every scroll in the scene: a content drag that fails is logged when it ran
+            // mostly rightward, which is the one a missed Back would be.
+            if origin == .edge || state == .began || x * 2 > abs(y) {
+                EhDiagnostics.log("edge gesture decides \(state == .began ? "began" : "failed") origin=\(origin) dx=\(Int(x)) dy=\(Int(y))")
+            }
         } else if state == .began || state == .changed {
             state = .changed
         }
