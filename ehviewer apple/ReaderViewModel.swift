@@ -1347,6 +1347,7 @@ class ReaderViewModel {
         metadata: PageMetadataPolicy, resolver: PageResolver?
     ) async {
         guard ownsDownload(index, owner) else { return }
+        let started = CFAbsoluteTimeGetCurrent()
         let local = settleLocalPageSource(index)
         if local, imageURLs[index] == nil { return } // An imported page is never a network/cache fallback.
         // A large current bitmap can outlive its entry in the shared NSCache.
@@ -1387,6 +1388,7 @@ class ReaderViewModel {
         #endif
         guard await readPageFromDiskCache(index, lookup: admittedDiskLookup) == .missing,
               ownsDownload(index, owner) else { return }
+        let lookedUp = CFAbsoluteTimeGetCurrent()
         if imageURLs[index] == nil {
             switch metadata {
             case .alreadyResolved: break
@@ -1394,6 +1396,7 @@ class ReaderViewModel {
             case .retry: await loadPageWithRetry(index, resolver: resolver)
             }
         }
+        let resolved = CFAbsoluteTimeGetCurrent()
         guard ownsDownload(index, owner),
               let urlString = imageURLs[index], let initialURL = URL(string: urlString) else { return }
         if initialURL.isFileURL {
@@ -1440,12 +1443,22 @@ class ReaderViewModel {
                 #else
                 let imageSession = Self.session
                 #endif
+                let sent = CFAbsoluteTimeGetCurrent()
+                let active = downloadingImages.count
                 let data = try await Self.receivePageBytes(from: imageSession, request: request) { [weak self] progress in
                     guard let self, self.ownsDownload(index, owner) else { return false }
                     self.downloadProgress[index] = progress
                     return true
                 }
                 guard ownsDownload(index, owner) else { return }
+                // Where a page's time went, for the device log: the encoded-cache lookup, the
+                // page's address (with any wait for a request slot), and the image's bytes, with
+                // how many images were downloading when this one started.
+                let received = CFAbsoluteTimeGetCurrent()
+                EhDiagnostics.log(String(
+                    format: "reader page %d net: disk=%.0fms resolve=%.0fms bytes=%.0fms size=%dKB attempt=%d active=%d current=%d total=%.0fms",
+                    index, (lookedUp - started) * 1000, (resolved - lookedUp) * 1000, (received - sent) * 1000,
+                    data.count / 1024, attempt + 1, active, currentPage, (received - started) * 1000))
 
                 // 下载完成 → 标记 100%，让用户看到从进度到解码的过渡
                 downloadProgress[index] = 1.0
@@ -1580,12 +1593,14 @@ class ReaderViewModel {
         persistentWriter: ((Data, Int64, Int) async -> Void)? = nil
     ) async {
         guard ownsDownload(index, owner) else { return }
+        let arrived = CFAbsoluteTimeGetCurrent()
         let image: PlatformImage?
         if let decode {
             image = await decode()
         } else {
             image = await decodePage(index) { Self.downsampledImage(data: data) }
         }
+        let decoded = CFAbsoluteTimeGetCurrent()
         guard ownsDownload(index, owner) else { return }
         guard let image else {
             errorPages.insert(index)
@@ -1608,6 +1623,9 @@ class ReaderViewModel {
         }
         guard ownsDownload(index, owner) else { return }
 
+        // `decode` includes the wait for a decode slot; `store` is the two writes.
+        EhDiagnostics.log(String(format: "reader page %d shown: decode=%.0fms store=%.0fms", index,
+                                 (decoded - arrived) * 1000, (CFAbsoluteTimeGetCurrent() - decoded) * 1000))
         Self.imageCache.setObject(image, forKey: decodedCacheKey(for: index, source: .web), cost: Self.decodedCost(of: image))
         publishDecodedPage(image, at: index)
         clearPageFailure(index)
