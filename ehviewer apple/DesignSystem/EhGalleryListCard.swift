@@ -61,75 +61,83 @@ struct EhGalleryListCard: View {
 
     var body: some View {
         let _ = EhBodyCounter.count("EhGalleryListCard")
-        HStack(alignment: .top, spacing: 0) {
+        // The card's size depends on nothing inside it: the thumbnail's height by the width the
+        // list gives. The thumbnail and the text lie over that frame, so the lazy grid sizing a
+        // card lays out none of its content; with the content itself side by side in a stack,
+        // sizing each new row ran the stack's layout over the thumbnail and every text first.
+        Color.clear
+            .frame(maxWidth: .infinity, minHeight: Self.thumbSize.height, maxHeight: Self.thumbSize.height)
             // FixedThumb: centerCrop while the cover's aspect is within 0.333...1.333.
-            thumb
-            ZStack(alignment: .bottomTrailing) {
-                VStack(alignment: .leading, spacing: 0) {
-                    // CardTitle: 16sp, two lines.
-                    Text(gallery.suitableTitle(preferJpn: preferJpnTitle))
-                        .font(.system(size: 16))
-                        .foregroundStyle(EhColor.textPrimary)
-                        .lineLimit(2)
-                        .padding(.top, 4)
-                    // CardMessage: 14sp, one line.
-                    Text(gallery.uploader ?? "")
-                        .font(.system(size: 14))
-                        .foregroundStyle(EhColor.textSecondary)
-                        .lineLimit(1)
-                        .padding(.top, 2)
-                    Spacer(minLength: 0)
-                    EhSimpleRating(rating: gallery.rating)
-                        .opacity(showsRating ? 1 : 0)
-                        .padding(.bottom, 4)
-                        .accessibilityLabel("评分 \(String(format: "%.1f", gallery.rating))")
-                        .accessibilityHidden(!showsRating)
-                    Text(Self.categoryText(gallery.category))
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(gallery.category.color)
-                        .padding(.bottom, 8)
-                }
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) { thumb }
+            .overlay { details.padding(.leading, Self.thumbSize.width) }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.card = $0 }
+            .ehReactiveCard(activated: isActivated)
+            .contentShape(Rectangle())
+    }
 
-                VStack(alignment: .trailing, spacing: 0) {
-                    // spacer_x6 between the marks, language and pages; centred vertically.
-                    HStack(spacing: 6) {
-                        if isDownloaded {
-                            EhDrawableIcon("v_download_x16", size: 16)
-                                .accessibilityLabel("已下载")
-                                .accessibilityIdentifier("gallery-row-download-registration")
-                        }
-                        if isFavourited {
-                            EhDrawableIcon("v_heart_x16", size: 16)
-                                .accessibilityLabel("已收藏")
-                                .accessibilityIdentifier("gallery-row-favorite-membership")
-                        }
-                        if let language = gallery.simpleLanguage, !language.isEmpty {
-                            Text(language)
-                        }
-                        if let pages {
-                            Text(pages)
-                        }
-                    }
-                    Text(gallery.posted ?? "")
-                        .padding(.bottom, 4)
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(EhColor.textSecondary)
-                .lineLimit(1)
-                .padding(.trailing, 6)
+    /// Title and uploader from the top, rating over the category chip at the bottom; marks,
+    /// language and pages over the posted time at the bottom right.
+    private var details: some View {
+        ZStack(alignment: .bottomTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                // CardTitle: 16sp, two lines.
+                Text(gallery.suitableTitle(preferJpn: preferJpnTitle))
+                    .font(.system(size: 16))
+                    .foregroundStyle(EhColor.textPrimary)
+                    .lineLimit(2)
+                    .padding(.top, 4)
+                // CardMessage: 14sp, one line.
+                Text(gallery.uploader ?? "")
+                    .font(.system(size: 14))
+                    .foregroundStyle(EhColor.textSecondary)
+                    .lineLimit(1)
+                    .padding(.top, 2)
+                Spacer(minLength: 0)
+                EhSimpleRating(rating: gallery.rating)
+                    .opacity(showsRating ? 1 : 0)
+                    .padding(.bottom, 4)
+                    .accessibilityLabel("评分 \(String(format: "%.1f", gallery.rating))")
+                    .accessibilityHidden(!showsRating)
+                Text(Self.categoryText(gallery.category))
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(gallery.category.color)
+                    .padding(.bottom, 8)
             }
-            .frame(height: Self.thumbSize.height)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: 0) {
+                // spacer_x6 between the marks, language and pages; centred vertically.
+                HStack(spacing: 6) {
+                    if isDownloaded {
+                        EhDrawableIcon("v_download_x16", size: 16)
+                            .accessibilityLabel("已下载")
+                            .accessibilityIdentifier("gallery-row-download-registration")
+                    }
+                    if isFavourited {
+                        EhDrawableIcon("v_heart_x16", size: 16)
+                            .accessibilityLabel("已收藏")
+                            .accessibilityIdentifier("gallery-row-favorite-membership")
+                    }
+                    if let language = gallery.simpleLanguage, !language.isEmpty {
+                        Text(language)
+                    }
+                    if let pages {
+                        Text(pages)
+                    }
+                }
+                Text(gallery.posted ?? "")
+                    .padding(.bottom, 4)
+            }
+            .font(.system(size: 14))
+            .foregroundStyle(EhColor.textSecondary)
+            .lineLimit(1)
+            .padding(.trailing, 6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.card = $0 }
-        .ehReactiveCard(activated: isActivated)
-        .contentShape(Rectangle())
     }
 
     @ViewBuilder
