@@ -3,14 +3,27 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Shared leading-edge drag for app-owned surfaces: Back on the reader and window activities;
-/// in the shell, Back or the left drawer as the shell decides when a drag begins. UIKit
+/// Where a leading swipe began: the leading edge strip, or anywhere else in the shell's scenes.
+enum LeadingSwipeOrigin: Equatable, CustomStringConvertible {
+    case edge, content
+    var description: String { self == .edge ? "edge" : "content" }
+}
+
+/// The window's one rightward drag for app-owned surfaces. The reader, Settings and window
+/// activities take it from their leading edge strip only, as Back. The shell takes it from the
+/// strip and, with `refusal` set, from anywhere in its scenes; it decides what the drag does once,
+/// when it begins, from where it began (`WorkspaceNavigationSession.leadingSwipeAction`). UIKit
 /// NavigationStack routes keep their own native interactive pop rather than registering here.
 struct LeadingEdgeBackBridge: UIViewRepresentable {
     let enabled: Bool
     var requiresOwnedHit = true
     var visibleLeadingEdge: CGFloat? = nil
-    var onBegin: () -> Void = {}
+    /// Asked when a touch begins: names the gate that refuses a drag from that origin now, or nil.
+    /// Without it only the strip takes touches. Set, a touch anywhere in the viewport may begin a
+    /// content drag, which also refuses touches on a horizontal scroller, a text input or a
+    /// control that tracks a drag, and drags that begin after a hold.
+    var refusal: ((LeadingSwipeOrigin) -> String?)? = nil
+    var onBegin: (LeadingSwipeOrigin) -> Void = { _ in }
     var onProgress: (CGFloat) -> Void = { _ in }
     let onFinish: (Bool, CGFloat) -> Void
 
@@ -19,6 +32,7 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
     func updateUIView(_ anchor: Anchor, context: Context) {
         anchor.requiresOwnedHit = requiresOwnedHit
         anchor.visibleLeadingEdge = visibleLeadingEdge
+        anchor.refusal = refusal
         anchor.onBegin = onBegin
         anchor.onProgress = onProgress
         anchor.onFinish = onFinish
@@ -34,7 +48,8 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
     final class Anchor: UIView, UIGestureRecognizerDelegate {
         var requiresOwnedHit = true
         var visibleLeadingEdge: CGFloat?
-        var onBegin: () -> Void = {}
+        var refusal: ((LeadingSwipeOrigin) -> String?)?
+        var onBegin: (LeadingSwipeOrigin) -> Void = { _ in }
         var onProgress: (CGFloat) -> Void = { _ in }
         var onFinish: (Bool, CGFloat) -> Void = { _, _ in }
         private weak var owningHost: UIView?
@@ -108,14 +123,59 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
             let leading = startsNearWindowEdge ? window.bounds.minX : viewport.minX
             let panelLeading = visibleLeadingEdge ?? viewport.minX
             let trailing = min(viewport.maxX, max(viewport.minX, safeLeading, panelLeading) + 24)
-            let receives = point.x >= leading && point.x < trailing
-                && point.y >= viewport.minY && point.y <= viewport.maxY
-            if point.x < 60 {
-                EhDiagnostics.log("edge strip touch x=\(Int(point.x)) receives=\(receives) enabled=\(gestureRecognizer.isEnabled) "
-                                  + "owned=\(requiresOwnedHit) viewport=\(Int(viewport.minX))..\(Int(viewport.maxX)) "
-                                  + "strip=\(Int(leading))..\(Int(trailing))")
+            let inRows = point.y >= viewport.minY && point.y <= viewport.maxY
+            let inStrip = inRows && point.x >= leading && point.x < trailing
+            let origin: LeadingSwipeOrigin
+            if inStrip {
+                origin = .edge
+            } else if refusal != nil, inRows, point.x >= trailing, point.x <= viewport.maxX {
+                origin = .content
+            } else {
+                if point.x < 60 {
+                    EhDiagnostics.log("edge strip touch x=\(Int(point.x)) receives=false owned=\(requiresOwnedHit) "
+                                      + "viewport=\(Int(viewport.minX))..\(Int(viewport.maxX)) strip=\(Int(leading))..\(Int(trailing))")
+                }
+                return false
             }
-            return receives
+            // One short line per touch: where it began and the gate that refused it, if any.
+            let gate = refusal?(origin) ?? (origin == .content ? contentHitRefusal(of: touch, at: point) : nil)
+            if origin == .edge || gate != nil {
+                EhDiagnostics.log("leading swipe touch \(origin) x=\(Int(point.x)) "
+                                  + (gate.map { "refused=\($0)" } ?? "admitted") + " enabled=\(gestureRecognizer.isEnabled) "
+                                  + "owned=\(requiresOwnedHit) strip=\(Int(leading))..\(Int(trailing))")
+            }
+            guard gate == nil else { return false }
+            edge.origin = origin
+            return true
+        }
+
+        /// What under a content touch takes a sideways drag itself: a scroll view that can scroll
+        /// sideways (content wider than its bounds), a text input, a control that tracks a drag, or
+        /// a view or recognizer that says so (`LeadingSwipeExclusion`). Walks up from the touched
+        /// view; the recognizer checks the touch's recognizers again when it begins (SwiftUI's
+        /// scroll views are UIScrollViews on iOS 17 and 18+, but the touched view need not lie
+        /// inside one on every release).
+        private func contentHitRefusal(of touch: UITouch, at point: CGPoint) -> String? {
+            var node = touch.view
+            while let view = node {
+                if let scroll = view as? UIScrollView, scroll.scrollsSideways {
+                    return "horizontal scroller \(type(of: scroll)) content=\(Int(scroll.contentSize.width)) bounds=\(Int(scroll.bounds.width))"
+                }
+                if view is UITextField || view is UITextView { return "text input \(type(of: view))" }
+                if let control = view as? UIControl, !(control is UIButton), control.isEnabled {
+                    return "control \(type(of: control))"
+                }
+                if let exclusion = view as? LeadingSwipeExclusion, exclusion.excludesLeadingSwipe(touch) {
+                    return "drag view \(type(of: view))"
+                }
+                for recognizer in view.gestureRecognizers ?? [] where recognizer.isEnabled {
+                    if let exclusion = recognizer as? LeadingSwipeExclusion, exclusion.excludesLeadingSwipe(touch) {
+                        return "drag recognizer \(type(of: recognizer))"
+                    }
+                }
+                node = view.superview
+            }
+            return nil
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -127,11 +187,12 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
 
         @objc private func changed(_ gesture: InwardEdgeGesture) {
             if gesture.state != .changed {
-                EhDiagnostics.log("edge gesture state=\(gesture.state.rawValue) distance=\(Int(gesture.distance)) owned=\(requiresOwnedHit)")
+                EhDiagnostics.log("edge gesture state=\(gesture.state.rawValue) origin=\(gesture.origin) "
+                                  + "distance=\(Int(gesture.distance)) owned=\(requiresOwnedHit)")
             }
             switch gesture.state {
             case .began:
-                onBegin()
+                onBegin(gesture.origin)
                 onProgress(min(bounds.width, gesture.distance))
             case .changed:
                 onProgress(min(bounds.width, gesture.distance))
@@ -147,10 +208,33 @@ struct LeadingEdgeBackBridge: UIViewRepresentable {
 /// Marks the leading-edge Back gesture, so a page drag can let Back go first.
 protocol LeadingEdgeBackGesture: UIGestureRecognizer {}
 
+/// A view or recognizer that takes a sideways drag starting on it (the fast scroller's thumb, a
+/// row's drag handle), so the shell's content swipe leaves that touch alone.
+@MainActor
+protocol LeadingSwipeExclusion: AnyObject {
+    func excludesLeadingSwipe(_ touch: UITouch) -> Bool
+}
+
+extension UIScrollView {
+    /// Content wider than the bounds: a sideways drag on it scrolls it.
+    var scrollsSideways: Bool {
+        isScrollEnabled && contentSize.width + adjustedContentInset.left + adjustedContentInset.right > bounds.width + 1
+    }
+}
+
 @MainActor
 private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGesture {
+    /// A content drag held this long before it passes the slop is someone else's: the shortest
+    /// long press that leads into a drag in the app is 0.35 s (EhGalleryRow's cover reorder), the
+    /// others 0.5 s (rows' long presses, context menus). The edge drag has no limit, as
+    /// DrawerLayout moves the drawer with a held edge drag.
+    static let contentHoldLimit: TimeInterval = 0.3
+
+    /// Where the tracked touch began, set by the delegate when it takes the touch.
+    var origin = LeadingSwipeOrigin.edge
     private weak var tracked: UITouch?
     private var start: CGPoint = .zero
+    private var startTimestamp: TimeInterval = 0
     private(set) var distance: CGFloat = 0
     private(set) var releaseVelocity: CGFloat = 0
     private var previousSample = CGPoint.zero
@@ -163,8 +247,21 @@ private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGestu
         }
         tracked = touch
         start = touch.location(in: view)
+        startTimestamp = touch.timestamp
         previousSample = start
         previousTimestamp = touch.timestamp
+        // The touch's recognizers name a sideways scroller under it even where the touched view
+        // does not lie inside it.
+        if origin == .content, let scroll = touch.gestureRecognizers?.lazy
+            .compactMap({ recognizer -> UIScrollView? in
+                guard let scroll = recognizer.view as? UIScrollView, recognizer === scroll.panGestureRecognizer,
+                      scroll.scrollsSideways else { return nil }
+                return scroll
+            }).first {
+            EhDiagnostics.log("leading swipe touch content refused=horizontal scroller (recognizers) \(type(of: scroll)) "
+                              + "content=\(Int(scroll.contentSize.width)) bounds=\(Int(scroll.bounds.width))")
+            state = .failed
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -180,9 +277,15 @@ private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGestu
             previousTimestamp = tracked.timestamp
         }
         if state == .possible {
+            let held = tracked.timestamp - startTimestamp
+            if origin == .content, held > Self.contentHoldLimit {
+                EhDiagnostics.log("edge gesture decides failed origin=content held=\(Int(held * 1000))ms")
+                state = .failed
+                return
+            }
             guard max(abs(x), abs(y)) >= 8 else { return }
             state = x > abs(y) ? .began : .failed
-            EhDiagnostics.log("edge gesture decides \(x > abs(y) ? "began" : "failed") dx=\(Int(x)) dy=\(Int(y))")
+            EhDiagnostics.log("edge gesture decides \(x > abs(y) ? "began" : "failed") origin=\(origin) dx=\(Int(x)) dy=\(Int(y))")
         } else if state == .began || state == .changed {
             state = .changed
         }
@@ -203,6 +306,7 @@ private final class InwardEdgeGesture: UIGestureRecognizer, LeadingEdgeBackGestu
     override func reset() {
         super.reset()
         tracked = nil
+        origin = .edge
         distance = 0
         releaseVelocity = 0
         previousSample = .zero

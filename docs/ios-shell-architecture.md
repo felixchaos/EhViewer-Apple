@@ -36,7 +36,11 @@ or three header rows and hidden lists kept updating in the background.
      pushed pages use `ehPushedPageHeader(title) { actions }`.
    - Gallery detail: back, hamburger and menu float over the cover.
    - iOS difference: Android relies on the system Back key. iOS has no Back key, so a pushed scene
-     shows "← ☰"; the left-edge swipe (`LeadingEdgeBackBridge`) also goes back. Back first undoes
+     shows "← ☰". The two act by swipe too (`WorkspaceNavigationSession.leadingSwipeAction`, one
+     window recognizer in `LeadingEdgeBackBridge`): a rightward drag from the leading edge strip
+     opens the left drawer wherever the scene leaves it unlocked, pushed or not, as DrawerLayout's
+     edge does (where it is locked, the edge goes back); a rightward drag begun anywhere else in
+     the scene goes back. Back first undoes
      page-local state (selection, search editing, the comment composer) through
      `ehWorkspaceLocalBack` / `\.ehWorkspaceBackRequest`, as Android's `onBackPressed` does.
 5. **Drawers belong to the shell.** Left drawer = `MainTabView.navigationDrawer` (shell.md §2).
@@ -55,7 +59,7 @@ or three header rows and hidden lists kept updating in the background.
    - `ehGalleryDestination(item:)` shows a gallery as a scene in the shell and as a stack push
      elsewhere; `ehStackDestination(item:)` registers a stack push only outside the shell.
    - Rows open by tap (`ehOpenOnTap`) instead of hidden `NavigationLink`s.
-   One navigation system per window: back, the drawer and the left-edge swipe all act on the same
+   One navigation system per window: back, the drawer and the rightward swipe all act on the same
    stack, with no page-owned stack that the shell cannot see.
    The reader stays a full-screen cover (Android opens it as a separate activity). Settings pages and
    the signed-in account hub (`ProfileHomeView`) still push inside their own stacks; they move with

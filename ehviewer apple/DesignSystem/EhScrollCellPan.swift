@@ -81,7 +81,7 @@ struct EhScrollCellPan: UIViewRepresentable {
         }
     }
 
-    final class Pan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    final class Pan: UIPanGestureRecognizer, UIGestureRecognizerDelegate, LeadingSwipeExclusion {
         let anchors = NSHashTable<Anchor>.weakObjects()
         private weak var target: Anchor?
         private var active: ((Phase, Value) -> Void)?
@@ -99,6 +99,14 @@ struct EhScrollCellPan: UIViewRepresentable {
                 anchor.window != nil && anchor.bounds.contains(touch.location(in: anchor))
             }
             return target != nil
+        }
+
+        /// A touch on a drag handle (`anyMove`) moves the row whichever way it goes, so the shell's
+        /// content swipe leaves it alone; a leftward-only swipe leaves a rightward drag to it.
+        func excludesLeadingSwipe(_ touch: UITouch) -> Bool {
+            anchors.allObjects.contains { anchor in
+                anchor.start == .anyMove && anchor.window != nil && anchor.bounds.contains(touch.location(in: anchor))
+            }
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

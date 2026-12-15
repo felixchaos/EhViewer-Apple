@@ -332,8 +332,9 @@ struct DrawerDragInput: UIViewRepresentable {
             return other === scroll.panGestureRecognizer
         }
 
-        /// A rightward drag at the leading edge is Back's first (the iPad has no Back key; Back
-        /// owns that edge, and with a right drawer out Back closes it).
+        /// A rightward drag is the shell's swipe first where that takes it: from the leading edge
+        /// strip with the right drawer out it is Back, which closes the drawer. A drag begun in the
+        /// scene the shell's swipe refuses while the right drawer is out, leaving it to this one.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
             gestureRecognizer === drag && drag.rightward && other is LeadingEdgeBackGesture

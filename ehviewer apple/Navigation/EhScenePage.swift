@@ -11,10 +11,14 @@ struct EhScenePage {
     /// Pages one flow opens on top of each other (sign-in and its web / cookie pages), which
     /// the flow closes together (`EhSceneNavigation.closeGroup`).
     var group: String?
+    /// The scene has no left drawer (Android `needShowLeftDrawer()` false), so the leading edge
+    /// does not open it there.
+    var locksLeftDrawer = false
     let make: @MainActor () -> AnyView
 
-    init(group: String? = nil, make: @escaping @MainActor () -> AnyView) {
+    init(group: String? = nil, locksLeftDrawer: Bool = false, make: @escaping @MainActor () -> AnyView) {
         self.group = group
+        self.locksLeftDrawer = locksLeftDrawer
         self.make = make
     }
 
@@ -23,11 +27,12 @@ struct EhScenePage {
     }
 
     /// An Android activity opened over the app (sign-in, tag selector, the drawer's editors,
-    /// diagnostics): a full-window scene with the Toolbar's back arrow, the left-edge swipe
-    /// going back, and the status bar strip, like every other scene.
+    /// diagnostics): a full-window scene with the Toolbar's back arrow, a rightward swipe going
+    /// back, and the status bar strip, like every other scene. It has no left drawer, so the
+    /// leading edge goes back there too.
     static func activity<Content: View>(group: String? = nil,
                                         @ViewBuilder _ content: @escaping @MainActor () -> Content) -> EhScenePage {
-        EhScenePage(group: group) { AnyView(EhSceneActivity(content: content)) }
+        EhScenePage(group: group, locksLeftDrawer: true) { AnyView(EhSceneActivity(content: content)) }
     }
 }
 

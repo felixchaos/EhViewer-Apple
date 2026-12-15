@@ -93,7 +93,7 @@ struct LoginView: View {
                 // SignInScene is a full-screen scene with no Toolbar (shot 04). Opened over the
                 // app (drawer, settings), Android leaves it with Back: iOS has no Back key, so
                 // a back arrow floats where the Toolbar's would be, as on gallery detail, and
-                // the leading-edge swipe does the same.
+                // a rightward swipe does the same (it has no left drawer, so from the edge too).
                 .toolbar(.hidden, for: .navigationBar)
                 .overlay(alignment: .topLeading) {
                     if allowsDismiss { closeButton }

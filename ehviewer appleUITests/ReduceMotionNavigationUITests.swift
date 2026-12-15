@@ -26,27 +26,28 @@ final class ReduceMotionNavigationUITests: XCTestCase {
         XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").isHittable, app.debugDescription)
     }
 
-    @MainActor func testEdgeSwipeLeavesDetailAndDrawerVisit() throws {
+    @MainActor func testSwipeLeavesDetailAndDrawerVisit() throws {
         let app = try launch()
         let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
         row.tap()
         let back = app.topScene.buttons["gallery-detail-back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
-        edgeSwipeBack(app)
+        swipeBack(app)
         XCTAssertTrue(back.waitForNonExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(app.sceneDrawerButton.waitForExistence(timeout: 6), app.debugDescription)
 
         // A drawer visit (History) is a pushed scene too.
         app.openDrawerDestination("history")
         XCTAssertTrue(app.waitForScene(titled: "历史"), app.debugDescription)
-        edgeSwipeBack(app)
+        swipeBack(app)
         XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 6), app.debugDescription)
     }
 
-    @MainActor private func edgeSwipeBack(_ app: XCUIApplication) {
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+    /// A rightward swipe begun inside the scene: Back (from the edge it would open the drawer).
+    @MainActor private func swipeBack(_ app: XCUIApplication) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.3))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.05)
     }
 }

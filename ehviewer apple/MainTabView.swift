@@ -100,12 +100,12 @@ struct MainTabView: View {
     #if os(iOS)
     /// GalleryActivity over this window: every reader entry point opens here (`ReaderLayer`).
     @State private var readerLayer = ReaderLayer()
-    /// The leading edge drag in flight: what it began as, Back or the drawer.
-    @State private var edgeDrag: LeadingEdgeDrag?
+    /// The rightward drag in flight: what it began as, Back or the drawer.
+    @State private var leadingDrag: LeadingDrag?
     /// The left drawer's finger drag. Only the drawer's slide reads its progress.
     @State private var drawerDrag = LeftDrawerDrag()
     @State private var drawerBackEdge: CGFloat?
-    /// The window layer's presenter. The shell owns it to ask, when a leading edge drag begins,
+    /// The window layer's presenter. The shell owns it to ask, when a rightward drag begins,
     /// whether a dialog or popup menu is up (`isModalShown`, which is not observed: as view state,
     /// every dialog shown or dismissed ran the shell's body again, and afterwards a control the
     /// body draws itself (the fixture's 测试通知) was listed as one window-sized element, so a tap
@@ -432,20 +432,22 @@ struct MainTabView: View {
                 navigationDrawer(width: windowMetrics.navigationDrawerWidth, isOpen: drawerOpen)
             }
             .background {
-                // The window's one leading edge strip. What a drag there does is decided once,
-                // when it begins (`leadingEdgeAction`).
+                // The window's one rightward drag, from the leading edge strip or from anywhere in
+                // the scenes. What it does is decided once, when it begins, from where it began
+                // (`leadingSwipe`); every gate is asked then, at touch time, not read here.
                 LeadingEdgeBackBridge(
-                    enabled: leadingEdgeAction != nil,
+                    enabled: true,
                     // The visible drawer and workspace are sibling overlay
                     // branches, but share one edge route and one viewport.
                     requiresOwnedHit: false,
                     visibleLeadingEdge: drawerOpen ? drawerBackEdge : nil,
-                    onBegin: beginLeadingEdgeDrag,
+                    refusal: { origin in leadingSwipe(from: origin).refusal },
+                    onBegin: beginLeadingSwipe,
                     onProgress: { distance in
-                        guard let edgeDrag, edgeDrag.action == .openDrawer else { return }
-                        receiveDrawerDrag(.move(distance), from: .leadingEdge, id: edgeDrag.id)
+                        guard let leadingDrag, leadingDrag.action == .openDrawer else { return }
+                        receiveDrawerDrag(.move(distance), from: .leadingEdge, id: leadingDrag.id)
                     },
-                    onFinish: { commit, _ in finishLeadingEdgeDrag(commitsBack: commit) }
+                    onFinish: { commit, _ in finishLeadingSwipe(commitsBack: commit) }
                 )
                 .allowsHitTesting(false)
             }
@@ -454,10 +456,10 @@ struct MainTabView: View {
     }
 
     #if os(iOS)
-    /// One leading edge drag: what it does, decided when it began, and its name for the drawer's
+    /// One rightward drag: what it does, decided when it began, and its name for the drawer's
     /// drag session.
-    private struct LeadingEdgeDrag {
-        let action: WorkspaceNavigationSession.EdgeAction
+    private struct LeadingDrag {
+        let action: WorkspaceNavigationSession.LeadingSwipeAction
         let id = DrawerDragID.token(UUID())
     }
 
@@ -472,36 +474,51 @@ struct MainTabView: View {
         navigation.isDrawerPresented || drawerDrag.isDragging || windowCovered
     }
 
-    /// What a drag in from the leading edge does now (`WorkspaceNavigationSession.edgeAction`). A
-    /// reader, settings or a drawer activity over the window owns its own Back edge. A dialog
-    /// takes the window's touches, as Android's dialog window does, so it keeps the drawer shut;
-    /// Back keeps its edge under one, as before.
-    private var leadingEdgeAction: WorkspaceNavigationSession.EdgeAction? {
-        guard !windowCovered else { return nil }
-        let action = navigation.edgeAction
-        if action == .openDrawer && windowDialogs.isModalShown { return nil }
-        return action
+    /// What a rightward drag from `origin` does now (`WorkspaceNavigationSession.leadingSwipeAction`),
+    /// or the gate that refuses it. Asked when a touch begins and again when the drag begins, never
+    /// from the body. A reader, settings or a drawer activity over the window owns its own Back
+    /// edge. A dialog or popup menu takes the window's touches, as Android's dialog window does: it
+    /// keeps the drawer shut and takes a drag begun in the scene; the edge keeps Back under one, as
+    /// before. A drag begun in the scene leaves the left drawer's own drag alone.
+    private func leadingSwipe(from origin: LeadingSwipeOrigin)
+        -> (action: WorkspaceNavigationSession.LeadingSwipeAction?, refusal: String?) {
+        if windowCovered { return (nil, "window covered") }
+        let dialog = windowDialogs.isModalShown
+        switch origin {
+        case .edge:
+            var action = navigation.leadingSwipeAction(fromEdge: true)
+            if action == .openDrawer && dialog { action = navigation.backTarget.map { .back($0) } }
+            return (action, action == nil ? (dialog ? "dialog" : "drawer locked, no back") : nil)
+        case .content:
+            if dialog { return (nil, "dialog") }
+            if navigation.isDrawerPresented || drawerDrag.isDragging { return (nil, "left drawer") }
+            if active.showsRightDrawer { return (nil, "right drawer") }
+            let action = navigation.leadingSwipeAction(fromEdge: false)
+            return (action, action == nil ? "no back" : nil)
+        }
     }
 
-    private func beginLeadingEdgeDrag() {
-        let action = leadingEdgeAction
-        EhDiagnostics.log("leading edge begin: \(action.map { "\($0)" } ?? "nothing") "
+    private func beginLeadingSwipe(from origin: LeadingSwipeOrigin) {
+        let decision = leadingSwipe(from: origin)
+        EhDiagnostics.log("leading swipe begin: origin=\(origin) action=\(decision.action.map { "\($0)" } ?? "nothing") "
+                          + "refusal=\(decision.refusal ?? "none") pushed=\(navigation.layers.count > 1) "
                           + "reader=\(isReaderPresented) settings=\(isDrawerSettingsPresented) "
                           + "activity=\(drawerActivity != nil) dialog=\(windowDialogs.isModalShown) "
                           + "readerOpen=\(ReaderPresence.shared.isAnyOpen)")
-        guard let action else { edgeDrag = nil; return }
-        let drag = LeadingEdgeDrag(action: action)
-        edgeDrag = drag
+        guard let action = decision.action else { leadingDrag = nil; return }
+        let drag = LeadingDrag(action: action)
+        leadingDrag = drag
         if action == .openDrawer { receiveDrawerDrag(.begin(0), from: .leadingEdge, id: drag.id) }
     }
 
-    private func finishLeadingEdgeDrag(commitsBack: Bool) {
-        guard let began = edgeDrag else { return }
-        edgeDrag = nil
+    private func finishLeadingSwipe(commitsBack: Bool) {
+        guard let began = leadingDrag else { return }
+        leadingDrag = nil
         switch began.action {
         case .back(let target):
-            EhDiagnostics.log("leading edge back finish: commit=\(commitsBack) target=\(target)")
-            guard commitsBack, case .back = leadingEdgeAction else { return }
+            EhDiagnostics.log("leading swipe back finish: commit=\(commitsBack) target=\(target)")
+            // `commitBack` takes only the target the drag began on.
+            guard commitsBack, !windowCovered else { return }
             commitBack(target)
         case .openDrawer:
             // DrawerLayout settles a cancelled drag as it settles a released one.
@@ -517,7 +534,7 @@ struct MainTabView: View {
         let isOpen = navigation.isDrawerPresented
         // Opening needs the drawer unlocked now as when the drag began; an open drawer always
         // closes (only LOCK_MODE_LOCKED_OPEN would keep it, and no scene sets that).
-        let allowed = !source.opens || leadingEdgeAction == .openDrawer
+        let allowed = !source.opens || leadingSwipe(from: .edge).action == .openDrawer
         switch phase {
         case .begin:
             _ = drawerDrag.receive(phase, from: source, id: id, allowed: allowed, isOpen: isOpen, width: width)

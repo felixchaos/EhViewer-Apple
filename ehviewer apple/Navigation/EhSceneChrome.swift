@@ -64,6 +64,11 @@ extension EnvironmentValues {
 /// A Toolbar scene (`toolbar`) has Android's one navigation icon instead: ToolbarScene pages
 /// (History, Downloads, DownloadLabels, detail's pages) set `v_arrow_left_dark_x24`, which goes
 /// back. Only a Toolbar scene at the root, with nothing to go back to, shows the drawer button.
+///
+/// The same two act by swipe on every scene (`WorkspaceNavigationSession.leadingSwipeAction`): a
+/// rightward drag from the leading edge opens the drawer, as DrawerLayout's edge does, wherever the
+/// scene leaves it unlocked, pushed or not; a rightward drag begun anywhere else in the scene goes
+/// Back, as the back arrow does.
 struct EhSceneNavigationButton: View {
     @Environment(\.ehSceneChrome) private var chrome
     @Environment(\.ehSceneCanGoBack) private var canGoBack

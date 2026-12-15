@@ -1,7 +1,9 @@
 import XCTest
 
 final class ReaderBackNavigationUITests: XCTestCase {
-    @MainActor func testDetailEdgeRetreatCancelsThenCompletesAndKeepsListAnchor() throws {
+    /// On a shell scene a rightward swipe begun inside the scene goes Back (the edge opens the
+    /// drawer there); the reader keeps its own edge Back below.
+    @MainActor func testDetailSwipeRetreatCancelsThenCompletesAndKeepsListAnchor() throws {
         let app = try launch(scrolled: true)
         let row = app.staticTexts["First visit fixture"].firstMatch
         // The list can show the fixture row alone before its fillers arrive and push it down;
@@ -19,10 +21,10 @@ final class ReaderBackNavigationUITests: XCTestCase {
         XCTAssertTrue(detailBack.waitForExistence(timeout: 7))
         XCTAssertTrue(detailBack.isHittable)
 
-        edgeDrag(in: app, to: 0.17, velocity: .slow, hold: 0.4)
-        XCTAssertTrue(detailBack.isHittable, "Short, held edge drag should cancel the pop.")
-        edgeDrag(in: app, to: 0.78, velocity: .fast, hold: 0)
-        XCTAssertTrue(detailBack.waitForNonExistence(timeout: 6), "Completed left-edge drag should pop detail.")
+        edgeDrag(in: app, to: 0.42, atY: 0.3, fromX: 0.3, velocity: .slow, hold: 0.4)
+        XCTAssertTrue(detailBack.isHittable, "A short, held swipe in detail should cancel the pop.")
+        edgeDrag(in: app, to: 0.9, atY: 0.3, fromX: 0.3, velocity: .fast, hold: 0)
+        XCTAssertTrue(detailBack.waitForNonExistence(timeout: 6), "A completed swipe in detail should pop it.")
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertEqual(row.frame.midY, rowY, accuracy: 4)
 

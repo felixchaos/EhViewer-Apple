@@ -32,17 +32,23 @@ final class WorkspaceNavigationSession {
     }
 
     #if os(iOS)
-    /// What a drag in from the leading edge does.
-    enum EdgeAction: Equatable {
+    /// What a rightward drag in the shell does.
+    enum LeadingSwipeAction: Equatable {
         case back(BackTarget), openDrawer
     }
 
-    /// The one decision for the leading edge: Back where the stack has a Back target (the iPad
-    /// has no system Back, so Back owns the edge on a pushed scene), else the left drawer where
-    /// the top scene leaves it unlocked, else nothing.
-    var edgeAction: EdgeAction? {
-        if let backTarget { return .back(backTarget) }
-        return isDrawerDragUnlocked ? .openDrawer : nil
+    /// The one decision for a rightward drag, made when it begins, from where it began. From the
+    /// leading edge strip it opens the left drawer wherever the top scene leaves it unlocked, as
+    /// DrawerLayout's edge does on Android, pushed scene or not; where the drawer is locked it is a
+    /// rightward swipe like any other. From anywhere else in the scene it goes Back (the iPad has no
+    /// Back key) where there is a Back target, and does nothing at the root. The open drawer is
+    /// closed by Back from its edge only. With the right drawer out, that drawer's own drag takes a
+    /// drag begun in the scene (DragHelperCallback.clampViewPositionHorizontal).
+    func leadingSwipeAction(fromEdge: Bool) -> LeadingSwipeAction? {
+        if let drawerPresentation { return fromEdge ? .back(.drawer(drawerPresentation)) : nil }
+        if fromEdge && isDrawerDragUnlocked { return .openDrawer }
+        if !fromEdge && active.showsRightDrawer { return nil }
+        return backTarget.map { .back($0) }
     }
 
     /// BaseScene.setDrawerLockMode(LOCK_MODE_LOCKED_CLOSED, LEFT) as the scenes call it: choice
@@ -50,10 +56,13 @@ final class WorkspaceNavigationSession {
     /// leave `canGoBack` false; an expanded FAB, a search state or the open right drawer are the
     /// page's own Back (`hasLocalBack`), and a scene with those up keeps the left drawer shut
     /// (GalleryListScene.onExpand, onStateChange). With the right drawer out, DrawerLayout moves
-    /// that one with any drag (DragHelperCallback.clampViewPositionHorizontal). The open drawer
-    /// itself is closed by Back.
+    /// that one with any drag (DragHelperCallback.clampViewPositionHorizontal). An activity
+    /// (sign-in and its web and cookie pages, the tag selector, the drawer's editors) has no left
+    /// drawer: `needShowLeftDrawer()` is false for SignInScene, CookieSignInScene and
+    /// WebViewSignInScene, and the others are activities of their own.
     private var isDrawerDragUnlocked: Bool {
         drawerPresentation == nil && active.canGoBack && !active.hasLocalBack && !active.showsRightDrawer
+            && !active.locksLeftDrawer
     }
     #endif
 
@@ -170,6 +179,8 @@ final class WorkspaceLayer: Identifiable {
     #if os(iOS)
     var homeReselect: UUID?
     var hasLocalBack = false
+    /// The layer shows a scene with no left drawer (`EhScenePage.locksLeftDrawer`).
+    var locksLeftDrawer: Bool { page?.locksLeftDrawer ?? false }
     /// The page's right drawer is open or being dragged.
     var showsRightDrawer = false
     var backRequest: UUID?

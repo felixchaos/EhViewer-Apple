@@ -320,7 +320,9 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
         }
     }
 
-    final class Thumb: UIView {
+    /// The shell's content swipe leaves a drag on the thumb to the thumb.
+    final class Thumb: UIView, LeadingSwipeExclusion {
+        func excludesLeadingSwipe(_ touch: UITouch) -> Bool { true }
         let mark = UIView()
         var adjust: ((CGFloat) -> Void)?
 

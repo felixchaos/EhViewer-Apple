@@ -462,21 +462,72 @@ struct WorkspaceNavigationSessionTests {
         #expect(session.layers.count == 2)
     }
 
-    @Test func leadingEdgeOpensTheDrawerOnlyWhereThereIsNoBackAndNoLock() {
+    @Test func edgeSwipeOpensTheDrawerWhereverItIsUnlockedAndElseGoesBack() {
         let session = WorkspaceNavigationSession(launchPage: { 0 })
-        #expect(session.edgeAction == .openDrawer)
-        // Choice mode, or the page's own Back (search, FAB column, right drawer), locks it.
+        // The root: the edge opens the drawer.
+        #expect(session.leadingSwipeAction(fromEdge: true) == .openDrawer)
+        // A pushed scene (a drawer visit, a detail page): the edge still opens the drawer.
+        session.openDrawerVisit(.history)
+        #expect(session.leadingSwipeAction(fromEdge: true) == .openDrawer)
+        session.push(EhScenePage { AnyView(EmptyView()) })
+        #expect(session.leadingSwipeAction(fromEdge: true) == .openDrawer)
+        // Choice mode locks it; with nothing to go back to, the edge does nothing.
         session.active.canGoBack = false
-        #expect(session.edgeAction == nil)
+        #expect(session.leadingSwipeAction(fromEdge: true) == nil)
+        // The page's own Back (search, FAB column, a guide) locks it; the edge then goes Back.
         session.active.canGoBack = true
         session.active.hasLocalBack = true
-        #expect(session.edgeAction == nil)
+        #expect(session.leadingSwipeAction(fromEdge: true) == .back(.local(session.active.id)))
         session.active.hasLocalBack = false
+        // The right drawer out locks it; the edge is Back, which closes that drawer.
+        session.active.showsRightDrawer = true
+        session.active.hasLocalBack = true
+        #expect(session.leadingSwipeAction(fromEdge: true) == .back(.local(session.active.id)))
+        session.active.showsRightDrawer = false
+        session.active.hasLocalBack = false
+        // The open drawer is closed by Back from its edge.
         session.setDrawerPresented(true)
-        guard case .back(.drawer) = session.edgeAction else { Issue.record("The open drawer is closed by Back"); return }
+        guard case .back(.drawer) = session.leadingSwipeAction(fromEdge: true) else {
+            Issue.record("The open drawer is closed by Back from its edge"); return
+        }
         session.setDrawerPresented(false)
+        // An activity (sign-in, the tag selector) has no left drawer: the edge goes Back.
+        session.push(.activity { EmptyView() })
+        #expect(session.active.locksLeftDrawer)
+        #expect(session.leadingSwipeAction(fromEdge: true) == .back(.layer(session.active.id)))
+    }
+
+    @Test func contentSwipeGoesBackWhereThereIsABackTarget() {
+        let session = WorkspaceNavigationSession(launchPage: { 0 })
+        // The root: nothing to go back to, so nothing.
+        #expect(session.leadingSwipeAction(fromEdge: false) == nil)
+        session.active.hasLocalBack = true
+        #expect(session.leadingSwipeAction(fromEdge: false) == nil)
+        session.active.hasLocalBack = false
+        // A pushed scene goes Back.
         session.openDrawerVisit(.history)
-        #expect(session.edgeAction == .back(.layer(session.active.id)))
+        #expect(session.leadingSwipeAction(fromEdge: false) == .back(.layer(session.active.id)))
+        session.push(EhScenePage { AnyView(EmptyView()) })
+        #expect(session.leadingSwipeAction(fromEdge: false) == .back(.layer(session.active.id)))
+        // Choice mode: no Back target.
+        session.active.canGoBack = false
+        #expect(session.leadingSwipeAction(fromEdge: false) == nil)
+        // The page's own Back comes first.
+        session.active.hasLocalBack = true
+        #expect(session.leadingSwipeAction(fromEdge: false) == .back(.local(session.active.id)))
+        session.active.canGoBack = true
+        session.active.hasLocalBack = false
+        // The right drawer out: its own drag takes the swipe.
+        session.active.showsRightDrawer = true
+        session.active.hasLocalBack = true
+        #expect(session.leadingSwipeAction(fromEdge: false) == nil)
+        session.active.showsRightDrawer = false
+        session.active.hasLocalBack = false
+        // The left drawer presented: only its own drags and the scrim close it.
+        session.setDrawerPresented(true)
+        #expect(session.leadingSwipeAction(fromEdge: false) == nil)
+        session.setDrawerPresented(false)
+        #expect(session.leadingSwipeAction(fromEdge: false) == .back(.layer(session.active.id)))
     }
     #endif
 }

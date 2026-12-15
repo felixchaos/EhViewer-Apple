@@ -21,7 +21,7 @@ final class EhDialogPresenter {
     fileprivate var token = 0
     /// Whether a modal surface (a dialog, a popup menu) is up in this layer. Android's dialog
     /// window then takes every touch, so the window's own gesture recognizers (the drawers'
-    /// drags and scrim taps, the leading edge) ask this when a touch begins. Not observed: as
+    /// drags and scrim taps, the shell's rightward swipe) ask this when a touch begins. Not observed: as
     /// view state it ran the shell's body again for every dialog shown or dismissed.
     @ObservationIgnored fileprivate(set) var isModalShown = false
 
@@ -85,7 +85,7 @@ extension View {
     /// both (the More tab's settings, macOS) install one unless an enclosing view did.
     ///
     /// The layer's presenter goes down to its content as `ehDialogs`. A view outside the layer
-    /// that must know whether a modal surface is up in it (the shell, for its leading edge) owns
+    /// that must know whether a modal surface is up in it (the shell, for its rightward swipe) owns
     /// the presenter and passes it in.
     func ehWindowOverlayHost(replacing: Bool = false, presenter: EhDialogPresenter? = nil) -> some View {
         modifier(EhWindowOverlayHost(replacing: replacing, given: presenter))
