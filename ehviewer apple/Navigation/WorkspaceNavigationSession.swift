@@ -178,7 +178,19 @@ final class WorkspaceLayer: Identifiable {
         if let page { return page.kind }
         #endif
         if route != nil { return "tag list" }
-        return shownDestination.map { String(describing: $0) } ?? "?"
+        switch shownDestination {
+        case .home: return "home"
+        case .subscription: return "subscription"
+        case .popular: return "popular"
+        case .toplist: return "toplist"
+        case .favorites: return "favorites"
+        case .downloads: return "downloads"
+        case .history: return "history"
+        case .settings: return "settings"
+        case .more: return "more"
+        case .profile: return "profile"
+        case nil: return "?"
+        }
     }
     var canGoBack = true
     var hasBackAction: Bool {

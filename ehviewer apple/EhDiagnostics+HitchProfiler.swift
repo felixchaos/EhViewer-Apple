@@ -6,12 +6,13 @@ import UIKit
 
 /// Where the main thread spends the time of a dropped frame.
 ///
-/// A run-loop observer notes when the main thread wakes and when it goes back to waiting; a
-/// periodic summary counts the busy periods long enough to drop frames. A sampler thread looks
-/// at that note every 3 ms and, only once the main thread has been busy for 8 ms, stops it for a
-/// moment and walks its stack. Identical stacks are counted together under a short tag for what
-/// is on screen (`setHitchContext`), and the most sampled ones are written to the log with the
-/// app functions the samples were in. While
+/// A run-loop observer notes when the main thread wakes and when it goes back to waiting; the
+/// 5-second summary counts the busy periods long enough to drop frames. A sampler thread looks at
+/// that note every 3 ms and, once the main thread has been busy for 4 ms, stops it for a moment
+/// and walks its stack. A period's samples are kept aside while it runs and join the profile only
+/// if it lasted 12 ms or more, so the profile is exactly the busy periods the `busy>=12ms` counter
+/// counts. Samples are counted under a short tag for what is on screen (`setHitchContext`): by app
+/// function, by library on the stack, by leaf library and leaf function, and by whole stack. While
 /// frames are smooth the main thread pays two timestamps per run-loop turn and is never stopped.
 nonisolated extension EhDiagnostics {
 
@@ -116,30 +117,95 @@ nonisolated extension EhDiagnostics {
         return count
     }
 
-    /// The `[low, high)` range of the app's own code: frames there are the ones a dSYM names.
-    nonisolated(unsafe) private static var appCode: (low: UInt, high: UInt) = (0, 0)
+    // MARK: Loaded images
 
-    private static func findAppCode() {
-        let header = #dsohandle.assumingMemoryBound(to: mach_header_64.self)
-        var size: UInt = 0
-        guard let text = getsegmentdata(header, "__TEXT", &size) else { return }
-        let low = UInt(bitPattern: text)
-        appCode = (low, low + size)
+    /// One loaded image's code.
+    private struct LoadedImage {
+        let low: UInt
+        let high: UInt
+        /// Names the image in the tables: the `low` of the first image loaded under its name, as a
+        /// simulator loads some frameworks twice.
+        let id: UInt
+        let name: String
+        /// Inside the app's bundle: the executable, and in Debug its dylib and the test bundle.
+        let isApp: Bool
+        /// The system's base libraries, under every framework's code.
+        let isBase: Bool
+        let isCoreFoundation: Bool
+        /// Holds GSEventRunModal, on which the main run loop runs.
+        let isGraphicsServices: Bool
     }
 
-    static func isAppCode(_ address: UInt) -> Bool {
-        address >= appCode.low && address < appCode.high
+    private static let imagesLock = NSLock()
+    /// Sorted by `low`; rebuilt when the number of loaded images changes. Guarded by `imagesLock`.
+    nonisolated(unsafe) private static var loadedImages: [LoadedImage] = []
+    nonisolated(unsafe) private static var loadedImagesByID: [UInt: LoadedImage] = [:]
+    nonisolated(unsafe) private static var loadedImageCount: UInt32 = 0
+
+    private static let baseLibraryPrefixes = ["libsystem_", "libobjc", "libswiftCore", "libswift_Concurrency",
+                                              "libdispatch", "libc++", "dyld"]
+
+    /// Holds `imagesLock`.
+    private static func refreshImages() {
+        let count = _dyld_image_count()
+        guard count != loadedImageCount else { return }
+        loadedImageCount = count
+        let bundle = Bundle.main.bundlePath + "/"
+        let resolvedBundle = URL(fileURLWithPath: Bundle.main.bundlePath).resolvingSymlinksInPath().path + "/"
+        var list: [LoadedImage] = []
+        var ids: [String: UInt] = [:]
+        for image in loadedImages { ids[image.name] = image.id }
+        for index in 0..<count {
+            guard let header = _dyld_get_image_header(index), let rawPath = _dyld_get_image_name(index) else { continue }
+            var size: UInt = 0
+            let text = header.withMemoryRebound(to: mach_header_64.self, capacity: 1) { getsegmentdata($0, "__TEXT", &size) }
+            guard let text, size > 0 else { continue }
+            let path = String(cString: rawPath)
+            let name = path.split(separator: "/").last.map(String.init) ?? path
+            let low = UInt(bitPattern: text)
+            let id = ids[name] ?? low
+            ids[name] = id
+            list.append(LoadedImage(low: low, high: low + size, id: id, name: name,
+                                    isApp: path.hasPrefix(bundle) || path.hasPrefix(resolvedBundle),
+                                    isBase: name == "CoreFoundation" || baseLibraryPrefixes.contains { name.hasPrefix($0) },
+                                    isCoreFoundation: name == "CoreFoundation",
+                                    isGraphicsServices: name == "GraphicsServices"))
+        }
+        list.sort { $0.low < $1.low }
+        loadedImages = list
+        for image in list where image.id == image.low { loadedImagesByID[image.id] = image }
     }
 
-    /// The first `leaf` frames, and up to `app` frames of the app's own code from anywhere in the
-    /// stack, leaf-most first; each with its depth.
+    /// The index in `loadedImages` of the image holding `address`. Holds `imagesLock`.
+    private static func imageIndex(of address: UInt) -> Int? {
+        func search() -> Int? {
+            var low = 0, high = loadedImages.count
+            while low < high {
+                let middle = (low + high) / 2
+                if loadedImages[middle].low <= address { low = middle + 1 } else { high = middle }
+            }
+            guard low > 0, address < loadedImages[low - 1].high else { return nil }
+            return low - 1
+        }
+        if let found = search() { return found }
+        // An image loaded since the table was made.
+        let before = loadedImageCount
+        refreshImages()
+        return loadedImageCount != before ? search() : nil
+    }
+
+    /// The first `leaf` frames, and up to `app` frames of the app's own code (the ones a dSYM
+    /// names) from anywhere in the stack, leaf-most first; each with its depth.
     static func keptFrames(_ buffer: UnsafePointer<UInt>, count: Int, leaf: Int, app: Int)
         -> (app: [(index: Int, address: UInt)], leaf: [(index: Int, address: UInt)]) {
         var appFrames: [(index: Int, address: UInt)] = []
-        for index in 0..<count where isAppCode(buffer[index]) {
+        imagesLock.lock()
+        if loadedImages.isEmpty { refreshImages() }
+        for index in 0..<count where imageIndex(of: buffer[index]).map({ loadedImages[$0].isApp }) ?? false {
             appFrames.append((index, buffer[index]))
             if appFrames.count == app { break }
         }
+        imagesLock.unlock()
         // The link register repeats the first frame record's return address unless the leaf
         // function keeps no frame of its own; a repeat is left out.
         var leafFrames: [(index: Int, address: UInt)] = []
@@ -170,12 +236,23 @@ nonisolated extension EhDiagnostics {
         return word
     }()
 
+    /// The last periods of 12 ms or more, as (length, start) pairs in a ring the main thread
+    /// writes and the sampler reads a tick later: the exact length of a period the sampler saw end.
+    private static let longPeriodSlots = 16
+    private static let longPeriods: UnsafeMutablePointer<UInt64> = {
+        let words = UnsafeMutablePointer<UInt64>.allocate(capacity: 2 * longPeriodSlots)
+        words.initialize(repeating: 0, count: 2 * longPeriodSlots)
+        return words
+    }()
+    nonisolated(unsafe) private static var nextLongPeriod = 0
+
     /// Busy periods since the last 5-second summary; main thread only.
     private struct BusyCounts {
         var over12 = 0, over25 = 0, over50 = 0, over100 = 0
         var time12: UInt64 = 0
     }
     nonisolated(unsafe) private static var busyCounts = BusyCounts()
+    nonisolated(unsafe) private static var busyOver12SinceLaunch = 0
     nonisolated(unsafe) private static var busyOver100SinceLaunch = 0
     nonisolated(unsafe) private static var busyLimits: (ms12: UInt64, ms25: UInt64, ms50: UInt64, ms100: UInt64) = (0, 0, 0, 0)
 
@@ -187,6 +264,7 @@ nonisolated extension EhDiagnostics {
     @MainActor private static func installBusyObservers() {
         let busy = busySince
         busyLimits = (ticks(milliseconds: 12), ticks(milliseconds: 25), ticks(milliseconds: 50), ticks(milliseconds: 100))
+        _ = longPeriods
         busy.pointee = mach_absolute_time()
         let wakes = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.afterWaiting.rawValue
         let wake = CFRunLoopObserverCreateWithHandler(nil, wakes, true, Int.min) { _, _ in
@@ -201,23 +279,37 @@ nonisolated extension EhDiagnostics {
             let start = busy.pointee
             guard start != 0 else { return }
             busy.pointee = 0
-            busyPeriodEnded(mach_absolute_time() &- start)
+            busyPeriodEnded(start: start, length: mach_absolute_time() &- start)
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), wake, .commonModes)
         CFRunLoopAddObserver(CFRunLoopGetMain(), sleep, .commonModes)
     }
 
-    private static func busyPeriodEnded(_ length: UInt64) {
+    private static func busyPeriodEnded(start: UInt64, length: UInt64) {
         let limits = busyLimits
         guard length >= limits.ms12 else { return }
+        let slot = nextLongPeriod % longPeriodSlots
+        nextLongPeriod &+= 1
+        longPeriods[2 * slot] = length
+        longPeriods[2 * slot + 1] = start
         busyCounts.over12 += 1
         busyCounts.time12 &+= length
+        busyOver12SinceLaunch += 1
         if length >= limits.ms25 { busyCounts.over25 += 1 }
         if length >= limits.ms50 { busyCounts.over50 += 1 }
         if length >= limits.ms100 {
             busyCounts.over100 += 1
             busyOver100SinceLaunch += 1
         }
+    }
+
+    /// The length the main thread recorded for the period that began at `start`, if it lasted
+    /// 12 ms or more.
+    private static func recordedLength(ofPeriodStartingAt start: UInt64) -> UInt64? {
+        for slot in 0..<longPeriodSlots where longPeriods[2 * slot + 1] == start {
+            return longPeriods[2 * slot]
+        }
+        return nil
     }
 
     /// The busy periods since the last call, for the 5-second summary; empty when there were none.
@@ -235,12 +327,15 @@ nonisolated extension EhDiagnostics {
 
     #if os(iOS) && arch(arm64)
     private static let samplePeriodMilliseconds = 3.0
-    private static let sampleAfterMilliseconds = 8.0
+    private static let sampleAfterMilliseconds = 4.0
+    private static let profiledPeriodMilliseconds = 12.0
     private static let keptLeafFrames = 12
     private static let keptAppFrames = 40
     /// Distinct stacks kept; past it those seen once are dropped.
     private static let maximumStacks = 3000
-    private static let dumpedStacks = 20
+    private static let dumpedStacks = 12
+    private static let dumpedContexts = 6
+    private static let tableRows = 8
     private static let dumpBytes = 58_000
     #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
     /// A UI test lasts less than a minute; it gets dumps to read.
@@ -268,26 +363,53 @@ nonisolated extension EhDiagnostics {
         let leaf: [(index: Int, address: UInt)]
     }
 
-    /// Every sampled stack since launch. Written by the sampler, read by the test hook.
+    /// Frame 0's image, and when that is a base library the first image above it that is not.
+    private struct LeafLibrary: Hashable {
+        let leaf: UInt
+        let caller: UInt
+    }
+
+    /// What one sample says, worked out on the sampler thread after the main thread runs again.
+    private struct Sample {
+        let key: StackKey
+        let app: [(index: Int, address: UInt)]
+        let leaf: [(index: Int, address: UInt)]
+        /// The leaf-most app function above the run loop other than `main`; 0 when there is none.
+        let appFunction: UInt
+        let appAddress: UInt
+        /// Every image on the stack above the run loop, once each.
+        let images: [UInt]
+        let leafLibrary: LeafLibrary
+        let leafFunction: UInt
+        let leafAddress: UInt
+    }
+
+    /// One context's tables. Function keys are function starts; 0 is "no app code".
+    private struct ContextTables {
+        var samples = 0
+        var appFunctions: [UInt: (count: Int, address: UInt)] = [:]
+        var images: [UInt: Int] = [:]
+        var leafLibraries: [LeafLibrary: Int] = [:]
+        /// With the pc of one sample in the function, to print.
+        var leafFunctions: [UInt: (count: Int, address: UInt)] = [:]
+    }
+
+    /// The profile since launch. Written by the sampler, read by the test hook.
     private static let profileLock = NSLock()
     nonisolated(unsafe) private static var profile: [StackKey: StackEntry] = [:]
+    nonisolated(unsafe) private static var contextTables: [Int: ContextTables] = [:]
     nonisolated(unsafe) private static var profileSamples = 0
-    /// Samples by the leaf-most app function on the stack (where the app's own code was when the
-    /// main thread was busy), with one address of it to print.
-    nonisolated(unsafe) private static var appFunctionSamples: [UInt: (count: Int, address: UInt)] = [:]
-    private static let dumpedAppFunctions = 15
+    /// Samples of periods that ended under 12 ms, dropped.
+    nonisolated(unsafe) private static var droppedSamples = 0
 
     /// One busy period being sampled; the sampler thread's own.
     private struct Period {
         var start: UInt64 = 0
         var context = 0
-        var samples = 0
-        /// The leaf-most app frame of each sample, by function, with one address to print.
-        var topFrames: [UInt: (count: Int, address: UInt)] = [:]
+        var samples: [Sample] = []
     }
 
     @MainActor static func startHitchProfiler() {
-        findAppCode()
         _ = contextSlots
         _ = ticksPerMillisecond
         installBusyObservers()
@@ -314,14 +436,28 @@ nonisolated extension EhDiagnostics {
         let active = samplerActive
         let period = ticks(milliseconds: samplePeriodMilliseconds)
         let threshold = ticks(milliseconds: sampleAfterMilliseconds)
+        let profiled = ticks(milliseconds: profiledPeriodMilliseconds)
         let dumpEvery = ticks(milliseconds: dumpInterval * 1000)
+        imagesLock.lock()
+        refreshImages()
+        imagesLock.unlock()
         var current = Period()
+        // Periods seen to end at the last tick: by this one the main thread's record of their
+        // length is there to read.
+        var ended: [Period] = []
         var unwritten = false
         var lastDump = mach_absolute_time()
         var deadline = lastDump
         while true {
             if active.pointee == 0 {
-                if current.start != 0 { finish(&current, end: mach_absolute_time()) }
+                for period in ended where finish(period) { unwritten = true }
+                ended.removeAll()
+                // The period running now (the main thread handling the move to the background).
+                if current.start != 0 {
+                    let length = mach_absolute_time() &- current.start
+                    if length >= profiled { commit(current, length: length) ; unwritten = true } else { drop(current) }
+                    current = Period()
+                }
                 if unwritten { dumpProfile(why: "background") }
                 unwritten = false
                 samplerWake.wait()
@@ -332,13 +468,18 @@ nonisolated extension EhDiagnostics {
             deadline &+= period
             if deadline <= mach_absolute_time() { deadline = mach_absolute_time() &+ period }
             mach_wait_until(deadline)
+            for period in ended where finish(period) { unwritten = true }
+            ended.removeAll()
             let start = busy.pointee
             let now = mach_absolute_time()
-            if current.start != 0, start != current.start { finish(&current, end: now) }
+            if current.start != 0, start != current.start {
+                ended.append(current)
+                current = Period()
+            }
             if start != 0, now > start, now - start >= threshold {
                 if current.start == 0 { current = Period(start: start, context: currentContext) }
-                if takeSample(buffer, into: &current) { unwritten = true }
-            } else if unwritten, now &- lastDump >= dumpEvery {
+                if let sample = takeSample(buffer, context: current.context) { current.samples.append(sample) }
+            } else if unwritten, ended.isEmpty, now &- lastDump >= dumpEvery {
                 dumpProfile(why: "periodic")
                 unwritten = false
                 lastDump = now
@@ -346,38 +487,75 @@ nonisolated extension EhDiagnostics {
         }
     }
 
-    private static func takeSample(_ buffer: UnsafeMutablePointer<UInt>, into period: inout Period) -> Bool {
-        let count = walkMainThread(into: buffer, capacity: walkCapacity)
-        guard count > 0 else { return false }
-        // The main thread runs again from here on.
-        let kept = keptFrames(buffer, count: count, leaf: keptLeafFrames, app: keptAppFrames)
-        var frames: [UInt] = []
-        frames.reserveCapacity(kept.app.count + kept.leaf.count + 1)
-        for frame in kept.app { frames.append(function(of: frame.address)) }
-        frames.append(.max)
-        for frame in kept.leaf { frames.append(function(of: frame.address)) }
-        let key = StackKey(context: period.context, frames: frames)
-        profileLock.lock()
-        if profile[key] != nil {
-            profile[key]?.samples += 1
-        } else {
-            if profile.count >= maximumStacks { profile = profile.filter { $0.value.samples > 1 } }
-            if profile.count < maximumStacks { profile[key] = StackEntry(samples: 1, app: kept.app, leaf: kept.leaf) }
+    /// A period that ended joins the profile if the main thread recorded it as 12 ms or more.
+    private static func finish(_ period: Period) -> Bool {
+        guard let length = recordedLength(ofPeriodStartingAt: period.start) else {
+            drop(period)
+            return false
         }
-        profileSamples += 1
-        if let top = kept.app.first {
-            appFunctionSamples[function(of: top.address), default: (0, top.address)].count += 1
-        }
-        profileLock.unlock()
-        period.samples += 1
-        if let top = kept.app.first {
-            period.topFrames[function(of: top.address), default: (0, top.address)].count += 1
-        }
+        commit(period, length: length)
         return true
+    }
+
+    private static func drop(_ period: Period) {
+        guard !period.samples.isEmpty else { return }
+        profileLock.lock()
+        droppedSamples += period.samples.count
+        profileLock.unlock()
+    }
+
+    private static func commit(_ period: Period, length: UInt64) {
+        guard !period.samples.isEmpty else { return }
+        profileLock.lock()
+        var tables = contextTables[period.context] ?? ContextTables()
+        for sample in period.samples {
+            if profile[sample.key] != nil {
+                profile[sample.key]?.samples += 1
+            } else {
+                if profile.count >= maximumStacks { profile = profile.filter { $0.value.samples > 1 } }
+                if profile.count < maximumStacks {
+                    profile[sample.key] = StackEntry(samples: 1, app: sample.app, leaf: sample.leaf)
+                }
+            }
+            tables.samples += 1
+            tables.appFunctions[sample.appFunction, default: (0, sample.appAddress)].count += 1
+            for image in sample.images { tables.images[image, default: 0] += 1 }
+            tables.leafLibraries[sample.leafLibrary, default: 0] += 1
+            tables.leafFunctions[sample.leafFunction, default: (0, sample.leafAddress)].count += 1
+        }
+        contextTables[period.context] = tables
+        profileSamples += period.samples.count
+        profileLock.unlock()
+        let milliseconds = Double(length) / ticksPerMillisecond
+        if milliseconds >= 100 { logHitch(period, milliseconds: milliseconds) }
+    }
+
+    /// A period of 100 ms or more gets one line at once, so a single bad moment can be found in
+    /// the timeline: its app function and the libraries most often on its stack.
+    private static func logHitch(_ period: Period, milliseconds: Double) {
+        var functions: [UInt: (count: Int, address: UInt)] = [:]
+        var images: [UInt: Int] = [:]
+        for sample in period.samples {
+            if sample.appFunction != 0 {
+                functions[sample.appFunction, default: (0, sample.appAddress)].count += 1
+            }
+            for image in sample.images { images[image, default: 0] += 1 }
+        }
+        let app = functions.values.max { $0.count < $1.count }
+            .map { String(format: "%d/%d ", $0.count, period.samples.count) + frameText($0.address) } ?? "no app code"
+        imagesLock.lock()
+        let libraries = images.filter { loadedImagesByID[$0.key].map { !$0.isBase && !$0.isApp } ?? false }
+            .sorted { $0.value > $1.value }.prefix(3)
+            .map { "\(loadedImagesByID[$0.key]?.name ?? "?") \($0.value)" }.joined(separator: " ")
+        imagesLock.unlock()
+        log(String(format: "HITCH %.0f ms [%@] %d samples | app: %@ | in: %@", milliseconds,
+                   contextName(period.context), period.samples.count, app, libraries.isEmpty ? "-" : libraries))
     }
 
     /// Function starts by address, the sampler's own; emptied when it grows large.
     nonisolated(unsafe) private static var functionStarts: [UInt: UInt] = [:]
+    /// Starts of the functions at the root of the main thread (`main`).
+    nonisolated(unsafe) private static var rootFunctions: Set<UInt> = []
 
     /// Stacks are counted by function, not by address: the pc moves inside a function from one
     /// sample to the next, and a loop or a view update reaches the same functions from slightly
@@ -389,52 +567,137 @@ nonisolated extension EhDiagnostics {
         var start = address
         if dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let symbol = info.dli_saddr {
             start = UInt(bitPattern: symbol)
+            if let name = info.dli_sname {
+                let text = String(cString: name)
+                if text == "main" || text == "__debug_main_executable_dylib_entry_point" || text.hasSuffix("$mainyyFZ") {
+                    rootFunctions.insert(start)
+                }
+            }
         }
         if functionStarts.count >= 50_000 { functionStarts.removeAll(keepingCapacity: true) }
         functionStarts[address] = start
         return start
     }
 
-    /// A period of 100 ms or more gets one line at once, with the app frame its samples were in
-    /// most often, so a single bad moment can be found in the timeline.
-    private static func finish(_ period: inout Period, end: UInt64) {
-        let milliseconds = Double(end &- period.start) / ticksPerMillisecond
-        if milliseconds >= 100, period.samples > 0 {
-            let top = period.topFrames.values.max { $0.count < $1.count }
-            let frame = top.map { String(format: "%d/%d: ", $0.count, period.samples) + frameText($0.address) }
-                ?? "none of \(period.samples) samples"
-            log(String(format: "HITCH ~%.0f ms [%@] %d samples | top app frame %@",
-                       milliseconds, contextName(period.context), period.samples, frame))
+    /// Walks the main thread and works out what the stack says, once it runs again.
+    private static func takeSample(_ buffer: UnsafeMutablePointer<UInt>, context: Int) -> Sample? {
+        let count = walkMainThread(into: buffer, capacity: walkCapacity)
+        guard count > 0 else { return nil }
+        // The main thread runs again from here on.
+        let kept = keptFrames(buffer, count: count, leaf: keptLeafFrames, app: keptAppFrames)
+        var frames: [UInt] = []
+        frames.reserveCapacity(kept.app.count + kept.leaf.count + 1)
+        for frame in kept.app { frames.append(function(of: frame.address)) }
+        frames.append(.max)
+        for frame in kept.leaf { frames.append(function(of: frame.address)) }
+
+        imagesLock.lock()
+        let imageIndices = (0..<count).map { imageIndex(of: buffer[$0]) }
+        let images = loadedImages
+        imagesLock.unlock()
+        func image(_ depth: Int) -> LoadedImage? { imageIndices[depth].map { images[$0] } }
+        // The frames under the work: from the root up through the main run loop's own
+        // CoreFoundation frames (start, main, UIApplicationMain, GSEventRunModal, CFRunLoopRun, its
+        // callout). Every stack has them, so they say nothing; the frames above them are the work.
+        // The run loop is the deepest CoreFoundation frame, called from GraphicsServices; a stack
+        // without it (launch, or one cut short at an async frame) is all work.
+        var work = count
+        var index = count - 1
+        while index >= 0, !(image(index)?.isCoreFoundation ?? false) { index -= 1 }
+        if index >= 0, index + 1 < count, image(index + 1)?.isGraphicsServices ?? false {
+            while index >= 0, image(index)?.isCoreFoundation ?? false { index -= 1 }
+            work = index + 1
         }
-        period = Period()
+        var appFunction: UInt = 0
+        var appAddress: UInt = 0
+        var onStack: [UInt] = []
+        for depth in 0..<work {
+            guard let frameImage = image(depth) else { continue }
+            if !onStack.contains(frameImage.id) { onStack.append(frameImage.id) }
+            if appFunction == 0, frameImage.isApp {
+                let start = function(of: buffer[depth])
+                if !rootFunctions.contains(start) {
+                    appFunction = start
+                    appAddress = buffer[depth]
+                }
+            }
+        }
+        var leafLibrary = LeafLibrary(leaf: 0, caller: 0)
+        if let leafImage = image(0) {
+            var callerLow: UInt = 0
+            if leafImage.isBase {
+                for depth in 1..<count {
+                    if let caller = image(depth), !caller.isBase {
+                        callerLow = caller.id
+                        break
+                    }
+                }
+            }
+            leafLibrary = LeafLibrary(leaf: leafImage.id, caller: callerLow)
+        }
+        return Sample(key: StackKey(context: context, frames: frames), app: kept.app, leaf: kept.leaf,
+                      appFunction: appFunction, appAddress: appAddress, images: onStack,
+                      leafLibrary: leafLibrary, leafFunction: function(of: buffer[0]), leafAddress: buffer[0])
     }
 
-    /// The most sampled stacks since launch, each as a header line and then its frames in the
-    /// hang report's format: app frames, a separator, the leaf frames.
+    /// The profile since launch: samples per context, then for the most sampled contexts their
+    /// app functions, libraries on the stack, leaf libraries and leaf functions, then the most
+    /// sampled whole stacks in the hang report's frame format (app frames, a separator, leaf frames).
+    /// The tables always fit; stacks are left out first to keep the dump small.
     private static func dumpProfile(why: String) {
         profileLock.lock()
-        let top = profile.sorted { $0.value.samples > $1.value.samples }.prefix(dumpedStacks)
+        let stacks = profile.sorted { $0.value.samples > $1.value.samples }.prefix(dumpedStacks)
+        let contexts = contextTables.sorted { $0.value.samples > $1.value.samples }
         let total = profileSamples
         let distinct = profile.count
-        let functions = appFunctionSamples.values.sorted { $0.count > $1.count }.prefix(dumpedAppFunctions)
         profileLock.unlock()
-        var text = String(format: "PROFILE (%@) main thread busy over %.0f ms, since launch: %d samples every %.0f ms "
-                          + "(%.0f ms) in %d stacks", why, sampleAfterMilliseconds, total,
-                          samplePeriodMilliseconds, Double(total) * samplePeriodMilliseconds, distinct)
-        text += "\n      by the leaf-most app function on the stack:"
-        for (rank, function) in functions.enumerated() {
-            text += String(format: "\n      %d samples %.0f ms:", function.count, Double(function.count) * samplePeriodMilliseconds)
-            text += describe([(index: rank + 1, address: function.address)])
+        imagesLock.lock()
+        let imageNames = loadedImagesByID.mapValues(\.name)
+        imagesLock.unlock()
+        func percent(_ count: Int, of total: Int) -> String { String(format: "%.0f%%", 100 * Double(count) / Double(max(total, 1))) }
+        func milliseconds(_ samples: Int) -> String { String(format: "%.0f ms", Double(samples) * samplePeriodMilliseconds) }
+
+        var text = String(format: "PROFILE (%@) main thread in busy periods of %.0f ms or more (the busy>=12ms periods), "
+                          + "sampled every %.0f ms from %.0f ms in: %d samples (%@) since launch in %d stacks",
+                          why, profiledPeriodMilliseconds, samplePeriodMilliseconds, sampleAfterMilliseconds,
+                          total, milliseconds(total), distinct)
+        text += "\n      by context:"
+        for (context, tables) in contexts {
+            text += "\n        \(contextName(context)) \(tables.samples) samples \(milliseconds(tables.samples))"
         }
-        text += "\n      top \(top.count) stacks:"
-        for (rank, stack) in top.enumerated() {
-            var part = String(format: "\n      #%d [%@] %d samples %.0f ms", rank + 1, contextName(stack.key.context),
-                              stack.value.samples, Double(stack.value.samples) * samplePeriodMilliseconds)
+        for (context, tables) in contexts.prefix(dumpedContexts) {
+            let name = contextName(context)
+            let all = tables.samples
+            text += "\n      [\(name)] app function, leaf-most above the run loop (\(all) samples):"
+            for row in tables.appFunctions.sorted(by: { $0.value.count > $1.value.count }).prefix(tableRows) {
+                text += "\n        \(row.value.count) samples \(percent(row.value.count, of: all)):"
+                text += row.key == 0 ? " (no app code on the stack)" : describe([(index: 0, address: row.value.address)])
+            }
+            text += "\n      [\(name)] libraries on the stack above the run loop:"
+            for row in tables.images.sorted(by: { $0.value > $1.value }).prefix(tableRows) {
+                text += "\n        \(imageNames[row.key] ?? "?") \(row.value) \(percent(row.value, of: all))"
+            }
+            text += "\n      [\(name)] leaf library:"
+            for row in tables.leafLibraries.sorted(by: { $0.value > $1.value }).prefix(tableRows) {
+                let leaf = imageNames[row.key.leaf] ?? "?"
+                let label = row.key.caller == 0 ? leaf : "\(leaf) < \(imageNames[row.key.caller] ?? "?")"
+                text += "\n        \(label) \(row.value) \(percent(row.value, of: all))"
+            }
+            text += "\n      [\(name)] leaf function:"
+            for row in tables.leafFunctions.sorted(by: { $0.value.count > $1.value.count }).prefix(tableRows) {
+                text += "\n        \(row.value.count) samples \(percent(row.value.count, of: all)):"
+                    + describe([(index: 0, address: row.value.address)])
+            }
+        }
+        text += "\n      top \(stacks.count) stacks:"
+        for (rank, stack) in stacks.enumerated() {
+            var part = "\n      #\(rank + 1) [\(contextName(stack.key.context))] \(stack.value.samples) samples "
+                + milliseconds(stack.value.samples)
             part += stack.value.app.isEmpty ? "\n        -- no app frames" : describe(stack.value.app)
             part += "\n        -- leaf frames"
             part += describe(stack.value.leaf)
             if text.utf8.count + part.utf8.count > dumpBytes {
-                text += "\n      (\(top.count - rank) more stacks left out to keep the dump small)"
+                text += "\n      (\(stacks.count - rank) more stacks left out to keep the dump small)"
                 break
             }
             text += part
@@ -446,17 +709,32 @@ nonisolated extension EhDiagnostics {
     // MARK: - Test hook
 
     #if DEBUG && os(iOS) && arch(arm64)
-    /// Every stack sampled since launch (all kept frames, app frames first) with its context and
-    /// sample count, and the number of busy periods of 100 ms or more since launch.
-    @MainActor static func hitchProfileForTesting() -> (stacks: [(context: String, samples: Int, frames: [UInt])], over100: Int) {
+    struct HitchProfileSnapshot {
+        /// Every stack since launch: its context, samples and kept frames (app frames first).
+        var stacks: [(context: String, samples: Int, frames: [UInt])]
+        /// Per context, the app-function table: an address in each function (0 for no app code).
+        var appFunctions: [String: [(address: UInt, samples: Int)]]
+        var droppedSamples: Int
+        var over12: Int
+        var over100: Int
+    }
+
+    @MainActor static func hitchProfileForTesting() -> HitchProfileSnapshot {
         profileLock.lock()
         let entries = Array(profile)
+        let tables = contextTables
+        let dropped = droppedSamples
         profileLock.unlock()
         let stacks = entries.map { entry in
             (context: contextName(entry.key.context), samples: entry.value.samples,
              frames: (entry.value.app + entry.value.leaf).map { $0.address })
         }
-        return (stacks, busyOver100SinceLaunch)
+        var appFunctions: [String: [(address: UInt, samples: Int)]] = [:]
+        for (context, table) in tables {
+            appFunctions[contextName(context)] = table.appFunctions.map { (address: $0.key == 0 ? 0 : $0.value.address, samples: $0.value.count) }
+        }
+        return HitchProfileSnapshot(stacks: stacks, appFunctions: appFunctions, droppedSamples: dropped,
+                                    over12: busyOver12SinceLaunch, over100: busyOver100SinceLaunch)
     }
     #endif
 }

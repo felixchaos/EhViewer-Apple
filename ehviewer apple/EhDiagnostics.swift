@@ -33,6 +33,26 @@ nonisolated enum EhDiagnostics {
         queue.async { append(line) }
     }
 
+    /// Appends one line whose text is made on the log's own queue: for text that is slow to make
+    /// the first time, such as type names, which the main thread then never formats.
+    static func logLater(_ message: @escaping @Sendable () -> String) {
+        let stamp = CFAbsoluteTimeGetCurrent() - launch
+        queue.async { append(String(format: "%9.3f ", stamp) + message() + "\n") }
+    }
+
+    /// Short type names for the log, made once per type; used on `queue` only. Formatting a
+    /// type's name looks up its conformances, slow the first time for each of SwiftUI's views.
+    nonisolated(unsafe) private static var shortTypeNames: [ObjectIdentifier: String] = [:]
+
+    private static func shortTypeName(_ type: AnyObject.Type?) -> String {
+        guard let type else { return "nil" }
+        if let cached = shortTypeNames[ObjectIdentifier(type)] { return cached }
+        let described = String(describing: type)
+        let name = described.count > 44 ? String(described.prefix(44)) + "…" : described
+        shortTypeNames[ObjectIdentifier(type)] = name
+        return name
+    }
+
     /// A line that must be on disk before the caller goes on (a hang report: the app may be
     /// killed next).
     static func logNow(_ message: String) {
@@ -840,12 +860,10 @@ nonisolated enum EhDiagnostics {
         override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
         override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
-        private static func name(_ object: AnyObject?) -> String {
-            guard let object else { return "nil" }
-            var text = String(describing: type(of: object))
-            if text.count > 44 { text = String(text.prefix(44)) + "…" }
-            return text
-        }
+        /// The full names of wrapper classes, made once per class. Main thread only.
+        private static var fullNames: [ObjectIdentifier: String] = [:]
+        /// Whether a class is a representable wrapper. Main thread only.
+        private static var wrapperClasses: [ObjectIdentifier: Bool] = [:]
 
         private static let states = ["possible", "began", "changed", "ended", "cancelled", "failed"]
 
@@ -855,17 +873,25 @@ nonisolated enum EhDiagnostics {
             touch = first
             let point = first.location(in: view)
             began = (first.timestamp, point)
-            var chain: [String] = []
+            // The types are named on the log's queue, not here.
+            var chain: [(type: AnyObject.Type, enabled: Bool)] = []
             var node: UIView? = first.view
             while let current = node, chain.count < 5 {
-                chain.append(Self.name(current) + (current.isUserInteractionEnabled ? "" : "(off)"))
+                chain.append((Swift.type(of: current), current.isUserInteractionEnabled))
                 node = current.superview
             }
             watched = (first.gestureRecognizers ?? []).filter { !($0 is TouchProbe) }
-            let recognizers = watched.map { "\(Self.name($0))@\(Self.name($0.view))" }.joined(separator: ", ")
-            EhDiagnostics.log(String(format: "touch down (%.0f,%.0f) of %.0fx%.0f hit: %@ | recognizers: %@",
-                                     point.x, point.y, view.bounds.width, view.bounds.height,
-                                     chain.joined(separator: " < "), recognizers))
+            let recognizers: [(recognizer: AnyObject.Type, view: AnyObject.Type?)] = watched.map {
+                (Swift.type(of: $0), $0.view.map { Swift.type(of: $0) })
+            }
+            let size = view.bounds.size
+            EhDiagnostics.logLater {
+                let hit = chain.map { shortTypeName($0.type) + ($0.enabled ? "" : "(off)") }.joined(separator: " < ")
+                let names = recognizers.map { "\(shortTypeName($0.recognizer))@\(shortTypeName($0.view))" }
+                    .joined(separator: ", ")
+                return String(format: "touch down (%.0f,%.0f) of %.0fx%.0f hit: %@ | recognizers: %@",
+                              point.x, point.y, size.width, size.height, hit, names)
+            }
             if let hit = first.view, let window = view as? UIWindow {
                 Self.reportWrappers(hit: hit, at: point, in: window)
             }
@@ -891,13 +917,23 @@ nonisolated enum EhDiagnostics {
 
         /// The full type name, without the addresses Swift prints for private contexts.
         private static func typeName(_ view: UIView) -> String {
-            String(reflecting: type(of: view))
+            let type: AnyObject.Type = Swift.type(of: view)
+            if let cached = fullNames[ObjectIdentifier(type)] { return cached }
+            let name = String(reflecting: type)
                 .replacingOccurrences(of: #"\(unknown context at \$[0-9a-f]+\)\."#, with: "",
                                       options: .regularExpression)
+            fullNames[ObjectIdentifier(type)] = name
+            return name
         }
 
+        /// Read from the Objective-C class name, which SwiftUI's mangled name also spells out:
+        /// it needs no Swift conformance lookup, as every view under the touch is asked.
         private static func isWrapper(_ view: UIView) -> Bool {
-            String(describing: type(of: view)).contains("PlatformViewHost")
+            let type: AnyClass = Swift.type(of: view)
+            if let cached = wrapperClasses[ObjectIdentifier(type)] { return cached }
+            let wrapper = String(cString: class_getName(type)).contains("PlatformViewHost")
+            wrapperClasses[ObjectIdentifier(type)] = wrapper
+            return wrapper
         }
 
         private static func report(_ wrapper: UIView, _ format: String) {
@@ -964,12 +1000,15 @@ nonisolated enum EhDiagnostics {
             state = .failed
             // The other recognizers settle in this same pass of the run loop; read them after it.
             DispatchQueue.main.async {
-                let ends = watched.filter { $0.state != .possible && $0.state != .failed }
-                    .map { "\(Self.name($0))=\(Self.states[min($0.state.rawValue, 5)])" }
-                    .joined(separator: ", ")
-                EhDiagnostics.log(String(format: "touch %@ after %.2fs moved (%.0f,%.0f) | recognized: %@",
-                                         how, duration, point.x - began.point.x, point.y - began.point.y,
-                                         ends.isEmpty ? "none" : ends))
+                let ends: [(type: AnyObject.Type, state: String)] = watched
+                    .filter { $0.state != .possible && $0.state != .failed }
+                    .map { (Swift.type(of: $0), Self.states[min($0.state.rawValue, 5)]) }
+                EhDiagnostics.logLater {
+                    let recognized = ends.map { "\(shortTypeName($0.type))=\($0.state)" }.joined(separator: ", ")
+                    return String(format: "touch %@ after %.2fs moved (%.0f,%.0f) | recognized: %@",
+                                  how, duration, point.x - began.point.x, point.y - began.point.y,
+                                  recognized.isEmpty ? "none" : recognized)
+                }
             }
         }
 
