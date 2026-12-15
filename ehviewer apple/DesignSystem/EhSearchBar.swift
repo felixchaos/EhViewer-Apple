@@ -169,6 +169,10 @@ struct EhTokenSearchField: UIViewRepresentable {
     @Binding var isFocused: Bool
     var allowsProgrammaticFocus: Bool
     var onSubmit: () -> Void
+    /// Read where the field is built, in its parent's body: the parent then runs again when a
+    /// tag database is installed and hands over a field that differs, so `updateUIView` runs and
+    /// gives the tokens their translated names.
+    private let tagDatabaseGeneration = EhTagDatabase.shared.loadGeneration
 
     func makeUIView(context: Context) -> NativeField {
         let field = NativeField()
