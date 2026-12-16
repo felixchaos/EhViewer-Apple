@@ -233,9 +233,8 @@ struct ImageReaderView: View {
                     onPageChanged: { vm.navigate(.viewport($0)) },
                     onTap: handleTap,
                     onLongPress: { pressedPage = $0 },
-                    onRetry: { page in Task { await vm.retryLoadPage(page) } },
+                    onRetry: { page in vm.retryLoadPage(page) },
                     onFixedScaleChanged: { fixedScale = $0 })
-                pageLoadTasks
             }
         } else if failedToOpen {
             // Android shows the provider error in red, with no retry, or 空 for no pages (reader.md E.1).
@@ -254,17 +253,10 @@ struct ImageReaderView: View {
         }
     }
 
-    /// The pages the viewport may show: around the current page, more in scroll mode.
-    private var boundRange: ClosedRange<Int> {
-        let radius = direction == .topToBottom ? 4 : 1
-        let lower = max(0, vm.currentPage - radius)
-        let upper = max(lower, min(vm.totalPages - 1, vm.currentPage + radius))
-        return lower...upper
-    }
-
+    /// The pages the viewport may show: the pages the reader binds around the current page.
     private var boundContents: [Int: ReaderPageContent] {
         var contents: [Int: ReaderPageContent] = [:]
-        for index in boundRange {
+        for index in vm.bindingWindow(at: vm.currentPage) {
             if let image = vm.image(at: index) {
                 contents[index] = .image(image)
             } else if vm.errorPages.contains(index) {
@@ -276,19 +268,6 @@ struct ImageReaderView: View {
             }
         }
         return contents
-    }
-
-    /// Each bound page keeps a loader alive until it shows an image or an error.
-    private var pageLoadTasks: some View {
-        ForEach(Array(boundRange), id: \.self) { page in
-            Color.clear
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .task(id: "\(vm.imageURLs[page] ?? "")_\(vm.retryGeneration[page, default: 0])") {
-                    await vm.superviseLoading(of: page)
-                }
-        }
     }
 
     // MARK: - Taps, keys, auto-turn
@@ -494,7 +473,7 @@ struct ImageReaderView: View {
                      onSelect: { index in
                          pressedPage = nil
                          switch index {
-                         case 0: Task { await vm.retryLoadPage(page) }
+                         case 0: vm.retryLoadPage(page)
                          case 1: export(page, to: .share)
                          case 2: export(page, to: .photos)
                          default: export(page, to: .file)

@@ -12,7 +12,6 @@ import EhParser
 import EhSpider
 import EhSettings
 import EhDownload
-import EhAPI
 
 #if canImport(UIKit)
 import UIKit
@@ -85,21 +84,6 @@ struct PageSpread: Identifiable, Equatable {
 @Observable
 class ReaderViewModel {
 
-    #if DEBUG
-    /// Test-only boundaries for running the real response pipeline without any shared disk or service.
-    struct DirectResponseFixture {
-        let session: URLSession
-        let retryURL: URL
-        let beforeDecode: (URL) async -> Void
-        let cacheWriter: (Data, Int64, Int) async -> Void
-        var persistentWriter: ((Data, Int64, Int) async -> Void)? = nil
-        var fallbackData: ((URL) async -> Data?)? = nil
-        var fallbackCacheWriter: ((Data, Int64, Int) async -> Void)? = nil
-    }
-
-    @ObservationIgnored var directResponseFixture: DirectResponseFixture?
-    #endif
-
     // MARK: - Page State
 
     private(set) var currentPage: Int = 0 {
@@ -108,7 +92,6 @@ class ReaderViewModel {
         }
     }
     @ObservationIgnored private var pageSelectionGeneration: UInt64 = 0
-    @ObservationIgnored private var pageMaintenanceGeneration: UInt64 = 0
     var totalPages: Int = 0
     var gid: Int64 = 0
     var token: String = ""
@@ -281,7 +264,6 @@ class ReaderViewModel {
         let previous = currentPage
         currentPage = target
         verticalScrollPage = target
-        cancelDistantDownloads(from: target)
         syncSpreadIndex()
         if !viewportIsVertical && readingDirection == .topToBottom {
             #if os(iOS)
@@ -291,7 +273,6 @@ class ReaderViewModel {
         }
         persistPageSelection(in: progress)
         pageTurnTask?.cancel()
-        preloadTask?.cancel()
         let selection = pageSelectionGeneration
         let session = readerImageSession
         pageTurnTask = Task { [weak self] in
@@ -300,7 +281,7 @@ class ReaderViewModel {
             }
             guard let self, !Task.isCancelled, self.acceptsPageInput,
                   self.readerImageSession == session, self.pageSelectionGeneration == selection else { return }
-            await self.onPageChange(target)
+            self.onPageChange(target)
         }
         return PageTurn(page: target, hidesChrome: !keepsChrome && target > previous)
     }
@@ -319,12 +300,14 @@ class ReaderViewModel {
 
     // MARK: - Image Loading
 
-    var imageURLs: [Int: String] = [:]
-    /// 已解码的图片 (Observable 层，触发 SwiftUI 刷新)
-    var cachedImages: [Int: PlatformImage] = [:]
+    /// Decoded pages kept for the retention window. Not observed: a page decoded ahead must
+    /// not invalidate any view. `displayRevision` changes when a bound page's picture does,
+    /// and `image(at:)` reads it, so every view that shows a page follows it.
+    @ObservationIgnored var cachedImages: [Int: PlatformImage] = [:]
+    private(set) var displayRevision: UInt64 = 0
     var errorPages: Set<Int> = []
     var errorMessages: [Int: String] = [:]
-    var retryingPages: [Int: Int] = [:]
+    /// Download progress of bound pages only.
     var downloadProgress: [Int: Double] = [:]
     var retryGeneration: [Int: Int] = [:]
 
@@ -332,30 +315,24 @@ class ReaderViewModel {
 
     // dominantColors 已移除 — 节省 OLED 电量，使用纯黑背景
 
-    // MARK: - Private (不驱动 UI，无需触发 SwiftUI 刷新)
+    // MARK: - Page source state (不驱动 UI)
 
-    /// Perf: 以下属性仅用于内部状态管理，不被任何 View 读取，
-    /// 标记 @ObservationIgnored 避免写入时触发冗余 body 重绘
-    private struct PreviewToken {
-        let value: String
-        var gridBatch: Int? = nil // Unverified until its page request resolves.
-    }
-    @ObservationIgnored private var pTokens: [Int: PreviewToken] = [:]
-    @ObservationIgnored private var previewTokenContext: CloudFavoriteContext?
-    @ObservationIgnored private var previewLayout: PreviewBatchLayout?
-    @ObservationIgnored private var previewRequests = PreviewBatchRequests<PreviewRequest>()
-    @ObservationIgnored private var showKeys: [Int: String] = [:]
-    /// 每页最近一次页面返回的 nl key — 用于跳过挂掉的 H@H 节点 (对齐 Android skipHathKey)
-    @ObservationIgnored private var skipHathKeys: [Int: String] = [:]
-    /// 已经用过的 nl key — 服务器重复返回同一个 key 说明没有别的节点了，不再重试
-    @ObservationIgnored private var usedSkipHathKeys: [Int: Set<String>] = [:]
-    @ObservationIgnored private var loadingPages: [Int: UUID] = [:]
-    @ObservationIgnored private var pageRetryOwners: [Int: UUID] = [:]
-    @ObservationIgnored private var downloadingImages: Set<Int> = []
-    /// 正在进行的单页下载。由 ViewModel 持有，不随视图或预加载任务被取消。
-    @ObservationIgnored private var downloadTasks: [Int: (id: UUID, task: Task<Void, Never>)] = [:]
-    /// 后台预加载任务 —— 翻页时取消上一轮，避免快速翻页堆积并发请求
-    @ObservationIgnored private var preloadTask: Task<Void, Never>?
+    /// The gallery's queen, shared with a download of the same gallery (Android EhGalleryProvider).
+    @ObservationIgnored private let spiderRegistry: SpiderQueenRegistry
+    @ObservationIgnored private var lease: SpiderLease?
+    @ObservationIgnored private var leaseEvents: Task<Void, Never>?
+    @ObservationIgnored private var pagesWaiter: CheckedContinuation<Void, Never>?
+    /// An imported folder is read directly (Android DirGalleryProvider), never by a queen.
+    @ObservationIgnored private var readsLocalFolder = false
+    /// Pages bound to the viewport: requested from the queen until they leave the window.
+    @ObservationIgnored private var requestedPages: Set<Int> = []
+    /// Pages decoded ahead of the reading position when their bytes are there.
+    @ObservationIgnored private var decodeWindow: ClosedRange<Int>?
+    @ObservationIgnored private var decodeTasks: [Int: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// Pages whose bytes came over the network (for sync-download-while-reading).
+    @ObservationIgnored private var networkPages: Set<Int> = []
+    @ObservationIgnored private var wantedSince: [Int: CFAbsoluteTime] = [:]
+    @ObservationIgnored private var localPageFiles: [Int: URL] = [:]
     /// 上一次预加载的锚点页 —— 用来推断翻页方向
     @ObservationIgnored private var lastPreloadAnchor: Int?
     @ObservationIgnored private var downloadDir: URL?
@@ -363,16 +340,27 @@ class ReaderViewModel {
     @ObservationIgnored private var openingGalleryHint: GalleryInfo?
     @ObservationIgnored let decodeReaderID = UUID()
     @ObservationIgnored private let decodeAdmission: BitmapDecodeAdmission<PlatformImage>
+    /// The reader session: bumped when the reader closes or switches gallery, so late work of
+    /// an older session is dropped (with `retryGeneration` per page).
     @ObservationIgnored private var readerImageSession: UInt64 = 0
     @ObservationIgnored private var readerSurfaceRetired = false
 
     init(readingDirection: ReadingDirection = .leftToRight,
          saveReadingDirection: @escaping (ReadingDirection) -> Void = { _ in },
-         decodeAdmission: BitmapDecodeAdmission<PlatformImage>? = nil) {
+         decodeAdmission: BitmapDecodeAdmission<PlatformImage>? = nil,
+         spiderRegistry: SpiderQueenRegistry = .shared,
+         pageSaver: PageSaver? = nil) {
         self.readingDirection = readingDirection
         self.saveReadingDirection = saveReadingDirection
         self.decodeAdmission = decodeAdmission ?? Self.sharedDecodeAdmission
+        self.spiderRegistry = spiderRegistry
+        self.pageSaver = pageSaver
     }
+
+    /// Where sync-download-while-reading puts a page (gallery, page, bytes, extension);
+    /// nil is the download manager.
+    typealias PageSaver = @Sendable (GalleryInfo, Int, Data, String) async -> Void
+    @ObservationIgnored private let pageSaver: PageSaver?
 
     private static let sharedDecodeAdmission = BitmapDecodeAdmission<PlatformImage>(
         capacity: readerMemoryBytes <= 4 * 1024 * 1024 * 1024 ? 1 : 2
@@ -388,24 +376,19 @@ class ReaderViewModel {
 
     private var canStartImageWork: Bool { !Task.isCancelled && !readerSurfaceRetired }
 
-    /// Page cells may disappear during a turn without cancelling their bytes.
-    /// Only the owning reader's retirement or gallery replacement ends all work.
+    /// The reader closed or switches gallery: its queen is given back and late work dropped.
     private func retireImageWork() {
         readerImageSession &+= 1
-        pageMaintenanceGeneration &+= 1
-        let previousPreviews = previewRequests
-        previewRequests = .init()
-        Task { await previousPreviews.retire() }
         pageTurnTask?.cancel()
         pageTurnTask = nil
-        preloadTask?.cancel()
-        preloadTask = nil
-        for page in activeDownloadPages() { cancelDownload(page) }
-        loadingPages.removeAll()
-        pageRetryOwners.removeAll()
-        downloadingImages.removeAll()
-        retryingPages.removeAll()
-        downloadProgress.removeAll()
+        for entry in decodeTasks.values { entry.task.cancel() }
+        decodeTasks.removeAll()
+        releaseSpider()
+        requestedPages.removeAll()
+        decodeWindow = nil
+        networkPages.removeAll()
+        wantedSince.removeAll()
+        if !downloadProgress.isEmpty { downloadProgress.removeAll() }
     }
 
     @ObservationIgnored private var localPageRevisions: [Int: String] = [:]
@@ -415,16 +398,11 @@ class ReaderViewModel {
         case web
     }
 
-    /// Shared memory has one budget, but only readers of the same rendition
-    /// can reuse a decoded page. Resolve the local-file preference before
-    /// looking in the web cache for a partially downloaded gallery.
+    /// Shared memory has one budget, but only readers of the same rendition can reuse a
+    /// decoded page: an imported folder's file (with its revision) or the queen's bytes.
     private func decodedCacheKey(for page: Int) -> NSString? {
-        if let source = imageURLs[page].flatMap(URL.init(string:)), source.isFileURL {
-            return decodedCacheKey(for: page, source: .local(source))
-        }
-        guard imageURLs[page] != nil ||
-                (downloadDir == nil && !OfflineGallery.isImported(gid: gid, token: token)) else { return nil }
-        return decodedCacheKey(for: page, source: .web)
+        if let file = localPageFiles[page] { return decodedCacheKey(for: page, source: .local(file)) }
+        return readsLocalFolder ? nil : decodedCacheKey(for: page, source: .web)
     }
 
     private func decodedCacheKey(for page: Int, source: DecodedPageSource) -> NSString {
@@ -585,26 +563,6 @@ class ReaderViewModel {
         #endif
     }
 
-    /// 共享 URLSession (保持 cookies)
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.httpCookieStorage = .shared
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 120
-        config.waitsForConnectivity = true
-        config.httpMaximumConnectionsPerHost = 6
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if EhOfflineUIFixture.enabled {
-            config.protocolClasses = [EhOfflineReaderMetadataProtocol.self]
-        }
-        #endif
-        return URLSession(configuration: config)
-    }()
-
-    private static let pagesPattern = try! NSRegularExpression(
-        pattern: #"(\d+)\s*pages?"#, options: .caseInsensitive
-    )
-
     // MARK: - Double Page Logic
 
     @ObservationIgnored private var userDoublePageOverride: Bool?
@@ -657,7 +615,10 @@ class ReaderViewModel {
             verticalPositionRequest = nil
         }
         resolveDoublePageMode()
-        if totalPages > 0 { restoreCachedImages(around: currentPage) }
+        if totalPages > 0 {
+            restoreCachedImages(around: currentPage)
+            bindPages()
+        }
         saveReadingDirection(direction)
     }
 
@@ -675,6 +636,7 @@ class ReaderViewModel {
         invalidateHorizontalPaging()
         computeSpreads()
         syncSpreadIndex()
+        bindPages()
     }
 
     /// Project the committed logical page onto the requested layout.
@@ -695,6 +657,7 @@ class ReaderViewModel {
     func publishDecodedPage(_ image: PlatformImage, at page: Int) {
         if recordPageShape(image, at: page) { reflowSpreads() }
         cachedImages[page] = image
+        if requestedPages.contains(page) { displayRevision &+= 1 }
     }
 
     /// A second reader window can already have these images in the shared
@@ -726,6 +689,7 @@ class ReaderViewModel {
         guard isDoublePageEnabled else { return }
         computeSpreads()
         syncSpreadIndex()
+        bindPages()
     }
 
     /// Cover and known wide images stay on their own. Only pair adjacent
@@ -840,22 +804,6 @@ class ReaderViewModel {
         let keepRange = lo...hi
 
         trimLocalPixelRetention(around: page, within: keepRange)
-        cancelDistantDownloads(from: page)
-    }
-
-    private func cancelDistantDownloads(from page: Int) {
-        let radius = retentionRadius
-        // 真正离得远的页，把还在跑的下载停掉。
-        //
-        // 下载任务已经不随视图/预加载被取消了（见 downloadImageData），
-        // 所以「不再需要的页别再占带宽」这件事得在这里显式做一次。
-        // 用比保留半径更宽的窗口：刚滑过去一两页就掐掉，用户一回头
-        // 又得从头下，那正是要避免的浪费。
-        let cancelLo = max(0, page - radius * 2)
-        let cancelHi = min(max(0, totalPages - 1), page + radius * 2)
-        for p in activeDownloadPages() where p < cancelLo || p > cancelHi {
-            cancelDownload(p)
-        }
     }
 
     private func trimLocalPixelRetention(around page: Int, within keepRange: ClosedRange<Int>) {
@@ -899,11 +847,6 @@ class ReaderViewModel {
         }
     }
 
-    /// 当前有下载在跑的页
-    func activeDownloadPages() -> [Int] {
-        Array(downloadTasks.keys)
-    }
-
     /// 从 NSCache 恢复当前页附近的图片到 Observable 层
     /// 切换阅读模式 (水平 ↔ 垂直) 时调用，避免已下载的图片因 eviction 被移出
     /// cachedImages 后需要重新网络下载
@@ -914,6 +857,7 @@ class ReaderViewModel {
     /// 界面却落回「正在下载」那个转圈——而且它连进度都没有，因为根本没有
     /// 下载在跑。NSCache 查一次是常数时间，直接在 body 里问它就行。
     func image(at index: Int) -> PlatformImage? {
+        _ = displayRevision
         if let img = cachedImages[index] { return img }
         return sharedDecodedPage(at: index)
     }
@@ -945,8 +889,8 @@ class ReaderViewModel {
     @ObservationIgnored private var appliedOpeningRequest: OpeningRequest?
 
     /// Opens (or re-enters) a gallery independently of the reader's layout.
-    /// Check local storage before exposing the page count to the UI: rendering
-    /// can start per-page loading as soon as pages become available.
+    /// The page count is exposed to the UI only once the gallery's page source knows it:
+    /// binding starts per-page requests as soon as pages become available.
     func openGallery(
         gid: Int64, token: String, pageCount: Int,
         previewSet: PreviewSet?, previewHandoff: ReaderPreviewHandoff? = nil,
@@ -961,29 +905,27 @@ class ReaderViewModel {
         if needsLoad {
             await setupLocalGallery()
             guard canStartImageWork, readerImageSession == session else { return }
-            if pageCount > 0 {
-                totalPages = pageCount
-            }
-            if previewHandoff.map({ $0.scope == currentPreviewScope && $0.selectedPosition == initialPage }) != false {
-                if let previewSet { extractPTokens(from: previewSet) }
-                if let previewHandoff { acceptPreviewHandoff(previewHandoff) }
-            }
-            if totalPages == 0, !OfflineGallery.isImported(gid: gid, token: token) {
-                await fetchGalleryInfo()
+            if OfflineGallery.isImported(gid: gid, token: token) {
+                // Android DirGalleryProvider: an imported folder is read directly, never by a queen.
+                readsLocalFolder = true
+                if pageCount > 0 { totalPages = pageCount }
+            } else {
+                await openSpider(seed: spiderSeed(pageCount: pageCount, previewSet: previewSet,
+                                                  previewHandoff: previewHandoff, initialPage: initialPage))
             }
             guard canStartImageWork, readerImageSession == session, totalPages > 0 else { return }
             computeSpreads()
+        } else if lease == nil, !readsLocalFolder {
+            // The same reader shows again after `stopPageInput` gave its queen back.
+            await openSpider(seed: nil)
+            guard canStartImageWork, readerImageSession == session, totalPages > 0 else { return }
         }
 
         // A cached gallery may still open at a different thumbnail or at the
         // saved resume page. Cache identity is not a navigation policy.
         guard canStartImageWork, readerImageSession == session else { return }
         resolveOpeningPage(initialPage)
-        if needsLoad {
-            await loadCurrentPage()
-        } else {
-            await onPageChange(currentPage)
-        }
+        onPageChange(currentPage)
     }
 
     /// Resolves launch intent once per gallery and distinct thumbnail choice.
@@ -1069,20 +1011,16 @@ class ReaderViewModel {
         currentSpreadIndex = 0
 
         // 图片数据
-        imageURLs.removeAll()
+        localPageFiles.removeAll()
         localPageRevisions.removeAll()
         cachedImages.removeAll()
+        displayRevision &+= 1
         errorPages.removeAll()
         errorMessages.removeAll()
         retryGeneration.removeAll()
 
         // 私有状态
-        pTokens.removeAll()
-        previewTokenContext = nil
-        previewLayout = nil
-        showKeys.removeAll()
-        skipHathKeys.removeAll()
-        usedSkipHathKeys.removeAll()
+        readsLocalFolder = false
         lastPreloadAnchor = nil
         downloadDir = nil
         openingGalleryHint = nil
@@ -1090,7 +1028,7 @@ class ReaderViewModel {
 
     // MARK: - Setup (Fix D-1, B-1: 从 DownloadManager 查询真实下载状态，不再信任调用方传入的 Bool)
 
-    /// Read available numbered files first; a directory does not mean the gallery is complete.
+    /// The download folder of a gallery in the download list (or an imported folder), if any.
     func setupLocalGallery() async {
         guard canStartImageWork else { return }
         let gallery = gid
@@ -1101,606 +1039,365 @@ class ReaderViewModel {
         downloadDir = dir
     }
 
-    private var currentPreviewContext: CloudFavoriteContext {
-        GalleryActionService.shared.cloudFavoriteContext
-    }
-
     private var currentPreviewScope: GalleryDetailScope {
-        GalleryDetailScope(gid: gid, token: token, session: currentPreviewContext)
+        GalleryDetailScope(gid: gid, token: token, session: GalleryActionService.shared.cloudFavoriteContext)
     }
 
-    @discardableResult
-    private func synchronizePreviewTokens() -> CloudFavoriteContext {
-        let context = currentPreviewContext
-        if let previous = previewTokenContext, previous != context {
-            pTokens.removeAll()
-            previewLayout = nil
+    // MARK: - Page source: the gallery's queen (Android EhGalleryProvider)
+
+    /// What the detail page already knows: the page count, the first preview page's tokens and
+    /// the grid batch the reader was opened from. Android re-reads the gallery page when the
+    /// reader starts; seeding the queen with this avoids that request (see `SpiderQueen`).
+    func spiderSeed(pageCount: Int, previewSet: PreviewSet?, previewHandoff: ReaderPreviewHandoff?,
+                    initialPage: Int?) -> SpiderInfo? {
+        guard pageCount > 0 else { return nil }
+        var info = SpiderInfo(gid: gid, token: token, pages: pageCount)
+        info.previewPages = GalleryCache.shared.getDetail(gid: gid)?.previewPages ?? 0
+        // A handoff from another account's grid, or for another position, is not this launch's.
+        guard previewHandoff.map({ $0.scope == currentPreviewScope && $0.selectedPosition == initialPage }) != false
+        else { return info }
+        if let previewSet {
+            let tokens = previewTokens(in: previewSet, pageCount: pageCount)
+            info.pTokenMap.merge(tokens) { _, incoming in incoming }
+            if tokens.count == previewSet.count, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
+                info.previewPerPage = layout.width
+            }
         }
-        previewTokenContext = context
-        return context
+        if let handoff = previewHandoff, let batch = handoff.batch, batch.index > 0 {
+            let previews = batch.previews
+            let positions = Set((0..<previews.count).compactMap { previews.position(at: $0) })
+            let tokens = previewTokens(in: previews, pageCount: pageCount).filter { positions.contains($0.key) }
+            if tokens[handoff.selectedPosition] != nil {
+                info.pTokenMap.merge(tokens) { current, _ in current }
+            }
+        }
+        return info
     }
 
-    private func previewTokens(in previews: PreviewSet) -> [Int: String] {
+    private func previewTokens(in previews: PreviewSet, pageCount: Int) -> [Int: String] {
         let urls = (0..<previews.count).compactMap { previews.pageUrl(at: $0) }
-        return GalleryPageUrlParser.previewTokens(in: urls.joined(separator: " "), gallery: gid, pageCount: totalPages)
+        return GalleryPageUrlParser.previewTokens(in: urls.joined(separator: " "), gallery: gid, pageCount: pageCount)
     }
 
-    func extractPTokens(from previewSet: PreviewSet) {
-        synchronizePreviewTokens()
-        let tokens = previewTokens(in: previewSet)
-        pTokens.merge(tokens.mapValues { PreviewToken(value: $0) }) { _, incoming in incoming }
-        if tokens.count == previewSet.count, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
-            previewLayout = layout
-        }
-    }
-
-    func acceptPreviewHandoff(_ handoff: ReaderPreviewHandoff) {
-        synchronizePreviewTokens()
-        guard handoff.scope == currentPreviewScope, let batch = handoff.batch else { return }
-        guard batch.index > 0 else { return }
-        let previews = batch.previews
-        let positions = Set((0..<previews.count).compactMap { previews.position(at: $0) })
-        let tokens = previewTokens(in: previews).filter { positions.contains($0.key) }
-        guard tokens[handoff.selectedPosition] != nil else { return }
-        pTokens.merge(tokens.mapValues { PreviewToken(value: $0, gridBatch: batch.index) }) { current, _ in current }
-    }
-
-    // MARK: - Network: Gallery Info
-
-    func fetchGalleryInfo() async {
-        guard canStartImageWork else { return }
+    /// Android `EhGalleryProvider.start`: obtain the gallery's queen in read mode and listen to
+    /// it. Returns once the page count is known or the queen failed to start.
+    private func openSpider(seed: SpiderInfo?) async {
+        // A queen that failed to start is given back first, so this obtains a new one.
+        let previous = detachLease()
         let session = readerImageSession
-        let source = synchronizePreviewTokens()
-        let site = GalleryActionService.siteBaseURL
-        let urlStr = "\(site)g/\(gid)/\(token)/"
-        guard let url = URL(string: urlStr) else { return }
-
-        do {
-            var request = URLRequest(url: url)
-            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
-                             forHTTPHeaderField: "User-Agent")
-            request.timeoutInterval = 15
-
-            let requestedGID = gid
-            let requestedToken = token
-            let (data, response) = try await Self.session.data(for: request)
-            guard canStartImageWork, readerImageSession == session, source == currentPreviewContext,
-                  gid == requestedGID, token == requestedToken,
-                  let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
-                  let html = String(data: data, encoding: .utf8) else { return }
-            let range = NSRange(html.startIndex..., in: html)
-            guard let match = Self.pagesPattern.firstMatch(in: html, range: range),
-                  let countRange = Range(match.range(at: 1), in: html),
-                  let count = Int(html[countRange]), count > 0 else { return }
-            totalPages = count
-
-            let tokens = GalleryPageUrlParser.previewTokens(in: html, gallery: gid, pageCount: count)
-            pTokens.merge(tokens.mapValues { PreviewToken(value: $0) }) { _, incoming in incoming }
-            if let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
-                previewLayout = layout
-            }
-        } catch {}
-    }
-
-    // MARK: - Page Loading
-
-    private struct PageMaintenanceOwner {
-        let page: Int
-        let session: UInt64
-        let selection: UInt64
-        let generation: UInt64
-    }
-
-    private func claimPageMaintenance(_ page: Int) -> PageMaintenanceOwner? {
-        // A queued callback must not reclaim work for a page that is no longer selected.
-        guard page == currentPage, canStartImageWork else { return nil }
-        pageMaintenanceGeneration &+= 1
-        return PageMaintenanceOwner(
-            page: page, session: readerImageSession, selection: pageSelectionGeneration,
-            generation: pageMaintenanceGeneration
-        )
-    }
-
-    private func canLoadForPageSelection(_ owner: PageMaintenanceOwner) -> Bool {
-        canStartImageWork && owner.page == currentPage && owner.session == readerImageSession
-            && owner.selection == pageSelectionGeneration
-    }
-
-    private func ownsPageMaintenance(_ owner: PageMaintenanceOwner) -> Bool {
-        canLoadForPageSelection(owner) && owner.generation == pageMaintenanceGeneration
-    }
-
-    private func loadPageForSelection(
-        _ page: Int, owner: PageMaintenanceOwner,
-        resolve: ((Int) async -> Void)? = nil, load: ((Int) async -> Void)? = nil
-    ) async {
-        if let resolve { await resolve(page) }
-        guard canLoadForPageSelection(owner) else { return }
-        if let load { await load(page) }
-        else { await downloadImageData(page, metadata: resolve == nil ? .once : .alreadyResolved) }
-    }
-
-    func loadCurrentPage() async {
-        guard let owner = claimPageMaintenance(currentPage) else { return }
-        await loadPageForSelection(owner.page, owner: owner)
-        guard ownsPageMaintenance(owner) else { return }
-        schedulePagePreload(owner)
-    }
-
-    func onPageChange(
-        _ page: Int, resolve: ((Int) async -> Void)? = nil,
-        load: ((Int) async -> Void)? = nil, prefetch: ((Int) async -> Void)? = nil
-    ) async {
-        guard let owner = claimPageMaintenance(page) else { return }
-        let spreadIdx = spreadIndex(for: page)
-        if spreadIdx != currentSpreadIndex { currentSpreadIndex = spreadIdx }
-
-        await loadPageForSelection(page, owner: owner, resolve: resolve, load: load)
-        guard canLoadForPageSelection(owner) else { return }
-
-        // 双页模式下同时加载副页
-        // Loading the selected image can split its provisional spread.
-        let refreshedSpreadIdx = spreadIndex(for: page)
-        if isDoublePageEnabled, refreshedSpreadIdx < spreads.count {
-            let spread = spreads[refreshedSpreadIdx]
-            for p in spread.pages where p != page {
-                await loadPageForSelection(p, owner: owner, resolve: resolve, load: load)
-                guard canLoadForPageSelection(owner) else { return }
+        let gallery = spiderGalleryInfo
+        let registry = spiderRegistry
+        let directory = downloadDir
+        let lease = await Task.detached(priority: .userInitiated) {
+            if let previous { Self.giveBack(previous, to: registry) }
+            return registry.obtain(gallery, mode: .read, downloadDirectory: directory, seed: seed)
+        }.value
+        guard canStartImageWork, readerImageSession == session, gid == gallery.gid, token == gallery.token else {
+            Task.detached(priority: .utility) { registry.release(lease) }
+            return
+        }
+        self.lease = lease
+        leaseEvents = Task { [weak self] in
+            for await event in lease.events {
+                guard let self else { return }
+                self.handle(event, session: session)
             }
         }
-
-        guard ownsPageMaintenance(owner) else { return }
-        evictDistantPages(from: page)
-        schedulePagePreload(owner, prefetch: prefetch)
-    }
-
-    private func schedulePagePreload(_ owner: PageMaintenanceOwner, prefetch: ((Int) async -> Void)? = nil) {
-        preloadTask?.cancel()
-        preloadTask = Task { [weak self] in
-            guard let self, self.ownsPageMaintenance(owner) else { return }
-            if let prefetch { await prefetch(owner.page) }
-            else { await self.preload(around: owner.page) }
+        switch lease.queen.size() {
+        case .pages(let pages): applyPageCount(pages)
+        case .failed: failOpening()
+        case .waiting: await withCheckedContinuation { pagesWaiter = $0 }
         }
     }
 
-    #if DEBUG
-    func waitForScheduledPrefetchInTests() async {
-        await preloadTask?.value
+    private var spiderGalleryInfo: GalleryInfo {
+        if let hint = openingGalleryHint, hint.gid == gid, hint.token == token { return hint }
+        return GalleryInfo(gid: gid, token: token, pages: totalPages)
     }
-    #endif
 
-    /// 下载图片数据到 NSCache，带进度追踪
-    /// 下载某一页。**同一页同时只会有一个真正的下载在跑**，重复调用是等它。
-    ///
-    /// 下载任务由 ViewModel 持有，不挂在调用方的 Task 上。这一点很重要：
-    /// 之前它是被视图的 `.task` 和预加载任务共同持有的，于是
-    ///
-    ///   - 用户滑过某一页 → 视图消失 → `.task` 取消 → 下到 99% 的字节全扔掉
-    ///   - 滑回来 → 占位符重建 → 从头再下一遍
-    ///   - 翻页触发 `preloadTask?.cancel()` → 同样把进行中的下载腰斩
-    ///
-    /// 表现就是「明明加载到 100% 了又重新开始」，流量翻倍。图片下到一半的
-    /// 字节没有任何复用价值，取消它省不下什么，重下却要付全额。
-    enum PageMetadataPolicy { case alreadyResolved, once, retry }
+    /// Android `EhGalleryProvider.stop`: keep the reading position in SpiderInfo and give the
+    /// queen back. Every listener and task of this reader ends with it.
+    private func releaseSpider() {
+        guard let previous = detachLease() else { return }
+        let registry = spiderRegistry
+        Task.detached(priority: .utility) { Self.giveBack(previous, to: registry) }
+    }
 
-    /// One task owns local selection, cache admission and any subsequent
-    /// metadata/image request. A visible page can join speculative work.
-    func downloadImageData(
-        _ index: Int, cacheLookup: (@Sendable (Int64, Int) async -> Data?)? = nil,
-        metadata: PageMetadataPolicy = .alreadyResolved, resolver: PageResolver? = nil
-    ) async {
-        guard canStartImageWork, (0..<totalPages).contains(index) else { return }
-        if let inFlight = downloadTasks[index] {
-            // 已经有人在下这一页，等它就行，不要再发一个请求
-            await inFlight.task.value
-            return
-        }
-        // The reader owns this task; page-cell and prefetch cancellation
-        // must not reset bytes while the same reader is still visible.
-        let identity = UUID()
-        let owner = ImageDownloadOwner(
-            gallery: gid, session: readerImageSession, retry: retryGeneration[index, default: 0], slot: identity
-        )
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.performImageDownload(index, owner: owner, cacheLookup: cacheLookup,
-                                            metadata: metadata, resolver: resolver)
-        }
-        downloadTasks[index] = (identity, task)
-        await task.value
-        if downloadTasks[index]?.id == identity {
-            downloadTasks[index] = nil
+    /// Ends this reader's listening and hands its lease, with the page to keep, to the caller.
+    private func detachLease() -> (lease: SpiderLease, page: Int)? {
+        leaseEvents?.cancel()
+        leaseEvents = nil
+        pagesWaiter?.resume()
+        pagesWaiter = nil
+        guard let lease else { return nil }
+        self.lease = nil
+        return (lease, currentPage)
+    }
+
+    /// Off the main thread: `putStartPage` and `release` write SpiderInfo and take locks.
+    nonisolated private static func giveBack(_ held: (lease: SpiderLease, page: Int), to registry: SpiderQueenRegistry) {
+        held.lease.queen.putStartPage(held.page)
+        registry.release(held.lease)
+    }
+
+    private func applyPageCount(_ pages: Int) {
+        pagesWaiter?.resume()
+        pagesWaiter = nil
+        guard pages > 0, pages != totalPages else { return }
+        let opened = totalPages > 0
+        totalPages = pages
+        if opened {
+            if currentPage >= pages { currentPage = pages - 1 }
+            computeSpreads()
+            syncSpreadIndex()
+            bindPages()
         }
     }
 
-    /// 显式取消某一页的下载。只在这一页确实不再需要时调
-    /// （evictDistantPages 判定它已经离得太远）。
-    func cancelDownload(_ index: Int) {
-        guard let active = downloadTasks.removeValue(forKey: index) else { return }
-        active.task.cancel()
-        downloadingImages.remove(index)
-        downloadProgress.removeValue(forKey: index)
+    /// Start-up failed (`size() == .failed`, `finish(total: -1)`): the reader shows its error.
+    private func failOpening() {
+        pagesWaiter?.resume()
+        pagesWaiter = nil
+        guard totalPages > 0 else { return }
+        totalPages = 0
+        setSpreads([])
     }
 
-    struct ImageDownloadOwner: Sendable {
-        let gallery: Int64
-        let session: UInt64
-        let retry: Int
-        let slot: UUID
-    }
-
-    func imageDownloadOwner(for index: Int) -> ImageDownloadOwner? {
-        guard let slot = downloadTasks[index]?.id else { return nil }
-        return ImageDownloadOwner(
-            gallery: gid, session: readerImageSession, retry: retryGeneration[index, default: 0],
-            slot: slot
-        )
-    }
-
-    private func ownsDownload(_ index: Int, _ owner: ImageDownloadOwner) -> Bool {
-        ownsImageRead(index, gallery: owner.gallery, session: owner.session, retry: owner.retry)
-            && downloadTasks[index]?.id == owner.slot
-    }
-
-    private func performImageDownload(
-        _ index: Int, owner: ImageDownloadOwner, cacheLookup: (@Sendable (Int64, Int) async -> Data?)?,
-        metadata: PageMetadataPolicy, resolver: PageResolver?
-    ) async {
-        guard ownsDownload(index, owner) else { return }
-        let started = CFAbsoluteTimeGetCurrent()
-        let local = settleLocalPageSource(index)
-        if local, imageURLs[index] == nil { return } // An imported page is never a network/cache fallback.
-        // A large current bitmap can outlive its entry in the shared NSCache.
-        // Its session-owned strong reference is enough; don't decode it again.
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        let usesOldCacheLookup = EhOfflineUIFixture.largeReaderPages
-            && ProcessInfo.processInfo.environment["EH_FIXTURE_READER_CACHE_VARIANT"] == "baseline"
-        #else
-        let usesOldCacheLookup = false
-        #endif
-        if !usesOldCacheLookup && cachedImages[index] != nil {
-            clearPageFailure(index)
-            return
-        }
-        if let cached = sharedDecodedPage(at: index) {
-            if cachedImages[index] == nil { publishDecodedPage(cached, at: index) }
-            clearPageFailure(index)
-            return
-        }
-
-        // An available download is authoritative, including its selected
-        // quality. Neither an online bitmap nor encoded cache may replace it.
-        if let source = imageURLs[index], let url = URL(string: source), url.isFileURL {
-            await loadDownloadedPage(index, from: url, source: source)
-            return
-        }
-
-        #if DEBUG
-        let diskLookup = directResponseFixture == nil ? cacheLookup : { @Sendable _, _ in nil }
-        #else
-        let diskLookup = cacheLookup
-        #endif
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        let geometryProbe = EhOfflineUIFixture.previewRouteProbe && gid == EhOfflineUIFixture.synthetic.gid
-        let admittedDiskLookup = geometryProbe ? { @Sendable (_: Int64, _: Int) async -> Data? in nil } : diskLookup
-        #else
-        let admittedDiskLookup = diskLookup
-        #endif
-        guard await readPageFromDiskCache(index, lookup: admittedDiskLookup) == .missing,
-              ownsDownload(index, owner) else { return }
-        let lookedUp = CFAbsoluteTimeGetCurrent()
-        if imageURLs[index] == nil {
-            switch metadata {
-            case .alreadyResolved: break
-            case .once: await loadPage(index, resolver: resolver)
-            case .retry: await loadPageWithRetry(index, resolver: resolver)
+    /// Android `OnSpiderListener`, for this reader session only.
+    private func handle(_ event: SpiderEvent, session: UInt64) {
+        guard readerImageSession == session, canStartImageWork else { return }
+        switch event {
+        case .getPages(let pages):
+            applyPageCount(pages)
+        case let .finish(_, _, total):
+            if total < 0 { failOpening() }
+        case .get509:
+            break // Android leaves it to the page's failure ("509").
+        case let .pageDownload(index, contentLength, receivedSize, _):
+            networkPages.insert(index)
+            // Only a bound page's ring shows progress; other pages write nothing observable.
+            guard requestedPages.contains(index), contentLength > 0, cachedImages[index] == nil else { return }
+            downloadProgress[index] = min(1, Double(receivedSize) / Double(contentLength))
+        case let .pageSuccess(index, _, _, _):
+            if wantsDecode(index) {
+                decodeSpiderPage(index)
             }
-        }
-        let resolved = CFAbsoluteTimeGetCurrent()
-        guard ownsDownload(index, owner),
-              let urlString = imageURLs[index], let initialURL = URL(string: urlString) else { return }
-        if initialURL.isFileURL {
-            // A managed download can finish during cache admission.
-            await loadDownloadedPage(index, from: initialURL, source: urlString)
-            return
-        }
-
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if geometryProbe {
-            guard let bytes = EhOfflineUIFixture.coverImageData(for: initialURL) else { return }
-            await completeNetworkImage(index, data: bytes, url: initialURL, owner: owner,
-                                       cacheWriter: { _, _, _ in }, persistentWriter: { _, _, _ in })
-            return
-        }
-        #endif
-        guard !downloadingImages.contains(index) else { return }
-        // 可变: 换 H@H 节点后 URL 会变 (对齐 Android SpiderQueen 的 nl= 重试)
-        var url = initialURL
-        downloadingImages.insert(index)
-        defer {
-            if downloadTasks[index]?.id == owner.slot { downloadingImages.remove(index) }
-        }
-
-        // 立即设置初始进度 0，让 UI 渲染圆形进度条而非纯 spinner
-        if downloadProgress[index] == nil { downloadProgress[index] = 0.0 }
-
-        let maxAttempts = 4
-        for attempt in 0..<maxAttempts {
-            guard ownsDownload(index, owner) else { return }
-            do {
-                var request = URLRequest(url: url)
-                request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                                 forHTTPHeaderField: "User-Agent")
-                request.setValue(GalleryActionService.siteBaseURL, forHTTPHeaderField: "Referer")
-                request.timeoutInterval = 60
-
-                // 使用 bytes(for:) 流式读取 + 手动进度追踪
-                // ⚠️ download(for:delegate:) 的 async 包装不转发 URLSessionDownloadDelegate 的
-                //    didWriteData 回调，导致进度始终为 0 → 直接跳到 100%
-                // bytes(for:) 虽逐字节迭代，但配合 16KB 缓冲区按 chunk 更新进度，开销可控
-                #if DEBUG
-                let imageSession = directResponseFixture?.session ?? Self.session
-                #else
-                let imageSession = Self.session
-                #endif
-                let sent = CFAbsoluteTimeGetCurrent()
-                let active = downloadingImages.count
-                let data = try await Self.receivePageBytes(from: imageSession, request: request) { [weak self] progress in
-                    guard let self, self.ownsDownload(index, owner) else { return false }
-                    self.downloadProgress[index] = progress
-                    return true
-                }
-                guard ownsDownload(index, owner) else { return }
-                // Where a page's time went, for the device log: the encoded-cache lookup, the
-                // page's address (with any wait for a request slot), and the image's bytes, with
-                // how many images were downloading when this one started.
-                let received = CFAbsoluteTimeGetCurrent()
-                EhDiagnostics.log(String(
-                    format: "reader page %d net: disk=%.0fms resolve=%.0fms bytes=%.0fms size=%dKB attempt=%d active=%d current=%d total=%.0fms",
-                    index, (lookedUp - started) * 1000, (resolved - lookedUp) * 1000, (received - sent) * 1000,
-                    data.count / 1024, attempt + 1, active, currentPage, (received - started) * 1000))
-
-                // 下载完成 → 标记 100%，让用户看到从进度到解码的过渡
-                downloadProgress[index] = 1.0
-
-                #if DEBUG
-                if let fixture = directResponseFixture {
-                    await fixture.beforeDecode(url)
-                    await completeNetworkImage(
-                        index, data: data, url: url, owner: owner,
-                        cacheWriter: fixture.cacheWriter, persistentWriter: fixture.persistentWriter
-                    )
-                    return
-                }
-                #endif
-                await completeNetworkImage(index, data: data, url: url, owner: owner)
-                return
-            } catch {
-                guard ownsDownload(index, owner) else { return }
-                if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    downloadProgress.removeValue(forKey: index)
-                    return
-                }
-                #if DEBUG
-                // Never leave an isolated fixture for an online fallback.
-                if let fixture = directResponseFixture, fixture.fallbackData == nil {
-                    errorPages.insert(index)
-                    downloadProgress.removeValue(forKey: index)
-                    return
-                }
-                #endif
-                debugLog("[Reader] Image download error page \(index) attempt \(attempt + 1): \(error.localizedDescription)")
-
-                // ★ 兜底 1: 改走 EhAPI 的域名前置直连回退
-                //   TLS 握手失败 / DNS 解析失败时裸 session 永远失败 (issue #6)
-                if Self.shouldFallbackToEhAPI(error) {
-                    if let data = await fetchFallbackImage(url), !data.isEmpty,
-                       ownsDownload(index, owner),
-                       let img = await decodePage(index, { Self.downsampledImage(data: data) }) {
-                        guard ownsDownload(index, owner) else { return }
-                        #if DEBUG
-                        if let fixture = directResponseFixture {
-                            await completeNetworkImage(
-                                index, data: data, url: url, owner: owner, decode: { img },
-                                cacheWriter: fixture.fallbackCacheWriter ?? { _, _, _ in },
-                                persistentWriter: fixture.persistentWriter
-                            )
-                            return
-                        }
-                        #endif
-                        await completeNetworkImage(index, data: data, url: url, owner: owner, decode: { img })
-                        return
-                    }
-                }
-
-                guard ownsDownload(index, owner) else { return }
-                #if DEBUG
-                if directResponseFixture != nil {
-                    errorPages.insert(index)
-                    downloadProgress.removeValue(forKey: index)
-                    return
-                }
-                #endif
-
-                // ★ 兜底 2: 换一个 H@H 节点 (对齐 Android SpiderQueen 的 nl= 重试)
-                //   节点掉线 / 证书异常时，同一个 URL 重试多少次都没用，必须换节点
-                if attempt >= 1, let newURL = await switchHathNode(index, owner: owner) {
-                    url = newURL
-                    continue
-                }
-
-                guard ownsDownload(index, owner) else { return }
-                if attempt < maxAttempts - 1 {
-                    try? await Task.sleep(nanoseconds: UInt64(pow(2.0, Double(attempt))) * 1_000_000_000)
-                    guard ownsDownload(index, owner) else { return }
-                    continue
-                }
-                errorPages.insert(index)
-                errorMessages[index] = "下载失败: \(error.localizedDescription)"
-                downloadProgress.removeValue(forKey: index)
-            }
-        }
-    }
-
-    /// URLSession yields individual bytes. Keep their iteration and buffering
-    /// off the UI executor; only progress changes return to the main actor.
-    @concurrent
-    private static func receivePageBytes(
-        from session: URLSession, request: URLRequest,
-        reportProgress: @MainActor @Sendable (Double) -> Bool
-    ) async throws -> Data {
-        let (bytes, response) = try await session.bytes(for: request)
-        try Task.checkCancellation()
-        let expected = response.expectedContentLength > 0
-            ? response.expectedContentLength : 2_000_000
-        let chunkSize = 16_384
-        var data = Data(capacity: Int(min(expected, 10_000_000)))
-        var buffer: [UInt8] = []
-        buffer.reserveCapacity(chunkSize)
-        var lastReported = 0.0
-
-        for try await byte in bytes {
-            buffer.append(byte)
-            guard buffer.count == chunkSize else { continue }
-            try Task.checkCancellation()
-            data.append(contentsOf: buffer)
-            buffer.removeAll(keepingCapacity: true)
-            let progress = min(0.95, Double(data.count) / Double(expected))
-            if progress - lastReported >= 0.05 {
-                guard await reportProgress(progress) else { throw CancellationError() }
-                lastReported = progress
-            }
-        }
-        try Task.checkCancellation()
-        data.append(contentsOf: buffer)
-        return data
-    }
-
-    private func fetchFallbackImage(_ url: URL) async -> Data? {
-        #if DEBUG
-        if let fixture = directResponseFixture { return await fixture.fallbackData?(url) }
-        #endif
-        return try? await EhAPI.shared.fetchImageData(
-            url: url.absoluteString, referer: GalleryActionService.siteBaseURL
-        )
-    }
-
-    // Recheck the response owner at each suspension before page publication.
-    func completeNetworkImage(
-        _ index: Int, data: Data, url: URL, owner: ImageDownloadOwner,
-        decode: (() async -> PlatformImage?)? = nil,
-        cacheWriter: ((Data, Int64, Int) async -> Void)? = nil,
-        persistentWriter: ((Data, Int64, Int) async -> Void)? = nil
-    ) async {
-        guard ownsDownload(index, owner) else { return }
-        let arrived = CFAbsoluteTimeGetCurrent()
-        let image: PlatformImage?
-        if let decode {
-            image = await decode()
-        } else {
-            image = await decodePage(index) { Self.downsampledImage(data: data) }
-        }
-        let decoded = CFAbsoluteTimeGetCurrent()
-        guard ownsDownload(index, owner) else { return }
-        guard let image else {
+        case let .pageFailure(index, error, _, _, _):
+            networkPages.remove(index)
+            guard requestedPages.contains(index) else { return }
+            if downloadProgress[index] != nil { downloadProgress.removeValue(forKey: index) }
             errorPages.insert(index)
-            errorMessages[index] = "图片数据无效"
-            downloadProgress.removeValue(forKey: index)
+            errorMessages[index] = error.localizedDescription
+        }
+    }
+
+    // MARK: - Binding (Android GalleryView adapter bind / unbind)
+
+    /// The pages the viewport keeps bound around a page: Android's pager binds the previous,
+    /// current and next page; the scroll strip the pages around the current one; a spread
+    /// reader the spreads before and after the current one.
+    func bindingWindow(at page: Int) -> ClosedRange<Int> {
+        guard totalPages > 0 else { return 0...0 }
+        if readingDirection != .topToBottom, isDoublePageEnabled, !spreads.isEmpty {
+            let index = spreadIndex(for: page)
+            let lower = spreads[max(0, index - 1)].primaryPage
+            let upper = spreads[min(spreads.count - 1, index + 1)].pages.last ?? lower
+            return min(lower, page)...max(upper, page)
+        }
+        let radius = readingDirection == .topToBottom ? 4 : 1
+        let lower = max(0, page - radius)
+        let upper = max(lower, min(totalPages - 1, page + radius))
+        return lower...upper
+    }
+
+    /// Requests the pages entering the window and cancels those leaving it. The current page
+    /// enters the request queue first, then the pages before it nearest first, then the pages
+    /// after it: Android's layout managers bind in that order, and the last `request` decides
+    /// the queen's preload window.
+    private func bindPages() {
+        guard canStartImageWork, totalPages > 0, lease != nil || readsLocalFolder else { return }
+        let window = bindingWindow(at: currentPage)
+        for page in requestedPages.sorted() where !window.contains(page) { unbind(page) }
+        let order = [currentPage] + Array((window.lowerBound..<currentPage).reversed())
+            + Array(stride(from: currentPage + 1, through: window.upperBound, by: 1))
+        var shownAlready = false
+        for page in order where window.contains(page) {
+            if requestedPages.insert(page).inserted {
+                if image(at: page) != nil { shownAlready = true }
+                bind(page)
+            } else if image(at: page) == nil, !errorPages.contains(page) {
+                loadIfAvailable(page)
+            }
+        }
+        // A page decoded ahead of time becomes part of the display.
+        if shownAlready { displayRevision &+= 1 }
+    }
+
+    private func bind(_ page: Int) {
+        wantedSince[page] = CFAbsoluteTimeGetCurrent()
+        if readsLocalFolder {
+            if image(at: page) == nil { loadLocalPage(page) }
             return
         }
-
-        // Preserve the encoded page before optional permanent storage and publication.
-        if let cacheWriter {
-            await cacheWriter(data, owner.gallery, index)
-        } else {
-            await SpiderDen.cacheReaderImageData(data, gid: owner.gallery, page: index)
-        }
-        guard ownsDownload(index, owner) else { return }
-        if let persistentWriter {
-            await persistentWriter(data, owner.gallery, index)
-        } else {
-            await syncDownloadIfEnabled(index: index, data: data, url: url, gallery: owner.gallery)
-        }
-        guard ownsDownload(index, owner) else { return }
-
-        // `decode` includes the wait for a decode slot; `store` is the two writes.
-        EhDiagnostics.log(String(format: "reader page %d shown: decode=%.0fms store=%.0fms", index,
-                                 (decoded - arrived) * 1000, (CFAbsoluteTimeGetCurrent() - decoded) * 1000))
-        Self.imageCache.setObject(image, forKey: decodedCacheKey(for: index, source: .web), cost: Self.decodedCost(of: image))
-        publishDecodedPage(image, at: index)
-        clearPageFailure(index)
-        downloadProgress.removeValue(forKey: index)
-        evictDistantPages(from: currentPage)
+        guard let queen = lease?.queen else { return }
+        apply(queen.request(page), to: page)
     }
 
-    enum ReaderDiskCacheResult: Equatable {
-        case loaded
-        case missing
-        case stale
+    private func unbind(_ page: Int) {
+        requestedPages.remove(page)
+        wantedSince.removeValue(forKey: page)
+        if !readsLocalFolder { lease?.queen.cancelRequest(page) }
+        if downloadProgress[page] != nil { downloadProgress.removeValue(forKey: page) }
+        clearPageFailure(page)
     }
 
-    /// A stale miss must not drive a second load using another gallery's URL.
-    func readPageFromDiskCache(
-        _ index: Int, lookup: (@Sendable (Int64, Int) async -> Data?)? = nil
-    ) async -> ReaderDiskCacheResult {
-        guard canStartImageWork else { return .stale }
+    /// Android `EhGalleryProvider.onRequest`: what the queen answered for a page.
+    private func apply(_ state: SpiderQueen.PageState, to page: Int) {
+        switch state {
+        case .finished:
+            if image(at: page) == nil { decodeSpiderPage(page) }
+        case .loading(let progress):
+            if let progress, progress > 0, cachedImages[page] == nil { downloadProgress[page] = Double(progress) }
+        case .waiting:
+            break // A bitmap that is already shown stays (a download may have reset the page).
+        case .failed(let error):
+            errorPages.insert(page)
+            errorMessages[page] = error.localizedDescription
+        }
+    }
+
+    private func loadIfAvailable(_ page: Int) {
+        if readsLocalFolder { loadLocalPage(page) } else { decodeSpiderPage(page) }
+    }
+
+    /// Bound pages and the decode-ahead window around the current page.
+    private func wantsDecode(_ page: Int) -> Bool {
+        if requestedPages.contains(page) { return true }
+        guard let window = decodeWindow, window.contains(page) else { return false }
+        if restrictsSpeculativeLocalDecodes(at: currentPage) {
+            return !protectedVisiblePages(at: currentPage).allSatisfy { abs($0 - page) > 1 }
+        }
+        return true
+    }
+
+    /// Decode-ahead: neighbours in the reading direction are decoded once their bytes are
+    /// there, so a page turn shows a decoded page at once.
+    private func decodeAhead(around page: Int) {
+        let forward = lastPreloadAnchor.map { page >= $0 } ?? true
+        lastPreloadAnchor = page
+        decodeWindow = ReaderPreloadPolicy.window(page: page, totalPages: totalPages,
+                                                  forward: forward, count: effectivePreloadCount)
+        guard let window = decodeWindow else { return }
+        let candidates = window
+            .filter { !requestedPages.contains($0) && image(at: $0) == nil && wantsDecode($0) }
+            // 距离近的先来；同距离时优先阅读方向那一侧
+            .sorted {
+                let d0 = abs($0 - page), d1 = abs($1 - page)
+                if d0 != d1 { return d0 < d1 }
+                return forward ? ($0 > $1) : ($0 < $1)
+            }
+        for candidate in candidates { loadIfAvailable(candidate) }
+    }
+
+    // MARK: - Decoding
+
+    /// Records, off the main thread, whether a decode found the page's bytes.
+    private nonisolated final class PageBytesProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var found = false
+        func markFound() { lock.withLock { found = true } }
+        var foundBytes: Bool { lock.withLock { found } }
+    }
+
+    /// Reads a finished page from the queen and decodes it off the main thread, then publishes
+    /// it. A page the queen has not finished decodes nothing; its `pageSuccess` comes later.
+    private func decodeSpiderPage(_ page: Int) {
+        guard decodeTasks[page] == nil, let queen = lease?.queen, cachedImages[page] == nil,
+              !publishShared(page) else { return }
         let gallery = gid
         let session = readerImageSession
-        let retry = retryGeneration[index, default: 0]
-        let key = decodedCacheKey(for: index, source: .web)
+        let retry = retryGeneration[page, default: 0]
+        let probe = PageBytesProbe()
+        let id = UUID()
+        decodeTasks[page] = (id, Task { [weak self] in
+            guard let self else { return }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            self.traceFixtureDecode(page, phase: "queued")
+            #endif
+            let started = CFAbsoluteTimeGetCurrent()
+            let image = await self.decodePage(page) { Self.readAndDecode(queen, page: page, probe: probe) }
+            if self.decodeTasks[page]?.id == id { self.decodeTasks[page] = nil }
+            guard self.ownsImageRead(page, gallery: gallery, session: session, retry: retry) else { return }
+            guard let image else {
+                if probe.foundBytes, self.requestedPages.contains(page) {
+                    self.errorPages.insert(page)
+                    self.errorMessages[page] = "图片数据无效"
+                }
+                return
+            }
+            #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
+            self.traceFixtureDecode(page, phase: "done", duration: CFAbsoluteTimeGetCurrent() - started)
+            #endif
+            self.publishSpiderPage(image, at: page, decode: CFAbsoluteTimeGetCurrent() - started)
+        })
+    }
 
-        let bytes: Data?
-        if let lookup {
-            bytes = await lookup(gallery, index)
-        } else {
-            bytes = await SpiderDen.cachedReaderImageData(gid: gallery, page: index)
+    /// A page another reader window decoded is published without decoding it again.
+    private func publishShared(_ page: Int) -> Bool {
+        guard let shared = sharedDecodedPage(at: page) else { return false }
+        publishDecodedPage(shared, at: page)
+        clearPageFailure(page)
+        return true
+    }
+
+    nonisolated private static func readAndDecode(_ queen: SpiderQueen, page: Int,
+                                                  probe: PageBytesProbe) -> PlatformImage? {
+        // A page in the download folder is decoded from its file, without a second copy.
+        if let file = queen.imageFileURL(page) {
+            probe.markFound()
+            return readAndDecodeDownloadedPage(file)
         }
-        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return .stale }
-        guard let bytes else { return .missing }
+        guard !Task.isCancelled, let data = queen.imageData(page) else { return nil }
+        probe.markFound()
+        return downsampledImage(data: data)
+    }
 
-        // A decoded disk-cache result can also arrive after a retry or switch.
-        let image = await decodePage(index) { Self.downsampledImage(data: bytes) }
-        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return .stale }
-        guard let image else { return .missing }
-
-        Self.imageCache.setObject(image, forKey: key, cost: Self.decodedCost(of: image))
-        publishDecodedPage(image, at: index)
-        clearPageFailure(index)
-        return .loaded
+    private func publishSpiderPage(_ image: PlatformImage, at page: Int, decode: CFAbsoluteTime) {
+        Self.imageCache.setObject(image, forKey: decodedCacheKey(for: page, source: .web), cost: Self.decodedCost(of: image))
+        publishDecodedPage(image, at: page)
+        clearPageFailure(page)
+        if downloadProgress[page] != nil { downloadProgress.removeValue(forKey: page) }
+        // The time from the reader wanting the page to it being on screen.
+        if let wanted = wantedSince.removeValue(forKey: page) {
+            EhDiagnostics.log(String(format: "reader page %d shown: %.0fms after wanted, decode=%.0fms", page,
+                                     (CFAbsoluteTimeGetCurrent() - wanted) * 1000, decode * 1000))
+        }
+        evictDistantPages(from: currentPage)
+        if networkPages.remove(page) != nil { syncDownloadIfEnabled(page) }
     }
 
     private func clearPageFailure(_ index: Int) {
-        errorPages.remove(index)
-        errorMessages.removeValue(forKey: index)
+        if errorPages.contains(index) { errorPages.remove(index) }
+        if errorMessages[index] != nil { errorMessages.removeValue(forKey: index) }
     }
 
     /// Export only encoded bytes already held by the app. Do not resolve a
     /// remote URL or use the decoded, possibly downsampled display image.
-    func pageExport(
-        _ index: Int,
-        cacheLookup: (@Sendable (Int64, Int) async -> Data?)? = nil
-    ) async -> ReaderPageExport? {
+    func pageExport(_ index: Int) async -> ReaderPageExport? {
         guard canStartImageWork, index >= 0, index < totalPages else { return nil }
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
-        if let localDirectory = downloadDir,
-           let file = localPageURL(at: index) {
-            let bytes = await ReaderPageExport.readLocalPage(in: localDirectory) { _ in file }
-            guard ownsImageRead(index, gallery: gallery, session: session, retry: retry),
-                  let bytes else { return nil }
-            return ReaderPageExport(bytes: bytes, gid: gallery, page: index)
-        }
-        guard !OfflineGallery.isImported(gid: gallery, token: token) else { return nil }
-        let cached: Data?
-        if let cacheLookup {
-            cached = await cacheLookup(gallery, index)
+        let bytes: Data?
+        if readsLocalFolder {
+            guard let localDirectory = downloadDir, let file = localPageURL(at: index) else { return nil }
+            bytes = await ReaderPageExport.readLocalPage(in: localDirectory) { _ in file }
         } else {
-            cached = await SpiderDen.cachedReaderImageData(gid: gallery, page: index)
+            guard let queen = lease?.queen else { return nil }
+            bytes = await Task.detached(priority: .userInitiated) { queen.imageData(index) }.value
         }
-        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry),
-              let cached else { return nil }
-        return ReaderPageExport(bytes: cached, gid: gallery, page: index)
+        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry), let bytes else { return nil }
+        return ReaderPageExport(bytes: bytes, gid: gallery, page: index)
     }
 
     private func ownsImageRead(_ index: Int, gallery: Int64, session: UInt64, retry: Int) -> Bool {
@@ -1731,65 +1428,69 @@ class ReaderViewModel {
     }
     #endif
 
-    /// A read from a known downloaded page does not occupy the main actor.
+    // MARK: - Page source: an imported folder (Android DirGalleryProvider)
+
+    private func localPageURL(at index: Int) -> URL? {
+        downloadDir.flatMap { SpiderInfoFile.getLocalImageURL(in: $0, pageIndex: index) }
+    }
+
+    /// Finds a page's file in the imported folder, remembering its revision so a replaced file
+    /// is never served from an older decode.
+    private func settleLocalPage(_ index: Int) -> URL? {
+        if let known = localPageFiles[index] { return known }
+        guard let localURL = localPageURL(at: index) else { return nil }
+        let attributes = try? localURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        if let modified = attributes?.contentModificationDate, let size = attributes?.fileSize {
+            localPageRevisions[index] = "\(modified.timeIntervalSinceReferenceDate):\(size)"
+        } else {
+            localPageRevisions[index] = UUID().uuidString
+        }
+        localPageFiles[index] = localURL
+        return localURL
+    }
+
+    private func loadLocalPage(_ index: Int) {
+        guard decodeTasks[index] == nil, image(at: index) == nil else { return }
+        guard let file = settleLocalPage(index) else {
+            if requestedPages.contains(index) {
+                errorPages.insert(index)
+                errorMessages[index] = "未找到本地图片。检查下载库中的画廊文件。"
+            }
+            return
+        }
+        let id = UUID()
+        decodeTasks[index] = (id, Task { [weak self] in
+            await self?.decodeLocalPage(index, from: file)
+            if self?.decodeTasks[index]?.id == id { self?.decodeTasks[index] = nil }
+        })
+    }
+
+    /// A read from a known local page does not occupy the main actor.
     /// Keep ownership checks around publication because reading/decoding can
-    /// outlive an explicit cancellation, a retry, or a gallery replacement.
-    func loadDownloadedPage(
-        _ index: Int, from url: URL, source: String,
-        decode: (@Sendable (URL) -> PlatformImage?)? = nil
+    /// outlive a retry or a gallery replacement.
+    func decodeLocalPage(
+        _ index: Int, from url: URL, decode: (@Sendable (URL) -> PlatformImage?)? = nil
     ) async {
         guard canStartImageWork else { return }
         let gallery = gid
         let session = readerImageSession
         let retry = retryGeneration[index, default: 0]
         let key = decodedCacheKey(for: index, source: .local(url))
-
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        if let mode = EhOfflineUIFixture.readerLoadingMode, mode != "spread-wide-page", !EhOfflineUIFixture.mixedPageLayout,
-           gallery == EhOfflineUIFixture.synthetic.gid {
-            // Deliberately hold a real local image read at two repeatable phases.
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return }
-            downloadProgress[index] = index == 2 ? 0.8 : 0.2
-            let reversed = EhOfflineUIFixture.readerLoadingMode != "spread"
-                && EhOfflineUIFixture.readerLoadingMode?.hasPrefix("spread") == true
-            let slowerPage = reversed ? 1 : 2
-            let delay = retry == 0 && slowerPage == index ? 12 : 6
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return }
-            if retry == 0, (mode == "spread-error" && index == 1)
-                || (mode == "spread-error-both" && (index == 1 || index == 2)) {
-                downloadProgress.removeValue(forKey: index)
-                errorPages.insert(index)
-                errorMessages[index] = "合成测试图片读取失败"
-                return
-            }
-        }
-        #endif
-
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        let start = ProcessInfo.processInfo.systemUptime
-        traceFixtureDecode(index, phase: "queued")
-        #endif
         let image = await decodePage(index) {
             if let decode { return decode(url) }
             return Self.readAndDecodeDownloadedPage(url)
         }
-        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry),
-              imageURLs[index] == source else { return }
+        guard ownsImageRead(index, gallery: gallery, session: session, retry: retry) else { return }
 
         if let image {
+            localPageFiles[index] = url
             Self.imageCache.setObject(image, forKey: key, cost: Self.decodedCost(of: image))
             publishDecodedPage(image, at: index)
-            downloadProgress.removeValue(forKey: index)
             clearPageFailure(index)
-        } else {
+        } else if requestedPages.contains(index) {
             errorPages.insert(index)
             errorMessages[index] = "本地文件读取失败"
         }
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        traceFixtureDecode(index, phase: "done", duration: ProcessInfo.processInfo.systemUptime - start)
-        #endif
     }
 
     nonisolated private static func readAndDecodeDownloadedPage(_ url: URL) -> PlatformImage? {
@@ -1805,11 +1506,14 @@ class ReaderViewModel {
         }
     }
 
-    /// Only network responses reach here. DownloadManager checks the individual page
-    /// and protects imports and explicitly set download quality.
-    private func syncDownloadIfEnabled(index: Int, data: Data, url: URL, gallery: Int64) async {
-        guard AppSettings.shared.syncDownloadWhileReading, !url.isFileURL else { return }
-        guard gallery == gid, totalPages > 0 else { return }
+    // MARK: - Sync download while reading
+
+    /// A page that came over the network is also saved into the gallery's download, after it
+    /// is on screen and off the display path. DownloadManager checks the individual page and
+    /// protects imports and explicitly set download quality.
+    private func syncDownloadIfEnabled(_ index: Int) {
+        guard AppSettings.shared.syncDownloadWhileReading, totalPages > 0, let queen = lease?.queen else { return }
+        let gallery = gid
         let cached = GalleryCache.shared.getDetail(gid: gallery)?.info
         guard var info = [cached, openingGalleryHint].compactMap({ $0 }).first(where: {
             $0.gid == gallery && $0.token == token &&
@@ -1823,18 +1527,19 @@ class ReaderViewModel {
         if info.titleJpn?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
             info.titleJpn = nil
         }
-
-        // 扩展名优先用图片 URL 上的，拿不到就按数据头猜
-        var ext = "." + url.pathExtension.lowercased()
-        if url.pathExtension.isEmpty { ext = Self.imageExtension(for: data) }
-
-        await AppDownloadRuntime.manager.saveWhileReading(
-            gallery: info, pageIndex: index, data: data, extension: ext
-        )
+        let manager = AppDownloadRuntime.manager
+        let save: PageSaver = pageSaver ?? { gallery, page, data, ext in
+            _ = await manager.saveWhileReading(gallery: gallery, pageIndex: page, data: data, extension: ext)
+        }
+        let target = info
+        Task.detached(priority: .utility) {
+            guard let data = queen.imageData(index) else { return }
+            await save(target, index, data, Self.imageExtension(for: data))
+        }
     }
 
     /// 按文件头判断图片扩展名 (对齐 SpiderDen.detectImageExtension)
-    private static func imageExtension(for data: Data) -> String {
+    nonisolated private static func imageExtension(for data: Data) -> String {
         guard data.count >= 12 else { return ".jpg" }
         let b = [UInt8](data.prefix(12))
         if b[0] == 0xFF, b[1] == 0xD8, b[2] == 0xFF { return ".jpg" }
@@ -1844,298 +1549,45 @@ class ReaderViewModel {
         return ".jpg"
     }
 
-    /// 换一个 H@H 节点重新获取图片 URL — 对齐 Android SpiderQueen 的 `?nl=<skipHathKey>` 重试
-    ///
-    /// E-Hentai 把图片分发到用户自建的 H@H 节点上，某个节点掉线 / 证书过期 / 被墙时，
-    /// 该页会一直下载失败。带上 nl= 参数重新请求页面，服务器就会换一个节点。
-    /// 这是"检索和预览都正常、点进阅读加载不出图片"最常见的原因之一 (issue #6)。
-    private func switchHathNode(_ index: Int, owner: ImageDownloadOwner) async -> URL? {
-        guard let key = skipHathKeys[index], !key.isEmpty else { return nil }
-        var used = usedSkipHathKeys[index] ?? []
-        // 同一个 key 再次出现 → 服务器已经没有别的节点可分配 (对齐 Android leakSkipHathKey)
-        guard !used.contains(key), used.count < 3 else { return nil }
-        used.insert(key)
-        usedSkipHathKeys[index] = used
+    // MARK: - Page changes and retry
 
-        let source = synchronizePreviewTokens()
-        guard let pToken = pTokens[index]?.value else { return nil }
-        let site = GalleryActionService.siteBaseURL
-        var pageUrl = "\(site)s/\(pToken)/\(gid)-\(index + 1)"
-        pageUrl += pageUrl.contains("?") ? "&nl=\(key)" : "?nl=\(key)"
-
-        guard let result = try? await EhAPI.shared.getGalleryPage(url: pageUrl),
-              ownsDownload(index, owner), source == currentPreviewContext,
-              !result.imageUrl.isEmpty,
-              let newURL = URL(string: result.imageUrl) else { return nil }
-
-        skipHathKeys[index] = result.skipHathKey
-        if let showKey = result.showKey { showKeys[index] = showKey }
-        GalleryCache.shared.putImageURL(result.imageUrl, gid: gid, page: index)
-        imageURLs[index] = result.imageUrl
-        debugLog("[Reader] Page \(index): switched H@H node → \(newURL.host ?? "?")")
-        return newURL
+    /// The reader's page selection changed: bind the new window, trim retained pixels and
+    /// decode ahead.
+    func onPageChange(_ page: Int) {
+        guard page == currentPage, canStartImageWork, totalPages > 0 else { return }
+        let spreadIdx = spreadIndex(for: page)
+        if spreadIdx != currentSpreadIndex { currentSpreadIndex = spreadIdx }
+        bindPages()
+        evictDistantPages(from: page)
+        decodeAhead(around: page)
     }
 
-    /// 是否值得改走 EhAPI 的域名前置回退 (对应 EhAPI.shouldTryDirectFallback)
-    private static func shouldFallbackToEhAPI(_ error: Error) -> Bool {
-        guard let urlError = error as? URLError else { return false }
-        switch urlError.code {
-        case .secureConnectionFailed, .cannotConnectToHost, .cannotFindHost,
-             .dnsLookupFailed, .timedOut, .networkConnectionLost,
-             .serverCertificateUntrusted, .serverCertificateHasBadDate,
-             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Per-call inputs for exercising the real resolver without online access.
-    struct PageResolver {
-        fileprivate let id = UUID()
-        let html: @MainActor @Sendable (String) async throws -> String
-        let page: (String) async throws -> GalleryPageResult
-        let sleep: (UInt64) async throws -> Void
-
-        init(html: @escaping @MainActor @Sendable (String) async throws -> String,
-             page: @escaping (String) async throws -> GalleryPageResult,
-             sleep: @escaping (UInt64) async throws -> Void) {
-            self.html = html
-            self.page = page
-            self.sleep = sleep
-        }
-    }
-
-    nonisolated private struct PreviewRequest: Hashable, Sendable {
-        let url: URL
-        let source: CloudFavoriteContext
-        let fixture: UUID?
-        let revisions: [Int: Int]
-    }
-
-    private struct PageResolutionContext {
-        let gid: Int64
-        let session: UInt64
-        let retry: Int
-    }
-
-    private func resolutionContext(_ index: Int) -> PageResolutionContext {
-        PageResolutionContext(gid: gid, session: readerImageSession, retry: retryGeneration[index, default: 0])
-    }
-
-    private func ownsResolution(_ index: Int, _ context: PageResolutionContext) -> Bool {
-        ownsImageRead(index, gallery: context.gid, session: context.session, retry: context.retry)
-    }
-
-    /// 带重试的页面 URL 获取 (最多 5 次)
-    func loadPageWithRetry(_ index: Int, resolver: PageResolver? = nil) async {
-        guard canStartImageWork, pageRetryOwners[index] == nil else { return }
-        let context = resolutionContext(index)
-        let owner = UUID()
-        pageRetryOwners[index] = owner
-        defer {
-            if pageRetryOwners[index] == owner {
-                pageRetryOwners[index] = nil
-                retryingPages.removeValue(forKey: index)
-            }
-        }
-
-        for attempt in 0..<5 {
-            guard ownsResolution(index, context), pageRetryOwners[index] == owner else { return }
-            retryingPages[index] = attempt
-            await loadPage(index, resolver: resolver)
-            guard ownsResolution(index, context), pageRetryOwners[index] == owner else { return }
-            if imageURLs[index] != nil || errorPages.contains(index) { return }
-
-            let delay: UInt64 = (1 << attempt) * 1_000_000_000
-            do {
-                if let resolver { try await resolver.sleep(delay) }
-                else { try await Task.sleep(nanoseconds: delay) }
-            } catch { return }
-        }
-        guard ownsResolution(index, context), pageRetryOwners[index] == owner else { return }
-        errorPages.insert(index)
-        errorMessages[index] = "加载超时，请点击重试"
-    }
-
-    private func localPageURL(at index: Int) -> URL? {
-        downloadDir.flatMap { SpiderInfoFile.getLocalImageURL(in: $0, pageIndex: index) }
-    }
-
-    /// Returns true when managed storage owns this page, including a
-    /// missing file in an explicitly imported gallery.
-    @discardableResult
-    private func settleLocalPageSource(_ index: Int) -> Bool {
-        if imageURLs[index].flatMap(URL.init(string:))?.isFileURL == true { return true }
-        if let localURL = localPageURL(at: index) {
-            // Version decoded local data separately from any earlier web image.
-            let attributes = try? localURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            if let modified = attributes?.contentModificationDate, let size = attributes?.fileSize {
-                localPageRevisions[index] = "\(modified.timeIntervalSinceReferenceDate):\(size)"
-            } else {
-                localPageRevisions[index] = UUID().uuidString
-            }
-            cachedImages.removeValue(forKey: index)
-            imageURLs[index] = localURL.absoluteString
-            clearPageFailure(index)
-            return true
-        }
-        if OfflineGallery.isImported(gid: gid, token: token) {
-            cachedImages.removeValue(forKey: index)
-            imageURLs.removeValue(forKey: index)
-            errorPages.insert(index)
-            errorMessages[index] = "未找到本地图片。检查下载库中的画廊文件。"
-            return true
-        }
-        return false
-    }
-
-    func loadPage(_ index: Int, resolver suppliedResolver: PageResolver? = nil) async {
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        let fixtureResolver = EhOfflineUIFixture.previewRouteProbe && gid == EhOfflineUIFixture.synthetic.gid
-            ? EhOfflineUIFixture.previewRouteResolver : nil
-        let resolver = suppliedResolver ?? fixtureResolver ?? (EhOfflineUIFixture.diskReaderMode == nil ? nil : PageResolver(
-            html: { _ in try EhOfflineUIFixture.diskReaderTrace.rejectMetadata() },
-            page: { _ in try EhOfflineUIFixture.diskReaderTrace.rejectMetadata() },
-            sleep: { _ in throw CancellationError() }
-        ))
-        #else
-        let resolver = suppliedResolver
-        #endif
-        guard canStartImageWork, index >= 0, index < totalPages else { return }
-        guard imageURLs[index] == nil, loadingPages[index] == nil else { return }
-
-        guard !settleLocalPageSource(index) else { return }
-        let context = resolutionContext(index)
-        if let cached = GalleryCache.shared.getImageURL(gid: context.gid, page: index) {
-            imageURLs[index] = cached
-            errorPages.remove(index)
-            return
-        }
-
-        let owner = UUID()
-        loadingPages[index] = owner
-        defer {
-            if loadingPages[index] == owner { loadingPages[index] = nil }
-        }
-
-        do {
-            let source = synchronizePreviewTokens()
-            let site = GalleryActionService.siteBaseURL
-            if pTokens[index] == nil {
-                let lackedLayout = previewLayout == nil
-                if lackedLayout {
-                    try await resolvePreviewBatch(0, for: index, site: site,
-                                                  context: context, source: source, owner: owner, resolver: resolver)
-                }
-                if pTokens[index] == nil, let batch = previewLayout?.batch(containing: index),
-                   !lackedLayout || batch != 0 {
-                    try await resolvePreviewBatch(batch, for: index, site: site,
-                                                  context: context, source: source, owner: owner, resolver: resolver)
-                }
-            }
-            func requireToken() throws -> PreviewToken {
-                guard let candidate = pTokens[index] else {
-                    throw NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "pToken not found"])
-                }
-                return candidate
-            }
-            func fetchPage(_ candidate: PreviewToken) async throws -> (String, GalleryPageResult) {
-                let address = "\(site)s/\(candidate.value)/\(context.gid)-\(index + 1)"
-                // EhAPI still handles cookies, rate limit, retries and image selection.
-                if let resolver { return (address, try await resolver.page(address)) }
-                return (address, try await EhAPI.shared.getGalleryPage(url: address))
-            }
-
-            var candidate = try requireToken()
-            var reused: (String, GalleryPageResult)? = nil
-            if let batch = candidate.gridBatch {
-                do {
-                    let reply = try await fetchPage(candidate)
-                    if !reply.1.imageUrl.isEmpty { reused = reply }
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch let error as URLError where error.code == .cancelled {
-                    throw error
-                } catch {
-                    // An older grid may have a stale page link; confirm once from its batch.
-                }
-                guard ownsResolution(index, context), loadingPages[index] == owner,
-                      source == currentPreviewContext else { throw CancellationError() }
-                if reused != nil {
-                    if pTokens[index]?.value == candidate.value { pTokens[index]?.gridBatch = nil }
-                } else if let newer = pTokens[index], newer.gridBatch == nil {
-                    candidate = newer
-                } else {
-                    pTokens.removeValue(forKey: index)
-                    try await resolvePreviewBatch(batch, for: index, site: site,
-                                                  context: context, source: source, owner: owner, resolver: resolver)
-                    candidate = try requireToken()
-                }
-            }
-            let (pageURL, result): (String, GalleryPageResult)
-            if let reused { (pageURL, result) = reused }
-            else { (pageURL, result) = try await fetchPage(candidate) }
-            guard ownsResolution(index, context), loadingPages[index] == owner,
-                  source == currentPreviewContext else { return }
-            let imageURL = result.imageUrl
-            guard !imageURL.isEmpty else {
-                debugLog("[Reader] Failed to extract image URL from page HTML for page \(index)")
-                let html: String?
-                if let resolver { html = try? await resolver.html(pageURL) }
-                else { html = try? await EhAPI.shared.fetchHTML(url: pageURL) }
-                guard ownsResolution(index, context), loadingPages[index] == owner,
-                      source == currentPreviewContext else { return }
-                if resolver == nil, let html {
-                    LogManager.shared.saveParseErrorBody(html, context: "gallery-page-\(context.gid)-\(index + 1)")
-                }
-                errorPages.insert(index)
-                return
-            }
-            GalleryCache.shared.putImageURL(imageURL, gid: context.gid, page: index)
-            imageURLs[index] = imageURL
-            errorPages.remove(index)
-            if let key = result.showKey { showKeys[index] = key }
-            skipHathKeys[index] = result.skipHathKey
-        } catch is CancellationError {
-            return
-        } catch let urlError as URLError where urlError.code == .cancelled {
-            return
-        } catch {
-            if ownsResolution(index, context), loadingPages[index] == owner {
-                debugLog("[Reader] Page \(index) load error: \(error.localizedDescription)")
-            }
-        }
-    }
-
-    func retryLoadPage(_ index: Int) async {
-        guard canStartImageWork else { return }
-        cancelDownload(index)
+    /// The user's retry of a page (its error text or 刷新): Android `forceRequest`.
+    func retryLoadPage(_ index: Int) {
+        guard canStartImageWork, (0..<totalPages).contains(index) else { return }
         if let key = decodedCacheKey(for: index) { Self.imageCache.removeObject(forKey: key) }
-        imageURLs[index] = nil
-        localPageRevisions.removeValue(forKey: index)
+        decodeTasks.removeValue(forKey: index)?.task.cancel()
         cachedImages.removeValue(forKey: index)
-        errorPages.remove(index)
-        errorMessages.removeValue(forKey: index)
-        retryingPages.removeValue(forKey: index)
-        pageRetryOwners[index] = nil
-        downloadProgress.removeValue(forKey: index)
+        localPageFiles.removeValue(forKey: index)
+        localPageRevisions.removeValue(forKey: index)
+        clearPageFailure(index)
+        if downloadProgress[index] != nil { downloadProgress.removeValue(forKey: index) }
         retryGeneration[index, default: 0] += 1
-        pTokens.removeValue(forKey: index)
-        usedSkipHathKeys.removeValue(forKey: index)
-        GalleryCache.shared.removeImageURL(gid: gid, page: index)
-        loadingPages[index] = nil
-        #if DEBUG
-        if let fixture = directResponseFixture { imageURLs[index] = fixture.retryURL.absoluteString }
-        #endif
-        await downloadImageData(index, metadata: .retry)
+        displayRevision &+= 1
+        wantedSince[index] = CFAbsoluteTimeGetCurrent()
+        if readsLocalFolder {
+            loadLocalPage(index)
+            return
+        }
+        guard let queen = lease?.queen else { return }
+        apply(queen.forceRequest(index), to: index)
     }
 
-    /// 预加载 — 前 1 页 + 后 preloadImage 页 (并行)
     // MARK: - 动态预加载
 
     /// 设备档位决定预加载窗口 —— Mac / iPad 内存和带宽都更宽裕，
-    /// iPhone 上激进预加载反而会挤掉当前页的解码时机
+    /// iPhone 上激进预加载反而会挤掉当前页的解码时机。The queen's preload window is capped
+    /// at this too (`SpiderQueenRegistry.setPreloadLimit`, set at app start).
     static var platformPreloadBudget: Int {
         #if os(macOS)
         return 12
@@ -2157,150 +1609,21 @@ class ReaderViewModel {
     var retentionRadius: Int {
         // 比预加载窗口宽出一截。窗口贴太紧时，快速翻页会把刚划过的几页
         // 立刻淘汰，回头一看又是转圈。图片本体仍在 NSCache 里，
-        // 这里放宽的只是 Observable 层的常驻量。
+        // 这里放宽的只是常驻量。
         max(12, effectivePreloadCount * 2 + 4)
     }
 
-    /// 这一页卡死了吗 —— 没图、没报错、也没有任何人在为它干活。
-    ///
-    /// 这个状态是真实存在的，不是理论上的：`downloadImageData` 开头有
-    /// `guard !downloadingImages.contains(index) else { return }`，而下载任务
-    /// 被取消时（翻页会 `preloadTask?.cancel()`）走的是 CancellationError 分支，
-    /// 那里只清掉 downloadProgress，`defer` 再把 index 从 downloadingImages 摘掉。
-    /// 于是出现这样一串：
-    ///
-    ///   1. 预加载正在下第 N 页，进度已经到 100%
-    ///   2. 用户翻页 → preloadTask 取消
-    ///   3. onPageChange(N) 调 downloadImageData(N)，但此刻 N 还在
-    ///      downloadingImages 里 → 直接 return
-    ///   4. 被取消的那个任务收尾：清进度、从 downloadingImages 移除
-    ///
-    /// 最后没有任何任务在跑，进度是 nil，图也没有——视图落到
-    /// 「下载图片中…」那个无限转圈的分支，而且永远不会自己好。
-    func isStalled(_ index: Int) -> Bool {
-        !isImageReady(index)
-            && !errorPages.contains(index)
-            && !downloadingImages.contains(index)
-            && loadingPages[index] == nil
-            && downloadTasks[index] == nil
-    }
-
-    /// 盯着某一页，直到它出图或出错。
-    ///
-    /// 由占位视图的 `.task` 驱动：占位符在屏幕上就一直看着，视图消失时
-    /// SwiftUI 取消这个 Task，看护自然结束。用轮询而不是一次性重试，是因为
-    /// 卡死可以发生在任意时刻（取消随时可能来），一次性的 `.task` 只在
-    /// 出现时跑一次，之后再卡就没人管了。
-    func superviseLoading(of index: Int) async {
-        let session = readerImageSession
-        while canStartImageWork && readerImageSession == session {
-            if isImageReady(index) || errorPages.contains(index) { return }
-            if isStalled(index) {
-                await downloadImageData(index, metadata: .retry)
-            }
-            // 只在占位符还挂着时轮询，间隔取得比人眼察觉卡顿的阈值大一点
-            try? await Task.sleep(for: .milliseconds(500))
-        }
-    }
-
-    /// 这一页的图片已经在手上了吗（Observable 层或 NSCache 里）。
-    /// 预加载的取舍全看它——问「URL 有没有」是问错了问题。
+    /// 这一页的图片已经在手上了吗（常驻层或 NSCache 里）。
     func isImageReady(_ index: Int) -> Bool {
-        if cachedImages[index] != nil { return true }
-        return sharedDecodedPage(at: index) != nil
+        image(at: index) != nil
     }
 
-    /// 预加载 —— 方向感知 + 由近及远
-    ///
-    /// 相比原来的固定窗口有三点改进:
-    ///   1. 按翻页方向倾斜: 往后翻就多备后面的页，回头页只留 1~2 页兜底
-    ///   2. 按距离排序后分批发出，保证「下一页」永远排在「下五页」前面拿到带宽
-    ///   3. 每批之间检查取消，快速连翻时上一轮会被立刻中止
-    func preload(around page: Int) async {
-        guard canStartImageWork else { return }
-        let budget = effectivePreloadCount
-        let restrictLocalDecodes = restrictsSpeculativeLocalDecodes(at: page)
-        let visible = restrictLocalDecodes ? protectedVisiblePages(at: page) : []
-        let forward = lastPreloadAnchor.map { page >= $0 } ?? true
-        lastPreloadAnchor = page
-
-        guard let window = ReaderPreloadPolicy.window(page: page, totalPages: totalPages,
-                                                      forward: forward, count: budget) else { return }
-
-        // 判据是「图片数据到没到」，不是「URL 解析没解析」。
-        //
-        // 这里原本写的是 `imageURLs[$0] == nil`：一旦某页的 URL 解析过，
-        // 它就永远进不了候选，于是 downloadImageData 再也不会为它跑。
-        // 结果就是翻到那一页才开始现场下载——左右翻页模式下每翻一页都要等，
-        // 预加载看起来完全没生效。
-        let candidates = window
-            .filter { p in
-                p != page
-                    && !isImageReady(p)
-                    && loadingPages[p] == nil
-                    && downloadTasks[p] == nil
-                    && !downloadingImages.contains(p)
-            }
-            // 距离近的先来；同距离时优先阅读方向那一侧
-            .sorted {
-                let d0 = abs($0 - page), d1 = abs($1 - page)
-                if d0 != d1 { return d0 < d1 }
-                return forward ? ($0 > $1) : ($0 < $1)
-            }
-        guard !candidates.isEmpty else { return }
-
-        // 分批而不是一次性全丢进 TaskGroup:
-        // 全量并发时第 6 页可能比第 1 页先回来，用户等的恰恰是第 1 页
-        let batchSize = 3
-        for chunk in stride(from: 0, to: candidates.count, by: batchSize) {
-            if Task.isCancelled { return }
-            let batch = candidates[chunk..<min(chunk + batchSize, candidates.count)]
-            await withTaskGroup(of: Void.self) { group in
-                for p in batch {
-                    group.addTask { [weak self] in
-                        guard let self, !Task.isCancelled else { return }
-                        if restrictLocalDecodes, visible.allSatisfy({ abs($0 - p) > 1 }),
-                           await self.localPageURL(at: p) != nil {
-                            return
-                        }
-                        await self.downloadImageData(p, metadata: .once)
-                    }
-                }
-            }
-        }
+    #if DEBUG
+    /// Test inspection: the pages this reader has asked its page source for.
+    var requestedPagesForTests: Set<Int> { requestedPages }
+    var hasPageSourceForTests: Bool { lease != nil }
+    func waitForDecodesInTests() async {
+        while let task = decodeTasks.values.first?.task { await task.value }
     }
-
-    private func resolvePreviewBatch(
-        _ batch: Int, for index: Int, site: String,
-        context: PageResolutionContext, source: CloudFavoriteContext, owner: UUID, resolver: PageResolver?
-    ) async throws {
-        let galleryToken = token
-        let address = "\(site)g/\(context.gid)/\(galleryToken)/\(batch > 0 ? "?p=\(batch)" : "")"
-        guard ownsResolution(index, context), loadingPages[index] == owner,
-              site == GalleryActionService.siteBaseURL, source == currentPreviewContext else { throw CancellationError() }
-        guard let url = URL(string: address) else { throw URLError(.badURL) }
-        let request = PreviewRequest(url: url, source: source, fixture: resolver?.id,
-                                     revisions: retryGeneration)
-        let override = resolver?.html
-        let total = totalPages
-        let gallery = context.gid
-        let tokens = try await previewRequests.load(key: request) {
-            let html: String
-            if let override { html = try await override(request.url.absoluteString) }
-            else { html = try await EhAPI.shared.fetchHTML(url: request.url.absoluteString) }
-            return GalleryPageUrlParser.previewTokens(in: html, gallery: gallery, pageCount: total)
-        }
-        guard ownsResolution(index, context), loadingPages[index] == owner,
-              token == galleryToken, site == GalleryActionService.siteBaseURL,
-              source == currentPreviewContext else { throw CancellationError() }
-
-        if batch == 0, let layout = PreviewBatchLayout(firstBatch: tokens.keys) {
-            previewLayout = layout
-        }
-        for (page, value) in tokens where request.revisions[page, default: 0] == retryGeneration[page, default: 0] {
-            if pTokens[page] == nil || pTokens[page]?.gridBatch != nil {
-                pTokens[page] = PreviewToken(value: value)
-            }
-        }
-    }
+    #endif
 }

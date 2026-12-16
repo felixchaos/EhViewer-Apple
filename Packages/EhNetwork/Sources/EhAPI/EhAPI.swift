@@ -539,46 +539,6 @@ public actor EhAPI {
         return try RateGalleryParser.parse(data)
     }
 
-    /// 获取图片页面信息 (对应 Android getGalleryPageApi, JSON API: showpage)
-    public func getGalleryPageApi(
-        gid: Int64, index: Int, pToken: String,
-        showKey: String, previousPToken: String? = nil
-    ) async throws -> GalleryPageResult {
-        let site = AppSettings.shared.gallerySite
-        guard let url = URL(string: EhURL.apiUrl(for: site)) else {
-            throw EhError.invalidUrl
-        }
-
-        let jsonBody: [String: Any] = [
-            "method": "showpage",
-            "gid": gid,
-            "page": index + 1,   // 重要: 服务端 1-based
-            "imgkey": pToken,
-            "showkey": showKey,
-        ]
-
-        let jsonData = try JSONSerialization.data(withJSONObject: jsonBody)
-        // 对齐 Android: 无 previousPToken 时不发送 Referer (referer=null)
-        let referer: String?
-        if index > 0, let prev = previousPToken {
-            referer = EhURL.pageUrl(gid: gid, index: index - 1, pToken: prev, site: site)
-        } else {
-            referer = nil
-        }
-
-        let request = EhRequestBuilder.buildPostJSONRequest(
-            url: url,
-            json: jsonData,
-            referer: referer,
-            origin: EhURL.origin(for: site)
-        )
-
-        let (data, response, revision) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, revision: revision)
-
-        return try GalleryPageApiParser.parse(data)
-    }
-
     // MARK: - 收藏 API (对应 Android getFavorites / addFavorites / modifyFavorites)
 
     /// 获取收藏列表 (对应 Android getFavorites)
@@ -944,28 +904,7 @@ public actor EhAPI {
         }
     }
 
-    // MARK: - 画廊页面 HTML 解析 (对应 Android getGalleryPage)
-
-    /// 获取画廊图片页面 (对应 Android getGalleryPage - HTML版本)
-    public func getGalleryPage(url: String) async throws -> GalleryPageResult {
-        guard let requestUrl = URL(string: url) else {
-            throw EhError.invalidUrl
-        }
-
-        let site = AppSettings.shared.gallerySite
-        let request = EhRequestBuilder.buildGetRequest(
-            url: requestUrl,
-            referer: EhURL.referer(for: site)
-        )
-
-        let (data, response, revision) = try await sanitizedData(for: request)
-        try checkResponse(response, data: data, revision: revision)
-
-        let body = String(data: data, encoding: .utf8) ?? ""
-        return try GalleryPageParser.parse(body)
-    }
-
-    // MARK: - 通用 HTML / 图片获取 (供阅读器使用)
+    // MARK: - 通用 HTML 获取
 
     /// 通用 HTML 获取 — 走与其它接口完全相同的链路:
     /// Cookie 清洁 → 速率限制 → 自动重试 → 域名前置直连回退 → 离线缓存回退
@@ -985,21 +924,6 @@ public actor EhAPI {
         let (data, response, revision) = try await sanitizedData(for: request)
         try checkResponse(response, data: data, revision: revision, requestUrl: url)
         return String(data: data, encoding: .utf8) ?? ""
-    }
-
-    /// 图片数据获取 — 图片专用 session (不跟随重定向) + 域名前置回退
-    /// 用作阅读器流式下载失败 (TLS 握手失败 / DNS 解析失败等) 时的兜底
-    public func fetchImageData(url: String, referer: String? = nil, timeout: TimeInterval = 60) async throws -> Data {
-        guard let requestUrl = URL(string: url) else {
-            throw EhError.invalidUrl
-        }
-        var request = EhRequestBuilder.buildGetRequest(url: requestUrl, referer: referer)
-        request.timeoutInterval = timeout
-        let (data, response, _) = try await noRedirectData(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            throw EhError.httpError(http.statusCode, "")
-        }
-        return data
     }
 
     // MARK: - 以图搜图 (对应 Android imageSearch)

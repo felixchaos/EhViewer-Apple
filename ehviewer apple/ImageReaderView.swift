@@ -903,15 +903,15 @@ struct ImageReaderView: View {
     }
     #endif
 
+    /// The reader binds and loads its pages itself; a shown spread learns the shapes of
+    /// pages another reader window already decoded.
     private func artworkLoadTasks(for pages: [Int]) -> some View {
-        // Retrying a page must not restart its neighbor's loading task.
         ForEach(pages, id: \.self) { page in
             Color.clear
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                .task(id: "\(vm.imageURLs[page] ?? "")_\(vm.retryGeneration[page, default: 0])") {
+                .task(id: vm.retryGeneration[page, default: 0]) {
                     vm.learnCachedSpreadShapes(for: [page])
-                    await vm.superviseLoading(of: page)
                 }
         }
     }
@@ -1028,7 +1028,6 @@ struct ImageReaderView: View {
             }
         } else if active {
             let progress = loadingFraction(for: pages)
-            let retry = pages.compactMap { vm.retryingPages[$0] }.max()
             VStack(spacing: 4) {
                 if let progress {
                     ZStack {
@@ -1047,9 +1046,6 @@ struct ImageReaderView: View {
                         .progressViewStyle(.circular)
                         .tint(.white)
                         .frame(width: 48, height: 48)
-                    if let retry, retry > 0 {
-                        Text("重试 \(retry)/5").font(.caption2).foregroundStyle(.white.opacity(0.6))
-                    }
                 }
             }
             .padding(overImage ? 10 : 0)
@@ -1071,7 +1067,7 @@ struct ImageReaderView: View {
         let error = vm.errorMessages[index] ?? "加载失败"
         return Button {
             guard vm.errorPages.contains(index) else { return }
-            Task { await vm.retryLoadPage(index) }
+            vm.retryLoadPage(index)
         } label: {
             VStack(spacing: 5) {
                 Text("第 \(index + 1) 页")
@@ -1326,9 +1322,6 @@ struct ImageReaderView: View {
             pageLoadingIndicator(for: [index], active: index == (vm.verticalScrollPage ?? vm.currentPage))
                 .frame(maxWidth: .infinity)
                 .frame(height: estimatedHeight)
-                .task(id: "\(vm.imageURLs[index] ?? "")_\(vm.retryGeneration[index, default: 0])") {
-                    await vm.superviseLoading(of: index)
-                }
         }
     }
 
@@ -1338,7 +1331,7 @@ struct ImageReaderView: View {
     @ViewBuilder
     private func pageMenu(index: Int) -> some View {
         Button {
-            Task { await vm.retryLoadPage(index) }
+            vm.retryLoadPage(index)
         } label: {
             Label("刷新本页", systemImage: "arrow.clockwise")
         }
@@ -1381,9 +1374,6 @@ struct ImageReaderView: View {
                 pageLoadingIndicator(for: [index], active: index == vm.currentPage)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { unavailableArtworkTapTarget }
-                    .task(id: "\(vm.imageURLs[index] ?? "")_\(vm.retryGeneration[index, default: 0])") {
-                        await vm.superviseLoading(of: index)
-                    }
             }
         }
     }

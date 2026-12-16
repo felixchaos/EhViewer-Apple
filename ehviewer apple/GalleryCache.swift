@@ -21,17 +21,11 @@ final class GalleryCache: @unchecked Sendable {
 
     private let listCache = NSCache<NSString, GalleryListResultWrapper>()
 
-    // MARK: - Image URL Cache (缓存已解析的图片 URL, 避免重复请求页面 HTML)
-
-    private let imageURLCache = NSCache<NSString, NSString>()
-
     private init() {
         // 对标 Android: LruCache for detail
         detailCache.countLimit = 50
         // 列表缓存: 最多保留 40 个不同查询的结果
         listCache.countLimit = 40
-        // 图片 URL 缓存: 最多 1000 条
-        imageURLCache.countLimit = 1000
     }
 
     // MARK: - Detail
@@ -69,30 +63,11 @@ final class GalleryCache: @unchecked Sendable {
         listCache.removeObject(forKey: key as NSString)
     }
 
-    // MARK: - Image URL
-
-    /// key = "gid:pageIndex"
-    func getImageURL(gid: Int64, page: Int) -> String? {
-        let key = "\(gid):\(page)" as NSString
-        return imageURLCache.object(forKey: key) as? String
-    }
-
-    func putImageURL(_ url: String, gid: Int64, page: Int) {
-        let key = "\(gid):\(page)" as NSString
-        imageURLCache.setObject(url as NSString, forKey: key)
-    }
-
-    func removeImageURL(gid: Int64, page: Int) {
-        let key = "\(gid):\(page)" as NSString
-        imageURLCache.removeObject(forKey: key)
-    }
-
     // MARK: - Clear
 
     func clearAll() {
         detailCache.removeAllObjects()
         listCache.removeAllObjects()
-        imageURLCache.removeAllObjects()
     }
 
     func clearAccountSnapshots() {

@@ -214,40 +214,20 @@ enum EhOfflineUIFixture {
               ["seed", "reuse"].contains(mode) else { return nil }
         return mode
     }()
-    static let previewRouteResolver: ReaderViewModel.PageResolver? = {
-        guard previewRouteProbe else { return nil }
-        return ReaderViewModel.PageResolver(html: { address in
-            guard let url = URLComponents(string: address),
-                  url.path.split(separator: "/").map(String.init) == ["g", String(synthetic.gid), synthetic.token]
-            else { throw URLError(.resourceUnavailable) }
-            let batch = url.queryItems?.first(where: { $0.name == "p" })?.value.flatMap(Int.init) ?? 0
-            guard (0..<5).contains(batch) else { throw URLError(.resourceUnavailable) }
-            // The full grid served this batch already. The reader cannot
-            // reopen it through a redundant metadata request in this probe.
-            if gridReaderHandoffProbe && batch == 4 { throw URLError(.resourceUnavailable) }
-            return (batch * 8..<min(batch * 8 + 8, synthetic.pages)).map {
-                "/s/a1b2c3d4e5/\(synthetic.gid)-\($0 + 1)"
-            }.joined(separator: " ")
-        }, page: { address in
-            guard let url = URL(string: address),
-                  let last = url.path.split(separator: "/").last,
-                  let page = Int(last.split(separator: "-").last ?? ""),
-                  (1...synthetic.pages).contains(page),
-                  url.path == "/s/a1b2c3d4e5/\(synthetic.gid)-\(page)"
-            else { throw URLError(.resourceUnavailable) }
-            return .init(imageUrl: "https://reader-directory-fixture.invalid/\(page - 1)")
-        }, sleep: { _ in throw CancellationError() })
-    }()
     static let readerLoadingMode: String? = {
         guard enabled, let mode = ProcessInfo.processInfo.environment["EH_FIXTURE_READER_LOADING"],
               ["spread", "spread-reverse", "spread-error", "spread-error-both", "spread-wide-page", "mixed-page-layout", "vertical", "horizontal"].contains(mode) else { return nil }
         return mode
     }()
     static let mixedPageLayout = readerLoadingMode == "mixed-page-layout"
+    /// The paged loading modes read the synthetic gallery online, through the page engine's
+    /// fixture transport (`EhOfflineSpiderSite`), so their slow and failing pages are scripted
+    /// where the network would be. The layout modes stay local downloads.
+    static let readsLoadingGalleryOnline = readerLoadingMode.map { !["spread-wide-page", "mixed-page-layout"].contains($0) } ?? false
     static let downloadProgressReset = enabled && ProcessInfo.processInfo.environment["EH_FIXTURE_DOWNLOAD_PROGRESS_RESET"] == "1"
     static let synthetic = GalleryInfo(
         gid: readerShotsFixture ? 900010000180 : mixedPageLayout ? 900010000153 : fixedScaleFixture ? 900010000152 : artworkPlacementFixture ? 900010000151 : gridReaderHandoffProbe ? 900010007399 : previewRouteProbe ? 900010007391 : diskReaderMode != nil ? 900010000147 : downloadProgressReset ? 900010000146 : autoPageFixture ? 900010000041 : largeReaderPages ? 900010000040 : deepReaderDirectory ? 900010000039 : readerLoadingMode == "spread-wide-page" ? 900010000037 : horizontalTallPanFixture ? 900010000038 : (verticalGestureFixture ? 900010000036 : (readerGestureFixture ? 900010000035 : (tallVolumeFixture ? 900010000034
-            : (readerLoadingMode != nil ? 900010000033 : (encodedExportFixture ? 900010000031 : 900010000001))))),
+            : (readerLoadingMode != nil ? 900010000043 : (encodedExportFixture ? 900010000031 : 900010000001))))),
         token: "fixture", title: downloadProgressReset ? "Progress reset fixture" : "Synthetic Gallery",
         thumb: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_COVER"] == "1" ? coverPreviewFixtureURL.absoluteString : nil,
         uploader: ProcessInfo.processInfo.environment["EH_FIXTURE_DETAIL_LINKS"] == "1" ? "Fixture Artist" : nil,
@@ -571,10 +551,10 @@ enum EhOfflineUIFixture {
             defaults.set(Date().timeIntervalSince1970, forKey: "eh_last_reading_time")
             defaults.set(0, forKey: "reading_progress_\(previousGallery.gid)")
         }
-        // Feed numbered images without creating a download or detail record.
-        let directory = FileManager.default.temporaryDirectory
+        // Numbered images the fixture site serves for these galleries, with no download or detail record.
+        SpiderDen.initialize()
         for index in 0..<3 {
-            let path = directory.appendingPathComponent("cold-reader-page-\(index).png")
+            let path = coldReaderPage(index)
             let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 180)).image { context in
                 UIColor.systemBlue.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 120, height: 180))
@@ -582,12 +562,31 @@ enum EhOfflineUIFixture {
                     .font: UIFont.systemFont(ofSize: 42), .foregroundColor: UIColor.white
                 ])
             }
-            if let bytes = image.pngData(), (try? bytes.write(to: path, options: .atomic)) != nil {
-                for gallery in [coldGallery, previousGallery, missingCountGallery] {
-                    GalleryCache.shared.putImageURL(path.absoluteString, gid: gallery.gid, page: index)
-                }
-            }
+            if let bytes = image.pngData() { try? bytes.write(to: path, options: .atomic) }
         }
+    }
+
+    nonisolated static func coldReaderPage(_ index: Int) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("cold-reader-page-\(index).png")
+    }
+
+    // MARK: - The page engine's network
+
+    private(set) static var spiderSite: EhOfflineSpiderSite?
+
+    /// Every queen of this session reads the fixture site instead of the network.
+    static func installSpiderSite() {
+        let site = EhOfflineSpiderSite(configuration: .init(
+            syntheticGID: synthetic.gid,
+            diskReader: diskReaderMode != nil,
+            loadingMode: readsLoadingGalleryOnline ? readerLoadingMode : nil,
+            previewRoute: previewRouteProbe,
+            gridHandoff: gridReaderHandoffProbe,
+            coldGalleries: coldReaderMode == nil ? [] : [coldGallery.gid, previousGallery.gid, missingCountGallery.gid],
+            busyGallery: missingCountGallery.gid,
+            coldPage: { coldReaderPage($0) }))
+        spiderSite = site
+        SpiderQueenRegistry.shared.setTransport { site.transport($0) }
     }
 
     // Keep this UI test independent of other synthetic scenarios on a reused simulator.
@@ -1473,18 +1472,14 @@ enum EhOfflineUIFixture {
         if previewRouteProbe {
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
             UserDefaults.standard.set(28, forKey: "reading_progress_\(synthetic.gid)")
-            for index in 0..<synthetic.pages {
-                GalleryCache.shared.removeImageURL(gid: synthetic.gid, page: index)
-            }
+            // Pages come from the fixture site through the reader cache.
+            SpiderDen.initialize()
             return true
         }
         if let mode = diskReaderMode {
             UserDefaults.standard.set(true, forKey: "reader_tutorial_shown")
-            // Do not populate page tokens or URL cache: the reader only
-            // receives previously written encoded images, even after relaunch.
-            for page in 0..<synthetic.pages {
-                GalleryCache.shared.removeImageURL(gid: synthetic.gid, page: page)
-            }
+            // Do not populate page tokens: the reader only receives previously
+            // written encoded images, even after relaunch (the site rejects everything).
             if mode == "reuse" {
                 SpiderDen.initialize()
                 return true // No reseeding on cold reopen.
@@ -1568,6 +1563,25 @@ enum EhOfflineUIFixture {
             AppSettings.shared.recentDownloadLabel = nil
             try? await ReadingHistoryStore.noteReaderOpened(
                 gid: synthetic.gid, token: synthetic.token, pages: synthetic.pages, browseHint: synthetic)
+        }
+        if readsLoadingGalleryOnline {
+            // Not a download: the pages arrive from the fixture site, slowly, every launch.
+            SpiderDen.initialize()
+            SpiderDen.clearCache(forGid: synthetic.gid, pages: synthetic.pages)
+            var images: [Int: Data] = [:]
+            for page in 0..<synthetic.pages {
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 180)).image { ctx in
+                    [UIColor.systemRed, .systemBlue, .systemGreen][page % 3].setFill()
+                    ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 180))
+                    String(page + 1).draw(at: CGPoint(x: 30, y: 50), withAttributes: [
+                        .font: UIFont.systemFont(ofSize: 48), .foregroundColor: UIColor.white
+                    ])
+                }
+                guard let bytes = image.pngData() else { return false }
+                images[page] = bytes
+            }
+            await spiderSite?.setLoadingImages(images)
+            return true
         }
         // A real download record and images enter through the usual persistence API.
         // Open the fixture UI only once all pages are available, so it cannot fall back to the network.
@@ -2256,43 +2270,6 @@ enum EhOfflineUIFixture {
             return GalleryListResult(galleries: [gallery])
         }
     }
-}
-
-/// Scoped to the opt-in simulator session. No request in it leaves the app.
-final class EhOfflineReaderMetadataProtocol: URLProtocol, @unchecked Sendable {
-    private final class AttemptCounter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var count = 0
-
-        func advance() -> Int {
-            lock.withLock {
-                count += 1
-                return count
-            }
-        }
-    }
-
-    private static let attempts = AttemptCounter()
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        guard let url = request.url, url.pathComponents.filter({ $0 != "/" }) == ["g", "900010000032", "fixture"] else {
-            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
-            return
-        }
-        let first = Self.attempts.advance() == 1
-        guard let response = HTTPURLResponse(url: url, statusCode: first ? 503 : 200,
-                                             httpVersion: nil, headerFields: nil) else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        // Even an HTTP error page may contain a page-count-like string.
-        client?.urlProtocol(self, didLoad: Data((first ? "Service busy, 99 pages" : "3 pages").utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-    override func stopLoading() {}
 }
 
 /// Only the synthetic reader launch needs asynchronous local data setup.

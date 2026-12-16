@@ -38,9 +38,14 @@ struct EhViewerApp: App {
 
     init() {
         EhDiagnostics.start()
+        // The page engine's start-up and per-page lines go to the device log.
+        SpiderQueenRegistry.shared.setLogHandler { EhDiagnostics.log($0) }
+        // Queens preload no further than this device's reader keeps decoded pages for.
+        SpiderQueenRegistry.shared.setPreloadLimit(ReaderViewModel.platformPreloadBudget)
         #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
         if EhOfflineUIFixture.enabled {
             EhOfflineUIFixture.seed()
+            EhOfflineUIFixture.installSpiderSite()
             Task { @MainActor in EhEventPane.shared.startAtLaunch() }
             return
         }

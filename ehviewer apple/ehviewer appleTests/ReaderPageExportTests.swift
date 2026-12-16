@@ -47,41 +47,6 @@ struct ReaderPageExportTests {
         #expect(denied == nil)
     }
 
-    @Test func modelLookupsStayOnTheRequestedPageAndNeverFetchARemoteURL() async throws {
-        let model = ReaderViewModel()
-        model.gid = 43
-        model.totalPages = 3
-        // This URL is deliberately not contacted even when the encoded cache is absent.
-        model.imageURLs[2] = "https://example.invalid/fixture.jpg"
-        let data = Self.gif
-        model.cachedImages[2] = try #require(PlatformImage(data: data))
-        let result = await model.pageExport(2) { gallery, index in
-            #expect(gallery == 43)
-            #expect(index == 2)
-            return data
-        }
-        #expect(result?.bytes == data)
-        let unavailable = await model.pageExport(2, cacheLookup: { _, _ in nil })
-        #expect(unavailable == nil)
-        let outOfRange = await model.pageExport(3, cacheLookup: { _, _ in
-            Issue.record("Out-of-range export attempted a cache lookup.")
-            return data
-        })
-        #expect(outOfRange == nil)
-    }
-
-    @Test func discardsCacheReadIfReaderChangedGalleryDuringLookup() async {
-        let model = ReaderViewModel()
-        model.gid = 43
-        model.totalPages = 3
-        let data = Self.gif
-        let result = await model.pageExport(2) { _, _ in
-            await MainActor.run { model.gid = 44 }
-            return data
-        }
-        #expect(result == nil)
-    }
-
     @Test func oneRequestOwnsFileUntilMatchingNativeCompletion() async throws {
         let session = ReaderPageExportSession()
         let source = try #require(ReaderPageExport(bytes: Self.gif, gid: 43, page: 2))

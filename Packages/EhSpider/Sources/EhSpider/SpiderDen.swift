@@ -71,35 +71,9 @@ public final class SpiderDen: @unchecked Sendable {
 
     // MARK: - 阅读缓存的公开读写
     //
-    // 阅读器自己下图（它要进度、要 H@H 换节点重试），但此前下完只放进内存
-    // NSCache，退出阅读器就没了——同一本看第二遍要把所有图重新下一次。
-    // 而「阅读时同步下载」开着的时候，图又被写进 Documents/download，
-    // 那是永久下载区、不受任何容量上限约束，也会出现在下载列表里。
-    //
-    // 两件事都不是「缓存」。这里给阅读器一个真正的缓存出口：写进 Caches/
-    // 下这块受 readCacheSize（设置里可调，40–640MB）约束的空间，
-    // 超了自动淘汰，系统也能在空间紧张时整体回收。
-    //
-    // key 与 SpiderDen 内部一致，因此和已下载画廊的缓存、
-    // clearCache(forGid:pages:) 都能对上。
-
-    /// 读一页的缓存数据。命中就不必再走网络。
-    public static func cachedImageData(gid: Int64, page: Int) -> Data? {
-        readCache?.getData(forKey: "image_\(gid)_\(page)")
-    }
-
-    /// Wait for the existing cache queue without blocking the reader's actor.
-    public static func cachedReaderImageData(gid: Int64, page: Int) async -> Data? {
-        guard let cache = readCache, !Task.isCancelled else { return nil }
-        return await cache.getDataAsync(forKey: "image_\(gid)_\(page)")
-    }
-
-    /// 把一页写进阅读缓存。超出上限时由 SimpleDiskCache 自行淘汰。
-    @discardableResult
-    public static func cacheImageData(_ data: Data, gid: Int64, page: Int) -> Bool {
-        guard !data.isEmpty, let cache = readCache else { return false }
-        return cache.set(data, forKey: "image_\(gid)_\(page)")
-    }
+    // The queen reads and writes reader pages itself (`SpiderDen.read` / `write`, key
+    // `image_<gid>_<page>`); these give the app the cache's size controls and let it put
+    // encoded pages there.
 
     /// Reader completion preserves the original bytes without blocking the UI actor.
     @discardableResult
