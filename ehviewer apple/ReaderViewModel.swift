@@ -827,8 +827,11 @@ class ReaderViewModel {
                 else { kept.removeValue(forKey: p) }
             }
         }
-        // Publish one observation for the whole eviction, and none if unchanged.
-        if kept.count != cachedImages.count { cachedImages = kept }
+        guard kept.count != cachedImages.count else { return }
+        // A bound page that lost its pixels must leave its view too, or the view keeps them alive.
+        let droppedBoundPage = requestedPages.contains { cachedImages[$0] != nil && kept[$0] == nil }
+        cachedImages = kept
+        if droppedBoundPage { displayRevision &+= 1 }
     }
 
     private func protectedVisiblePages(at page: Int) -> Set<Int> {
@@ -1369,7 +1372,8 @@ class ReaderViewModel {
         if downloadProgress[page] != nil { downloadProgress.removeValue(forKey: page) }
         // The time from the reader wanting the page to it being on screen.
         if let wanted = wantedSince.removeValue(forKey: page) {
-            EhDiagnostics.log(String(format: "reader page %d shown: %.0fms after wanted, decode=%.0fms", page,
+            // Page numbers count from 1, as in the engine's line for the same page.
+            EhDiagnostics.log(String(format: "reader page %d shown: %.0fms after wanted, decode=%.0fms", page + 1,
                                      (CFAbsoluteTimeGetCurrent() - wanted) * 1000, decode * 1000))
         }
         evictDistantPages(from: currentPage)
