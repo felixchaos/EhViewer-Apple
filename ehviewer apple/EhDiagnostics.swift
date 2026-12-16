@@ -24,9 +24,6 @@ nonisolated enum EhDiagnostics {
     private static var file: URL { directory.appendingPathComponent("eh-diagnostics.log") }
     private static var previousFile: URL { directory.appendingPathComponent("eh-diagnostics.previous.log") }
 
-    /// The name of the probe in the reader's background: the one that watches for the loop.
-    nonisolated static let readerProbeName = "readerProbe"
-
     /// Appends one line, stamped with the seconds since launch.
     static func log(_ message: @autoclosure () -> String) {
         let line = String(format: "%9.3f ", CFAbsoluteTimeGetCurrent() - launch) + message() + "\n"
@@ -92,10 +89,10 @@ nonisolated enum EhDiagnostics {
 
     /// Counts an event (a view body, a layout pass); totals are written every five seconds, and
     /// with every hang report.
-    static func count(_ name: String, totalled: Bool = true) {
+    static func count(_ name: String) {
         countLock.lock()
         counts[name, default: 0] += 1
-        if totalled { total += 1 }
+        total += 1
         countLock.unlock()
     }
 
@@ -192,349 +189,9 @@ nonisolated enum EhDiagnostics {
         #endif
     }
 
-    // MARK: - Who asks for layout, and what UIKit is told while the loop runs
-
-    #if os(iOS)
-    /// The reader's hosting view and its layer, as addresses: compared on every hooked call in
-    /// the app, so nothing is retained. Everything in this section runs on the main thread.
-    nonisolated(unsafe) private static var watchedView: UInt = 0
-    nonisolated(unsafe) private static var watchedLayer: UInt = 0
-    nonisolated(unsafe) private static weak var watchedHost: UIView?
-    nonisolated(unsafe) private static var watchedRequests = 0
-    nonisolated(unsafe) private static var requestsInLayout = 0
-    nonisolated(unsafe) private static var insideViewRequest = false
-    nonisolated(unsafe) private static var hostLayoutDepth = 0
-    nonisolated(unsafe) private static var loopWindowStart = 0.0
-    nonisolated(unsafe) private static var loopWindowCount = 0
-    nonisolated(unsafe) private static var censusActive = false
-    nonisolated(unsafe) private static var censusSeen: [String: Int] = [:]
-    nonisolated(unsafe) private static var censusStacks = 0
-    nonisolated(unsafe) private static var mappedClasses: Set<ObjectIdentifier> = []
-    @MainActor private static var hooksInstalled = false
-    /// Set once a loop is suspected on the watched host; a new host starts without it.
-    @MainActor private static var loopReported = false
-
-    nonisolated(unsafe) private static weak var watcher: UIView?
-
-    /// `watcher` is the probe that reports: when the reader's views are made again, the new
-    /// probe arrives before the old one leaves, and the old one's leaving must change nothing.
-    @MainActor static func watchLayoutRequests(of view: UIView?, by probe: UIView) {
-        if view == nil, watcher !== probe { return }
-        watcher = view == nil ? nil : probe
-        if let view, view === watchedHost { return }
-        watchedHost = view
-        watchedView = view.map { UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) } ?? 0
-        watchedLayer = view.map { UInt(bitPattern: Unmanaged.passUnretained($0.layer).toOpaque()) } ?? 0
-        watchedRequests = 0
-        requestsInLayout = 0
-        loopWindowCount = 0
-        censusActive = false
-        loopReported = false
-        guard let view else {
-            log("layout requests watched on nothing")
-            return
-        }
-        log("layout requests watched on \(className(view))")
-        describeWatched(why: "opened")
-        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
-        // Lets a simulator run the hooks and every counting path, which only the loop switches on.
-        if ProcessInfo.processInfo.environment["EH_FIXTURE_CENSUS"] == "1" { loopSuspected() }
-        #endif
-    }
-
-    /// The reader's views are told of a trait change, or its hosting view is laid out, hundreds
-    /// of times inside half a second: a layout loop. From here on UIKit's calls are counted, so the
-    /// hang report that follows says what every pass does. The hooks go in on first need: an app
-    /// that never loops runs without them.
-    @MainActor static func loopSuspected() {
-        guard !loopReported else { return }
-        loopReported = true
-        log("layout loop suspected")
-        installHooks()
-        restartCensus()
-        describeWatched(why: "a layout loop began")
-    }
-
-    /// From now on every hooked UIKit call is counted under its receiver's class, and the
-    /// third call of each kind is logged with its call stack.
-    @MainActor static func restartCensus() {
-        censusSeen.removeAll(keepingCapacity: true)
-        censusStacks = 0
-        censusActive = true
-        log("census on")
-    }
-
-    private static func className(_ object: AnyObject) -> String {
-        String(String(cString: object_getClassName(object)).prefix(72))
-    }
-
-    private static func address(_ object: AnyObject) -> String {
-        String(format: "%lx", UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque()))
-    }
-
-    /// The views around the watched hosting view, its children and its controller: a child
-    /// whose address differs between two of these was made again in between.
-    @MainActor static func describeWatched(why: String) {
-        guard let host = watchedHost else { return }
-        var text = "host surroundings (\(why)):"
-        var node: UIView? = host
-        while let view = node {
-            let frame = view.frame
-            text += "\n        ^ \(className(view)) \(address(view)) \(Int(frame.minX)),\(Int(frame.minY)) "
-                + "\(Int(frame.width))x\(Int(frame.height)) subviews=\(view.subviews.count)"
-            node = view.superview
-        }
-        for (index, child) in host.subviews.prefix(24).enumerated() {
-            let frame = child.frame
-            text += "\n        child \(index) \(className(child)) \(address(child)) \(Int(frame.minX)),\(Int(frame.minY)) "
-                + "\(Int(frame.width))x\(Int(frame.height)) subviews=\(child.subviews.count)"
-        }
-        var responder: UIResponder? = host
-        while let current = responder, !(current is UIViewController) { responder = current.next }
-        if let controller = responder as? UIViewController {
-            text += "\n        controller \(className(controller)) \(address(controller)) "
-                + "style=\(controller.modalPresentationStyle.rawValue) "
-                + "override=\(controller.overrideUserInterfaceStyle.rawValue) "
-                + "presenting=\(controller.presentingViewController.map { className($0) } ?? "nil") "
-                + "parent=\(controller.parent.map { className($0) } ?? "nil")"
-            logMethodMap(of: controller, upTo: UIViewController.self)
-        }
-        log(text)
-        logMethodMap(of: host, upTo: UIView.self)
-    }
-
-    /// Where each Objective-C method of an object's classes starts, once per class: SwiftUI's
-    /// frames come without names on a device, and these are the doors UIKit calls it through.
-    @MainActor static func logMethodMap(of object: AnyObject, upTo stop: AnyClass) {
-        var type: AnyClass? = object_getClass(object)
-        while let current = type, current != stop {
-            type = class_getSuperclass(current)
-            guard mappedClasses.insert(ObjectIdentifier(current)).inserted else { continue }
-            var text = "method map \(String(cString: class_getName(current)).prefix(110)):"
-            var methodCount: UInt32 = 0
-            guard let list = class_copyMethodList(current, &methodCount) else { continue }
-            for index in 0..<Int(methodCount) {
-                let start = UInt(bitPattern: method_getImplementation(list[index]))
-                var info = Dl_info()
-                guard dladdr(UnsafeRawPointer(bitPattern: start), &info) != 0, let base = info.dli_fbase else { continue }
-                let image = info.dli_fname.map { String(cString: $0) }?.split(separator: "/").last.map(String.init) ?? "?"
-                text += String(format: "\n        %@ 0x%lx %@", image, start - UInt(bitPattern: base),
-                               NSStringFromSelector(method_getName(list[index])))
-            }
-            free(list)
-            log(text)
-        }
-    }
-
-    /// One pass of the reader's hosting view: three hundred inside half a second is the loop.
-    private static func hostLaidOut() {
-        count("host.layout", totalled: false)
-        let now = CFAbsoluteTimeGetCurrent()
-        if now - loopWindowStart > 0.5 {
-            loopWindowStart = now
-            loopWindowCount = 0
-        }
-        loopWindowCount += 1
-        guard loopWindowCount >= 300 else { return }
-        loopWindowCount = 0
-        loopWindowStart = now
-        MainActor.assumeIsolated { loopSuspected() }
-    }
-
-    /// The method a class implements itself: one it only inherits is left alone.
-    private static func ownMethod(_ type: AnyClass, _ name: String) -> (Method, Selector)? {
-        let selector = NSSelectorFromString(name)
-        guard let method = class_getInstanceMethod(type, selector) else {
-            log("hook: \(NSStringFromClass(type)) has no \(name)")
-            return nil
-        }
-        if let parent = class_getSuperclass(type), class_getInstanceMethod(parent, selector) == method {
-            log("hook: \(NSStringFromClass(type)) inherits \(name)")
-            return nil
-        }
-        return (method, selector)
-    }
-
-    @MainActor private static func installHooks() {
-        guard !hooksInstalled else { return }
-        hooksInstalled = true
-        hookHostLayout()
-        hookLayoutRequests(UIView.self, "UIView.setNeedsLayout", isView: true)
-        hookLayoutRequests(CALayer.self, "CALayer.setNeedsLayout", isView: false)
-        // Calls that ask UIKit for something, not the ones UIKit makes to be overridden: UIKit
-        // looks at who overrides those.
-        for name in ["invalidateIntrinsicContentSize", "setNeedsUpdateConstraints", "setNeedsDisplay",
-                     "removeFromSuperview", "layoutIfNeeded", "updateTraitsIfNeeded"] {
-            hookPlain(UIView.self, name)
-        }
-        for name in ["setNeedsStatusBarAppearanceUpdate", "setNeedsUpdateOfHomeIndicatorAutoHidden",
-                     "setNeedsUpdateOfScreenEdgesDeferringSystemGestures", "updateTraitsIfNeeded"] {
-            hookPlain(UIViewController.self, name)
-        }
-        for name in ["setNeedsDisplay", "removeFromSuperlayer"] { hookPlain(CALayer.self, name) }
-        for name in ["addSubview:", "bringSubviewToFront:", "sendSubviewToBack:", "setBackgroundColor:", "setTintColor:"] {
-            hookObject(UIView.self, name)
-        }
-        hookObject(CALayer.self, "addSublayer:")
-        hookObjectInteger(UIView.self, "insertSubview:atIndex:")
-        for name in ["insertSubview:aboveSubview:", "insertSubview:belowSubview:"] { hookTwoObjects(UIView.self, name) }
-        hookTwoObjects(UIViewController.self, "setOverrideTraitCollection:forChildViewController:")
-        hookInteger(UIView.self, "setOverrideUserInterfaceStyle:")
-        hookInteger(UIViewController.self, "setOverrideUserInterfaceStyle:")
-    }
-
-    /// Counts a hooked call under its receiver's class while the census is on.
-    private static func censusCall(_ object: AnyObject, _ label: String) {
-        guard Thread.isMainThread else { return }
-        let name = String(String(cString: object_getClassName(object)).prefix(40)) + " " + label
-        count(name, totalled: false)
-        let seen = (censusSeen[name] ?? 0) + 1
-        censusSeen[name] = seen
-        guard seen == 3, censusStacks < 30 else { return }
-        censusStacks += 1
-        #if arch(arm64)
-        let frames = Thread.callStackReturnAddresses.prefix(40).map { $0.uintValue }
-        lookupQueue.async {
-            logNow("census stack \(name):" + describe(frames))
-            let names = objcMethodNames(holding: frames)
-            if !names.isEmpty { logNow("census names:" + names) }
-        }
-        #endif
-    }
-
-    private static func hookPlain(_ type: AnyClass, _ name: String) {
-        guard let (method, selector) = ownMethod(type, name) else { return }
-        typealias Original = @convention(c) (AnyObject, Selector) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let label = name
-        let block: @convention(block) (AnyObject) -> Void = { object in
-            if censusActive { censusCall(object, label) }
-            original(object, selector)
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    private static func hookObject(_ type: AnyClass, _ name: String) {
-        guard let (method, selector) = ownMethod(type, name) else { return }
-        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let label = name
-        let block: @convention(block) (AnyObject, AnyObject?) -> Void = { object, argument in
-            if censusActive { censusCall(object, label) }
-            original(object, selector, argument)
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    private static func hookTwoObjects(_ type: AnyClass, _ name: String) {
-        guard let (method, selector) = ownMethod(type, name) else { return }
-        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let label = name
-        let block: @convention(block) (AnyObject, AnyObject?, AnyObject?) -> Void = { object, first, second in
-            if censusActive { censusCall(object, label) }
-            original(object, selector, first, second)
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    private static func hookObjectInteger(_ type: AnyClass, _ name: String) {
-        guard let (method, selector) = ownMethod(type, name) else { return }
-        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?, Int) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let label = name
-        let block: @convention(block) (AnyObject, AnyObject?, Int) -> Void = { object, argument, index in
-            if censusActive { censusCall(object, label) }
-            original(object, selector, argument, index)
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    private static func hookInteger(_ type: AnyClass, _ name: String) {
-        guard let (method, selector) = ownMethod(type, name) else { return }
-        typealias Original = @convention(c) (AnyObject, Selector, Int) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let label = name
-        let block: @convention(block) (AnyObject, Int) -> Void = { object, value in
-            if censusActive { censusCall(object, label) }
-            original(object, selector, value)
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    /// Wraps the layout of every view to know when the watched hosting view is inside its own.
-    private static func hookHostLayout() {
-        guard let (method, selector) = ownMethod(UIView.self, "layoutSublayersOfLayer:") else { return }
-        typealias Original = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let block: @convention(block) (AnyObject, AnyObject?) -> Void = { object, layer in
-            let address = UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque())
-            guard address != 0, address == watchedView else {
-                original(object, selector, layer)
-                return
-            }
-            hostLaidOut()
-            let depth = hostLayoutDepth
-            hostLayoutDepth = depth + 1
-            original(object, selector, layer)
-            hostLayoutDepth = depth
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    /// Wraps `setNeedsLayout`: the watched view's requests are counted, the first ones logged
-    /// with their call stacks (in a layout pass that never ends, this is who keeps asking).
-    private static func hookLayoutRequests(_ type: AnyClass, _ kind: String, isView: Bool) {
-        guard let (method, selector) = ownMethod(type, "setNeedsLayout") else { return }
-        typealias Original = @convention(c) (AnyObject, Selector) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
-        let block: @convention(block) (AnyObject) -> Void = { object in
-            let address = UInt(bitPattern: Unmanaged.passUnretained(object).toOpaque())
-            guard address != 0, address == watchedView || address == watchedLayer, Thread.isMainThread else {
-                if censusActive { censusCall(object, "setNeedsLayout") }
-                original(object, selector)
-                return
-            }
-            // The view's own request reaches its layer next: that one is the same request.
-            if !isView, insideViewRequest {
-                original(object, selector)
-                return
-            }
-            layoutRequested(kind)
-            if isView { insideViewRequest = true }
-            original(object, selector)
-            if isView { insideViewRequest = false }
-        }
-        method_setImplementation(method, imp_implementationWithBlock(block))
-    }
-
-    /// Counts a layout request of the watched view.
-    private static func layoutRequested(_ kind: String) {
-        watchedRequests += 1
-        let number = watchedRequests
-        let inLayout = hostLayoutDepth > 0
-        if inLayout { requestsInLayout += 1 }
-        let inLayoutNumber = requestsInLayout
-        count(inLayout ? "host.setNeedsLayout.inLayout" : "host.setNeedsLayout", totalled: false)
-        if number <= 3 || (inLayout && inLayoutNumber <= 6) || number % 5000 == 0 {
-            #if arch(arm64)
-            let frames = Thread.callStackReturnAddresses.prefix(frameCapacity).map { $0.uintValue }
-            let title = "layout request #\(number) (\(kind)\(inLayout ? ", during the host's own layout, #\(inLayoutNumber) of those" : "")):"
-            lookupQueue.async {
-                logNow(title + describe(frames))
-                let names = objcMethodNames(holding: frames)
-                if !names.isEmpty { logNow("layout request names:" + names) }
-            }
-            #endif
-        }
-    }
-    #endif
-
     // MARK: - Main-thread stalls
 
     private static let pingQueue = DispatchQueue(label: "eh.diagnostics.ping", qos: .userInteractive)
-    /// Names call stacks taken on the main thread, away from the queue that times it.
-    private static let lookupQueue = DispatchQueue(label: "eh.diagnostics.lookup", qos: .utility)
     nonisolated(unsafe) private static var pingTimer: DispatchSourceTimer?
     /// These four are read and written on `pingQueue` only.
     nonisolated(unsafe) private static var pingOutstanding = false
@@ -654,7 +311,7 @@ nonisolated enum EhDiagnostics {
     }
 
     #if arch(arm64)
-    /// Leaf frames in a hang report and in a logged call stack.
+    /// Leaf frames in a hang report.
     private static let frameCapacity = 44
     /// Used on `pingQueue` only; allocated once so that nothing allocates while the main thread
     /// is stopped (it may hold the allocator's lock).
@@ -663,11 +320,7 @@ nonisolated enum EhDiagnostics {
     /// One line per frame: image, offset in the image (for the build's dSYM) and the nearest
     /// exported symbol. The system's frameworks carry no local symbols on a device, so for them
     /// that symbol is only a neighbour ("~").
-    static func describe(_ frames: [UInt]) -> String {
-        describe(frames.enumerated().map { (index: $0.offset, address: $0.element) })
-    }
-
-    /// The same, for frames kept from a longer stack: each line carries the frame's depth.
+    /// Each line carries the frame's depth in the stack it was kept from.
     static func describe(_ frames: [(index: Int, address: UInt)]) -> String {
         frames.map { String(format: "\n        %2d ", $0.index) + frameText($0.address) }.joined()
     }
@@ -1023,9 +676,9 @@ nonisolated enum EhDiagnostics {
 }
 
 #if os(iOS)
-/// A passive view that reports what UIKit tells it while it is laid out. A size, safe-area
-/// inset or appearance that keeps flipping is how one layout pass never ends, and the device
-/// that shows it has no debugger attached.
+/// A passive view at the root of the scene that logs the window it enters or leaves, its size,
+/// its safe-area insets and appearance or size-class changes: rotations and appearance changes
+/// as a device's log shows them.
 struct EhDiagnosticsProbe: UIViewRepresentable {
     let name: String
 
@@ -1035,9 +688,6 @@ struct EhDiagnosticsProbe: UIViewRepresentable {
     final class ProbeView: UIView {
         private let name: String
         private var size = CGSize(width: -1, height: -1)
-        private var changes = 0
-        private var windowStart = 0.0
-        private var windowChanges = 0
 
         init(name: String) {
             self.name = name
@@ -1051,7 +701,6 @@ struct EhDiagnosticsProbe: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            EhDiagnostics.count(name + ".layout")
             guard bounds.size != size else { return }
             size = bounds.size
             EhDiagnostics.event(name + ".size", "\(Int(size.width))x\(Int(size.height))")
@@ -1066,64 +715,17 @@ struct EhDiagnosticsProbe: UIViewRepresentable {
         override func traitCollectionDidChange(_ previous: UITraitCollection?) {
             super.traitCollectionDidChange(previous)
             let traits = traitCollection
-            changes += 1
-            // Which traits differ: the first few times, then now and then.
-            if changes <= 6 || changes % 3000 == 0 {
-                let changed = traits.changedTraits(from: previous).map { String(describing: $0) }.joined(separator: ", ")
-                EhDiagnostics.log("\(name) trait change #\(changes): [\(changed)]")
-                if changes <= 3 {
-                    EhDiagnostics.log("\(name) traits before: \(previous?.description ?? "nil")")
-                    EhDiagnostics.log("\(name) traits after: \(traits.description)")
-                }
-            }
             guard previous?.userInterfaceStyle != traits.userInterfaceStyle
                     || previous?.horizontalSizeClass != traits.horizontalSizeClass
-                    || previous?.verticalSizeClass != traits.verticalSizeClass else {
-                EhDiagnostics.count(name + ".otherTraits")
-                noteStorm()
-                return
-            }
+                    || previous?.verticalSizeClass != traits.verticalSizeClass else { return }
             EhDiagnostics.event(name + ".traits", "style \(previous?.userInterfaceStyle.rawValue ?? -1)→\(traits.userInterfaceStyle.rawValue) "
                                 + "h=\(traits.horizontalSizeClass.rawValue) v=\(traits.verticalSizeClass.rawValue)")
-        }
-
-        /// Three hundred trait notifications inside half a second is the update loop that
-        /// froze the reader on iPadOS 17. (Once the hooks are in, the hosting view's own passes
-        /// are counted too.)
-        private func noteStorm() {
-            guard name == EhDiagnostics.readerProbeName else { return }
-            let now = CFAbsoluteTimeGetCurrent()
-            if now - windowStart > 0.5 {
-                windowStart = now
-                windowChanges = 0
-            }
-            windowChanges += 1
-            guard windowChanges >= 300 else { return }
-            windowChanges = 0
-            windowStart = now
-            EhDiagnostics.loopSuspected()
-        }
-
-        override func didMoveToSuperview() {
-            super.didMoveToSuperview()
-            // SwiftUI's own view around this one: the door its children's traits come through.
-            if name == EhDiagnostics.readerProbeName, let superview { EhDiagnostics.logMethodMap(of: superview, upTo: UIView.self) }
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             EhDiagnostics.event(name + ".window", window == nil ? "left" : "entered")
-            guard name == EhDiagnostics.readerProbeName else { return }
-            // The SwiftUI hosting view this probe sits in.
-            var host: UIView?
-            var node = superview
-            while let view = node, host == nil {
-                if String(describing: type(of: view)).contains("HostingView") { host = view }
-                node = view.superview
-            }
-            EhDiagnostics.watchLayoutRequests(of: window == nil ? nil : host, by: self)
         }
     }
 }
 #endif
-

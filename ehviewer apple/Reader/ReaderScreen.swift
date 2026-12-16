@@ -172,9 +172,6 @@ struct ImageReaderView: View {
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
-        .background {
-            EhDiagnosticsProbe(name: EhDiagnostics.readerProbeName).ignoresSafeArea().allowsHitTesting(false)
-        }
         .modifier(ReaderPageExportPresentation(session: pageExports, onFileCancellation: {
             #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator)
             fixtureFileCancellations += 1
