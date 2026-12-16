@@ -151,7 +151,6 @@ import Testing
         #expect(restored.state == DownloadManager.stateWait)
         #expect(restored.downloadedPages == 3)
         #expect(restored.speed == 0)
-        #expect(restored.spider == nil)
         #expect(restoredReading.gallery.simpleTags == reading.simpleTags)
         #expect(restoredReading.gallery.simpleLanguage == reading.simpleLanguage)
         #expect(restoredReading.label == nil)

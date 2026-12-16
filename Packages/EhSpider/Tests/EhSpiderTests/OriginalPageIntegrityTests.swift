@@ -43,7 +43,7 @@ actor OriginalPageTransport {
 
 @Suite struct OriginalPageIntegrityTests {
     private func run(originalBody: Data, declaredLength: Int? = nil, existing: Data? = nil)
-      async throws -> (paths: [String], state: Int, stored: Data?) {
+      async throws -> (paths: [String], finished: Bool, stored: Data?) {
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("original-page-\(UUID())", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -55,15 +55,20 @@ actor OriginalPageTransport {
         try #require(cache.set(OriginalPageTransport.resampled, forKey: "image_29_0"))
         let local = pages.appendingPathComponent("00000001.png")
         if let existing { try existing.write(to: local) }
-        let den = SpiderDen(galleryID: 29, mode: .download, downloadDirectory: pages, readerCache: cache)
         let gallery = GalleryInfo(gid: 29, token: "neutral", title: "Original fixture", pages: 1)
         let transport = OriginalPageTransport(originalBody, declaredLength: declaredLength)
-        let spider = SpiderQueen(galleryInfo: gallery,
-                                 spiderInfo: SpiderInfo(gid: 29, token: "neutral", pages: 1, pTokenMap: [0: "abcd"]),
-                                 mode: .download, spiderDen: den, imageRequestTimeout: 2,
-                                 downloadQuality: .original) { try await transport.receive($0) }
-        await spider.startDownload()
-        return (await transport.requestedPaths, await spider.getPageState(0), try? Data(contentsOf: local))
+        let info = SpiderInfoCache(directory: scratch.appendingPathComponent("spider_info"))
+        info.write(SpiderInfo(gid: 29, token: "neutral", pages: 1, pTokenMap: [0: "abcd"]))
+        let registry = SpiderQueenRegistry(environment: SpiderEnvironment(
+            configuration: { SpiderConfiguration(workers: 1, preload: 0) },
+            makeTransport: { _, _ in SpiderTransport(imageRequestTimeout: 2) { try await transport.receive($0) } },
+            spiderInfoCache: info, readerCache: cache))
+        let lease = registry.obtain(gallery, mode: .download, downloadDirectory: pages, downloadQuality: .original)
+        let log = EventLog(lease.events)
+        #expect(await log.waitForFinish())
+        registry.release(lease)
+        let finished = log.finishes.last == .finish(finished: 1, downloaded: 1, total: 1)
+        return (await transport.requestedPaths, finished, try? Data(contentsOf: local))
     }
 
     @Test(arguments: [
@@ -95,7 +100,7 @@ actor OriginalPageTransport {
         let result = try await run(originalBody: OriginalPageTransport.original)
         #expect(result.paths.contains("/original.png"))
         #expect(!result.paths.contains("/resampled.png"))
-        #expect(result.state == SpiderQueen.stateFinish)
+        #expect(result.finished)
         #expect(result.stored == OriginalPageTransport.original)
     }
 
@@ -103,7 +108,7 @@ actor OriginalPageTransport {
         let invalid = Data(repeating: 0x2A, count: 2048)
         let result = try await run(originalBody: invalid)
         #expect(result.paths.contains("/original.png"))
-        #expect(result.state == SpiderQueen.stateFailed)
+        #expect(!result.finished)
         #expect(result.stored == nil)
     }
 
@@ -111,7 +116,7 @@ actor OriginalPageTransport {
         let bytes = OriginalPageTransport.original
         let result = try await run(originalBody: Data(bytes.dropLast(17)), declaredLength: bytes.count)
         #expect(result.paths.contains("/original.png"))
-        #expect(result.state == SpiderQueen.stateFailed)
+        #expect(!result.finished)
         #expect(result.stored == nil)
     }
 
@@ -119,7 +124,7 @@ actor OriginalPageTransport {
         let bytes = OriginalPageTransport.original
         let result = try await run(originalBody: bytes, existing: Data(bytes.dropLast(17)))
         #expect(result.paths.contains("/original.png"))
-        #expect(result.state == SpiderQueen.stateFinish)
+        #expect(result.finished)
         #expect(result.stored == bytes)
     }
 }

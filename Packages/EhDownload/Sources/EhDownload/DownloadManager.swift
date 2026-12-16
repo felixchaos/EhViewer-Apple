@@ -161,7 +161,7 @@ public actor DownloadManager {
     private let removeGalleryDirectory: @Sendable (URL) throws -> Void
     private nonisolated let directoryOverride: URL?
     private let isApplicationActive: @MainActor @Sendable () -> Bool
-    private let makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)?
+    private let makeTransfer: (@Sendable (GalleryInfo, URL, DownloadQuality?) -> any DownloadTransfer)?
     private let resolvePageCount: (@Sendable (GalleryInfo) async throws -> Int)?
 
     /// 下载监听器（用于通知集成）
@@ -218,7 +218,7 @@ public actor DownloadManager {
             false
             #endif
         },
-        makeTransfer: (@Sendable (GalleryInfo, SpiderInfo, DownloadQuality?) -> any DownloadTransfer)? = nil,
+        makeTransfer: (@Sendable (GalleryInfo, URL, DownloadQuality?) -> any DownloadTransfer)? = nil,
         resolvePageCount: (@Sendable (GalleryInfo) async throws -> Int)? = nil,
         removeGalleryDirectory: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
     ) {
@@ -670,7 +670,6 @@ public actor DownloadManager {
         batchWaitingOrder.removeAll { paused.contains($0) }
         if activeWasPaused { retireActiveAttempt() }
         for index in targets {
-            downloadQueue[index].spider = nil
             downloadQueue[index].speed = 0
         }
         if gids == nil {
@@ -928,14 +927,14 @@ public actor DownloadManager {
         return .moved(indices.count)
     }
 
-    /// 更新下载进度 (由 SpiderInfoUpdater 调用，同步到队列以便 UI 读取)
+    /// 更新下载进度 (由 DownloadProgressTracker 调用，同步到队列以便 UI 读取)
     public func updateDownloadedPages(gid: Int64, count: Int) {
         if let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) {
             downloadQueue[index].downloadedPages = count
         }
     }
 
-    /// 更新下载速度 (由 SpiderInfoUpdater 调用，同步到队列以便 UI 读取)
+    /// 更新下载速度 (由 DownloadProgressTracker 调用，同步到队列以便 UI 读取)
     public func updateDownloadSpeed(gid: Int64, speed: Int64) {
         if let index = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) {
             downloadQueue[index].speed = speed
@@ -965,7 +964,6 @@ public actor DownloadManager {
                 batchWaitingOrder.insert(downloadQueue[index].recordIdentity, at: 0)
             }
             downloadQueue[index].state = Self.stateWait
-            downloadQueue[index].spider = nil
             downloadQueue[index].speed = 0
         }
         // If activation raced ahead of the expiration callback, its first
@@ -1028,8 +1026,8 @@ public actor DownloadManager {
 
     private func retireActiveAttempt() {
         activeAttempt = nil
-        // This task owns SpiderQueen's batch TaskGroup. cancelAll() only
-        // covers independently requested pages, not those children.
+        // Cancelling the runner ends its event loop; the transfer then releases
+        // the gallery's queen and waits for its workers before the slot frees.
         runner?.task.cancel()
     }
 
@@ -1187,61 +1185,33 @@ public actor DownloadManager {
             return
         }
 
-        // 尝试从 .ehviewer 文件读取已有的 SpiderInfo
-        var spiderInfo: SpiderInfo
-        if let existing = SpiderInfoFile.read(from: dir) {
-            spiderInfo = existing
-        } else {
-            spiderInfo = SpiderInfo(
-                startPage: 0,
-                gid: gallery.gid,
-                token: gallery.token,
-                pages: gallery.pages
-            )
-            // 保存初始 .ehviewer 文件
-            try? SpiderInfoFile.write(spiderInfo, to: dir)
-        }
-
-        // 创建 SpiderQueen
-        let transfer = makeTransfer?(gallery, spiderInfo, quality)
-            ?? SpiderQueen(galleryInfo: gallery, spiderInfo: spiderInfo, mode: .download,
-                           downloadQuality: quality, downloadDirectory: transferDirectory)
+        // Android DownloadManager.ensureDownload: obtain the gallery's queen in download mode.
+        // The queen reads and writes the folder's .ehviewer itself.
+        let transfer = makeTransfer?(gallery, transferDirectory, quality)
+            ?? QueenDownloadTransfer(gallery: gallery, directory: transferDirectory, quality: quality)
 
         // 统计已有的下载页数作为初始值
         let initialDownloaded = SpiderInfoFile.getDownloadedPages(in: dir, totalPages: gallery.pages)
 
         // No suspension since we revalidated ownership after the callback.
         guard let setupIndex = downloadQueue.firstIndex(where: { $0.gallery.gid == gid }) else { return }
-        downloadQueue[setupIndex].spider = transfer as? SpiderQueen
         downloadQueue[setupIndex].downloadedPages = initialDownloaded.count
 
-        let updater = SpiderInfoUpdater(
-            directory: dir,
+        let tracker = DownloadProgressTracker(
             attempt: attempt,
             title: gallery.bestTitle,
             total: gallery.pages,
             manager: self,
             initialDownloaded: initialDownloaded
         )
-        await transfer.setDelegate(updater)
+        await transfer.run { event in await tracker.handle(event) }
         guard activeAttempt == attempt else { return }
 
-        await transfer.startDownload()
-        guard activeAttempt == attempt else { return }
-
-        let finalInfo = await transfer.getSpiderInfo()
-        var finishedCount = 0
-        for i in 0..<gallery.pages {
-            guard activeAttempt == attempt else { return }
-            if await transfer.getPageState(i) == SpiderQueen.stateFinish {
-                finishedCount += 1
-            }
-        }
-
-        guard activeAttempt == attempt else { return }
-        try? SpiderInfoFile.write(finalInfo, to: dir)
-        await settleDownload(attempt, title: gallery.bestTitle, downloaded: finishedCount,
-                             completed: finishedCount == gallery.pages)
+        // Android onFinish: the download is finished when no page is left over (legacy == 0).
+        let outcome = await tracker.outcome
+        let finished = outcome?.finished ?? 0
+        let completed = outcome.map { $0.total > 0 && $0.finished == $0.total } ?? false
+        await settleDownload(attempt, title: gallery.bestTitle, downloaded: finished, completed: completed)
     }
 
     /// The completion event observes the same committed state as the download
@@ -1258,7 +1228,6 @@ public actor DownloadManager {
         }
         downloadQueue[index].downloadedPages = downloaded
         downloadQueue[index].speed = 0
-        downloadQueue[index].spider = nil
         // Close ownership before invoking a reentrant listener. The runner
         // still owns its drain slot but late expiration cannot undo settlement.
         activeAttempt = nil
@@ -1495,7 +1464,6 @@ public struct DownloadTask: Sendable {
     public var downloadedPages: Int
     /// 下载速度 (字节/秒)
     public var speed: Int64
-    public var spider: SpiderQueen?
 
     /// Whether the currently queued or active transfer accepts Pause.
     public var canPause: Bool {
@@ -1534,93 +1502,85 @@ extension SpiderInfo {
 }
 
 /// Download-only surface: tests can hold a transfer at a known suspension
-/// point without networking, while production keeps the existing SpiderQueen.
+/// point without networking, while production drives the gallery's SpiderQueen.
 protocol DownloadTransfer: Sendable {
-    func setDelegate(_ delegate: SpiderDelegate?) async
-    func startDownload() async
-    func getSpiderInfo() async -> SpiderInfo
-    func getPageState(_ index: Int) async -> Int
+    /// Deliver the engine's events until `onFinish` or until the calling task is
+    /// cancelled, then release the engine; returns once it no longer writes pages.
+    func run(_ deliver: @escaping @Sendable (SpiderEvent) async -> Void) async
 }
 
-extension SpiderQueen: DownloadTransfer {}
+/// Android DownloadManager's use of SpiderQueen: obtain in MODE_DOWNLOAD with a listener,
+/// release on onFinish or when the download stops.
+struct QueenDownloadTransfer: DownloadTransfer {
+    let gallery: GalleryInfo
+    let directory: URL
+    let quality: DownloadQuality?
 
-// MARK: - SpiderInfoUpdater (用于下载时更新 .ehviewer 文件)
+    func run(_ deliver: @escaping @Sendable (SpiderEvent) async -> Void) async {
+        let registry = SpiderQueenRegistry.shared
+        let lease = registry.obtain(gallery, mode: .download, downloadDirectory: directory, downloadQuality: quality)
+        for await event in lease.events {
+            await deliver(event)
+            if case .finish = event { break }
+        }
+        await registry.releaseAndDrain(lease)
+    }
+}
 
-actor SpiderInfoUpdater: SpiderDelegate {
-    private let directory: URL
+// MARK: - DownloadProgressTracker (Android DownloadManager's OnSpiderListener side)
+
+actor DownloadProgressTracker {
     private let attempt: DownloadManager.Attempt
     private let title: String
     private let totalPages: Int
     private weak var manager: DownloadManager?
 
     private var completedPages: Set<Int>
-    private var totalBytesDownloaded: Int64 = 0
-    private var startTime: Date = Date()
+    private var bytesReceived: Int64 = 0
+    private let startTime = Date()
     private var lastNotifyTime: Date = .distantPast
     private let notifyInterval: TimeInterval = 1.0 // 每秒最多通知一次
+    /// The last onFinish: (finished, total).
+    private(set) var outcome: (finished: Int, total: Int)?
 
     fileprivate init(
-        directory: URL, attempt: DownloadManager.Attempt, title: String,
+        attempt: DownloadManager.Attempt, title: String,
         total: Int, manager: DownloadManager, initialDownloaded: Set<Int>
     ) {
-        self.directory = directory
         self.attempt = attempt
         self.title = title
         self.totalPages = total
         self.manager = manager
         self.completedPages = initialDownloaded
-        self.startTime = Date()
     }
 
-    /// 获取指定页面的实际文件大小
-    private func getPageFileSize(index: Int) -> Int64 {
-        let prefix = String(format: "%08d", index + 1)
-        for ext in [".jpg", ".png", ".gif", ".webp"] {
-            let fileURL = directory.appendingPathComponent("\(prefix)\(ext)")
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-               let size = attrs[.size] as? UInt64 {
-                return Int64(size)
-            }
+    func handle(_ event: SpiderEvent) async {
+        switch event {
+        case .getPages:
+            break
+        case .get509:
+            await manager?.reportImageLimit(for: attempt)
+        case .pageDownload(_, _, _, let bytesRead):
+            // Android SpeedReminder.onDownload
+            bytesReceived += Int64(bytesRead)
+        case .pageSuccess(let index, _, _, _):
+            // Pages already on disk are in the initial snapshot, and the queen reports them
+            // again as it walks the folder: count each page once.
+            guard (0..<totalPages).contains(index), completedPages.insert(index).inserted else { return }
+            let now = Date()
+            let elapsed = now.timeIntervalSince(startTime)
+            let speed = elapsed > 0 ? Int64(Double(bytesReceived) / elapsed) : 0
+            let notify = now.timeIntervalSince(lastNotifyTime) >= notifyInterval
+            if notify { lastNotifyTime = now }
+            await manager?.reportPageProgress(for: attempt, title: title,
+                                              downloaded: completedPages.count, total: totalPages,
+                                              speed: speed, notify: notify)
+        case .pageFailure(_, let error, _, _, _):
+            if error == .diskFull { await manager?.reportDiskFull(for: attempt) }
+        case .finish(let finished, _, let total):
+            outcome = (finished, total)
         }
-        return 0
     }
-
-    func onPageLoaded(index: Int, imageUrl: String) async {
-        // Existing files are included in the initial snapshot. SpiderQueen
-        // also reports cache hits as loaded, so count each page only once.
-        guard (0..<totalPages).contains(index), completedPages.insert(index).inserted else { return }
-
-        // 累计实际下载字节数
-        let pageSize = getPageFileSize(index: index)
-        totalBytesDownloaded += pageSize
-
-        let now = Date()
-        let elapsed = now.timeIntervalSince(startTime)
-        let speed = elapsed > 0 ? Int64(Double(totalBytesDownloaded) / elapsed) : 0
-        let notify = now.timeIntervalSince(lastNotifyTime) >= notifyInterval
-        if notify { lastNotifyTime = now }
-        await manager?.reportPageProgress(for: attempt, title: title,
-                                          downloaded: completedPages.count, total: totalPages,
-                                          speed: speed, notify: notify)
-    }
-
-    func onPageFailed(index: Int, error: Error) async {
-        print("[SpiderInfoUpdater] Page \(index) failed: \(error)")
-    }
-
-    func onImageLimitReached() async {
-        print("[SpiderInfoUpdater] Image limit (509) reached")
-        await manager?.reportImageLimit(for: attempt)
-    }
-
-    func onDiskFull() async {
-        print("[SpiderInfoUpdater] ⚠️ 磁盘空间不足，暂停所有下载")
-        await manager?.reportDiskFull(for: attempt)
-    }
-
-    // Queue progress comes from distinct onPageLoaded indexes; an
-    // aggregate callback cannot identify duplicates or already-saved pages.
-    func onDownloadProgress(downloaded: Int, total: Int) async {}
 }
 
 // MARK: - DownloadListener (下载事件监听器)

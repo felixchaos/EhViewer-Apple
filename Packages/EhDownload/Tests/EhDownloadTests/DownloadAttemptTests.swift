@@ -453,6 +453,7 @@ import EhSpider
         #expect(await manager.startDownload(gallery: b) == .enqueued)
         let page = manager.galleryDirectory(gid: a.gid, title: a.bestTitle).appendingPathComponent("00000001.png")
         let original = Data([17, 23])
+        try FileManager.default.createDirectory(at: page.deletingLastPathComponent(), withIntermediateDirectories: true)
         try original.write(to: page)
 
         var connection: OpaquePointer?
@@ -1276,6 +1277,8 @@ import EhSpider
         await initial.waitUntilStarted()
         let page = manager.galleryDirectory(gid: gallery.gid, title: gallery.bestTitle).appendingPathComponent("00000001.png")
         let bytes = Data([7, 11, 23])
+        // The engine creates the folder in download mode; this fake transfer does not.
+        try FileManager.default.createDirectory(at: page.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: page)
 
         if foreground { await MainActor.run { activation.isActive = true } }
@@ -1313,7 +1316,7 @@ import EhSpider
         let initial = HeldTransfer(gid: first.gid), queued = HeldTransfer(gid: next.gid)
         let settlement = HeldTransfer(gid: 0)
         let factory = TransferSequence([initial, queued])
-        let listener = RecordingListener(beforeFinish: { await settlement.startDownload() })
+        let listener = RecordingListener(beforeFinish: { await settlement.run { _ in } })
         let activation = await SimulatedActivation()
         let manager = DownloadManager(database: store, directory: root, listener: listener,
                                       isApplicationActive: { activation.isActive },
@@ -1345,7 +1348,7 @@ import EhSpider
         let store = try EhDatabase(inMemory: true)
         let gallery = fixture(968)
         try store.insertDownload(DownloadTaskPersistence.record(for: .init(gallery: gallery)))
-        let transfer = HeldTransfer(gid: gallery.gid, pageState: SpiderQueen.stateFailed)
+        let transfer = HeldTransfer(gid: gallery.gid, succeeds: false)
         await transfer.allowReturn()
         let manager = DownloadManager(database: store, directory: root, isApplicationActive: { false },
                                       makeTransfer: { _, _, _ in transfer })
@@ -1449,8 +1452,8 @@ private final class TransferSequence: @unchecked Sendable {
 private actor HeldTransfer: DownloadTransfer {
     private let gid: Int64
     private let lateWriteDirectory: URL?
-    private let pageState: Int
-    private weak var delegate: SpiderDelegate?
+    private let succeeds: Bool
+    private var deliver: (@Sendable (SpiderEvent) async -> Void)?
     private var startedWaiter: CheckedContinuation<Void, Never>?
     private var returnWaiter: CheckedContinuation<Void, Never>?
     private var mayReturn = false
@@ -1458,15 +1461,14 @@ private actor HeldTransfer: DownloadTransfer {
     private(set) var observedCancellation = false
     private(set) var didWriteLateFile = false
 
-    init(gid: Int64, lateWriteDirectory: URL? = nil, pageState: Int = SpiderQueen.stateFinish) {
+    init(gid: Int64, lateWriteDirectory: URL? = nil, succeeds: Bool = true) {
         self.gid = gid
         self.lateWriteDirectory = lateWriteDirectory
-        self.pageState = pageState
+        self.succeeds = succeeds
     }
 
-    func setDelegate(_ delegate: SpiderDelegate?) { self.delegate = delegate }
-
-    func startDownload() async {
+    func run(_ deliver: @escaping @Sendable (SpiderEvent) async -> Void) async {
+        self.deliver = deliver
         hasStarted = true
         startedWaiter?.resume()
         startedWaiter = nil
@@ -1480,8 +1482,10 @@ private actor HeldTransfer: DownloadTransfer {
             } catch {
                 Issue.record("Failed to stage the deliberate late file")
             }
-            await delegate?.onPageLoaded(index: 0, imageUrl: "fixture")
+            await deliver(.pageSuccess(index: 0, finished: 1, downloaded: 1, total: 1))
         }
+        // Android onFinish: every page finished, or one left over.
+        await deliver(.finish(finished: succeeds ? 1 : 0, downloaded: 1, total: 1))
     }
 
     func waitUntilStarted() async {
@@ -1495,23 +1499,14 @@ private actor HeldTransfer: DownloadTransfer {
     }
 
     func emitPageLoaded(_ index: Int) async {
-        await delegate?.onPageLoaded(index: index, imageUrl: "fixture")
+        await deliver?(.pageSuccess(index: index, finished: 0, downloaded: 0, total: 1))
     }
 
     func emitLateEvents() async {
-        await delegate?.onPageLoaded(index: 0, imageUrl: "fixture")
-        await delegate?.onImageLimitReached()
-        await delegate?.onDiskFull()
+        await deliver?(.pageSuccess(index: 0, finished: 1, downloaded: 1, total: 1))
+        await deliver?(.get509(index: 0))
+        await deliver?(.pageFailure(index: 0, error: .diskFull, finished: 1, downloaded: 2, total: 1))
     }
-
-    func getSpiderInfo() -> SpiderInfo {
-        var info = SpiderInfo()
-        info.gid = gid
-        info.pages = 1
-        return info
-    }
-
-    func getPageState(_ index: Int) -> Int { pageState }
 }
 
 private actor RecordingListener: DownloadListener {

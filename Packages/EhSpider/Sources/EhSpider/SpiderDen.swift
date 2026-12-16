@@ -12,7 +12,7 @@ import EhSettings
 
 // MARK: - SpiderDen (画廊图片存储管理)
 
-public actor SpiderDen {
+public final class SpiderDen: @unchecked Sendable {
 
     // MARK: - 常量
 
@@ -22,9 +22,16 @@ public actor SpiderDen {
     // MARK: - 属性
 
     private let gid: Int64
-    private let downloadDir: URL
     private let readCacheOverride: SimpleDiskCache?
-    private var mode: SpiderMode
+    // Android SpiderDen.mMode / mDownloadDir: the queen switches both while
+    // workers read them, so they sit behind one lock.
+    private let lock = NSLock()
+    private var _mode: SpiderMode
+    private var _downloadDir: URL
+
+    private var mode: SpiderMode { lock.withLock { _mode } }
+    private var downloadDir: URL { lock.withLock { _downloadDir } }
+    private var cache: SimpleDiskCache? { readCacheOverride ?? Self.readCache }
 
     /// 简单的文件缓存（用于阅读模式）
     /// 审计修复 C-2: 使用 OSAllocatedUnfairLock 替代 nonisolated(unsafe)，消除数据竞争
@@ -126,14 +133,14 @@ public actor SpiderDen {
         }
     }
 
-    public init(galleryInfo: GalleryInfo, mode: SpiderMode = .read) {
+    public convenience init(galleryInfo: GalleryInfo, mode: SpiderMode = .read) {
         self.init(galleryID: galleryInfo.gid, mode: mode, downloadDirectory: Self.getGalleryDownloadDir(galleryInfo: galleryInfo))
     }
 
     init(galleryID: Int64, mode: SpiderMode, downloadDirectory: URL, readerCache: SimpleDiskCache? = nil) {
         self.gid = galleryID
-        self.mode = mode
-        self.downloadDir = downloadDirectory
+        self._mode = mode
+        self._downloadDir = downloadDirectory
         self.readCacheOverride = readerCache
     }
 
@@ -162,11 +169,17 @@ public actor SpiderDen {
     // MARK: - 模式设置
 
     public func setMode(_ mode: SpiderMode) {
-        self.mode = mode
+        lock.withLock { _mode = mode }
 
         if mode == .download {
             ensureDownloadDir()
         }
+    }
+
+    /// The download record names the folder (Android getGalleryDownloadDir from the
+    /// DOWNLOAD_DIRNAME table); a queen obtained for download adopts that folder.
+    public func setDownloadDirectory(_ directory: URL) {
+        lock.withLock { _downloadDir = directory }
     }
 
     public func getMode() -> SpiderMode {
@@ -176,6 +189,7 @@ public actor SpiderDen {
     /// 确保下载目录存在
     @discardableResult
     private func ensureDownloadDir() -> Bool {
+        let downloadDir = self.downloadDir
         do {
             try FileManager.default.createDirectory(at: downloadDir, withIntermediateDirectories: true)
             return true
@@ -189,8 +203,9 @@ public actor SpiderDen {
     public func isReady() -> Bool {
         switch mode {
         case .read:
-            return Self.readCache != nil
+            return cache != nil
         case .download:
+            let downloadDir = self.downloadDir
             var isDir: ObjCBool = false
             return FileManager.default.fileExists(atPath: downloadDir.path, isDirectory: &isDir) && isDir.boolValue
         }
@@ -198,6 +213,7 @@ public actor SpiderDen {
 
     /// 获取下载目录
     public func getDownloadDir() -> URL? {
+        let downloadDir = self.downloadDir
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: downloadDir.path, isDirectory: &isDir) && isDir.boolValue {
             return downloadDir
@@ -251,7 +267,7 @@ public actor SpiderDen {
 
     /// 检查缓存中是否包含图片
     private func containInCache(index: Int) -> Bool {
-        guard let cache = readCacheOverride ?? Self.readCache else { return false }
+        guard let cache else { return false }
         return cache.contains(key: cacheKey(for: index))
     }
 
@@ -277,8 +293,7 @@ public actor SpiderDen {
     /// 从缓存复制到下载目录 (对应 Android copyFromCacheToDownloadDir)
     @discardableResult
     private func copyFromCacheToDownloadDir(index: Int) -> Bool {
-        guard let cache = readCacheOverride ?? Self.readCache,
-              let dir = getDownloadDir() else { return false }
+        guard let cache, let dir = getDownloadDir() else { return false }
 
         let key = cacheKey(for: index)
         guard let data = cache.getData(forKey: key) else { return false }
@@ -330,7 +345,7 @@ public actor SpiderDen {
     /// 从缓存中删除
     @discardableResult
     private func removeFromCache(index: Int) -> Bool {
-        Self.readCache?.remove(key: cacheKey(for: index)) ?? false
+        cache?.remove(key: cacheKey(for: index)) ?? false
     }
 
     /// 从下载目录删除
@@ -381,11 +396,12 @@ public actor SpiderDen {
     }
 
     private func writeToCache(data: Data, index: Int) -> Bool {
-        Self.readCache?.set(data, forKey: cacheKey(for: index)) ?? false
+        cache?.set(data, forKey: cacheKey(for: index)) ?? false
     }
 
     private func writeToDownloadDir(data: Data, index: Int, extension ext: String) -> Bool {
         guard ensureDownloadDir() else { return false }
+        let downloadDir = self.downloadDir
 
         // 磁盘空间预检查: 至少需要 数据大小 + 10MB 余量
         let requiredBytes = Int64(data.count) + 10 * 1024 * 1024
@@ -459,7 +475,7 @@ public actor SpiderDen {
     }
 
     private func readFromCache(index: Int) -> Data? {
-        Self.readCache?.getData(forKey: cacheKey(for: index))
+        cache?.getData(forKey: cacheKey(for: index))
     }
 
     private func readFromDownloadDir(index: Int) -> Data? {

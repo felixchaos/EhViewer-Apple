@@ -37,30 +37,39 @@ struct DownloadQualityTests {
 
     @Test func selectedSizeReachesHTMLAndShowPageMetadataBeforeImageDownload() async throws {
         let gid: Int64 = 23918702
-        let pages = 8 // Larger than the Spider's five-worker cap, ensuring later API requests.
+        let pages = 8 // More pages than workers, ensuring later showpage requests.
         let gallery = GalleryInfo(gid: gid, token: "neutral", title: "Download quality", pages: pages)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
         let source = try #require(URLSessionConfiguration.ephemeral.httpCookieStorage)
         let configuration = SpiderQueen.sessionConfiguration(inactivity: 15, proxy: .init(),
                                                                downloadQuality: .x1600, sourceCookies: source)
         let cookies = try #require(configuration.httpCookieStorage)
         let fixture = ResizedMetadataFixture(cookies: cookies)
-        let info = SpiderInfo(gid: gid, token: gallery.token, pages: pages,
-                              pTokenMap: Dictionary(uniqueKeysWithValues: (0..<pages).map { ($0, "abcd") }))
-        let den = SpiderDen(galleryID: gid, mode: .download, downloadDirectory: directory)
-        let spider = SpiderQueen(galleryInfo: gallery, spiderInfo: info, mode: .download, spiderDen: den,
-                                imageRequestTimeout: 10, downloadQuality: .x1600) {
-            try await fixture.receive($0)
+        let registry = qualityRegistry(scratch: scratch) { mode, quality in
+            // Only the download session carries the selected size; the reader's is never used.
+            guard mode == .download else {
+                return SpiderTransport(imageRequestTimeout: 10) { _ in
+                    Issue.record("A download request used the reader's session")
+                    throw URLError(.cancelled)
+                }
+            }
+            #expect(quality == .x1600)
+            return SpiderTransport(imageRequestTimeout: 10) { try await fixture.receive($0) }
         }
-        await spider.startDownload()
-        #expect(await fixture.htmlPages > 0)
-        #expect(await fixture.apiPages > 0)
-        #expect(await fixture.htmlPages + fixture.apiPages == pages)
+        registry.info.write(SpiderInfo(gid: gid, token: gallery.token, pages: pages,
+                                       pTokenMap: Dictionary(uniqueKeysWithValues: (0..<pages).map { ($0, "abcd") })))
+        let directory = scratch.appendingPathComponent("download")
+        let lease = registry.registry.obtain(gallery, mode: .download, downloadDirectory: directory, downloadQuality: .x1600)
+        let log = EventLog(lease.events)
+        #expect(await log.waitForFinish())
+        #expect(await fixture.htmlPages == 1)
+        #expect(await fixture.apiPages == pages - 1)
         for page in 0..<pages {
-            let path = try #require(await spider.getLocalImageUrl(page))
+            let path = try #require(SpiderInfoFile.getLocalImageURL(in: directory, pageIndex: page))
             #expect(try Data(contentsOf: path) == OriginalPageTransport.resampled)
         }
+        registry.registry.release(lease)
     }
 
     @Test(arguments: [
@@ -70,24 +79,37 @@ struct DownloadQualityTests {
     ])
     func downloadSelectsCorrectImageAndDoesNotCopyUnratedReaderCache(test: QualityCase) async throws {
         let gid = Int64.random(in: 91_000_000...99_000_000)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cachePath = directory.appendingPathComponent("reader-cache")
-        try FileManager.default.createDirectory(at: cachePath, withIntermediateDirectories: true)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
         let gallery = GalleryInfo(gid: gid, token: "neutral", title: "Download quality", pages: 1)
         let fixture = QualityTransport(hasOriginal: test.hasOriginal)
-        let info = SpiderInfo(gid: gid, token: gallery.token, pages: 1, pTokenMap: [0: "abcd"])
-        let cache = SimpleDiskCache(directory: cachePath, maxSize: 8192)
-        let den = SpiderDen(galleryID: gid, mode: .download, downloadDirectory: directory, readerCache: cache)
-        #expect(cache.set(Data([0xFF, 0xD8, 0xFF, 0xD9]), forKey: "image_\(gid)_0"))
-        let spider = SpiderQueen(galleryInfo: gallery, spiderInfo: info, mode: .download, spiderDen: den,
-                                imageRequestTimeout: 10, downloadQuality: test.quality) {
-            try await fixture.receive($0)
+        let registry = qualityRegistry(scratch: scratch) { _, _ in
+            SpiderTransport(imageRequestTimeout: 10) { try await fixture.receive($0) }
         }
-        await spider.startDownload()
+        registry.info.write(SpiderInfo(gid: gid, token: gallery.token, pages: 1, pTokenMap: [0: "abcd"]))
+        #expect(registry.readerCache.set(Data([0xFF, 0xD8, 0xFF, 0xD9]), forKey: "image_\(gid)_0"))
+        let directory = scratch.appendingPathComponent("download")
+        let lease = registry.registry.obtain(gallery, mode: .download, downloadDirectory: directory,
+                                             downloadQuality: test.quality)
+        let log = EventLog(lease.events)
+        #expect(await log.waitForFinish())
         #expect(await fixture.imageRequests == [test.expectedFile])
-        let path = try #require(await spider.getLocalImageUrl(0))
+        let path = try #require(SpiderInfoFile.getLocalImageURL(in: directory, pageIndex: 0))
         #expect(try Data(contentsOf: path) == (test.expectedFile == "original.png" ? OriginalPageTransport.original : OriginalPageTransport.resampled))
+        registry.registry.release(lease)
+    }
+
+    private func qualityRegistry(
+        scratch: URL, transport: @escaping @Sendable (SpiderQueen.Mode, DownloadQuality?) -> SpiderTransport
+    ) -> (registry: SpiderQueenRegistry, info: SpiderInfoCache, readerCache: SimpleDiskCache) {
+        let cachePath = scratch.appendingPathComponent("reader-cache")
+        try? FileManager.default.createDirectory(at: cachePath, withIntermediateDirectories: true)
+        let readerCache = SimpleDiskCache(directory: cachePath, maxSize: 1_048_576)
+        let info = SpiderInfoCache(directory: scratch.appendingPathComponent("spider_info"))
+        let registry = SpiderQueenRegistry(environment: SpiderEnvironment(
+            configuration: { SpiderConfiguration(workers: 5, preload: 0) },
+            makeTransport: transport, spiderInfoCache: info, readerCache: readerCache))
+        return (registry, info, readerCache)
     }
 }
 
