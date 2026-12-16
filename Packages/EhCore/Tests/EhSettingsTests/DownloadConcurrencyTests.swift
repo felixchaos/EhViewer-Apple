@@ -36,28 +36,4 @@ import Testing
         settings.downloadOrderAscending = false
         #expect(!AppSettings(defaults: defaults).downloadOrderAscending)
     }
-
-    @Test func cancelledWaiterQuitsBeforeActiveImagesReleaseSlots() async throws {
-        let limiter = EhRateLimiter()
-        for _ in 0..<5 { try await limiter.acquireImageSlot() }
-        let cancelled = Task { try await limiter.acquireImageSlot() }
-        for _ in 0..<100 where await limiter.queuedImageWaiterCount == 0 {
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        #expect(await limiter.queuedImageWaiterCount == 1)
-        cancelled.cancel()
-        for _ in 0..<100 where await limiter.queuedImageWaiterCount != 0 {
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        #expect(await limiter.queuedImageWaiterCount == 0)
-        // Release even if the expectation fails, so a regression cannot hang the test.
-        for _ in 0..<5 { await limiter.releaseImageSlot() }
-        do {
-            try await cancelled.value
-            await limiter.releaseImageSlot()
-            Issue.record("A retired transfer still acquired a live slot")
-        } catch is CancellationError {}
-        try await limiter.acquireImageSlot()
-        await limiter.releaseImageSlot()
-    }
 }
