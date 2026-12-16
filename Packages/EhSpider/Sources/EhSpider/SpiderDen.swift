@@ -28,6 +28,9 @@ public final class SpiderDen: @unchecked Sendable {
     private let lock = NSLock()
     private var _mode: SpiderMode
     private var _downloadDir: URL
+    /// Page writes that found download mode and are still writing into the download folder.
+    private var downloadWrites = 0
+    private var downloadWritesWaiters: [CheckedContinuation<Void, Never>] = []
 
     private var mode: SpiderMode { lock.withLock { _mode } }
     private var downloadDir: URL { lock.withLock { _downloadDir } }
@@ -356,16 +359,45 @@ public final class SpiderDen: @unchecked Sendable {
     public func write(data: Data, index: Int, extension ext: String? = nil) -> Bool {
         let actualExt = fixExtension(ext ?? ".jpg")
 
-        switch mode {
-        case .read:
-            // 优先写入下载目录（如果已下载），否则写入缓存
-            if containInDownloadDir(index: index) {
-                return writeToDownloadDir(data: data, index: index, extension: actualExt)
-            } else {
-                return writeToCache(data: data, index: index)
+        // A write that finds download mode is counted until it ends, so that whoever leaves
+        // download mode can wait for it (`downloadWritesFinished`) before deleting the folder.
+        let downloading: Bool = lock.withLock {
+            guard _mode == .download else { return false }
+            downloadWrites += 1
+            return true
+        }
+        if downloading {
+            defer { endDownloadWrite() }
+            return writeToDownloadDir(data: data, index: index, extension: actualExt, createsFolder: true)
+        }
+        // 优先写入下载目录（如果已下载），否则写入缓存. Read mode never creates the folder.
+        if containInDownloadDir(index: index) {
+            return writeToDownloadDir(data: data, index: index, extension: actualExt, createsFolder: false)
+        } else {
+            return writeToCache(data: data, index: index)
+        }
+    }
+
+    private func endDownloadWrite() {
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            downloadWrites -= 1
+            guard downloadWrites == 0 else { return [] }
+            defer { downloadWritesWaiters.removeAll() }
+            return downloadWritesWaiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Returns once no write that found download mode is still running. Called after the mode
+    /// left download, it means no page write can reach the download folder's creation any more.
+    public func downloadWritesFinished() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let idle: Bool = lock.withLock {
+                guard downloadWrites > 0 else { return true }
+                downloadWritesWaiters.append(continuation)
+                return false
             }
-        case .download:
-            return writeToDownloadDir(data: data, index: index, extension: actualExt)
+            if idle { continuation.resume() }
         }
     }
 
@@ -373,8 +405,10 @@ public final class SpiderDen: @unchecked Sendable {
         cache?.set(data, forKey: cacheKey(for: index)) ?? false
     }
 
-    private func writeToDownloadDir(data: Data, index: Int, extension ext: String) -> Bool {
-        guard ensureDownloadDir() else { return false }
+    private func writeToDownloadDir(data: Data, index: Int, extension ext: String, createsFolder: Bool) -> Bool {
+        if createsFolder {
+            guard ensureDownloadDir() else { return false }
+        }
         let downloadDir = self.downloadDir
 
         // 磁盘空间预检查: 至少需要 数据大小 + 10MB 余量

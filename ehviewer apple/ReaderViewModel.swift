@@ -1085,7 +1085,8 @@ class ReaderViewModel {
     /// Android `EhGalleryProvider.start`: obtain the gallery's queen in read mode and listen to
     /// it. Returns once the page count is known or the queen failed to start.
     private func openSpider(seed: SpiderInfo?) async {
-        // A queen that failed to start is given back first, so this obtains a new one.
+        // A queen that failed to start is given back first, so this obtains a new one (the
+        // registry does not hand out a failed queen that only closed readers hold).
         let previous = detachLease()
         let session = readerImageSession
         let gallery = spiderGalleryInfo
@@ -1096,7 +1097,7 @@ class ReaderViewModel {
             return registry.obtain(gallery, mode: .read, downloadDirectory: directory, seed: seed)
         }.value
         guard canStartImageWork, readerImageSession == session, gid == gallery.gid, token == gallery.token else {
-            Task.detached(priority: .utility) { registry.release(lease) }
+            Task.detached(priority: .utility) { registry.releaseReader(lease) }
             return
         }
         self.lease = lease
@@ -1119,7 +1120,8 @@ class ReaderViewModel {
     }
 
     /// Android `EhGalleryProvider.stop`: keep the reading position in SpiderInfo and give the
-    /// queen back. Every listener and task of this reader ends with it.
+    /// queen back; the registry keeps the read reference 3 s longer, so a reader opened again
+    /// meanwhile continues with the same queen. Every listener and task of this reader ends now.
     private func releaseSpider() {
         guard let previous = detachLease() else { return }
         let registry = spiderRegistry
@@ -1137,10 +1139,10 @@ class ReaderViewModel {
         return (lease, currentPage)
     }
 
-    /// Off the main thread: `putStartPage` and `release` write SpiderInfo and take locks.
+    /// Off the main thread: `putStartPage` and `releaseReader` write SpiderInfo and take locks.
     nonisolated private static func giveBack(_ held: (lease: SpiderLease, page: Int), to registry: SpiderQueenRegistry) {
         held.lease.queen.putStartPage(held.page)
-        registry.release(held.lease)
+        registry.releaseReader(held.lease)
     }
 
     private func applyPageCount(_ pages: Int) {

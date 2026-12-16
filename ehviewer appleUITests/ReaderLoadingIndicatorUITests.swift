@@ -623,7 +623,10 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
 
     // MARK: Page loading (E.2, E.3)
 
-    @MainActor func testCloseDuringLoadingAndReopenResumesWithoutStaleProgress() throws {
+    /// Android EhGalleryProvider.stop gives the queen back 3 s after the reader closes: a
+    /// reader opened again before that continues the page in flight instead of loading it anew.
+    /// The fixture's page 2 arrives 6 s after its 20 %; a fresh load would take 11 s.
+    @MainActor func testCloseDuringLoadingAndReopenContinuesThePageInFlight() throws {
         let app = try openReader(loading: "horizontal", savedPage: true, optIn: true)
         XCTAssertTrue(app.waitForReaderPage("2/3"))
         let ring = pageRing(app, 2)
@@ -631,13 +634,11 @@ final class ReaderLoadingIndicatorUITests: XCTestCase {
         app.closeReader()
 
         let read = app.topScene.buttons["gallery-detail-read"].firstMatch
-        XCTAssertTrue(read.waitForExistence(timeout: 6))
+        XCTAssertTrue(read.waitForExistence(timeout: 2))
         read.tap()
         XCTAssertTrue(app.waitForReaderPage("2/3"), "The reader resumes on the page it closed on.")
-        XCTAssertTrue(ring.waitForExistence(timeout: 5))
-        XCTAssertNotEqual(ring.value as? String, "20%", "A fresh load does not show the closed reader's progress.")
         let image = app.readerImage(2)
-        XCTAssertTrue(image.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(image.waitForExistence(timeout: 8), "The transfer in flight goes on. " + app.debugDescription)
         XCTAssertEqual(image.value as? String, "已加载")
         XCTAssertTrue(ring.waitForNonExistence(timeout: 4))
     }

@@ -154,7 +154,9 @@ private final class ReaderHarness {
         self.pages = pages
         let site = ReaderTestSite(pages: pages)
         self.site = site
-        registry = SpiderQueenRegistry(directory: root, workers: workers, preload: preload) { site.transport($0) }
+        // A closed reader's queen goes at once here; the 3 s delay has its own tests in EhSpider.
+        registry = SpiderQueenRegistry(directory: root, workers: workers, preload: preload,
+                                       readReleaseDelay: .zero) { site.transport($0) }
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }

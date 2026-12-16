@@ -69,6 +69,7 @@ public final class SpiderQueen: @unchecked Sendable {
     // Everything below is guarded by `lock`.
     private var readReference = 0
     private var downloadReference = 0
+    private var referenceModes: [UUID: Mode] = [:]
     private var readTransport: SpiderTransport
     private var downloadTransport: SpiderTransport?
     private var downloadQuality: DownloadQuality?
@@ -106,10 +107,13 @@ public final class SpiderQueen: @unchecked Sendable {
 
     // MARK: - Mode (Android setMode / clearMode / updateMode)
 
+    /// Android `setMode` + `addOnSpiderListener`: one reference in `mode`, identified by
+    /// `id`, and its listener.
     func attach(mode: Mode, listener id: UUID, continuation: AsyncStream<SpiderEvent>.Continuation,
                 downloadDirectory: URL?, downloadQuality: DownloadQuality?) {
         lock.withLock {
             listeners[id] = continuation
+            referenceModes[id] = mode
             switch mode {
             case .read:
                 readReference += 1
@@ -131,12 +135,23 @@ public final class SpiderQueen: @unchecked Sendable {
         }
     }
 
-    /// Returns true when no reference is left and the queen has been stopped.
-    func detach(mode: Mode, listener id: UUID) -> Bool {
+    /// Android `removeOnSpiderListener`: the listener's stream ends; the reference stays.
+    /// Returns false when the listener was already removed.
+    @discardableResult
+    func removeListener(_ id: UUID) -> Bool {
         lock.withLock {
-            // A lease is released once; a second release changes nothing.
             guard let listener = listeners.removeValue(forKey: id) else { return false }
             listener.finish()
+            return true
+        }
+    }
+
+    /// Android `clearMode`: gives back the reference `id` (its listener goes with it). Returns
+    /// true when that was the last reference; a reference is given back once.
+    func clearReference(_ id: UUID) -> Bool {
+        lock.withLock {
+            listeners.removeValue(forKey: id)?.finish()
+            guard let mode = referenceModes.removeValue(forKey: id) else { return false }
             switch mode {
             case .read: readReference = max(0, readReference - 1)
             case .download:
@@ -151,6 +166,13 @@ public final class SpiderQueen: @unchecked Sendable {
             return readReference == 0 && downloadReference == 0
         }
     }
+
+    /// The references not yet given back (`SpiderQueenRegistry` compares them with the
+    /// delayed read releases it holds).
+    var references: Set<UUID> { lock.withLock { Set(referenceModes.keys) } }
+
+    /// False once the queen stopped or its start-up failed (Android `mQueenThread == null`).
+    var isRunning: Bool { lock.withLock { alive } }
 
     private func updateModeLocked() {
         let mode: Mode = downloadReference > 0 ? .download : .read
@@ -745,7 +767,9 @@ public final class SpiderQueen: @unchecked Sendable {
     func writeSpiderInfoToLocal(_ info: SpiderInfo) {
         infoWriteLock.withLock {
             // Sync into an existing download folder; never create one.
-            if let directory = den.getDownloadDir() { try? SpiderInfoFile.write(info, to: directory) }
+            if let directory = den.getDownloadDir() {
+                try? SpiderInfoFile.write(info, to: directory, createsDirectory: false)
+            }
             environment.spiderInfoCache?.write(info)
         }
     }
@@ -1185,6 +1209,9 @@ struct SpiderEnvironment: Sendable {
     var makeTransport: @Sendable (SpiderQueen.Mode, DownloadQuality?) -> SpiderTransport
     var spiderInfoCache: SpiderInfoCache?
     var readerCache: SimpleDiskCache?
+    /// Android `EhGalleryProvider.stop`: `postDelayed(new ReleaseTask(...), 3000)`, the time a
+    /// closed reader's read reference outlives it (`SpiderQueenRegistry.releaseReader`).
+    var readReleaseDelay: Duration = .seconds(3)
     var log = SpiderLog()
 
     static var live: SpiderEnvironment {

@@ -74,10 +74,13 @@ public struct SpiderInfoFile: Sendable {
     /// - Parameters:
     ///   - info: 要保存的 SpiderInfo
     ///   - directory: 画廊下载目录
+    ///   - createsDirectory: false writes only into a folder that exists (the queen's own
+    ///     writes: a folder deleted meanwhile stays deleted).
     /// - Throws: 文件写入错误
-    public static func write(_ info: SpiderInfo, to directory: URL) throws {
-        // 确保目录存在
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    public static func write(_ info: SpiderInfo, to directory: URL, createsDirectory: Bool = true) throws {
+        if createsDirectory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
 
         let fileURL = directory.appendingPathComponent(filename)
         let content = info.serialize()

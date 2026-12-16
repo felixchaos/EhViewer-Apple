@@ -197,7 +197,8 @@ final class SpiderHarness: @unchecked Sendable {
     let spiderInfoCache: SpiderInfoCache
 
     init(pages: Int, previewWidth: Int = 20, workers: Int = 3, preload: Int = 5,
-         downloadOriginImage: Bool = false, root existingRoot: URL? = nil) throws {
+         downloadOriginImage: Bool = false, readReleaseDelay: Duration = .seconds(3),
+         root existingRoot: URL? = nil) throws {
         let gid = Int64.random(in: 1_000_000...9_000_000)
         root = existingRoot ?? FileManager.default.temporaryDirectory.appendingPathComponent("spider-\(UUID())")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("reader"), withIntermediateDirectories: true)
@@ -211,7 +212,7 @@ final class SpiderHarness: @unchecked Sendable {
         registry = SpiderQueenRegistry(environment: SpiderEnvironment(
             configuration: { configuration },
             makeTransport: { site.transport(mode: $0, quality: $1) },
-            spiderInfoCache: spiderInfoCache, readerCache: readerCache))
+            spiderInfoCache: spiderInfoCache, readerCache: readerCache, readReleaseDelay: readReleaseDelay))
     }
 
     var downloadDirectory: URL { root.appendingPathComponent("download", isDirectory: true) }
@@ -243,15 +244,20 @@ final class SpiderHarness: @unchecked Sendable {
 final class EventLog: @unchecked Sendable {
     private let lock = NSLock()
     private var collected: [SpiderEvent] = []
+    private var ended = false
     private var task: Task<Void, Never>?
 
     init(_ events: AsyncStream<SpiderEvent>) {
         task = Task { [weak self] in
             for await event in events { self?.append(event) }
+            self?.lock.withLock { self?.ended = true }
         }
     }
 
     private func append(_ event: SpiderEvent) { lock.withLock { collected.append(event) } }
+
+    /// The lease's event stream has finished.
+    var isEnded: Bool { lock.withLock { ended } }
 
     var events: [SpiderEvent] { lock.withLock { collected } }
 
