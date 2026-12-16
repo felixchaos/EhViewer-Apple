@@ -220,16 +220,21 @@ final class SpiderHarness: @unchecked Sendable {
 
     /// Pre-seed every page token in the spider-info cache, so no preview page is fetched.
     func seedTokens() {
-        spiderInfoCache.write(SpiderInfo(gid: gallery.gid, token: gallery.token, pages: gallery.pages,
-                                         previewPages: 1, previewPerPage: gallery.pages,
-                                         pTokenMap: Dictionary(uniqueKeysWithValues: (0..<gallery.pages).map {
-                                             ($0, FakeGallerySite.token($0))
-                                         })))
+        spiderInfoCache.write(spiderInfo(tokens: 0..<gallery.pages))
     }
 
-    func obtain(_ mode: SpiderQueen.Mode, directory: URL? = nil, quality: DownloadQuality? = nil) -> (SpiderLease, EventLog) {
+    /// A SpiderInfo of this gallery holding the tokens of `tokens`.
+    func spiderInfo(tokens: Range<Int>, previewWidth: Int? = nil) -> SpiderInfo {
+        let width = previewWidth ?? gallery.pages
+        return SpiderInfo(gid: gallery.gid, token: gallery.token, pages: gallery.pages,
+                          previewPages: (gallery.pages + width - 1) / width, previewPerPage: width,
+                          pTokenMap: Dictionary(uniqueKeysWithValues: tokens.map { ($0, FakeGallerySite.token($0)) }))
+    }
+
+    func obtain(_ mode: SpiderQueen.Mode, directory: URL? = nil, quality: DownloadQuality? = nil,
+                seed: SpiderInfo? = nil) -> (SpiderLease, EventLog) {
         let lease = registry.obtain(gallery, mode: mode, downloadDirectory: directory ?? downloadDirectory,
-                                    downloadQuality: quality)
+                                    downloadQuality: quality, seed: seed)
         return (lease, EventLog(lease.events))
     }
 }

@@ -60,6 +60,8 @@ public final class SpiderQueen: @unchecked Sendable {
     let den: SpiderDen
     private let environment: SpiderEnvironment
     private let configuration: SpiderConfiguration
+    /// Page count and tokens the client already holds (`SpiderQueenRegistry.obtain(seed:)`).
+    private let seed: SpiderInfo?
     private let showKeyLock = AsyncLock()
     private let infoWriteLock = NSLock()
 
@@ -92,9 +94,10 @@ public final class SpiderQueen: @unchecked Sendable {
     private var resolverWaiter: CheckedContinuation<Int?, Never>?
     private var tokenWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(galleryInfo: GalleryInfo, environment: SpiderEnvironment, downloadDirectory: URL) {
+    init(galleryInfo: GalleryInfo, environment: SpiderEnvironment, downloadDirectory: URL, seed: SpiderInfo? = nil) {
         self.galleryInfo = galleryInfo
         self.environment = environment
+        self.seed = seed
         self.configuration = environment.configuration()
         self.den = SpiderDen(galleryID: galleryInfo.gid, mode: .read, downloadDirectory: downloadDirectory,
                              readerCache: environment.readerCache)
@@ -214,6 +217,21 @@ public final class SpiderQueen: @unchecked Sendable {
         // Read spider info
         var (info, origin) = readSpiderInfoFromLocalWithOrigin()
         if Task.isCancelled { return finishQueen() }
+        // Deliberately not Android: Android always reads the gallery page here when it has no
+        // local SpiderInfo, although the detail page that opened the reader already parsed the
+        // page count and its preview tokens. A valid seed replaces that request, and its tokens
+        // fill gaps in a local SpiderInfo (local tokens win).
+        if let seed, isValid(seed) {
+            if var local = info {
+                local.pTokenMap.merge(seed.pTokenMap) { current, _ in current }
+                if local.previewPages <= 0 { local.previewPages = seed.previewPages }
+                if local.previewPerPage <= 0 { local.previewPerPage = seed.previewPerPage }
+                info = local
+            } else {
+                info = seed
+                origin = "seed"
+            }
+        }
         // Spider info from internet
         if info == nil {
             info = await readSpiderInfoFromInternet()

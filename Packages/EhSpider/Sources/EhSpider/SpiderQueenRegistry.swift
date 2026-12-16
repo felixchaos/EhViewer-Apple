@@ -22,17 +22,66 @@ public final class SpiderQueenRegistry: @unchecked Sendable {
     private let environment: SpiderEnvironment
     private let lock = NSLock()
     private var queens: [Int64: SpiderQueen] = [:]
+    // Guarded by `lock`; read when a queen is created.
+    private var transportOverride: (@Sendable (SpiderQueen.Mode) -> SpiderTransport)?
+    private var preloadLimit: Int?
 
     init(environment: SpiderEnvironment) {
         self.environment = environment
+    }
+
+    /// A registry with its own reader cache and spider-info cache under `directory` and the
+    /// given transport, independent of the app's storage, settings and network (tests, tools).
+    public convenience init(directory: URL, workers: Int = 3, preload: Int = 5,
+                            transport: @escaping @Sendable (SpiderQueen.Mode) -> SpiderTransport) {
+        let readerDirectory = directory.appendingPathComponent("spider_image", isDirectory: true)
+        try? FileManager.default.createDirectory(at: readerDirectory, withIntermediateDirectories: true)
+        let configuration = SpiderConfiguration(workers: workers, preload: preload)
+        self.init(environment: SpiderEnvironment(
+            configuration: { configuration },
+            makeTransport: { mode, _ in transport(mode) },
+            spiderInfoCache: SpiderInfoCache(directory: directory.appendingPathComponent("spider_info")),
+            readerCache: SimpleDiskCache(directory: readerDirectory, maxSize: 256 * 1024 * 1024)))
+    }
+
+    /// Replaces the network of every queen created from now on; nil restores the live one.
+    /// Queens that exist keep theirs.
+    public func setTransport(_ transport: (@Sendable (SpiderQueen.Mode) -> SpiderTransport)?) {
+        lock.withLock { transportOverride = transport }
+    }
+
+    /// Caps the preload window of every queen created from now on below the preload setting
+    /// (the device's memory budget); nil removes the cap.
+    public func setPreloadLimit(_ limit: Int?) {
+        lock.withLock { preloadLimit = limit }
+    }
+
+    /// The environment a new queen gets: the registry's, with the current overrides.
+    private func queenEnvironmentLocked() -> SpiderEnvironment {
+        var queenEnvironment = environment
+        if let transportOverride {
+            queenEnvironment.makeTransport = { mode, _ in transportOverride(mode) }
+        }
+        if let preloadLimit {
+            let base = environment.configuration
+            queenEnvironment.configuration = {
+                var configuration = base()
+                configuration.preload = min(configuration.preload, max(0, preloadLimit))
+                return configuration
+            }
+        }
+        return queenEnvironment
     }
 
     /// - Parameters:
     ///   - downloadDirectory: the gallery's download folder. A download passes its record's folder;
     ///     a reader may pass the folder it found, otherwise the default folder name is used.
     ///   - downloadQuality: the download's image size (download mode only).
+    ///   - seed: what the caller already knows of the gallery (page count, preview tokens). A
+    ///     queen created by this call starts from it when it has no local SpiderInfo, instead of
+    ///     reading the gallery page; it must be valid (same gid and token, pages > 0).
     public func obtain(_ galleryInfo: GalleryInfo, mode: SpiderQueen.Mode, downloadDirectory: URL? = nil,
-                       downloadQuality: DownloadQuality? = nil) -> SpiderLease {
+                       downloadQuality: DownloadQuality? = nil, seed: SpiderInfo? = nil) -> SpiderLease {
         let (events, continuation) = AsyncStream<SpiderEvent>.makeStream(bufferingPolicy: .unbounded)
         let listener = UUID()
         return lock.withLock {
@@ -42,9 +91,10 @@ public final class SpiderQueenRegistry: @unchecked Sendable {
                 queen = existing
                 isNew = false
             } else {
-                queen = SpiderQueen(galleryInfo: galleryInfo, environment: environment,
+                queen = SpiderQueen(galleryInfo: galleryInfo, environment: queenEnvironmentLocked(),
                                     downloadDirectory: downloadDirectory
-                                        ?? SpiderDen.getGalleryDownloadDir(galleryInfo: galleryInfo))
+                                        ?? SpiderDen.getGalleryDownloadDir(galleryInfo: galleryInfo),
+                                    seed: seed)
                 queens[galleryInfo.gid] = queen
                 isNew = true
             }

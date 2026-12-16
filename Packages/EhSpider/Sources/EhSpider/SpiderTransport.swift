@@ -4,10 +4,11 @@ import EhSettings
 
 /// The queen's network seam. `receive` carries the gallery, `/s/` and `api.php` requests;
 /// `receiveImage` carries image bodies and reports each received chunk (Android's 4 KB read
-/// loop in `SpiderWorker.downloadImage`). Tests substitute both closures.
-struct SpiderTransport: Sendable {
+/// loop in `SpiderWorker.downloadImage`). Tests and offline tools substitute both closures
+/// (`SpiderQueenRegistry.setTransport(_:)`, `SpiderQueenRegistry.init(directory:…)`).
+public struct SpiderTransport: Sendable {
     /// `contentLength` is -1 when unknown, as on Android.
-    typealias Progress = @Sendable (_ contentLength: Int64, _ receivedSize: Int64, _ bytesRead: Int) -> Void
+    public typealias Progress = @Sendable (_ contentLength: Int64, _ receivedSize: Int64, _ bytesRead: Int) -> Void
 
     var receive: @Sendable (URLRequest) async throws -> (Data, URLResponse)
     var receiveImage: @Sendable (URLRequest, @escaping Progress) async throws -> (Data, URLResponse)
@@ -17,7 +18,7 @@ struct SpiderTransport: Sendable {
     var imageTransferDeadline: TimeInterval?
     var invalidate: @Sendable () -> Void = {}
 
-    init(
+    public init(
         readTimeout: TimeInterval = SpiderQueen.readTimeout, imageTransferDeadline: TimeInterval? = nil,
         receive: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse),
         receiveImage: (@Sendable (URLRequest, @escaping Progress) async throws -> (Data, URLResponse))? = nil,
@@ -71,7 +72,7 @@ struct SpiderTransport: Sendable {
 extension SpiderQueen {
     /// Android EhApplication.getOkHttpClient: connect, read and write timeouts of 10 s. Every
     /// queen request (gallery page, `/s/`, `api.php`, image) goes through that client.
-    static let readTimeout: TimeInterval = 10
+    public static let readTimeout: TimeInterval = 10
 
     /// Android SpiderWorker: `callTimeout(Settings.getDownloadTimeout())` on the image request,
     /// in reading and in downloading alike; 0 (the default) means no limit.
