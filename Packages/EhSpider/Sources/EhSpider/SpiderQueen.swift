@@ -949,8 +949,10 @@ public final class SpiderQueen: @unchecked Sendable {
             return
         }
 
-        // Remove download failed image
-        den.remove(index: index)
+        // Android removes the failed image here because it streams the body into the page's
+        // file, so a failed attempt leaves a partial one. Here the body is received whole and
+        // written atomically: no attempt leaves anything behind, and removing would only delete
+        // the bytes the page had before a failed refresh (a downloaded file included).
         updatePageState(index, .failed, error: error ?? .unknown)
     }
 

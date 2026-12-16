@@ -415,6 +415,32 @@ import EhModels
         #expect(lease.queen.request(0) == .finished)
         harness.registry.release(lease)
     }
+
+    /// A refresh (force request) that fails leaves the downloaded file where it was: no failed
+    /// attempt writes anything, so there is nothing of its own to remove.
+    @Test func failedRefreshKeepsTheDownloadedFile() async throws {
+        let harness = try SpiderHarness(pages: 2, workers: 1, preload: 0)
+        defer { harness.cleanUp() }
+        harness.seedTokens()
+        await harness.site.configure { $0.imageReplies[0] = [.ok] + Array(repeating: .socketError, count: 5) }
+        let (download, downloadLog) = harness.obtain(.download)
+        #expect(await downloadLog.waitForFinish())
+        await harness.registry.releaseAndDrain(download)
+
+        let (reader, log) = harness.obtain(.read)
+        #expect(await log.waitForPages())
+        #expect(reader.queen.forceRequest(0) == .waiting)
+        #expect(await log.waitForPage(0))
+        #expect(log.events.contains { if case .pageFailure(0, .socket, _, _, _) = $0 { true } else { false } })
+        let names = try FileManager.default.contentsOfDirectory(atPath: harness.downloadDirectory.path)
+        #expect(names.contains { $0.hasPrefix("00000001.") })
+        // A plain request finds the file again and asks the network for nothing.
+        reader.queen.request(0)
+        #expect(await log.wait { $0.contains { if case .pageSuccess(0, _, _, _) = $0 { true } else { false } } })
+        #expect(reader.queen.imageData(0) == fixturePNG)
+        #expect(await harness.site.imageRequests.filter { $0 == 0 }.count == 6)
+        harness.registry.release(reader)
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SpiderQueenRegistryTests {
