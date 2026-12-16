@@ -37,14 +37,25 @@ struct EhCoverThumbnail: View {
     var onAccepted: ((ThumbnailReceipt) -> Void)? = nil
 
     var body: some View {
-        CachedAsyncImage(url: url.flatMap { $0.isEmpty ? nil : URL(string: $0) }, showProgress: false,
-                         fixCoverLink: AppSettings.shared.fixThumbUrl, onAccepted: onAccepted) { image in
+        let cover = CachedAsyncImage(url: url.flatMap { $0.isEmpty ? nil : URL(string: $0) }, showProgress: false,
+                                     fixCoverLink: AppSettings.shared.fixThumbUrl, onAccepted: onAccepted) { image in
             image.resizable().aspectRatio(contentMode: contentMode)
         } placeholder: {
             EhColor.controlHighlight
         }
         .frame(width: size.width, height: size.height)
         .clipped()
+        // A bare cover (the list card's) takes no badge, progress or corner layers: each is a
+        // modifier more for every card built while a list scrolls.
+        if category == nil && readProgress == nil && cornerRadius == 0 {
+            cover
+        } else {
+            decorated(cover)
+        }
+    }
+
+    private func decorated(_ cover: some View) -> some View {
+        cover
         .overlay(alignment: .topTrailing) {
             if let category {
                 // 角标带上分类名本身。此前只有一块纯色 + 语言代码，
