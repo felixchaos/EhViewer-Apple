@@ -46,7 +46,10 @@ actor EhOfflineSpiderSite {
 
     private var detailRequests: [Int64: Int] = [:]
     private var imageAttempts: [Int: Int] = [:]
-    private var failedAt: [Int: ContinuousClock.Instant] = [:]
+    /// Pages whose first attempt failed, and those of them whose page HTML was read again
+    /// since (the engine retries a failed image through its page HTML at once).
+    private var failedPages: Set<Int> = []
+    private var htmlAfterFailure: Set<Int> = []
     private var loadingImages: [Int: Data] = [:]
 
     private static let showKey = "fixturekey"
@@ -110,6 +113,9 @@ actor EhOfflineSpiderSite {
         if parts.count == 3, parts[0] == "s", let last = parts[2].split(separator: "-").last,
            let gid = Int64(parts[2].split(separator: "-").first ?? ""), let number = Int(last),
            let gallery = try await gallery(gid), (1...gallery.pages).contains(number) {
+            if gid == configuration.syntheticGID, failedPages.contains(number - 1) {
+                htmlAfterFailure.insert(number - 1)
+            }
             let html = "<img alt=\"\" id=\"img\" src=\"\(gallery.imageURL(number - 1))\" style=\"\">"
                 + "<script>var showkey=\"\(Self.showKey)\";</script>"
             return (Data(html.utf8), Self.response(url, type: "text/html"))
@@ -175,12 +181,12 @@ actor EhOfflineSpiderSite {
     /// EH_FIXTURE_READER_LOADING: every page takes about 5 s to report a known percentage (20 %,
     /// 80 % for the third page), then 6 s more; the slower page takes 12 s more on its first
     /// attempt. The failing pages fail their first attempt, and the engine's immediate retry
-    /// of it; a later attempt (the user's) loads.
+    /// of it through the page HTML; a later attempt (the user's) loads.
     private func serveLoadingImage(_ url: URL, index: Int,
                                    progress: @escaping SpiderTransport.Progress) async throws -> (Data, URLResponse) {
         let attempt = imageAttempts[index, default: 0]
         imageAttempts[index] = attempt + 1
-        if let failed = failedAt[index], ContinuousClock.now - failed < .seconds(1) {
+        if htmlAfterFailure.remove(index) != nil {
             throw URLError(.networkConnectionLost)
         }
         let mode = configuration.loadingMode ?? ""
@@ -192,7 +198,7 @@ actor EhOfflineSpiderSite {
         try await Task.sleep(for: .seconds(attempt == 0 && index == slowerPage ? 12 : 6))
         let failing: Set<Int> = mode == "spread-error" ? [1] : mode == "spread-error-both" ? [1, 2] : []
         if attempt == 0, failing.contains(index) {
-            failedAt[index] = .now
+            failedPages.insert(index)
             throw URLError(.networkConnectionLost)
         }
         guard let data = loadingImages[index] else { throw URLError(.resourceUnavailable) }
