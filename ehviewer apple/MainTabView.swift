@@ -347,17 +347,9 @@ struct MainTabView: View {
                         MainTabWorkspace(workspace: workspace, clipboardInbox: clipboardInbox, actions: actions)
                     }
                     .background(EhColor.windowBackground)
-                    // A covered scene keeps its layout, as Android keeps the scene's view as it is.
-                    // SwiftUI derives a view's safe area from where it sits in the window, offset
-                    // included: slid aside, a covered scene lost the landscape notch's horizontal
-                    // insets and its lists were laid out again narrower, so a list at its end came
-                    // back 20 pt short of it after Back. The layer itself stays in place and gives
-                    // up the window's horizontal insets; the scene slides inside it and carries the
-                    // window's insets along as its own.
-                    .safeAreaPadding(.leading, geometry.safeAreaInsets.leading)
-                    .safeAreaPadding(.trailing, geometry.safeAreaInsets.trailing)
-                    .offset(x: current ? 0 : -distance * 0.26)
-                    .ignoresSafeArea(.container, edges: .horizontal)
+                    // A covered scene keeps its layout, as Android keeps the scene's view as it is:
+                    // the slide moves only its drawing (`EhSceneSlide`).
+                    .modifier(EhSceneSlide(offset: current ? 0 : -distance * 0.26))
                     .opacity(current || navigation.outgoingLayer == workspace.id ? 1 : 0)
                     .zIndex(Double(navigation.layers.firstIndex { $0.id == workspace.id } ?? 0))
                     .allowsHitTesting(current && !isReaderPresented)
@@ -395,7 +387,7 @@ struct MainTabView: View {
                     #endif
                     .environment(\.ehTagWorkspaceNavigation, TagWorkspaceNavigation(actions: actions))
                     .environment(\.ehDownloadStart, DownloadStartNavigation(actions: actions))
-                    .transition(distance > 0 ? .offset(x: distance) : .opacity)
+                    .transition(distance > 0 ? AnyTransition(EhSceneSlide.Entry(distance: distance)) : .opacity)
                 }
             }
             // Scenes slide within the workspace and stop at the status bar.
@@ -927,6 +919,30 @@ struct MainTabView: View {
 
     private func transition(_ action: () -> Void) {
         withAnimation(.easeInOut(duration: 0.28), action)
+    }
+}
+
+/// Moves a scene sideways as Android's scene animations do (a pushed scene slides in from the
+/// trailing edge over the one it covers, which moves a quarter of the way out). The move is a
+/// visual effect, not an offset in the view tree: SwiftUI resolves a view's safe area from where
+/// it sits in the window, offset included, so an offset scene took other insets than the window
+/// (a covered list lost the landscape notch's insets and came back narrower after Back), and
+/// keeping its insets meant safe-area modifiers around every layer, through which each push and
+/// Back measured the scene's whole content again.
+private struct EhSceneSlide: ViewModifier {
+    let offset: CGFloat
+
+    func body(content: Content) -> some View {
+        content.visualEffect { [offset] effect, _ in effect.offset(x: offset) }
+    }
+
+    /// A pushed scene's entry from, and its exit to, `distance` beyond the trailing edge.
+    struct Entry: Transition {
+        let distance: CGFloat
+
+        func body(content: Content, phase: TransitionPhase) -> some View {
+            content.modifier(EhSceneSlide(offset: phase.isIdentity ? 0 : distance))
+        }
     }
 }
 

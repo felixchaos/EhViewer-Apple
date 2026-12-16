@@ -12,11 +12,12 @@ final class ShellBodyCountUITests: XCTestCase {
         subscript(_ name: String) -> Int { values[name, default: 0] }
     }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor private func launch(_ environment: [String: String] = [:]) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
         app.launchEnvironment["EH_FIXTURE_BODY_COUNTS"] = "1"
+        for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launchArguments += ["-list_mode", "0"]
         app.launch()
         return app
@@ -88,6 +89,36 @@ final class ShellBodyCountUITests: XCTestCase {
         assertCoveredListUntouched(from: before, to: after, step: "push and pop")
         XCTAssertLessThanOrEqual(pushed["GalleryListView"] - before["GalleryListView"], 2,
                                  "push: before \(before), after \(pushed)")
+    }
+
+    /// A push and Back lay the detail page out once per step, not once per safe-area modifier
+    /// around its layer: those measured the whole scroll content again at every level, and a
+    /// detail with six tag groups ran its tag rows' layout over six thousand times per push and
+    /// Back on the iPad (166 on the phone). The first push and Back load the page; the second
+    /// is counted.
+    @MainActor func testDetailPushAndBackLayTheTagsOutOnce() {
+        let app = launch(["EH_FIXTURE_RICH_DETAIL": "1"])
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let row = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        func pushAndBack() {
+            app.tapToPushScene(app.galleryRow(titled: "Synthetic Gallery"))
+            let back = app.topScene.buttons["gallery-detail-back"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
+            _ = settledCounts(app)
+            back.tap()
+            app.waitForSceneToSettle()
+            XCTAssertTrue(app.galleryRow(titled: "Synthetic Gallery").waitForExistence(timeout: 6), app.debugDescription)
+        }
+        pushAndBack()
+        let before = settledCounts(app)
+        pushAndBack()
+        let after = settledCounts(app)
+        let summary = "push and back: before \(before), after \(after)"
+        record(summary)
+        XCTAssertLessThanOrEqual(after["GalleryTagFlowLayout"] - before["GalleryTagFlowLayout"], pad ? 400 : 80, summary)
     }
 
     @MainActor func testDrawerLeavesTheListRowsAlone() {
