@@ -5,7 +5,9 @@ import UIKit
 /// scroll view, driven by a display link from inside the app, for a sampling profiler on the host.
 /// Starting `EH_FIXTURE_AUTOSCROLL_DELAY` seconds after launch (default 12) it moves the content
 /// down for `EH_FIXTURE_AUTOSCROLL_SECONDS` (default 12), then writes one `autoscroll` line to the
-/// diagnostics log: the main thread's CPU time, the frames, the late frames and the rows built.
+/// diagnostics log: the main thread's CPU time, the frames, the late frames, the rows built and
+/// the instructions and cycles the main thread retired (which, unlike CPU time, repeat within 1%
+/// on a loaded host).
 /// Unlike an XCTest drag it needs no accessibility snapshot of the app per stroke, so the main
 /// thread is spent only on what scrolling the list costs.
 @MainActor
@@ -19,6 +21,7 @@ final class EhFixtureAutoScroll: NSObject {
     private var last: CFTimeInterval?
     private weak var scroll: UIScrollView?
     private var startCPU: Double = 0
+    private var startCounts: (UInt64, UInt64) = (0, 0)
     private var startRows = 0
     private var frames = 0
     /// Frames that came later than one and a half display periods after the previous one.
@@ -46,6 +49,7 @@ final class EhFixtureAutoScroll: NSObject {
         scroll = windows.filter { !$0.isHidden }.compactMap(Self.tallestScrollView(in:))
             .max { $0.contentSize.height < $1.contentSize.height }
         startCPU = Self.mainThreadCPU()
+        startCounts = Self.mainThreadCounts()
         startRows = Self.rowCount()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -73,10 +77,16 @@ final class EhFixtureAutoScroll: NSObject {
         // The main thread's own CPU time over the scroll, which a busy host does not inflate
         // the way it inflates wall-clock samples, and the rows built meanwhile.
         let cpu = Self.mainThreadCPU() - startCPU
+        let counts = Self.mainThreadCounts()
+        let instructions = Double(counts.0 &- startCounts.0) / 1e6
+        let cycles = Double(counts.1 &- startCounts.1) / 1e6
         let rows = Self.rowCount() - startRows
-        EhDiagnostics.log(String(format: "autoscroll cpu=%.0fms frames=%d late=%d rows=%d cpu/row=%.2fms offset=%.0f",
+        // The instructions and cycles retired by the main thread (thread_selfcounts), which,
+        // unlike CPU time, do not depend on whether the thread ran on a performance or an
+        // efficiency core of a loaded host.
+        EhDiagnostics.log(String(format: "autoscroll cpu=%.0fms frames=%d late=%d rows=%d cpu/row=%.2fms offset=%.0f minstr=%.0f mcycles=%.0f ghz=%.2f",
                                  cpu * 1000, frames, late, rows, rows > 0 ? cpu * 1000 / Double(rows) : 0,
-                                 scroll?.contentOffset.y ?? -1))
+                                 scroll?.contentOffset.y ?? -1, instructions, cycles, cpu > 0 ? cycles / 1000 / cpu : 0))
         link?.invalidate()
         link = nil
         Self.running = nil
@@ -84,6 +94,18 @@ final class EhFixtureAutoScroll: NSObject {
 
     private static func rowCount() -> Int {
         EhBodyCounter.summary(["GalleryRow"]).split(separator: "=").last.flatMap { Int($0) } ?? 0
+    }
+
+    private typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
+    private static let selfCounts: SelfCounts? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")
+        .map { unsafeBitCast($0, to: SelfCounts.self) }
+
+    /// Instructions and cycles of the calling thread (THSC_CPI).
+    private static func mainThreadCounts() -> (UInt64, UInt64) {
+        var buffer: (UInt64, UInt64) = (0, 0)
+        guard let selfCounts else { return (0, 0) }
+        let result = withUnsafeMutableBytes(of: &buffer) { selfCounts(1, $0.baseAddress!, 16) }
+        return result == 0 ? buffer : (0, 0)
     }
 
     /// User and system time of the calling (main) thread, in seconds.
