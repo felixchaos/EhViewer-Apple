@@ -50,7 +50,7 @@ final class ListScrollProfileUITests: XCTestCase {
 
     /// Screenshots of the card list for a before/after comparison, written as PNGs into the
     /// profile directory: every card field (EH_FIXTURE_LIST_ROWS), the generated covers of the
-    /// long list, and the thumbnail's tag popup.
+    /// long list, the thumbnail's tag popup, and the same card in History and Favorites.
     @MainActor func testCaptureListScreens() throws {
         continueAfterFailure = false
         let pad = UIDevice.current.userInterfaceIdiom == .pad
@@ -77,6 +77,38 @@ final class ListScrollProfileUITests: XCTestCase {
                 _ = XCTWaiter.wait(for: [XCTestExpectation(description: "popup slides in")], timeout: 1)
                 try save(XCUIScreen.main.screenshot(), "popup-\(pad ? "pad" : "phone")")
             }
+            app.terminate()
+        }
+        // History and Favorites draw the same card, in portrait.
+        XCUIDevice.shared.orientation = .portrait
+        for (name, environment) in [("history", ["EH_FIXTURE_HISTORY_WIDE": "1"]),
+                                    ("favorites", ["EH_FIXTURE_FAST_LIBRARY": "1", "EH_FIXTURE_LAUNCH_PAGE": "3"])] {
+            let app = XCUIApplication()
+            app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+            for (key, value) in environment { app.launchEnvironment[key] = value }
+            app.launch()
+            if name == "history" {
+                app.openDrawerDestination("history")
+                XCTAssertTrue(app.topScene.descendants(matching: .any)["history-card-900010019000"].firstMatch
+                    .waitForExistence(timeout: 8), app.debugDescription)
+            } else {
+                // The first cloud folder, from the right drawer.
+                XCTAssertTrue(app.topScene.buttons["fab-primary"].firstMatch.waitForExistence(timeout: 8))
+                app.openListRightDrawer()
+                let slot = app.topScene.buttons["favorites-slot-0"].firstMatch
+                XCTAssertTrue(slot.waitForExistence(timeout: 5), app.debugDescription)
+                let shown = slot.isSelected
+                slot.tap()
+                if shown {
+                    app.topScene.buttons["gallery-right-drawer-scrim"].firstMatch
+                        .coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+                }
+                XCTAssertTrue(app.topScene.buttons["gallery-right-drawer-scrim"].firstMatch.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(app.topScene.staticTexts["Cloud Favorite route item 0"].firstMatch
+                    .waitForExistence(timeout: 12), app.debugDescription)
+            }
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "covers load")], timeout: 4)
+            try save(XCUIScreen.main.screenshot(), "\(name)-\(pad ? "pad" : "phone")")
             app.terminate()
         }
     }
