@@ -247,14 +247,18 @@ private struct ThumbnailImageContent<Content: View, Placeholder: View>: View {
                         hasFailed = false
                         retry += 1
                     }
-            } else {
+            } else if showProgress {
                 ZStack {
                     placeholder()
-                    if activeLoad != nil && showProgress {
+                    if activeLoad != nil {
                         ProgressView()
                             .frame(width: 24, height: 24)
                     }
                 }
+            } else {
+                // Without a progress indicator the load's state is not read here, so starting
+                // and ending a load does not evaluate the view again (a list card's cover).
+                placeholder()
             }
         }
         .task(id: retry) { await load() }
