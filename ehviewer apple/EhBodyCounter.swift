@@ -38,10 +38,21 @@ struct EhFixtureProbe: View {
     private static let showsBodyCounts = environment["EH_FIXTURE_BODY_COUNTS"] == "1"
     private static let showsWrapperHits = environment["EH_FIXTURE_WRAPPER_HITS"] == "1"
     private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView",
-                                "FavoritesScene", "HistoryView", "DownloadsScene"]
+                                "FavoritesScene", "HistoryView", "DownloadsScene", "DrawerAccountHeader",
+                                "GalleryDetailView", "GalleryTagFlowLayout", "EhWindowOverlayItem",
+                                "EhWindowOverlayKey.reduce"]
 
     var body: some View {
-        if Self.showsBodyCounts || Self.showsWrapperHits {
+        if EhFixtureAutoNavigate.isAsked {
+            // Shown once the measurement ends: nothing re-reads it while it runs.
+            if let text = EhFixtureAutoNavigate.result.text {
+                Text("Fixture autonav")
+                    .accessibilityIdentifier("fixture-autonav-result")
+                    .accessibilityValue(Text(verbatim: text))
+                    .font(.caption2)
+                    .allowsHitTesting(false)
+            }
+        } else if Self.showsBodyCounts || Self.showsWrapperHits {
             TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                 VStack(alignment: .leading, spacing: 2) {
                     if Self.showsBodyCounts {

@@ -40,6 +40,40 @@ final class ListScrollProfileUITests: XCTestCase {
         try write("done", counts(app))
     }
 
+    /// What a detail push and Back (a detail with tags and sprite previews), and the left
+    /// drawer's open and close, cost the main thread,
+    /// measured by the app itself (`EH_FIXTURE_AUTONAV`): XCTest leaves the app alone until the
+    /// app has published its numbers, which go into `autonav` in the profile directory.
+    @MainActor func testProfileNavigationCycles() throws {
+        continueAfterFailure = false
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let cycles = Int(ProcessInfo.processInfo.environment["EH_PROFILE_CYCLES"] ?? "") ?? 5
+        let app = XCUIApplication()
+        app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+        app.launchEnvironment["EH_FIXTURE_AUTONAV"] = "\(cycles)"
+        app.launchEnvironment["EH_FIXTURE_RICH_DETAIL"] = "1"
+        app.launchEnvironment["EH_FIXTURE_AUTONAV_DIR"] = directory?.path ?? ""
+        // `EH_PROFILE_LONG_LIST=<n>`: the same steps over a list of n cards.
+        if let long = ProcessInfo.processInfo.environment["EH_PROFILE_LONG_LIST"] {
+            app.launchEnvironment["EH_FIXTURE_LONG_LIST"] = long
+            app.launchEnvironment["EH_FIXTURE_PLACEHOLDER_COVERS"] = "1"
+        }
+        app.launchArguments += ["-list_mode", "0"]
+        app.launch()
+        // Delay, idle stretch, warm-up and measured cycles of both kinds, at 2 × 1.2 s a cycle, and
+        // a detail page standing still for as many 1.2 s steps.
+        Thread.sleep(forTimeInterval: 8 + Double(4 * cycles + 2) * 2.4 + Double(cycles + 3) * 1.2 + 3)
+        let result = app.descendants(matching: .any)["fixture-autonav-result"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 30), app.debugDescription)
+        let text = (result.value as? String) ?? ""
+        print("AUTONAV \(text)")
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "autonav"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        try write("autonav", text)
+    }
+
     /// Holds the simulator in landscape while the host launches the app itself, without XCTest
     /// attached to it, and samples it (the host writes `go-next` when it is done).
     @MainActor func testHoldLandscapeForHostProfile() throws {
@@ -109,6 +143,49 @@ final class ListScrollProfileUITests: XCTestCase {
             }
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "covers load")], timeout: 4)
             try save(XCUIScreen.main.screenshot(), "\(name)-\(pad ? "pad" : "phone")")
+            app.terminate()
+        }
+    }
+
+    /// Screenshots of the navigation steps for a before/after comparison: the list, a list card's
+    /// long-press dialog, the detail page (tags, then scrolled down to its sprite previews), and the
+    /// open left drawer.
+    @MainActor func testCaptureNavigationScreens() throws {
+        continueAfterFailure = false
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let suffix = pad ? "pad" : "phone"
+        for step in ["list", "dialog", "detail", "drawer"] {
+            let app = XCUIApplication()
+            app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
+            app.launchEnvironment["EH_FIXTURE_RICH_DETAIL"] = "1"
+            app.launchArguments += ["-list_mode", "0"]
+            app.launch()
+            let row = app.galleryRow(titled: "Synthetic Gallery")
+            XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+            switch step {
+            case "dialog":
+                row.press(forDuration: 1)
+                XCTAssertTrue(app.descendants(matching: .any)["gallery-row-dialog"].firstMatch
+                    .waitForExistence(timeout: 5), app.debugDescription)
+            case "detail":
+                app.tapToPushScene(row)
+                XCTAssertTrue(app.topScene.buttons["gallery-detail-back"].firstMatch.waitForExistence(timeout: 8))
+            case "drawer":
+                app.sceneDrawerButton.tap()
+                XCTAssertTrue(app.buttons["android-navigation-scrim"].firstMatch.waitForExistence(timeout: 6))
+            default:
+                break
+            }
+            // Covers and previews load, slides and fades end.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "screen settles")], timeout: 4)
+            try save(XCUIScreen.main.screenshot(), "\(step)-\(suffix)")
+            if step == "detail" {
+                // Down to the sprite previews.
+                for _ in 0..<3 { app.topScene.swipeUp() }
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "previews load")], timeout: 3)
+                try save(XCUIScreen.main.screenshot(), "previews-\(suffix)")
+            }
             app.terminate()
         }
     }

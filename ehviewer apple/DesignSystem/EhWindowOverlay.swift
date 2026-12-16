@@ -66,6 +66,7 @@ private struct EhWindowOverlayEntry: Identifiable {
 private struct EhWindowOverlayKey: PreferenceKey {
     static let defaultValue: [EhWindowOverlayEntry] = []
     static func reduce(value: inout [EhWindowOverlayEntry], nextValue: () -> [EhWindowOverlayEntry]) {
+        EhBodyCounter.count("EhWindowOverlayKey.reduce")
         value += nextValue()
     }
 }
@@ -180,6 +181,7 @@ private struct EhWindowOverlayItem<Overlay: View>: ViewModifier {
     @State private var id = UUID()
 
     func body(content: Content) -> some View {
+        let _ = EhBodyCounter.count("EhWindowOverlayItem")
         if host == nil {
             content.overlay { if isPresented { overlay } }
         } else {

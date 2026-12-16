@@ -306,6 +306,7 @@ struct GalleryTagFlowLayout: Layout {
     }
 
     private func layout(in width: CGFloat, subviews: Subviews) -> (placements: [Placement], size: CGSize) {
+        EhBodyCounter.count("GalleryTagFlowLayout")
         let limit = max(0, width)
         var placements: [Placement] = []
         var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, maxX: CGFloat = 0

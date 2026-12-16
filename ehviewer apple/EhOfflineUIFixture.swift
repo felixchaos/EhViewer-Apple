@@ -156,6 +156,48 @@ enum EhOfflineUIFixture {
         return (directoryPreviews(batch: batch), 5)
     }
 
+    /// `EH_FIXTURE_RICH_DETAIL=1`: the synthetic gallery's detail as a typical gallery shows it,
+    /// six tag groups and twenty sprite previews cut from one JPEG sheet (the site's normal
+    /// previews), the sheet in URLCache where `SpriteSheetCache` reads it.
+    static func richDetail() -> GalleryDetail {
+        let sheetURL = "https://ehgt.org/fixture/rich-detail-sprite.jpg"
+        let tile = CGSize(width: 100, height: 142)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: tile.width * 20, height: tile.height), format: format)
+            .jpegData(withCompressionQuality: 0.9) { context in
+                // Noise and gradients, so the sheet decodes like a photographic one.
+                var seed: UInt64 = 0x9E3779B97F4A7C15
+                for x in stride(from: 0, to: Int(tile.width) * 20, by: 4) {
+                    for y in stride(from: 0, to: Int(tile.height), by: 4) {
+                        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                        let noise = CGFloat(seed >> 56) / 255
+                        UIColor(hue: CGFloat(x) / (tile.width * 20), saturation: 0.5 + noise / 2,
+                                brightness: 0.4 + CGFloat(y) / tile.height / 2, alpha: 1).setFill()
+                        context.fill(CGRect(x: x, y: y, width: 4, height: 4))
+                    }
+                }
+            }
+        if let url = URL(string: sheetURL),
+           let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                          headerFields: ["Content-Type": "image/jpeg"]) {
+            URLCache.shared.storeCachedResponse(.init(response: response, data: jpeg), for: URLRequest(url: url))
+        }
+        let previews = (0..<20).map {
+            NormalPreview(position: $0, imageUrl: sheetURL, pageUrl: "", offsetX: $0 * Int(tile.width), offsetY: 0,
+                          clipWidth: Int(tile.width), clipHeight: Int(tile.height))
+        }
+        let tags: [GalleryTagGroup] = [
+            .init(groupName: "language", tags: ["chinese", "translated"]),
+            .init(groupName: "parody", tags: ["fixture parody one", "fixture parody two"]),
+            .init(groupName: "character", tags: (1...5).map { "fixture character \($0)" }),
+            .init(groupName: "artist", tags: ["fixture artist"]),
+            .init(groupName: "male", tags: (1...6).map { "fixture male tag \($0)" }),
+            .init(groupName: "female", tags: (1...14).map { "fixture female tag \($0)" }),
+        ]
+        return GalleryDetail(info: synthetic, tags: tags, previewPages: 2, previewSet: .normal(previews))
+    }
+
     static func fetchFullGridPreviews(batch: Int) async throws -> PreviewSet {
         if ProcessInfo.processInfo.environment["EH_FIXTURE_GRID_DIRECT_JUMP"] == "1", (1...2).contains(batch) {
             // These batches are irrelevant to a direct jump; the fixture
@@ -841,6 +883,7 @@ enum EhOfflineUIFixture {
 
     static func seed() {
         EhFixtureAutoScroll.startIfAsked()
+        EhFixtureAutoNavigate.startIfAsked()
         if placeholderCovers { URLCache.shared.removeAllCachedResponses() }
         seedAvatarInputs()
         if galleryInfoMode == "resource-torrent" { clearTorrentFolder() }
@@ -1009,6 +1052,8 @@ enum EhOfflineUIFixture {
                 LargePreview(position: position, imageUrl: previewFixtureURL(position).absoluteString)
             }
             GalleryCache.shared.putDetail(.init(info: synthetic, previewPages: 1, previewSet: .large(previews)))
+        } else if ProcessInfo.processInfo.environment["EH_FIXTURE_RICH_DETAIL"] == "1" {
+            GalleryCache.shared.putDetail(richDetail())
         } else if ProcessInfo.processInfo.environment["EH_FIXTURE_LONG_DETAIL_TAGS"] == "1" {
             let longTag = String(repeating: "fixture long tag ", count: 8) + "end"
             let tags = ["fixture before long tag", longTag, "fixture after long tag"]

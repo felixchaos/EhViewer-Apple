@@ -660,6 +660,12 @@ struct GalleryListView: View {
         sidebarRowActions.download = requestDownload
         sidebarRowActions.favorite = toggleFavorite
         sidebarRowActions.searchTag = searchTag
+        #if EH_OFFLINE_UI_FIXTURE && targetEnvironment(simulator) && os(iOS)
+        if EhFixtureAutoNavigate.isAsked, EhFixtureAutoNavigate.openFirstRow == nil,
+           let first = viewModel.galleries.first {
+            EhFixtureAutoNavigate.openFirstRow = { [rowActions] in rowActions.tap(first) }
+        }
+        #endif
     }
 
     private func rowTapped(_ gallery: GalleryInfo) {

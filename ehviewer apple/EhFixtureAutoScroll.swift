@@ -101,7 +101,7 @@ final class EhFixtureAutoScroll: NSObject {
         .map { unsafeBitCast($0, to: SelfCounts.self) }
 
     /// Instructions and cycles of the calling thread (THSC_CPI).
-    private static func mainThreadCounts() -> (UInt64, UInt64) {
+    static func mainThreadCounts() -> (UInt64, UInt64) {
         var buffer: (UInt64, UInt64) = (0, 0)
         guard let selfCounts else { return (0, 0) }
         let result = withUnsafeMutableBytes(of: &buffer) { selfCounts(1, $0.baseAddress!, 16) }
@@ -109,7 +109,7 @@ final class EhFixtureAutoScroll: NSObject {
     }
 
     /// User and system time of the calling (main) thread, in seconds.
-    private static func mainThreadCPU() -> Double {
+    static func mainThreadCPU() -> Double {
         var info = thread_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
         let thread = mach_thread_self()

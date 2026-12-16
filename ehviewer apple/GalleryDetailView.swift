@@ -291,7 +291,7 @@ struct GalleryDetailView: View {
     }
 
     var body: some View {
-        let _ = EhDiagnostics.count("GalleryDetailView")
+        let _ = EhBodyCounter.count("GalleryDetailView")
         let state = pageState
         ZStack {
             scrollContent

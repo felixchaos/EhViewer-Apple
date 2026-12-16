@@ -226,6 +226,10 @@ struct MainTabView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) { EhFixtureProbe() }
+            .onAppear {
+                EhFixtureAutoNavigate.shell = .init(back: { popWorkspace() },
+                                                    setDrawer: { setDrawerPresented($0, by: "fixture") })
+            }
             #endif
             #if os(iOS)
             .ehLightStatusBar()
@@ -671,7 +675,8 @@ struct MainTabView: View {
     }
 
     private var drawerAccountHeader: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let _ = EhBodyCounter.count("DrawerAccountHeader")
+        return VStack(alignment: .leading, spacing: 16) {
             Button {
                 openDrawerActivity(accountProfile.memberID.map(DrawerActivity.avatar) ?? .signIn)
             } label: {
