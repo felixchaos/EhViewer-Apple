@@ -120,10 +120,12 @@ extension SpiderQueen {
         // limit exists only per image (imageTransferDeadline), so the resource timeout stays
         // at the system's.
         configuration.timeoutIntervalForRequest = inactivity
-        // Android's workers call OkHttp synchronously, which has no per-host limit: each of
-        // up to 10 workers gets its own connection. URLSession's default of 6 would leave
-        // the others waiting for one with the read timeout already running.
-        configuration.httpMaximumConnectionsPerHost = SpiderConfiguration.maximumWorkers
+        // Android's workers call OkHttp synchronously, which has no per-host limit: each worker
+        // gets its own connection. URLSession needs a number, and a request waiting for a
+        // connection has its read timeout already running, so the limit covers every worker
+        // that can use one pooled session at once: an open reader's, those of a reader closed
+        // less than `readReleaseDelay` ago, and a download's (up to 10 each).
+        configuration.httpMaximumConnectionsPerHost = 3 * SpiderConfiguration.maximumWorkers
         return configuration
     }
 }
