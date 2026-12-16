@@ -188,15 +188,23 @@ struct EhSimpleRating: View {
 
     var body: some View {
         let halves = min(10, max(0, Int((rating * 2).rounded(.up))))
+        // Five fixed stars, not a ForEach: a dynamic list of five views cost every card built
+        // while a list scrolls more than the stars themselves.
         HStack(spacing: 1) {
-            ForEach(0..<5, id: \.self) { index in
-                Image(index < halves / 2 ? "v_star_x16"
-                      : index == halves / 2 && halves % 2 == 1 ? "v_star_half_x16" : "v_star_outline_x16")
-                    .resizable()
-                    .frame(width: Self.height, height: Self.height)
-            }
+            star(0, halves: halves)
+            star(1, halves: halves)
+            star(2, halves: halves)
+            star(3, halves: halves)
+            star(4, halves: halves)
         }
         .foregroundStyle(EhColor.ratingStar)
+    }
+
+    private func star(_ index: Int, halves: Int) -> some View {
+        Image(index < halves / 2 ? "v_star_x16"
+              : index == halves / 2 && halves % 2 == 1 ? "v_star_half_x16" : "v_star_outline_x16")
+            .resizable()
+            .frame(width: Self.height, height: Self.height)
     }
 }
 
