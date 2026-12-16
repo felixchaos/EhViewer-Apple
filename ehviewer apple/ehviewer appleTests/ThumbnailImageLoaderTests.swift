@@ -69,7 +69,9 @@ struct ThumbnailImageLoaderTests {
                                            for: receipt.request)
         #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == nil)
         URLCache.shared.removeCachedResponse(for: receipt.request)
-        #expect(ThumbnailImageLoader.cachedCoverData(for: receipt) == nil)
+        // URLCache drops the entry from memory at once and from its files a moment later; until
+        // then a lookup can still read the accepted bytes back from disk.
+        try await requireState { ThumbnailImageLoader.cachedCoverData(for: receipt) == nil }
     }
 
     @Test func equivalentConsumersShareARequestAndOneCanLeave() async throws {
