@@ -122,7 +122,7 @@ public final class SpiderQueen: @unchecked Sendable {
                 downloadReference += 1
                 if let downloadDirectory { den.setDownloadDirectory(downloadDirectory) }
                 self.downloadQuality = downloadQuality
-                downloadTransport?.invalidate()
+                downloadTransport?.close()
                 downloadTransport = environment.makeTransport(.download, downloadQuality)
             }
             updateModeLocked()
@@ -157,7 +157,7 @@ public final class SpiderQueen: @unchecked Sendable {
             case .download:
                 downloadReference = max(0, downloadReference - 1)
                 if downloadReference == 0 {
-                    downloadTransport?.invalidate()
+                    downloadTransport?.close()
                     downloadTransport = nil
                     downloadQuality = nil
                 }
@@ -206,23 +206,23 @@ public final class SpiderQueen: @unchecked Sendable {
         lock.withLock { queenTask = task }
     }
 
-    /// Android `stop()`: interrupts the queen and, through it, every worker.
+    /// Android `stop()`: interrupts the queen and, through it, every worker. Cancelling the
+    /// workers cancels this queen's requests only; the sessions it used go back to the pool.
     func stop() {
-        let tasks: [Task<Void, Never>] = lock.withLock {
+        let (tasks, transports): ([Task<Void, Never>], [SpiderTransport]) = lock.withLock {
             alive = false
             stopped = true
             wakeEveryoneLocked()
-            return workerTasks + [queenTask].compactMap { $0 }
+            return (workerTasks + [queenTask].compactMap { $0 }, [readTransport] + [downloadTransport].compactMap { $0 })
         }
         for task in tasks { task.cancel() }
+        for transport in transports { transport.close() }
     }
 
     /// Wait until the queen and its workers have returned, i.e. stopped writing pages.
     func drain() async {
         let tasks: [Task<Void, Never>] = lock.withLock { workerTasks + [queenTask].compactMap { $0 } }
         for task in tasks { await task.value }
-        let transports = lock.withLock { [readTransport] + [downloadTransport].compactMap { $0 } }
-        for transport in transports { transport.invalidate() }
     }
 
     private func wakeEveryoneLocked() {

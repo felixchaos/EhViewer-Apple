@@ -16,13 +16,15 @@ public struct SpiderTransport: Sendable {
     var readTimeout: TimeInterval
     /// Android `callTimeout(downloadTimeout)`: a whole-image limit, nil when the setting is 0.
     var imageTransferDeadline: TimeInterval?
-    var invalidate: @Sendable () -> Void = {}
+    /// The queen no longer uses this transport (it stopped, or its download quality changed).
+    /// Requests still running are left to finish; a queen cancels its own through its workers.
+    var close: @Sendable () -> Void = {}
 
     public init(
         readTimeout: TimeInterval = SpiderQueen.readTimeout, imageTransferDeadline: TimeInterval? = nil,
         receive: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse),
         receiveImage: (@Sendable (URLRequest, @escaping Progress) async throws -> (Data, URLResponse))? = nil,
-        invalidate: @escaping @Sendable () -> Void = {}
+        close: @escaping @Sendable () -> Void = {}
     ) {
         self.receive = receive
         // A transport without incremental receipt reports the whole body as one chunk.
@@ -33,21 +35,27 @@ public struct SpiderTransport: Sendable {
         }
         self.readTimeout = readTimeout
         self.imageTransferDeadline = imageTransferDeadline
-        self.invalidate = invalidate
+        self.close = close
     }
 
-    /// One URLSession per queen and mode, configured from the current settings.
+    /// The engine's pooled session for the current settings (Android `getOkHttpClient`, shared
+    /// by every queen): a queen made after another reuses its connections.
     static func live(mode: SpiderQueen.Mode, downloadQuality: DownloadQuality?) -> SpiderTransport {
         let settings = AppSettings.shared
         let configuration = SpiderQueen.sessionConfiguration(
             inactivity: SpiderQueen.readTimeout, proxy: settings.appliedProxy, downloadQuality: downloadQuality)
-        let receiver = IncrementalReceiver(configuration: configuration)
         return SpiderTransport(
-            readTimeout: SpiderQueen.readTimeout,
-            imageTransferDeadline: SpiderQueen.imageTransferDeadline(downloadTimeout: settings.downloadTimeout),
-            receive: { try await receiver.data(for: $0) },
-            receiveImage: { try await receiver.receive($0, progress: $1) },
-            invalidate: { receiver.invalidate() })
+            checkout: SpiderSessionPool.shared.checkOut(configuration), readTimeout: SpiderQueen.readTimeout,
+            imageTransferDeadline: SpiderQueen.imageTransferDeadline(downloadTimeout: settings.downloadTimeout))
+    }
+
+    /// Requests through a pooled session; `close` hands the session back.
+    init(checkout: SpiderSessionPool.Checkout, readTimeout: TimeInterval, imageTransferDeadline: TimeInterval?) {
+        let receiver = checkout.receiver
+        self.init(readTimeout: readTimeout, imageTransferDeadline: imageTransferDeadline,
+                  receive: { try await receiver.data(for: $0) },
+                  receiveImage: { try await receiver.receive($0, progress: $1) },
+                  close: { checkout.close() })
     }
 
     /// Race only the image transfer against the deadline. A timed-out transfer gives up
@@ -117,6 +125,115 @@ extension SpiderQueen {
         // the others waiting for one with the read timeout already running.
         configuration.httpMaximumConnectionsPerHost = SpiderConfiguration.maximumWorkers
         return configuration
+    }
+}
+
+/// Android `EhApplication.getOkHttpClient`: one HTTP client for the whole app, whose connection
+/// pool every SpiderQueen's requests (gallery page, `/s/`, `api.php`, image body) go through, so
+/// a queen created after another starts on the connections the first one opened. Here: one
+/// URLSession per distinct session configuration (proxy, timeouts, connection limit, cookie
+/// storage — a download quality's private `uconfig` cookies included), kept across queens.
+/// A queen checks a session out for each mode it runs in and hands it back when it stops;
+/// cancelling a queen's requests is its own (its workers' tasks), never the session's.
+/// A session nobody holds stays warm until a session of the same kind is made for another
+/// configuration (a changed setting): then it is invalidated, letting its requests finish.
+final class SpiderSessionPool: @unchecked Sendable {
+    static let shared = SpiderSessionPool()
+
+    /// What makes two configurations need different sessions.
+    struct Key: Hashable {
+        /// nil for the app's shared cookie storage; otherwise the cookies of the configuration's
+        /// own storage (a download quality's copy, made from the shared one when it was built).
+        let cookies: [String]?
+        let proxy: [String]
+        let requestTimeout: TimeInterval
+        let resourceTimeout: TimeInterval
+        let maximumConnectionsPerHost: Int
+
+        init(_ configuration: URLSessionConfiguration) {
+            if let storage = configuration.httpCookieStorage, storage !== HTTPCookieStorage.shared {
+                cookies = (storage.cookies ?? [])
+                    .map { "\($0.domain)\t\($0.path)\t\($0.name)=\($0.value)\t\($0.isSecure)" }.sorted()
+            } else {
+                cookies = nil
+            }
+            proxy = (configuration.connectionProxyDictionary ?? [:]).map { "\($0.key)=\($0.value)" }.sorted()
+            requestTimeout = configuration.timeoutIntervalForRequest
+            resourceTimeout = configuration.timeoutIntervalForResource
+            maximumConnectionsPerHost = configuration.httpMaximumConnectionsPerHost
+        }
+
+        /// Reader sessions (shared cookies) and download sessions (own cookies) replace only
+        /// their own kind.
+        var usesSharedCookies: Bool { cookies == nil }
+    }
+
+    /// One queen's hold on a pooled session, for one mode.
+    final class Checkout: @unchecked Sendable {
+        let receiver: IncrementalReceiver
+        private let pool: SpiderSessionPool
+        private let key: Key
+        private let lock = NSLock()
+        private var closed = false
+
+        fileprivate init(receiver: IncrementalReceiver, pool: SpiderSessionPool, key: Key) {
+            self.receiver = receiver
+            self.pool = pool
+            self.key = key
+        }
+
+        /// Hands the session back; once. Requests still running are left to finish.
+        func close() {
+            let first: Bool = lock.withLock {
+                defer { closed = true }
+                return !closed
+            }
+            if first { pool.checkIn(key) }
+        }
+    }
+
+    private struct Entry {
+        let receiver: IncrementalReceiver
+        var holders: Int
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: Entry] = [:]
+    /// The newest configuration of each kind (`Key.usesSharedCookies`).
+    private var newest: [Bool: Key] = [:]
+
+    init() {}
+
+    func checkOut(_ configuration: URLSessionConfiguration) -> Checkout {
+        let key = Key(configuration)
+        let (receiver, retired): (IncrementalReceiver, [IncrementalReceiver]) = lock.withLock {
+            newest[key.usesSharedCookies] = key
+            if var entry = entries[key] {
+                entry.holders += 1
+                entries[key] = entry
+                return (entry.receiver, [])
+            }
+            let receiver = IncrementalReceiver(configuration: configuration)
+            entries[key] = Entry(receiver: receiver, holders: 1)
+            return (receiver, retireIdleLocked())
+        }
+        for old in retired { old.invalidate() }
+        return Checkout(receiver: receiver, pool: self, key: key)
+    }
+
+    private func checkIn(_ key: Key) {
+        let retired: [IncrementalReceiver] = lock.withLock {
+            entries[key]?.holders -= 1
+            return retireIdleLocked()
+        }
+        for old in retired { old.invalidate() }
+    }
+
+    /// Removes the sessions nobody holds whose configuration is no longer the newest of its kind.
+    private func retireIdleLocked() -> [IncrementalReceiver] {
+        let stale = entries.filter { key, entry in entry.holders <= 0 && newest[key.usesSharedCookies] != key }
+        for key in stale.keys { entries.removeValue(forKey: key) }
+        return stale.values.map(\.receiver)
     }
 }
 
