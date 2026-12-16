@@ -27,6 +27,21 @@ nonisolated enum GallerySearchQuery {
         return phrase.isEmpty ? nil : phrase
     }
 
+    /// The text a field stands for while an input method composes in it. A pinyin keyboard keeps
+    /// the typed letters as marked text and shows them in syllable groups ("s ch" for "sch"):
+    /// the separators (U+2006, a thin space, on iOS 27) are its display, not input, and a space cannot be
+    /// typed into a composition. Android's composing text carries the bare letters, so SearchBar
+    /// suggests tags for them as they are typed.
+    /// - Parameter marked: the composition's range in `text`, in UTF-16 units.
+    static func textWithoutCompositionSpaces(_ text: String, marked: NSRange?) -> String {
+        guard let marked, marked.length > 0 else { return text }
+        let source = text as NSString
+        guard marked.location >= 0, NSMaxRange(marked) <= source.length else { return text }
+        let composing = String(String.UnicodeScalarView(
+            source.substring(with: marked).unicodeScalars.filter { !CharacterSet.whitespaces.contains($0) }))
+        return source.replacingCharacters(in: marked, with: composing)
+    }
+
     static func insertingSuggestion(_ suggestion: String, into draft: String, localDownload: Bool = false) -> String {
         let parts = suggestion.split(separator: ":", omittingEmptySubsequences: false)
         let token: String

@@ -406,6 +406,31 @@ struct GallerySearchEditingTests {
         #expect(GallerySearchQuery.insertingSuggestion(tag, into: draft + " ") == #"l:"english$" ice cr  c:"ice crown$""#)
     }
 
+    /// A pinyin keyboard shows the letters being composed in syllable groups: "s ch" for "sch".
+    @Test func compositionLosesItsDisplaySpacesAndTypedSpacesStay() {
+        // The separator is a space of some width: an ordinary one, or a thin one (U+2006).
+        for composing in ["s ch", "s\u{2006}ch", "g\u{2006}l\u{2006}a\u{2006}s"] {
+            let range = NSRange(location: 0, length: (composing as NSString).length)
+            let logical = GallerySearchQuery.textWithoutCompositionSpaces(composing, marked: range)
+            #expect(logical == composing.filter(\.isLetter))
+        }
+        #expect(GallerySearchQuery.suggestionLookup("sch") == "sch")
+
+        // Words typed before the composition keep their spaces, and so does text after it.
+        let draft = #"l:"english$" big b r tail"#
+        let marked = (draft as NSString).range(of: "b r")
+        let logical = GallerySearchQuery.textWithoutCompositionSpaces(draft, marked: marked)
+        #expect(logical == #"l:"english$" big br tail"#)
+
+        // Nothing is composing, or the range does not fit: the text is left as it is.
+        #expect(GallerySearchQuery.textWithoutCompositionSpaces("big breasts", marked: nil) == "big breasts")
+        #expect(GallerySearchQuery.textWithoutCompositionSpaces("a b", marked: NSRange(location: 2, length: 5)) == "a b")
+        #expect(GallerySearchQuery.textWithoutCompositionSpaces("a b", marked: NSRange(location: 0, length: 0)) == "a b")
+
+        // The picked tag replaces the composed letters, as it replaces a typed word.
+        #expect(GallerySearchQuery.insertingSuggestion("female:schoolgirl uniform", into: "sch") == #"f:"schoolgirl uniform$""#)
+    }
+
     @Test func suggestionHistoryIsNewestFirstAndOmitsTheExactDraft() {
         let rows = ["Draft another", "draft", "draft suffix", "unrelated"]
         #expect(GallerySearchQuery.matchingSuggestionHistory(rows, query: "draft") ==

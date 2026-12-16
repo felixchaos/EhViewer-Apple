@@ -222,10 +222,11 @@ struct EhTokenSearchField: UIViewRepresentable {
         field.accessibilityIdentifier = accessibilityID
         if field.placeholder != placeholder { field.placeholder = placeholder }
 
-        if field.text != text {
-            field.text = text
-            let end = field.endOfDocument
-            field.selectedTextRange = field.textRange(from: end, to: end)
+        // The field shows an input method's composition its own way, so it is compared by the
+        // text it stands for: only a text that differs from that came from outside (a picked
+        // suggestion, a cleared draft).
+        if Self.logicalText(of: field) != text {
+            context.coordinator.replaceText(of: field, with: text)
         }
 
         // 只在内容真的不同时重建 token，否则每次 body 求值都会打断输入。
@@ -263,6 +264,18 @@ struct EhTokenSearchField: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    /// The text the field stands for: its own text, with an input method's composition free of
+    /// its display spaces (`GallerySearchQuery.textWithoutCompositionSpaces`).
+    fileprivate static func logicalText(of field: UISearchTextField) -> String {
+        let text = field.text ?? ""
+        guard let marked = field.markedTextRange else { return text }
+        // Tokens come before the text and are not part of it.
+        let start = field.textualRange.start
+        let range = NSRange(location: field.offset(from: start, to: marked.start),
+                            length: field.offset(from: marked.start, to: marked.end))
+        return GallerySearchQuery.textWithoutCompositionSpaces(text, marked: range)
+    }
 
     /// token 上的显示名。完整值仍留在 representedObject 里。
     ///
@@ -327,8 +340,25 @@ struct EhTokenSearchField: UIViewRepresentable {
             }
         }
 
+        /// The model's text is being put in the field: its editing events are not the user's.
+        private var isReplacingText = false
+
+        /// Puts the model's text in the field. A composition in progress is ended first, so the
+        /// new text does not become part of it.
+        func replaceText(of field: UISearchTextField, with text: String) {
+            isReplacingText = true
+            defer { isReplacingText = false }
+            let composing = field.markedTextRange != nil
+            if composing { field.unmarkText() }
+            field.text = text
+            let end = field.endOfDocument
+            field.selectedTextRange = field.textRange(from: end, to: end)
+            EhDiagnostics.log("search field: text replaced from outside, composing=\(composing)")
+        }
+
         @objc func textChanged(_ field: UISearchTextField) {
-            parent.text = field.text ?? ""
+            guard !isReplacingText else { return }
+            parent.text = EhTokenSearchField.logicalText(of: field)
         }
 
         @objc func tokensChanged(_ field: UISearchTextField) {

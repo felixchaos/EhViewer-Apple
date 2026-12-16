@@ -203,14 +203,17 @@ struct GalleryQuerySuggestionRows: View {
                 Divider().padding(.leading, 48)
             }
             ForEach(matchingHistory, id: \.self) { term in
+                // Tap and long press as the list's rows take them (GalleryRow).
                 row(symbol: "clock", title: term)
                     .contentShape(Rectangle())
-                    .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
-                        switch result {
-                        case .first: onRemoveHistory?(term)
-                        case .second: onPickHistory(term)
-                        }
-                    })
+                    .onTapGesture {
+                        EhDiagnostics.log("search suggestions: history row tapped")
+                        onPickHistory(term)
+                    }
+                    .onLongPressGesture(minimumDuration: 0.5) {
+                        EhDiagnostics.log("search suggestions: history row long-pressed")
+                        onRemoveHistory?(term)
+                    }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier(identifierPrefix + "-history")
                     .accessibilityAction { onPickHistory(term) }
@@ -221,6 +224,7 @@ struct GalleryQuerySuggestionRows: View {
             if let match, match.query == completionText {
                 ForEach(match.rows) { item in
                     Button {
+                        EhDiagnostics.log("search suggestions: tag row tapped, current=\(match.query == completionText)")
                         guard match.query == completionText else { return }
                         onPickTag(item.english)
                     } label: {
@@ -252,6 +256,9 @@ struct GalleryQuerySuggestionRows: View {
                 GalleryListViewModel.TagSuggestionItem(chinese: $0.chinese, english: $0.english)
             }
             guard !Task.isCancelled else { return }
+            // Counts only: what was typed stays out of the log.
+            EhDiagnostics.log("search suggestions: \(suffix.count) characters looked up, \(rows.count) tags, "
+                              + "\(matchingHistory.count) history rows, database loaded=\(EhTagDatabase.shared.isLoaded)")
             match = (completionText, rows)
         }
     }
