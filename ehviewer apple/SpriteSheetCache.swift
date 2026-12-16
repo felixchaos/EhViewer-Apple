@@ -92,11 +92,15 @@ actor SpriteSheetCache {
                 return nil
             }
 
-            // 解码放在 detached 任务里，绝不占用主线程
+            // Decoded here, off the main thread. Without ShouldCacheImmediately ImageIO only
+            // decodes when the image is first drawn, which is Core Animation's commit on the
+            // main thread: on the device each detail page's first appearance decoded its
+            // sheets there.
             return await Task.detached(priority: .userInitiated) {
                 guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
                 return CGImageSourceCreateImageAtIndex(source, 0, [
-                    kCGImageSourceShouldCache: true
+                    kCGImageSourceShouldCache: true,
+                    kCGImageSourceShouldCacheImmediately: true
                 ] as CFDictionary)
             }.value
         }
@@ -111,9 +115,12 @@ actor SpriteSheetCache {
         return result
     }
 
+    /// A crop shares the sheet's bitmap, which ImageIO may purge and decode again when the crop
+    /// is drawn; prepared here, off the main thread, the crop owns pixels ready for display.
     private nonisolated static func makeImage(from cgImage: CGImage) -> PlatformImage {
         #if canImport(UIKit)
-        return UIImage(cgImage: cgImage)
+        let image = UIImage(cgImage: cgImage)
+        return image.preparingForDisplay() ?? image
         #else
         return NSImage(cgImage: cgImage,
                        size: NSSize(width: cgImage.width, height: cgImage.height))
