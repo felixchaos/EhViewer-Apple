@@ -132,14 +132,16 @@ public final class AppSettings: @unchecked Sendable {
         set { updatePreference(\.syncDownloadWhileReading) { _defaults.set(newValue, forKey: "sync_download_while_reading") } }
     }
 
-    /// Android download-timeout choices. An older Apple choice is also
-    /// shown so opening Settings never rewrites a saved preference.
+    /// Android download_timeout_entries_values. A saved value outside them (an older
+    /// Apple choice such as 60) is also shown, so opening Settings never rewrites it.
     public static func downloadTimeoutChoices(current: Int) -> [Int] {
-        Array(Set([0, 10, 30, 50, 60, 100, 200, 300, current])).sorted()
+        Array(Set([0, 10, 30, 50, 100, 200, 300, current])).sorted()
     }
 
+    /// Android Settings.getDownloadTimeout: a whole-call limit per image in seconds,
+    /// 0 (the default) for none.
     public var downloadTimeout: Int {
-        get { readPreference(\.downloadTimeout) { min(300, max(0, _defaults.object(forKey: "download_timeout") as? Int ?? 60)) } }
+        get { readPreference(\.downloadTimeout) { min(300, max(0, _defaults.object(forKey: "download_timeout") as? Int ?? 0)) } }
         set { updatePreference(\.downloadTimeout) { _defaults.set(min(300, max(0, newValue)), forKey: "download_timeout") } }
     }
 
@@ -765,7 +767,7 @@ public final class AppSettings: @unchecked Sendable {
             "download_order_asc": true,
             "download_list_pagination": true,
             "download_page_size": 50,
-            "download_timeout": 60,
+            "download_timeout": 0,      // Android DEFAULT_DOWNLOAD_TIMEOUT: no limit
             "read_cache_size": 320,
             // 新增默认值
             "show_tag_translations": true,

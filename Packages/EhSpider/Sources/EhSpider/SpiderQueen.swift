@@ -43,9 +43,17 @@ public final class SpiderQueen: @unchecked Sendable {
 
     private enum State { case none, downloading, finished, failed }
 
+    /// The queue a worker took a page from (for the diagnostics line).
+    private enum Source: String { case force, request, preload, download }
+
+    private struct Queued {
+        let index: Int
+        let since: ContinuousClock.Instant
+    }
+
     private enum Job {
         case skip
-        case page(Int, force: Bool)
+        case page(Int, force: Bool, source: Source, queued: ContinuousClock.Instant?)
     }
 
     public let galleryInfo: GalleryInfo
@@ -70,9 +78,9 @@ public final class SpiderQueen: @unchecked Sendable {
     private var pagePercents: [Int: Float] = [:]
     private var downloadedPages = 0
     private var finishedPages = 0
-    private var forceQueue: [Int] = []           // mForceRequestPageQueue
-    private var requestQueue: [Int] = []         // mRequestPageQueue
-    private var preloadQueue: [Int] = []         // mRequestPageQueue2
+    private var forceQueue: [Queued] = []        // mForceRequestPageQueue
+    private var requestQueue: [Queued] = []      // mRequestPageQueue
+    private var preloadQueue: [Queued] = []      // mRequestPageQueue2
     private var downloadCursor = -1              // mDownloadPage
     private var showKey: String?
     private var listeners: [UUID: AsyncStream<SpiderEvent>.Continuation] = [:]
@@ -155,10 +163,9 @@ public final class SpiderQueen: @unchecked Sendable {
             downloadCursor = -1
         }
 
-        if intoDownloadMode, var states = pageStates {
+        if intoDownloadMode, let count = pageStates?.count {
             // Clear download state
-            for index in states.indices where states[index] != .downloading { states[index] = .none }
-            pageStates = states
+            for index in 0..<count where pageStates?[index] != .downloading { pageStates?[index] = .none }
             downloadedPages = 0
             finishedPages = 0
             pageErrors.removeAll()
@@ -203,11 +210,19 @@ public final class SpiderQueen: @unchecked Sendable {
     }
 
     private func runQueen() async {
+        let startedAt = ContinuousClock.now
         // Read spider info
-        var info = readSpiderInfoFromLocal()
+        var (info, origin) = readSpiderInfoFromLocalWithOrigin()
         if Task.isCancelled { return finishQueen() }
         // Spider info from internet
-        if info == nil { info = await readSpiderInfoFromInternet() }
+        if info == nil {
+            info = await readSpiderInfoFromInternet()
+            origin = "network"
+        }
+        if let log = environment.log.handler {
+            log("[Spider \(galleryInfo.gid)] start: SpiderInfo from \(info == nil ? "nowhere (failed)" : origin), "
+                + "\(info?.pages ?? 0) pages, \(Self.milliseconds(ContinuousClock.now - startedAt)) ms")
+        }
         guard let info, !Task.isCancelled else { return finishQueen() }
         lock.withLock { spiderInfo = info }
         // Write spider info to file
@@ -278,7 +293,7 @@ public final class SpiderQueen: @unchecked Sendable {
     /// Remove a page from the request queue. A page already in a worker keeps loading.
     public func cancelRequest(_ index: Int) {
         lock.withLock {
-            guard alive, let position = requestQueue.firstIndex(of: index) else { return }
+            guard alive, let position = requestQueue.firstIndex(where: { $0.index == index }) else { return }
             requestQueue.remove(at: position)
         }
     }
@@ -334,8 +349,13 @@ public final class SpiderQueen: @unchecked Sendable {
         }
 
         // Add to request
+        let now = ContinuousClock.now
         if state == .none {
-            if force { forceQueue.append(index) } else { requestQueue.append(index) }
+            if force {
+                forceQueue.append(Queued(index: index, since: now))
+            } else {
+                requestQueue.append(Queued(index: index, since: now))
+            }
         }
 
         // Add next some pages to request queue
@@ -344,7 +364,7 @@ public final class SpiderQueen: @unchecked Sendable {
             let size = pageStates?.count ?? Int.max
             var page = index + 1
             while page < index + 1 + configuration.preload, page < size {
-                if pageStateLocked(page) == .none { preloadQueue.append(page) }
+                if pageStateLocked(page) == .none { preloadQueue.append(Queued(index: page, since: now)) }
                 page += 1
             }
         }
@@ -381,10 +401,8 @@ public final class SpiderQueen: @unchecked Sendable {
     private static func isDone(_ state: State) -> Bool { state == .finished || state == .failed }
 
     private func updatePageStateLocked(_ index: Int, _ state: State, error: SpiderError? = nil) {
-        guard var states = pageStates, states.indices.contains(index) else { return }
-        let oldState = states[index]
-        states[index] = state
-        pageStates = states
+        guard let total = pageStates?.count, index >= 0, index < total, let oldState = pageStates?[index] else { return }
+        pageStates?[index] = state
 
         if !Self.isDone(oldState) && Self.isDone(state) {
             downloadedPages += 1
@@ -404,7 +422,6 @@ public final class SpiderQueen: @unchecked Sendable {
             pagePercents.removeValue(forKey: index)
         }
 
-        let total = states.count
         if state == .failed {
             let error = error ?? .unknown
             pageErrors[index] = error
@@ -460,13 +477,16 @@ public final class SpiderQueen: @unchecked Sendable {
         }
     }
 
+    /// A worker leaves the pool only when the queen stops. Any page outcome, an interrupted
+    /// transfer included, ends that page and the worker takes its next job.
     private func workerLoop() async {
         var initial = true
         while await park(initial: initial) {
             initial = false
             while let job = nextJob() {
-                guard case let .page(index, force) = job else { continue }
-                guard await runJob(index: index, force: force) else { return }
+                guard case let .page(index, force, source, queued) = job else { continue }
+                await runJob(index: index, force: force, source: source, queued: queued)
+                if lock.withLock({ stopped }) { return }
             }
         }
     }
@@ -477,15 +497,21 @@ public final class SpiderQueen: @unchecked Sendable {
             let size = states.count
             let index: Int
             var force = false
+            let source: Source
+            var queued: ContinuousClock.Instant?
             if !forceQueue.isEmpty {
-                index = forceQueue.removeFirst()
+                let entry = forceQueue.removeFirst()
+                (index, queued, source) = (entry.index, entry.since, .force)
                 force = true
             } else if !requestQueue.isEmpty {
-                index = requestQueue.removeFirst()
+                let entry = requestQueue.removeFirst()
+                (index, queued, source) = (entry.index, entry.since, .request)
             } else if !preloadQueue.isEmpty {
-                index = preloadQueue.removeFirst()
+                let entry = preloadQueue.removeFirst()
+                (index, queued, source) = (entry.index, entry.since, .preload)
             } else if downloadCursor >= 0 && downloadCursor < size {
                 index = downloadCursor
+                source = .download
                 downloadCursor += 1
             } else {
                 return nil
@@ -496,19 +522,30 @@ public final class SpiderQueen: @unchecked Sendable {
             let state = states[index]
             if state == .downloading || (!force && Self.isDone(state)) { return .skip }
             updatePageStateLocked(index, .downloading)
-            return .page(index, force: force)
+            return .page(index, force: force, source: source, queued: queued)
         }
     }
 
-    /// Android `SpiderWorker.runInternal` after the index is chosen. False stops the worker.
-    private func runJob(index: Int, force: Bool) async -> Bool {
+    /// Timings of one page that went to the network (the diagnostics line).
+    private struct PageTrace {
+        var tokenWait: Duration = .zero
+        var urlSource = "-"
+        var urlTime: Duration = .zero
+        var transferTime: Duration = .zero
+        var bytes = 0
+        var attempts = 0
+    }
+
+    /// Android `SpiderWorker.runInternal` after the index is chosen.
+    private func runJob(index: Int, force: Bool, source: Source, queued: ContinuousClock.Instant?) async {
+        let dequeued = ContinuousClock.now
         let (isDownload, quality) = lock.withLock { (downloadReference > 0, downloadQuality) }
 
         // Check exist for not force request
         if !force, den.contain(index: index, allowReaderCache: quality == nil,
                                verifiesExistingPage: isDownload && quality == .original) {
             updatePageState(index, .finished)
-            return true
+            return
         }
 
         // Clear TOKEN_FAILED for force request
@@ -518,20 +555,48 @@ public final class SpiderQueen: @unchecked Sendable {
             }
         }
 
+        var trace = PageTrace()
+        let tokenStart = ContinuousClock.now
+        defer {
+            if let log = environment.log.handler {
+                log(pageLine(index: index, source: source, queued: queued, dequeued: dequeued, trace: trace))
+            }
+        }
         guard let pToken = await awaitToken(index) else {
             updatePageState(index, .failed, error: .interrupted)
-            return false
+            return
         }
         var previousPToken: String?
         if index > 0 {
             previousPToken = await awaitToken(index - 1)
             if previousPToken == Self.tokenFailed { previousPToken = nil }
         }
+        trace.tokenWait = ContinuousClock.now - tokenStart
         if pToken == Self.tokenFailed {
             updatePageState(index, .failed, error: .pTokenFailed)
-            return true
+            return
         }
-        return await downloadImage(index: index, pToken: pToken, previousPToken: previousPToken)
+        await downloadImage(index: index, pToken: pToken, previousPToken: previousPToken, trace: &trace)
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Int {
+        Int(duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private func pageLine(index: Int, source: Source, queued: ContinuousClock.Instant?,
+                          dequeued: ContinuousClock.Instant, trace: PageTrace) -> String {
+        let (state, error) = lock.withLock { (pageStateLocked(index), pageErrors[index]) }
+        let outcome = switch state {
+        case .finished: "finished"
+        case .failed: "failed: \(error?.localizedDescription ?? "unknown")"
+        case .downloading: "downloading"
+        case .none: "none"
+        }
+        let waited = queued.map { "\(Self.milliseconds(dequeued - $0)) ms" } ?? "-"
+        return "[Spider \(galleryInfo.gid)] page \(index + 1) from \(source.rawValue): queued \(waited), "
+            + "token \(Self.milliseconds(trace.tokenWait)) ms, url \(trace.urlSource) "
+            + "\(Self.milliseconds(trace.urlTime)) ms, transfer \(Self.milliseconds(trace.transferTime)) ms, "
+            + "\(trace.bytes) bytes, \(trace.attempts) attempts, \(outcome)"
     }
 
     // MARK: - Page tokens (Android mRequestPTokenQueue, served by the queen thread)
@@ -617,17 +682,22 @@ public final class SpiderQueen: @unchecked Sendable {
     }
 
     func readSpiderInfoFromLocal() -> SpiderInfo? {
-        if let info = lock.withLock({ spiderInfo }) { return info }
+        readSpiderInfoFromLocalWithOrigin().info
+    }
+
+    /// The info and where it came from: "download folder", "cache" or "memory".
+    private func readSpiderInfoFromLocalWithOrigin() -> (info: SpiderInfo?, origin: String) {
+        if let info = lock.withLock({ spiderInfo }) { return (info, "memory") }
         var fromDownload: SpiderInfo?
         if let directory = den.getDownloadDir(), let read = SpiderInfoFile.read(from: directory), isValid(read) {
             fromDownload = read
         }
         var fromCache = environment.spiderInfoCache?.read(gid: galleryInfo.gid)
         if !isValid(fromCache) { fromCache = nil }
-        guard var fromDownload else { return fromCache }
-        guard let fromCache else { return fromDownload }
+        guard var fromDownload else { return (fromCache, "cache") }
+        guard let fromCache else { return (fromDownload, "download folder") }
         fromDownload.startPage = max(fromDownload.startPage, fromCache.startPage)
-        return fromDownload
+        return (fromDownload, "download folder")
     }
 
     private func readSpiderInfoFromInternet() async -> SpiderInfo? {
@@ -679,18 +749,17 @@ public final class SpiderQueen: @unchecked Sendable {
         var showKey: String?
     }
 
-    /// False stops the worker (interrupted).
-    private func downloadImage(index: Int, pToken: String, previousPToken: String?) async -> Bool {
+    private func downloadImage(index: Int, pToken: String, previousPToken: String?, trace: inout PageTrace) async {
         var skipHathKey: String?
         var skipHathKeys: [String] = []
         var originImageUrl: String?
         var pageUrl: String?
         var error: SpiderError?
         var forceHtml = false
-        var interrupt = false
         var leakSkipHathKey = false
 
         attempts: for _ in 0..<5 {
+            trace.attempts += 1
             var imageUrl: String?
             var localShowKey: String?
 
@@ -705,6 +774,8 @@ public final class SpiderQueen: @unchecked Sendable {
                 // Try to get show key
                 let url = Self.appendingSkipHathKey(pageUrl ?? self.pageUrl(index: index, pToken: pToken), skipHathKey)
                 pageUrl = url
+                let fetchStart = ContinuousClock.now
+                defer { trace.urlSource = "html"; trace.urlTime = ContinuousClock.now - fetchStart }
                 do {
                     let result = try await fetchPageResultFromHtml(index: index, pageUrl: url)
                     imageUrl = result.imageUrl
@@ -725,15 +796,12 @@ public final class SpiderQueen: @unchecked Sendable {
                     lock.withLock { showKey = newKey }
                 } catch let failure {
                     showKeyLock.unlock()
-                    let outcome = Self.classify(failure)
-                    error = outcome.error
-                    interrupt = outcome.interrupted
+                    error = Self.classify(failure)
                     break attempts
                 }
                 if Task.isCancelled {
                     showKeyLock.unlock()
                     error = .interrupted
-                    interrupt = true
                     break attempts
                 }
             }
@@ -744,6 +812,8 @@ public final class SpiderQueen: @unchecked Sendable {
                     error = .showKey
                     break attempts
                 }
+                let fetchStart = ContinuousClock.now
+                defer { trace.urlSource = "api"; trace.urlTime = ContinuousClock.now - fetchStart }
                 do {
                     let result = try await fetchPageResultFromApi(index: index, pToken: pToken, showKey: key,
                                                                   previousPToken: previousPToken)
@@ -755,14 +825,11 @@ public final class SpiderQueen: @unchecked Sendable {
                     lock.withLock { if showKey == key { showKey = nil } }
                     continue attempts
                 } catch let failure {
-                    let outcome = Self.classify(failure)
-                    error = outcome.error
-                    interrupt = outcome.interrupted
+                    error = Self.classify(failure)
                     break attempts
                 }
                 if Task.isCancelled {
                     error = .interrupted
-                    interrupt = true
                     break attempts
                 }
             }
@@ -790,28 +857,32 @@ public final class SpiderQueen: @unchecked Sendable {
 
             // Download image
             var request = URLRequest(url: url)
-            request.timeoutInterval = transport.imageRequestTimeout
+            request.timeoutInterval = transport.readTimeout
             request.setValue(referer, forHTTPHeaderField: "Referer")
             let throttle = ProgressThrottle()
             let data: Data
             let response: URLResponse
+            let transferStart = ContinuousClock.now
             do {
                 (data, response) = try await transport.transferImage(
-                    request, deadline: isDownload ? transport.imageTransferDeadline : nil
+                    request, deadline: transport.imageTransferDeadline
                 ) { [weak self] contentLength, receivedSize, bytesRead in
                     self?.reportProgress(index: index, contentLength: contentLength, receivedSize: receivedSize,
                                          bytesRead: bytesRead, throttle: throttle)
                 }
-            } catch let failure {
-                if Task.isCancelled || failure is CancellationError || (failure as? URLError)?.code == .cancelled {
+            } catch _ {
+                trace.transferTime += ContinuousClock.now - transferStart
+                // Only our own stop interrupts. A transfer cancelled by anyone else is an
+                // IOException on Android: retried through the page HTML.
+                if Task.isCancelled {
                     error = .interrupted
-                    interrupt = true
                     break attempts
                 }
                 error = .socket
                 forceHtml = true
                 continue attempts
             }
+            trace.transferTime += ContinuousClock.now - transferStart
 
             if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
                 // Maybe 404
@@ -837,9 +908,9 @@ public final class SpiderQueen: @unchecked Sendable {
                 forceHtml = true
                 continue attempts
             }
+            trace.bytes = data.count
             if Task.isCancelled {
                 error = .interrupted
-                interrupt = true
                 break attempts
             }
             if !SpiderDen.hasSufficientDiskSpace(bytes: Int64(data.count) + 10 * 1024 * 1024) {
@@ -857,21 +928,18 @@ public final class SpiderQueen: @unchecked Sendable {
             if configuration.downloadDelay > 0 {
                 try? await Task.sleep(for: .milliseconds(configuration.downloadDelay))
             }
-            return true
+            return
         }
 
         // Remove download failed image
         den.remove(index: index)
         updatePageState(index, .failed, error: error ?? .unknown)
-        return !interrupt
     }
 
-    private static func classify(_ failure: Error) -> (error: SpiderError, interrupted: Bool) {
-        if Task.isCancelled || failure is CancellationError || (failure as? URLError)?.code == .cancelled {
-            return (.interrupted, true)
-        }
-        if let failure = failure as? SpiderError { return (failure, false) }
-        return (.message(failure.localizedDescription), false)
+    private static func classify(_ failure: Error) -> SpiderError {
+        if Task.isCancelled { return .interrupted }
+        if let failure = failure as? SpiderError { return failure }
+        return .message(failure.localizedDescription)
     }
 
     private static func appendingSkipHathKey(_ pageUrl: String, _ skipHathKey: String?) -> String {
@@ -938,7 +1006,7 @@ public final class SpiderQueen: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(EhURL.referer(for: site), forHTTPHeaderField: "Referer")
-        request.timeoutInterval = 15
+        request.timeoutInterval = Self.readTimeout
         return request
     }
 
@@ -963,7 +1031,7 @@ public final class SpiderQueen: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.setValue(EhURL.referer(for: site), forHTTPHeaderField: "Referer")
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 15
+        request.timeoutInterval = Self.readTimeout
         let result = try GalleryPageParser.parse(try await fetchText(request))
         if Self.is509(result.imageUrl) {
             // Get 509
@@ -989,7 +1057,7 @@ public final class SpiderQueen: @unchecked Sendable {
             request.setValue(self.pageUrl(index: index - 1, pToken: previousPToken), forHTTPHeaderField: "Referer")
         }
         request.setValue(EhURL.origin(for: site), forHTTPHeaderField: "Origin")
-        request.timeoutInterval = 15
+        request.timeoutInterval = Self.readTimeout
         let data = try await fetch(request)
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let message = json["error"] as? String {
@@ -1094,11 +1162,24 @@ struct SpiderEnvironment: Sendable {
     var makeTransport: @Sendable (SpiderQueen.Mode, DownloadQuality?) -> SpiderTransport
     var spiderInfoCache: SpiderInfoCache?
     var readerCache: SimpleDiskCache?
+    var log = SpiderLog()
 
     static var live: SpiderEnvironment {
         SpiderEnvironment(configuration: { .current() },
                           makeTransport: { SpiderTransport.live(mode: $0, downloadQuality: $1) },
                           spiderInfoCache: SpiderInfoCache.shared, readerCache: nil)
+    }
+}
+
+/// The diagnostics sink: nil by default, set once by the app. Queens build no log line
+/// while it is nil.
+final class SpiderLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _handler: (@Sendable (String) -> Void)?
+
+    var handler: (@Sendable (String) -> Void)? {
+        get { lock.withLock { _handler } }
+        set { lock.withLock { _handler = newValue } }
     }
 }
 

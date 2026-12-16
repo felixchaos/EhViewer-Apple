@@ -11,13 +11,14 @@ struct SpiderTransport: Sendable {
 
     var receive: @Sendable (URLRequest) async throws -> (Data, URLResponse)
     var receiveImage: @Sendable (URLRequest, @escaping Progress) async throws -> (Data, URLResponse)
-    var imageRequestTimeout: TimeInterval
-    /// Android `callTimeout(downloadTimeout)`: a whole-transfer limit, download mode only.
+    /// Android's OkHttp read timeout: the longest silence any request may have.
+    var readTimeout: TimeInterval
+    /// Android `callTimeout(downloadTimeout)`: a whole-image limit, nil when the setting is 0.
     var imageTransferDeadline: TimeInterval?
     var invalidate: @Sendable () -> Void = {}
 
     init(
-        imageRequestTimeout: TimeInterval, imageTransferDeadline: TimeInterval? = nil,
+        readTimeout: TimeInterval = SpiderQueen.readTimeout, imageTransferDeadline: TimeInterval? = nil,
         receive: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse),
         receiveImage: (@Sendable (URLRequest, @escaping Progress) async throws -> (Data, URLResponse))? = nil,
         invalidate: @escaping @Sendable () -> Void = {}
@@ -29,7 +30,7 @@ struct SpiderTransport: Sendable {
             progress(response.expectedContentLength, Int64(data.count), data.count)
             return (data, response)
         }
-        self.imageRequestTimeout = imageRequestTimeout
+        self.readTimeout = readTimeout
         self.imageTransferDeadline = imageTransferDeadline
         self.invalidate = invalidate
     }
@@ -37,13 +38,12 @@ struct SpiderTransport: Sendable {
     /// One URLSession per queen and mode, configured from the current settings.
     static func live(mode: SpiderQueen.Mode, downloadQuality: DownloadQuality?) -> SpiderTransport {
         let settings = AppSettings.shared
-        let policy = SpiderQueen.imageTransferPolicy(mode: mode, selectedTimeout: settings.downloadTimeout)
         let configuration = SpiderQueen.sessionConfiguration(
-            inactivity: policy.inactivity, proxy: settings.appliedProxy, downloadQuality: downloadQuality,
-            useSystemResourceWindow: policy.useSystemResourceWindow)
+            inactivity: SpiderQueen.readTimeout, proxy: settings.appliedProxy, downloadQuality: downloadQuality)
         let receiver = IncrementalReceiver(configuration: configuration)
         return SpiderTransport(
-            imageRequestTimeout: policy.inactivity, imageTransferDeadline: policy.deadline,
+            readTimeout: SpiderQueen.readTimeout,
+            imageTransferDeadline: SpiderQueen.imageTransferDeadline(downloadTimeout: settings.downloadTimeout),
             receive: { try await receiver.data(for: $0) },
             receiveImage: { try await receiver.receive($0, progress: $1) },
             invalidate: { receiver.invalidate() })
@@ -69,18 +69,19 @@ struct SpiderTransport: Sendable {
 }
 
 extension SpiderQueen {
-    static func imageTransferPolicy(mode: Mode, selectedTimeout: Int)
-        -> (inactivity: TimeInterval, deadline: TimeInterval?, useSystemResourceWindow: Bool) {
-        let unrestrictedDownload = mode == .download && selectedTimeout == 0
-        let inactivity = TimeInterval(unrestrictedDownload ? 60 : max(10, min(120, selectedTimeout)))
-        let deadline = mode == .download && selectedTimeout > 0 ? TimeInterval(selectedTimeout) : nil
-        return (inactivity, deadline, unrestrictedDownload)
+    /// Android EhApplication.getOkHttpClient: connect, read and write timeouts of 10 s. Every
+    /// queen request (gallery page, `/s/`, `api.php`, image) goes through that client.
+    static let readTimeout: TimeInterval = 10
+
+    /// Android SpiderWorker: `callTimeout(Settings.getDownloadTimeout())` on the image request,
+    /// in reading and in downloading alike; 0 (the default) means no limit.
+    static func imageTransferDeadline(downloadTimeout: Int) -> TimeInterval? {
+        downloadTimeout > 0 ? TimeInterval(downloadTimeout) : nil
     }
 
     static func sessionConfiguration(inactivity: TimeInterval, proxy: ProxySettings,
                                      downloadQuality: DownloadQuality? = nil,
-                                     sourceCookies: HTTPCookieStorage = .shared,
-                                     useSystemResourceWindow: Bool = false) -> URLSessionConfiguration {
+                                     sourceCookies: HTTPCookieStorage = .shared) -> URLSessionConfiguration {
         let configuration = downloadQuality == nil ? URLSessionConfiguration.default : URLSessionConfiguration.ephemeral
         if let downloadQuality, let storage = configuration.httpCookieStorage {
             // Use Foundation's domain-matched cookie handling, including on redirects.
@@ -106,15 +107,17 @@ extension SpiderQueen {
             configuration.httpCookieStorage = sourceCookies
         }
         configuration.connectionProxyDictionary = proxy.connectionProxyDictionary
+        // OkHttp's read timeout is a silence limit, like timeoutIntervalForRequest. A whole-call
+        // limit exists only per image (imageTransferDeadline), so the resource timeout stays
+        // at the system's.
         configuration.timeoutIntervalForRequest = inactivity
-        if !useSystemResourceWindow { configuration.timeoutIntervalForResource = inactivity * 4 }
         return configuration
     }
 }
 
 /// Receives image bodies chunk by chunk through `URLSessionDataDelegate`, the equivalent of
 /// Android's `InputStream.read(byte[4096])` loop, so the queen can report page progress.
-private final class IncrementalReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class IncrementalReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private final class Transfer {
         let progress: SpiderTransport.Progress
         let continuation: CheckedContinuation<(Data, URLResponse), Error>

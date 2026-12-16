@@ -61,7 +61,7 @@ actor OriginalPageTransport {
         info.write(SpiderInfo(gid: 29, token: "neutral", pages: 1, pTokenMap: [0: "abcd"]))
         let registry = SpiderQueenRegistry(environment: SpiderEnvironment(
             configuration: { SpiderConfiguration(workers: 1, preload: 0) },
-            makeTransport: { _, _ in SpiderTransport(imageRequestTimeout: 2) { try await transport.receive($0) } },
+            makeTransport: { _, _ in SpiderTransport(readTimeout: 10) { try await transport.receive($0) } },
             spiderInfoCache: info, readerCache: cache))
         let lease = registry.obtain(gallery, mode: .download, downloadDirectory: pages, downloadQuality: .original)
         let log = EventLog(lease.events)

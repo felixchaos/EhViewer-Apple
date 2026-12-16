@@ -352,9 +352,10 @@ import EhModels
         harness.registry.release(lease)
     }
 
-    /// Android `callTimeout(downloadTimeout)`: a stalled transfer is abandoned and retried in
-    /// place by the same worker; the other workers keep downloading meanwhile.
-    @Test func stalledDownloadIsRetriedInPlaceWhileOthersContinue() async throws {
+    /// Android `callTimeout(downloadTimeout)`, in reading and downloading alike: a stalled
+    /// transfer is abandoned and retried in place by the same worker; the others keep going.
+    @Test(arguments: [SpiderQueen.Mode.read, .download])
+    func stalledTransferIsRetriedInPlaceWhileOthersContinue(mode: SpiderQueen.Mode) async throws {
         let harness = try SpiderHarness(pages: 6, workers: 2)
         defer { harness.cleanUp() }
         harness.seedTokens()
@@ -364,18 +365,41 @@ import EhModels
             configuration: { SpiderConfiguration(workers: 2, preload: 0) },
             makeTransport: { mode, quality in
                 var transport = site.transport(mode: mode, quality: quality)
-                transport.imageTransferDeadline = 0.25
+                transport.imageTransferDeadline = SpiderQueen.imageTransferDeadline(downloadTimeout: 1)
                 return transport
             },
             spiderInfoCache: harness.spiderInfoCache, readerCache: harness.readerCache))
-        let lease = registry.obtain(harness.gallery, mode: .download, downloadDirectory: harness.downloadDirectory)
+        let lease = registry.obtain(harness.gallery, mode: mode, downloadDirectory: harness.downloadDirectory)
         let log = EventLog(lease.events)
-        #expect(await log.waitForFinish())
+        if mode == .read {
+            #expect(await log.waitForPages())
+            for page in 0..<6 { lease.queen.request(page) }
+        }
+        #expect(await log.wait { $0.filter { if case .pageSuccess = $0 { true } else { false } }.count == 6 })
         let requests = await site.imageRequests
         #expect(requests.filter { $0 == 1 }.count == 2)
         #expect(requests.sorted() == [0, 1, 1, 2, 3, 4, 5])
-        #expect(log.finishes == [.finish(finished: 6, downloaded: 6, total: 6)])
         registry.release(lease)
+    }
+
+    /// A transfer cancelled by the system (not by the queen's stop) is a socket error: the page
+    /// is retried and finally fails, and its worker stays in the pool for the next pages.
+    @Test func externallyCancelledTransferKeepsTheWorkerInThePool() async throws {
+        let harness = try SpiderHarness(pages: 4, workers: 1, preload: 0)
+        defer { harness.cleanUp() }
+        harness.seedTokens()
+        await harness.site.configure { $0.imageReplies[0] = Array(repeating: .cancelled, count: 5) }
+        let (lease, log) = harness.obtain(.download)
+        #expect(await log.waitForFinish())
+        #expect(log.finishes == [.finish(finished: 3, downloaded: 4, total: 4)])
+        #expect(log.events.contains(.pageFailure(index: 0, error: .socket, finished: 0, downloaded: 1, total: 4)))
+        #expect(await harness.site.imageRequests == [0, 0, 0, 0, 0, 1, 2, 3])
+        // The single worker still serves a later request, and onFinish arrives again.
+        #expect(lease.queen.forceRequest(0) == .waiting)
+        #expect(await log.waitForFinish(count: 2))
+        #expect(log.finishes.last == .finish(finished: 4, downloaded: 4, total: 4))
+        #expect(lease.queen.workerCount == 1)
+        harness.registry.release(lease)
     }
 
     @Test func plainTextBodyIsRejectedAndRetried() async throws {
@@ -456,5 +480,56 @@ import EhModels
         #expect(downloadLog.events == [.finish(finished: 0, downloaded: 0, total: -1)])
         harness.registry.release(download)
         harness.registry.release(reader)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SpiderQueenDiagnosticsTests {
+    private final class Lines: @unchecked Sendable {
+        let lock = NSLock()
+        var lines: [String] = []
+        func append(_ line: String) { lock.withLock { lines.append(line) } }
+        var all: [String] { lock.withLock { lines } }
+    }
+
+    @Test(arguments: [false, true])
+    func logsStartUpOriginAndOneLinePerNetworkPage(seeded: Bool) async throws {
+        let harness = try SpiderHarness(pages: 3, workers: 1, preload: 0)
+        defer { harness.cleanUp() }
+        if seeded { harness.seedTokens() }
+        let lines = Lines()
+        harness.registry.setLogHandler { lines.append($0) }
+        let (lease, log) = harness.obtain(.download)
+        #expect(await log.waitForFinish())
+        // A second pass finds every page on disk: no more page lines.
+        harness.registry.release(lease)
+        let all = lines.all
+        let gid = harness.gallery.gid
+        #expect(all.first?.hasPrefix("[Spider \(gid)] start: SpiderInfo from \(seeded ? "cache" : "network"), 3 pages, ") == true)
+        let pages = all.filter { $0.contains("] page ") }
+        #expect(pages.count == 3)
+        #expect(pages[0].hasPrefix("[Spider \(gid)] page 1 from download: queued -, token "))
+        #expect(pages[0].contains("url html"))
+        #expect(pages[1].contains("url api"))
+        #expect(pages.allSatisfy { $0.hasSuffix("\(fixturePNG.count) bytes, 1 attempts, finished") })
+    }
+
+    @Test func logLineNamesTheQueueAndTheFailure() async throws {
+        let harness = try SpiderHarness(pages: 2, workers: 1, preload: 0)
+        defer { harness.cleanUp() }
+        harness.seedTokens()
+        await harness.site.configure { $0.imageReplies[1] = Array(repeating: .status(404), count: 5) }
+        let lines = Lines()
+        harness.registry.setLogHandler { lines.append($0) }
+        let (lease, log) = harness.obtain(.read)
+        #expect(await log.waitForPages())
+        lease.queen.forceRequest(0)
+        lease.queen.request(1)
+        #expect(await log.waitForPage(1))
+        #expect(await eventually { lines.all.filter { $0.contains("] page ") }.count == 2 })
+        let pages = lines.all.filter { $0.contains("] page ") }
+        #expect(pages[0].contains("page 1 from force: queued "))
+        #expect(pages[1].contains("page 2 from request: queued "))
+        #expect(pages[1].hasSuffix("5 attempts, failed: Bad code: 404"))
+        harness.registry.release(lease)
     }
 }

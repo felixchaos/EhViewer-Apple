@@ -49,13 +49,13 @@ struct DownloadQualityTests {
         let registry = qualityRegistry(scratch: scratch) { mode, quality in
             // Only the download session carries the selected size; the reader's is never used.
             guard mode == .download else {
-                return SpiderTransport(imageRequestTimeout: 10) { _ in
+                return SpiderTransport(readTimeout: 10) { _ in
                     Issue.record("A download request used the reader's session")
                     throw URLError(.cancelled)
                 }
             }
             #expect(quality == .x1600)
-            return SpiderTransport(imageRequestTimeout: 10) { try await fixture.receive($0) }
+            return SpiderTransport(readTimeout: 10) { try await fixture.receive($0) }
         }
         registry.info.write(SpiderInfo(gid: gid, token: gallery.token, pages: pages,
                                        pTokenMap: Dictionary(uniqueKeysWithValues: (0..<pages).map { ($0, "abcd") })))
@@ -84,7 +84,7 @@ struct DownloadQualityTests {
         let gallery = GalleryInfo(gid: gid, token: "neutral", title: "Download quality", pages: 1)
         let fixture = QualityTransport(hasOriginal: test.hasOriginal)
         let registry = qualityRegistry(scratch: scratch) { _, _ in
-            SpiderTransport(imageRequestTimeout: 10) { try await fixture.receive($0) }
+            SpiderTransport(readTimeout: 10) { try await fixture.receive($0) }
         }
         registry.info.write(SpiderInfo(gid: gid, token: gallery.token, pages: 1, pTokenMap: [0: "abcd"]))
         #expect(registry.readerCache.set(Data([0xFF, 0xD8, 0xFF, 0xD9]), forKey: "image_\(gid)_0"))

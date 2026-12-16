@@ -121,13 +121,12 @@ struct SettingsDownloadPage: View {
             .ehPreferenceDivider()
     }
 
-    /// 下载超时时间: Android's entries; an older Apple value (60) stays listed.
+    /// 下载超时时间: Android's entries; a saved older Apple value stays listed.
     @ViewBuilder
     private var timeout: some View {
         EhListPreference(
             title: "下载超时时间",
             entries: AppSettings.downloadTimeoutChoices(current: settings.downloadTimeout)
-                .filter { $0 != 60 || settings.downloadTimeout == 60 }
                 .map { ($0 == 0 ? "无上限" : "\($0)", $0) },
             selection: $settings.downloadTimeout,
             summary: { "\($0) 秒，下载一张图片的最大可用时长。" },

@@ -79,6 +79,13 @@ public final class SpiderQueenRegistry: @unchecked Sendable {
         }
     }
 
+    /// Diagnostics: one line when a queen starts (where SpiderInfo came from, start-up time)
+    /// and one per page that went to the network (queue, waits, URL source and time, transfer
+    /// time, bytes, attempts, outcome). Nil (the default) turns logging off.
+    public func setLogHandler(_ handler: (@Sendable (String) -> Void)?) {
+        environment.log.handler = handler
+    }
+
     /// The queen currently registered for a gid (tests and diagnostics).
     func queen(for gid: Int64) -> SpiderQueen? {
         lock.withLock { queens[gid] }

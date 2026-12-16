@@ -1,20 +1,23 @@
 import Foundation
 import Testing
+import EhSettings
 @testable import EhSpider
 
+/// Android's OkHttp timeouts: a 10 s read timeout on every request, and the "download timeout"
+/// setting as a whole-image call timeout that is off (0) by default, in both modes.
 @Suite struct SpiderTransferPolicyTests {
-    @Test func downloadTimeoutChoicesAllowLongTransfersAndKeepConnectionDetection() {
-        let long = SpiderQueen.imageTransferPolicy(mode: .download, selectedTimeout: 200)
-        #expect(long.deadline == 200)
-        #expect(long.inactivity == 120)
-        #expect(!long.useSystemResourceWindow)
-        let off = SpiderQueen.imageTransferPolicy(mode: .download, selectedTimeout: 0)
-        #expect(off.deadline == nil)
-        #expect(off.inactivity == 60)
-        #expect(off.useSystemResourceWindow)
-        let read = SpiderQueen.imageTransferPolicy(mode: .read, selectedTimeout: 60)
-        #expect(read.deadline == nil)
-        #expect(read.inactivity == 60)
-        #expect(!read.useSystemResourceWindow)
+    @Test func downloadTimeoutIsAWholeImageLimitOnlyWhenSet() {
+        #expect(SpiderQueen.imageTransferDeadline(downloadTimeout: 0) == nil)
+        #expect(SpiderQueen.imageTransferDeadline(downloadTimeout: 10) == 10)
+        #expect(SpiderQueen.imageTransferDeadline(downloadTimeout: 300) == 300)
+    }
+
+    @Test(arguments: [nil, DownloadQuality.x780])
+    func sessionsUseAndroidsReadTimeoutAndNoDerivedResourceLimit(quality: DownloadQuality?) {
+        let configuration = SpiderQueen.sessionConfiguration(inactivity: SpiderQueen.readTimeout, proxy: .init(),
+                                                             downloadQuality: quality)
+        #expect(SpiderQueen.readTimeout == 10)
+        #expect(configuration.timeoutIntervalForRequest == 10)
+        #expect(configuration.timeoutIntervalForResource == URLSessionConfiguration.default.timeoutIntervalForResource)
     }
 }

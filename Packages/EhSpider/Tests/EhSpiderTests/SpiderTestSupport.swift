@@ -31,6 +31,8 @@ actor FakeGallerySite {
         case ok
         case status(Int)
         case socketError
+        /// A transfer cancelled by someone other than the queen (the system).
+        case cancelled
         case stall(seconds: Double)
     }
 
@@ -73,7 +75,7 @@ actor FakeGallerySite {
     static func token(_ index: Int) -> String { String(format: "%010x", 0xabc00 + index) }
 
     nonisolated func transport(mode: SpiderQueen.Mode, quality: DownloadQuality?) -> SpiderTransport {
-        SpiderTransport(imageRequestTimeout: 10,
+        SpiderTransport(readTimeout: 10,
                         receive: { try await self.serve($0) },
                         receiveImage: { try await self.serveImage($0, progress: $1) })
     }
@@ -166,6 +168,7 @@ actor FakeGallerySite {
         case .ok: break
         case .status(let code): return (Data("<html>error</html>".utf8), response(url, status: code, type: "text/html"))
         case .socketError: throw URLError(.networkConnectionLost)
+        case .cancelled: throw URLError(.cancelled)
         case .stall(let seconds): try await Task.sleep(for: .seconds(seconds))
         }
         let data = fixturePNG
