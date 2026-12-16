@@ -72,7 +72,9 @@ struct EhGalleryListCard: View {
     }
 
     /// Title and uploader from the top, rating over the category chip at the bottom; marks,
-    /// language and pages over the posted time at the bottom right.
+    /// language and pages over the posted time at the bottom right. CardMessage's 14sp
+    /// secondary single line is set once for all of them, not on every text: each setting is a
+    /// modifier more for every card built while a list scrolls.
     private var details: some View {
         ZStack(alignment: .bottomTrailing) {
             VStack(alignment: .leading, spacing: 0) {
@@ -84,9 +86,6 @@ struct EhGalleryListCard: View {
                     .padding(.top, 4)
                 // CardMessage: 14sp, one line.
                 Text(gallery.uploader ?? "")
-                    .font(.system(size: 14))
-                    .foregroundStyle(EhColor.textSecondary)
-                    .lineLimit(1)
                     .padding(.top, 2)
                 Spacer(minLength: 0)
                 EhSimpleRating(rating: gallery.rating)
@@ -95,9 +94,7 @@ struct EhGalleryListCard: View {
                     .accessibilityLabel("评分 \(String(format: "%.1f", gallery.rating))")
                     .accessibilityHidden(!showsRating)
                 Text(Self.categoryText(gallery.category))
-                    .font(.system(size: 14))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(gallery.category.color)
@@ -129,11 +126,11 @@ struct EhGalleryListCard: View {
                 Text(gallery.posted ?? "")
                     .padding(.bottom, 4)
             }
-            .font(.system(size: 14))
-            .foregroundStyle(EhColor.textSecondary)
-            .lineLimit(1)
             .padding(.trailing, 6)
         }
+        .font(.system(size: 14))
+        .foregroundStyle(EhColor.textSecondary)
+        .lineLimit(1)
     }
 
     @ViewBuilder
