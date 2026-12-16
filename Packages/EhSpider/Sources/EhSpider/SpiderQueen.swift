@@ -1133,6 +1133,9 @@ public enum SpiderError: LocalizedError, Sendable, Equatable {
 // MARK: - Settings and dependencies
 
 struct SpiderConfiguration: Sendable {
+    /// Android: MathUtils.clamp(Settings.getMultiThreadDownload(), 1, 10)
+    static let maximumWorkers = 10
+
     var workers: Int
     var preload: Int
     var downloadDelay: Int
@@ -1141,8 +1144,8 @@ struct SpiderConfiguration: Sendable {
 
     init(workers: Int, preload: Int, downloadDelay: Int = 0, downloadOriginImage: Bool = false,
          site: EhSite = .eHentai) {
-        // Android: MathUtils.clamp(Settings.getMultiThreadDownload(), 1, 10) / clamp(getPreloadImage(), 0, 100)
-        self.workers = min(10, max(1, workers))
+        // Android: clamp(getPreloadImage(), 0, 100)
+        self.workers = min(Self.maximumWorkers, max(1, workers))
         self.preload = min(100, max(0, preload))
         self.downloadDelay = max(0, downloadDelay)
         self.downloadOriginImage = downloadOriginImage
