@@ -40,7 +40,8 @@ struct EhFixtureProbe: View {
     private static let names = ["GalleryRow", "EhGalleryListCard", "GalleryListView", "MainTabView",
                                 "FavoritesScene", "HistoryView", "DownloadsScene", "DrawerAccountHeader",
                                 "GalleryDetailView", "GalleryTagFlowLayout", "EhWindowOverlayItem",
-                                "EhWindowOverlayKey.reduce", "GalleryRightDrawerPages"]
+                                "EhWindowOverlayKey.reduce", "GalleryRightDrawerPages",
+                                "NavigationDrawerPanel"]
 
     var body: some View {
         if EhFixtureAutoNavigate.isAsked {

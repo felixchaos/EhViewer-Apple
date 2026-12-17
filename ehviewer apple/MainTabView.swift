@@ -114,6 +114,8 @@ struct MainTabView: View {
     @State private var isDrawerSettingsPresented = false
     @State private var drawerActivity: DrawerActivity?
     @State private var drawerQuota = DrawerImageQuota()
+    /// What the drawer's controls do, one object for the shell's lifetime (`NavigationDrawerPanel`).
+    @State private var drawerActions = NavigationDrawerActions()
     @AppStorage("show_eh_limits") private var showDrawerQuota = true
     private var accountProfile: AccountProfileStore { .shared }
     private var drawerBackdrop: DrawerBackdrop { .shared }
@@ -178,6 +180,9 @@ struct MainTabView: View {
     var body: some View {
         let _ = EhBodyCounter.count("MainTabView")
         let _ = sceneHost.update(sceneHandlers, layers: navigation.layers.map(\.id))
+        #if os(iOS)
+        let _ = drawerActions.update(drawerHandlers)
+        #endif
         workspaceSurface
             .background {
                 WorkspaceNativeWindowProbe { window in
@@ -578,7 +583,18 @@ struct MainTabView: View {
             onEscape: { popWorkspace() },
             onCloseDrag: { id, phase in receiveDrawerDrag(phase, from: .leftDrawer, id: id) }
         ) {
-            adaptiveSidebar(width: width)
+            NavigationDrawerPanel(
+                width: width, topInset: drawerTopInset,
+                headerHeight: windowMetrics.navigationHeaderHeight(belowTopInset: drawerTopInset),
+                selection: active.navigation.sidebarSelection,
+                theme: appearance, visibleScheme: visibleScheme,
+                showsQuota: showDrawerQuota, quota: drawerQuota, actions: drawerActions)
+        } presence: {
+            // Each time the drawer comes out: the image quota (LimitsCountView.onLoadData from
+            // MainActivity.onDrawerOpened) and the account's name while it has none.
+            Color.clear
+                .onAppear { refreshDrawerQuota() }
+                .task(id: accountProfile.memberID) { await accountProfile.refreshName() }
         }
     }
 
@@ -590,7 +606,6 @@ struct MainTabView: View {
     private func applyDrawerPresented(_ presented: Bool, by cause: String) {
         let changes = presented != navigation.isDrawerPresented
         navigation.setDrawerPresented(presented)
-        if !presented { drawerBackEdge = nil }
         if changes { EhDiagnostics.log("left drawer \(presented ? "opened" : "closed") by \(cause)") }
     }
 
@@ -607,148 +622,6 @@ struct MainTabView: View {
             #endif
             return try? await EhAPI.shared.getHomeDetail()
         })
-    }
-
-    private func adaptiveSidebar(width: CGFloat) -> some View {
-        let sidebarSelection = active.navigation.sidebarSelection
-        return VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    drawerAccountHeader
-                    // NavigationView's menu starts 8dp under the header.
-                    VStack(spacing: 0) {
-                        ForEach(Tab.androidDrawerTabs, id: \.self) { tab in
-                            drawerRow(tab, selected: sidebarSelection == tab)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-            }
-            // The header picture draws above the scroll view, under the status bar.
-            .scrollClipDisabled()
-            .accessibilityIdentifier("adaptive-tab-sidebar")
-            if showDrawerQuota && accountProfile.isSignedIn {
-                DrawerImageQuotaView(state: drawerQuota) { refreshDrawerQuota(force: true) }
-            }
-            // The switch-theme strip: a plain TextView (14sp) naming the current theme,
-            // `colorAccent` on white in light and `colorPrimary` on the window colour in dark
-            // and black (both what `accent` resolves to), at least 48 high
-            // (activity_main.xml, MainActivity.java:419-431, getThemeText).
-            Button {
-                AppSettings.shared.theme = appearance.drawerSuccessor(visibleScheme: visibleScheme).rawValue
-            } label: {
-                Text(drawerThemeText)
-                    .font(.system(size: 14))
-                    .foregroundStyle(EhColor.accent)
-                    .padding(.horizontal, 16)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("android-navigation-theme")
-        }
-        .frame(width: width)
-        .frame(maxHeight: .infinity)
-        .background(EhColor.windowBackground)
-        // NavigationView draws under a translucent status bar: the header shows through
-        // the system's dim scrim (insetForeground #44000000), not `colorPrimaryDark`.
-        .overlay(alignment: .top) {
-            Color(white: 0, opacity: 0x44 / 255.0)
-                .frame(height: drawerTopInset)
-                .offset(y: -drawerTopInset)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .onAppear { refreshDrawerQuota() }
-    }
-
-    /// MainActivity.getThemeText: 亮色主题 / 暗色主题 / 黑色主题 for the theme on screen.
-    private var drawerThemeText: String {
-        switch appearance {
-        case .light: "亮色主题"
-        case .dark: "暗色主题"
-        case .black: "黑色主题"
-        case .system: visibleScheme == .dark ? "暗色主题" : "亮色主题"
-        }
-    }
-
-    private var drawerAccountHeader: some View {
-        let _ = EhBodyCounter.count("DrawerAccountHeader")
-        return VStack(alignment: .leading, spacing: 16) {
-            Button {
-                openDrawerActivity(accountProfile.memberID.map(DrawerActivity.avatar) ?? .signIn)
-            } label: {
-                // MainActivity.updateProfile: `default_avatar` until a picture is set.
-                Group {
-                    if accountProfile.avatar == nil {
-                        Image("default_avatar").resizable()
-                    } else {
-                        LocalAccountAvatar(bytes: accountProfile.avatar, size: 64)
-                    }
-                }
-                .frame(width: 64, height: 64)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(accountProfile.isSignedIn ? "编辑头像" : "登录")
-            .accessibilityValue(accountProfile.avatar == nil ? "默认头像" : "本地头像")
-            .accessibilityIdentifier("android-drawer-account-avatar")
-
-            if accountProfile.isSignedIn {
-                Button {
-                    navigation.openDrawerVisit(.profile)
-                    setDrawerPresented(false, by: "account header")
-                } label: {
-                    // nav_header_main.xml: white, `text_small` (14sp).
-                    Text(accountProfile.displayTitle)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("android-drawer-account-name")
-            } else {
-                // Signed out, MainActivity never sets the name: the empty TextView keeps its
-                // one 14sp line under the avatar.
-                Text(" ")
-                    .font(.system(size: 14))
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.leading, 32)
-        .padding(.trailing, 16)
-        .padding(.bottom, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // nav_header_main.xml is 160dp tall including Android's 24dp status bar,
-        // which here is the drawer's own top inset above this frame.
-        .frame(height: windowMetrics.navigationHeaderHeight(belowTopInset: drawerTopInset), alignment: .bottom)
-        .background {
-            Button { openDrawerActivity(.backdrop) } label: {
-                // Android's header is an ImageView, centerCrop: `sadpanda_low_poly`
-                // unless the user picked a picture.
-                GeometryReader { geometry in
-                    Group {
-                        if let image = drawerBackdrop.image {
-                            Image(uiImage: image).resizable()
-                        } else {
-                            Image("SadpandaLowPoly").resizable()
-                        }
-                    }
-                    .scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height + drawerTopInset)
-                    .clipped()
-                    .offset(y: -drawerTopInset)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("更换侧栏背景")
-            .accessibilityValue(drawerBackdrop.image == nil ? "默认背景" : "本地背景")
-            .accessibilityIdentifier("android-drawer-background")
-        }
-        .task(id: accountProfile.memberID) {
-            await accountProfile.refreshName()
-        }
     }
 
     /// What the drawer header opens. Android starts SignInScene from the signed-out avatar;
@@ -777,8 +650,17 @@ struct MainTabView: View {
         moveScenes { navigation.closePages(group: group) }
     }
 
-    private func drawerRow(_ tab: Tab, selected: Bool) -> some View {
-        Button {
+    /// What the drawer's controls do (`NavigationDrawerActions`). Each handler reads the shell's
+    /// state when it is called.
+    private var drawerHandlers: NavigationDrawerActions.Handlers {
+        var handlers = NavigationDrawerActions.Handlers()
+        handlers.openAvatar = { openDrawerActivity(accountProfile.memberID.map(DrawerActivity.avatar) ?? .signIn) }
+        handlers.openBackdrop = { openDrawerActivity(.backdrop) }
+        handlers.openProfile = {
+            navigation.openDrawerVisit(.profile)
+            setDrawerPresented(false, by: "account header")
+        }
+        handlers.select = { tab in
             // The Android drawer leaves the current route and drawer intact on reselect.
             guard active.page != nil || active.navigation.sidebarSelection != tab else { return }
             if tab == .settings {
@@ -793,28 +675,9 @@ struct MainTabView: View {
                 active.navigation.selectFromSidebar(tab)
             }
             setDrawerPresented(false, by: "row selection")
-        } label: {
-            // Material NavigationView (nav_drawer_main.xml): 48 high, 14sp medium, icon 22
-            // and title 60 from the edge (shot light/10); the checked item is `colorPrimary`
-            // on a 12% `colorPrimary` shape inset 8 by 4.
-            Label {
-                Text(tab.androidDrawerTitle)
-            } icon: {
-                EhDrawableIcon(tab.androidDrawerIcon)
-            }
-                .labelStyle(EhDrawerItemLabelStyle(selected: selected))
-                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                .background {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(EhColor.primary.opacity(selected ? 0.12 : 0))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("adaptive-tab-sidebar-item-\(tab)")
+        handlers.refreshQuota = { refreshDrawerQuota(force: true) }
+        return handlers
     }
 
     #endif
@@ -894,7 +757,6 @@ struct MainTabView: View {
         if case .drawer = target {
             withAnimation(DrawerMotion.animation()) {
                 if navigation.commitBack(target) {
-                    drawerBackEdge = nil
                     EhDiagnostics.log("left drawer closed by back")
                 }
             }
@@ -1259,27 +1121,6 @@ extension MainTab {
         }
     }
 }
-
-#if os(iOS)
-/// The drawer item: icon and title coloured apart, the icon left out of
-/// accessibility as a plain Label leaves it.
-private struct EhDrawerItemLabelStyle: LabelStyle {
-    let selected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 14) {
-            // Unselected icons take the text colour (itemIconTint).
-            configuration.icon
-                .foregroundStyle(selected ? EhColor.primary : EhColor.textPrimary)
-                .accessibilityHidden(true)
-            configuration.title
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(selected ? EhColor.primary : EhColor.textPrimary)
-        }
-        .padding(.leading, 14)
-    }
-}
-#endif
 
 #Preview {
     MainTabView()

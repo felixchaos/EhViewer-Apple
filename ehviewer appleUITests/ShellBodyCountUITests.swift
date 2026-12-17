@@ -62,6 +62,18 @@ final class ShellBodyCountUITests: XCTestCase {
         XCTAssertLessThanOrEqual(after["GalleryListView"] - before["GalleryListView"], 4, summary, file: file, line: line)
     }
 
+    /// The left drawer is built when it comes out, once: the shell's passes for the slide, a
+    /// drag's frames and closing it run neither its panel's body nor its header's again, and a
+    /// push and pop with the drawer in build nothing of it. `openings` is how often it came out.
+    @MainActor private func assertDrawerBuiltOnce(from before: Counts, to after: Counts, openings: Int, step: String,
+                                                  file: StaticString = #filePath, line: UInt = #line) {
+        let summary = "\(step): before \(before), after \(after)"
+        XCTAssertLessThanOrEqual(after["NavigationDrawerPanel"] - before["NavigationDrawerPanel"], openings, summary,
+                                 file: file, line: line)
+        XCTAssertLessThanOrEqual(after["DrawerAccountHeader"] - before["DrawerAccountHeader"], openings, summary,
+                                 file: file, line: line)
+    }
+
     /// Keeps the numbers in the result bundle, where a passing run can be read too.
     @MainActor private func record(_ summary: String) {
         let attachment = XCTAttachment(string: summary)
@@ -87,6 +99,7 @@ final class ShellBodyCountUITests: XCTestCase {
         let after = settledCounts(app)
 
         assertCoveredListUntouched(from: before, to: after, step: "push and pop")
+        assertDrawerBuiltOnce(from: before, to: after, openings: 0, step: "push and pop")
         XCTAssertLessThanOrEqual(pushed["GalleryListView"] - before["GalleryListView"], 2,
                                  "push: before \(before), after \(pushed)")
     }
@@ -121,12 +134,8 @@ final class ShellBodyCountUITests: XCTestCase {
         XCTAssertLessThanOrEqual(after["GalleryTagFlowLayout"] - before["GalleryTagFlowLayout"], pad ? 400 : 80, summary)
     }
 
-    @MainActor func testDrawerLeavesTheListRowsAlone() {
-        let app = launch()
-        let row = app.galleryRow(titled: "Synthetic Gallery")
-        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-        let before = settledCounts(app)
-
+    /// Opens the left drawer from the scene's button and closes it by its scrim.
+    @MainActor private func openAndCloseDrawer(_ app: XCUIApplication) {
         let drawerButton = app.sceneDrawerButton
         XCTAssertTrue(drawerButton.waitForExistence(timeout: 6), app.debugDescription)
         drawerButton.tap()
@@ -135,9 +144,25 @@ final class ShellBodyCountUITests: XCTestCase {
         _ = settledCounts(app)
         scrim.tap()
         XCTAssertTrue(scrim.waitForNonExistence(timeout: 6), app.debugDescription)
-        let after = settledCounts(app)
+    }
 
-        assertCoveredListUntouched(from: before, to: after, step: "drawer open and close")
+    @MainActor func testDrawerLeavesTheListRowsAlone() {
+        let app = launch()
+        let row = app.galleryRow(titled: "Synthetic Gallery")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        let before = settledCounts(app)
+        openAndCloseDrawer(app)
+        let first = settledCounts(app)
+        assertCoveredListUntouched(from: before, to: first, step: "drawer open and close")
+
+        // The first opening also measures the window for the drawer (its status bar inset and edge);
+        // from the second on, the shell keeps what it measured.
+        openAndCloseDrawer(app)
+        let after = settledCounts(app)
+        assertCoveredListUntouched(from: first, to: after, step: "drawer open and close again")
+        assertDrawerBuiltOnce(from: first, to: after, openings: 1, step: "drawer open and close again")
+        // The drawer coming out and going changes no state of the shell's own.
+        XCTAssertEqual(after["MainTabView"] - first["MainTabView"], 0, "drawer open and close again: before \(first), after \(after)")
     }
 
     /// A finger drag moves only the drawer: neither the list nor the shell runs its body on the
@@ -146,6 +171,8 @@ final class ShellBodyCountUITests: XCTestCase {
         let app = launch()
         let row = app.galleryRow(titled: "Synthetic Gallery")
         XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        // The drawer's first opening, which also measures the window for it, is not the drag's.
+        openAndCloseDrawer(app)
         let before = settledCounts(app)
         let y = app.frame.height * 0.5
 
@@ -163,6 +190,7 @@ final class ShellBodyCountUITests: XCTestCase {
         let after = settledCounts(app)
 
         assertCoveredListUntouched(from: before, to: after, step: "drawer dragged open and closed")
+        assertDrawerBuiltOnce(from: before, to: after, openings: 1, step: "drawer dragged open and closed")
         // Each slow drag spans dozens of frames; the shell may run for its begin and its settle.
         record("shell: before \(before["MainTabView"]), opened \(opened["MainTabView"]), after \(after["MainTabView"])")
         XCTAssertLessThanOrEqual(opened["MainTabView"] - before["MainTabView"], 2, "drag open: before \(before), after \(opened)")

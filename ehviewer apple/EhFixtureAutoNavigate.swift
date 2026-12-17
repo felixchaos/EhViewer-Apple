@@ -39,7 +39,7 @@ enum EhFixtureAutoNavigate {
 
     static let counted = ["MainTabView", "DrawerAccountHeader", "GalleryListView", "GalleryRow", "EhGalleryListCard",
                           "GalleryDetailView", "GalleryTagFlowLayout", "EhWindowOverlayItem", "EhWindowOverlayKey.reduce",
-                          "GalleryRightDrawerPages"]
+                          "GalleryRightDrawerPages", "NavigationDrawerPanel"]
 
     private static var cycles = 0
     private static var step: Double = 1.2

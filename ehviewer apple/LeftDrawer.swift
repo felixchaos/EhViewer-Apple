@@ -46,7 +46,12 @@ final class LeftDrawerDrag {
 /// ShadowView beside it, black at `lerp(0, 0x99, slide)`. Tapping beside the drawer closes it, and
 /// a leftward drag anywhere over the open drawer takes it along (DrawerLayout.onInterceptTouchEvent
 /// intercepts a horizontal drag before the drawer's rows see it).
-struct LeftDrawerLayer<Panel: View>: View {
+///
+/// A closed drawer leaves the hierarchy: XCTest lists every SwiftUI element that is there, hidden
+/// or not, and hit-tests it, so parked off-screen it would still be listed over the scene and take
+/// XCTest's hits from the scene's controls. The panel's inputs stay equal across the shell's passes
+/// (`NavigationDrawerPanel`).
+struct LeftDrawerLayer<Panel: View, Presence: View>: View {
     let drag: LeftDrawerDrag
     let isOpen: Bool
     let width: CGFloat
@@ -54,16 +59,18 @@ struct LeftDrawerLayer<Panel: View>: View {
     /// included: its touches are not the drawer's.
     let takesTouches: Bool
     /// The window's top inset and the drawer's leading edge in the window, measured on the scrim,
-    /// which spans the window and does not slide.
+    /// which spans the window and does not slide. Each opening reports them again; the shell keeps
+    /// the last ones, so only a change of the window changes its state.
     let onGeometry: (_ topInset: CGFloat, _ leadingEdge: CGFloat) -> Void
     let onScrimTap: () -> Void
     let onEscape: () -> Void
     let onCloseDrag: (DrawerDragID, DrawerDragPhase) -> Void
     @ViewBuilder let panel: () -> Panel
+    /// What runs while the drawer is out, open or dragged: it appears when the drawer comes out
+    /// and goes when it is all the way in.
+    @ViewBuilder let presence: () -> Presence
 
     var body: some View {
-        // A closed drawer leaves the hierarchy: parked off-screen it would still be listed
-        // for accessibility over the scene.
         let isPresent = isOpen || drag.isDragging
         ZStack(alignment: .leading) {
             if isPresent {
@@ -76,6 +83,7 @@ struct LeftDrawerLayer<Panel: View>: View {
                         LeftDrawerGeometry(topInset: $0.safeAreaInsets.top,
                                  leadingEdge: $0.frame(in: .global).minX + $0.safeAreaInsets.leading)
                     }) { onGeometry($0.topInset, $0.leadingEdge) }
+                    .background { presence() }
                     .transition(.opacity)
             }
             if isOpen {
@@ -118,15 +126,17 @@ private nonisolated struct LeftDrawerGeometry: Equatable, Sendable {
     var leadingEdge: CGFloat
 }
 
-/// Moves the panel with the drag. A modifier, so a frame of the drag re-runs this body only, not
-/// the panel's.
+/// Moves the panel with the drag (DrawerLayout moves its child with offsetLeftAndRight). A visual
+/// effect, so the panel keeps its layout and its safe area: no frame of a drag lays the panel out
+/// or runs its body, only this modifier's.
 private struct LeftDrawerSlide: ViewModifier {
     let drag: LeftDrawerDrag
     let isOpen: Bool
     let width: CGFloat
 
     func body(content: Content) -> some View {
-        content.offset(x: -width * (1 - drag.fraction(isOpen: isOpen)))
+        let shown = drag.fraction(isOpen: isOpen)
+        content.visualEffect { [shown, width] effect, _ in effect.offset(x: -width * (1 - shown)) }
     }
 }
 
