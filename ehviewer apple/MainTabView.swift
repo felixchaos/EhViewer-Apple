@@ -318,7 +318,7 @@ struct MainTabView: View {
             #else
             let slides = false
             #endif
-            // A layer spans the window's horizontal insets too (see the layer's safe area below).
+            // A scene draws under the window's horizontal insets too, so the slide covers them.
             let distance = slides
                 ? geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing : 0
             ZStack {
@@ -936,12 +936,15 @@ private struct EhSceneSlide: ViewModifier {
         content.visualEffect { [offset] effect, _ in effect.offset(x: offset) }
     }
 
-    /// A pushed scene's entry from, and its exit to, `distance` beyond the trailing edge.
+    /// A pushed scene's entry from, and its exit to, `distance` beyond the trailing edge. The
+    /// effect moves the drawing only: a departing scene still lies over the one it uncovers,
+    /// so it takes no touches while it leaves.
     struct Entry: Transition {
         let distance: CGFloat
 
         func body(content: Content, phase: TransitionPhase) -> some View {
             content.modifier(EhSceneSlide(offset: phase.isIdentity ? 0 : distance))
+                .allowsHitTesting(phase != .didDisappear)
         }
     }
 }
