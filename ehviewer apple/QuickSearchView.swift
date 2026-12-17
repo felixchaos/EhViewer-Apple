@@ -406,6 +406,7 @@ struct GalleryRightDrawerPages: View {
     #endif
 
     var body: some View {
+        let _ = EhBodyCounter.count("GalleryRightDrawerPages")
         let load = LoadKey(page: page, scope: tagStore.scope)
         return VStack(spacing: 0) {
             if allowsSubscriptions {

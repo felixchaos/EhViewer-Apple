@@ -228,7 +228,13 @@ struct MainTabView: View {
             .overlay(alignment: .bottomLeading) { EhFixtureProbe() }
             .onAppear {
                 EhFixtureAutoNavigate.shell = .init(back: { popWorkspace() },
-                                                    setDrawer: { setDrawerPresented($0, by: "fixture") })
+                                                    setDrawer: { setDrawerPresented($0, by: "fixture") },
+                                                    holdDrawer: { share in
+                    let id = DrawerDragID.token(UUID())
+                    receiveDrawerDrag(.begin(0), from: .leadingEdge, id: id)
+                    receiveDrawerDrag(.move(windowMetrics.navigationDrawerWidth * share), from: .leadingEdge, id: id)
+                })
+                EhFixtureAutoNavigate.holdDrawerIfAsked()
             }
             #endif
             #if os(iOS)

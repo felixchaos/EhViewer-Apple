@@ -664,6 +664,9 @@ struct GalleryListView: View {
         if EhFixtureAutoNavigate.isAsked, EhFixtureAutoNavigate.openFirstRow == nil,
            let first = viewModel.galleries.first {
             EhFixtureAutoNavigate.openFirstRow = { [rowActions] in rowActions.tap(first) }
+            EhFixtureAutoNavigate.setRightDrawer = { open in
+                withAnimation(DrawerMotion.animation()) { showQuickSearch = open }
+            }
         }
         #endif
     }

@@ -7,7 +7,8 @@ import Observation
 /// meanwhile. `EH_FIXTURE_AUTONAV_DELAY` seconds after launch (default 8) it measures an idle
 /// stretch, then `<cycles>` detail cycles (the first list card's tap, then Back) and `<cycles>`
 /// drawer cycles (open, then close), each step followed by `EH_FIXTURE_AUTONAV_STEP` seconds
-/// (default 1.2) for the slide and the page's loading to end. One warm-up cycle of each kind runs
+/// (default 1.2) for the slide and the page's loading to end, then `<cycles>` cycles of the list's
+/// right drawer (open, then close). One warm-up cycle of each kind runs
 /// before its measured ones and is reported on its own (`first`). For each kind it logs and
 /// publishes (`result`, shown by `EhFixtureProbe` as `fixture-autonav-result`) the main thread's
 /// retired instructions per cycle, less the idle stretch's per the same time, and the counted
@@ -18,6 +19,8 @@ enum EhFixtureAutoNavigate {
     struct Shell {
         let back: @MainActor () -> Void
         let setDrawer: @MainActor (Bool) -> Void
+        /// Begins a leading edge drag of the left drawer and holds it at this share of its width.
+        let holdDrawer: @MainActor (CGFloat) -> Void
     }
 
     @MainActor @Observable
@@ -28,12 +31,15 @@ enum EhFixtureAutoNavigate {
     static var shell: Shell?
     /// The first card of the list on screen, as a tap on it opens it.
     static var openFirstRow: (@MainActor () -> Void)?
+    /// Opens or closes the right drawer of the list on screen, as its button and scrim do.
+    static var setRightDrawer: (@MainActor (Bool) -> Void)?
     static let result = Result()
 
     static let isAsked = Int(ProcessInfo.processInfo.environment["EH_FIXTURE_AUTONAV"] ?? "").map { $0 > 0 } ?? false
 
     static let counted = ["MainTabView", "DrawerAccountHeader", "GalleryListView", "GalleryRow", "EhGalleryListCard",
-                          "GalleryDetailView", "GalleryTagFlowLayout", "EhWindowOverlayItem", "EhWindowOverlayKey.reduce"]
+                          "GalleryDetailView", "GalleryTagFlowLayout", "EhWindowOverlayItem", "EhWindowOverlayKey.reduce",
+                          "GalleryRightDrawerPages"]
 
     private static var cycles = 0
     private static var step: Double = 1.2
@@ -48,6 +54,17 @@ enum EhFixtureAutoNavigate {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             await run()
+        }
+    }
+
+    /// `EH_FIXTURE_DRAWER_HOLD=<share>`: two seconds after the shell appears, the left drawer is
+    /// dragged open from the leading edge to that share of its width and held there, for a
+    /// screenshot of the drawer mid-way.
+    static func holdDrawerIfAsked() {
+        guard let share = Double(ProcessInfo.processInfo.environment["EH_FIXTURE_DRAWER_HOLD"] ?? "") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            shell?.holdDrawer(CGFloat(share))
         }
     }
 
@@ -95,6 +112,12 @@ enum EhFixtureAutoNavigate {
             shell?.setDrawer(true)
             await pause()
             shell?.setDrawer(false)
+            await pause()
+        }
+        await measure("right", idle: idle) {
+            setRightDrawer?(true)
+            await pause()
+            setRightDrawer?(false)
             await pause()
         }
         let text = lines.joined(separator: " | ")

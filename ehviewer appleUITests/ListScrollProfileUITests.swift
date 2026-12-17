@@ -60,9 +60,9 @@ final class ListScrollProfileUITests: XCTestCase {
         }
         app.launchArguments += ["-list_mode", "0"]
         app.launch()
-        // Delay, idle stretch, warm-up and measured cycles of both kinds, at 2 × 1.2 s a cycle, and
-        // a detail page standing still for as many 1.2 s steps.
-        Thread.sleep(forTimeInterval: 8 + Double(4 * cycles + 2) * 2.4 + Double(cycles + 3) * 1.2 + 3)
+        // Delay, idle stretch, warm-up and measured cycles of the three kinds, at 2 × 1.2 s a cycle,
+        // and a detail page standing still for as many 1.2 s steps.
+        Thread.sleep(forTimeInterval: 8 + Double(5 * cycles + 3) * 2.4 + Double(cycles + 3) * 1.2 + 3)
         let result = app.descendants(matching: .any)["fixture-autonav-result"].firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 30), app.debugDescription)
         let text = (result.value as? String) ?? ""
@@ -148,17 +148,22 @@ final class ListScrollProfileUITests: XCTestCase {
     }
 
     /// Screenshots of the navigation steps for a before/after comparison: the list, a list card's
-    /// long-press dialog, the detail page (tags, then scrolled down to its sprite previews), and the
-    /// open left drawer.
+    /// long-press dialog, the detail page (tags, then scrolled down to its sprite previews), the
+    /// open left drawer signed out and with the fixture's account and avatar, and the left drawer
+    /// held half-way by an edge drag (`EH_FIXTURE_DRAWER_HOLD`). The iPad runs in landscape; the
+    /// phone in portrait, or in landscape with `EH_CAPTURE_LANDSCAPE=1` (files named `-phoneland`).
     @MainActor func testCaptureNavigationScreens() throws {
         continueAfterFailure = false
         let pad = UIDevice.current.userInterfaceIdiom == .pad
-        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
-        let suffix = pad ? "pad" : "phone"
-        for step in ["list", "dialog", "detail", "drawer"] {
+        let landscape = pad || ProcessInfo.processInfo.environment["EH_CAPTURE_LANDSCAPE"] == "1"
+        if landscape { XCUIDevice.shared.orientation = .landscapeLeft }
+        let suffix = pad ? "pad" : (landscape ? "phoneland" : "phone")
+        for step in ["list", "dialog", "detail", "drawer", "drawer-account", "drawer-mid"] {
             let app = XCUIApplication()
             app.launchEnvironment["EH_OFFLINE_UI_FIXTURE"] = "1"
             app.launchEnvironment["EH_FIXTURE_RICH_DETAIL"] = "1"
+            if step == "drawer-account" { app.launchEnvironment["EH_FIXTURE_DRAWER_ACCOUNTS"] = "1" }
+            if step == "drawer-mid" { app.launchEnvironment["EH_FIXTURE_DRAWER_HOLD"] = "0.5" }
             app.launchArguments += ["-list_mode", "0"]
             app.launch()
             let row = app.galleryRow(titled: "Synthetic Gallery")
@@ -174,6 +179,18 @@ final class ListScrollProfileUITests: XCTestCase {
             case "drawer":
                 app.sceneDrawerButton.tap()
                 XCTAssertTrue(app.buttons["android-navigation-scrim"].firstMatch.waitForExistence(timeout: 6))
+            case "drawer-account":
+                app.sceneDrawerButton.tap()
+                XCTAssertTrue(app.buttons["android-navigation-scrim"].firstMatch.waitForExistence(timeout: 6))
+                app.buttons["测试 A"].firstMatch.tap()
+                XCTAssertTrue(app.buttons["android-drawer-account-name"].firstMatch.waitForExistence(timeout: 6))
+                app.buttons["测试头像"].firstMatch.tap()
+                let named = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                             "android-drawer-account-name", "Fixture account A"))
+                XCTAssertTrue(named.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+            case "drawer-mid":
+                // The fixture begins its held drag two seconds after the shell appears.
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "drag held")], timeout: 3)
             default:
                 break
             }
